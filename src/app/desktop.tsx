@@ -13,6 +13,7 @@ import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/re
 import { usePreferences } from "@/shared/preferences"
 import { SettingsPage } from "@/features/settings/settings-page"
 import { useCallback, useEffect, useRef, useState } from "react"
+import type { ReactNode } from "react"
 import { closeBrowser, discardBrowser, useWorkingTree } from "@/features/workbench"
 import { Sidebar, Titlebar } from "./desktop-chrome"
 import type { RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
@@ -26,7 +27,14 @@ import type { Session, ThreadAction, Turn } from "@/features/sessions"
 import { activeRun } from "@/shared/runtime"
 import type { DesktopState } from "@/features/sessions/workspace-state"
 
-export function Desktop({ runner, initialState, persistence }: { runner?: WorkspaceRunner; initialState?: DesktopState; persistence?: { save: (state: DesktopState) => Promise<void> } }) {
+export function Desktop({ runner, initialState, persistence, agentSettings, runtimeRequests, connecting = false }: {
+  runner?: WorkspaceRunner
+  initialState?: DesktopState
+  persistence?: { save: (state: DesktopState) => Promise<void> }
+  agentSettings?: (state: DesktopState, restore: (state: DesktopState) => void) => ReactNode
+  runtimeRequests?: ReactNode
+  connecting?: boolean
+}) {
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
   const { preferences, update: updatePreferences } = usePreferences()
   const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel } = preferences
@@ -86,13 +94,14 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
   }, [])
 
   const closeSettings = useCallback(() => {
+    if (connecting) return
     setSettingsOpen(false)
     requestAnimationFrame(() => {
       const trigger = settingsReturnFocus.current
       if (trigger?.isConnected) trigger.focus()
       else mainRef.current?.focus()
     })
-  }, [])
+  }, [connecting])
 
   const openSearch = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) searchReturnFocus.current = document.activeElement
@@ -134,7 +143,7 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
   }, [desktop, running.size, persistence])
 
   const browse = useCallback(async () => {
-    if (opening) return
+    if (opening || connecting) return
     setOpening(true)
     setFolderError("")
     try {
@@ -148,7 +157,7 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
     } finally {
       setOpening(false)
     }
-  }, [opening, defaultMode, defaultModel])
+  }, [opening, connecting, defaultMode, defaultModel])
 
   const newSession = useCallback(() => {
     if (!directory) return void browse()
@@ -159,6 +168,7 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
 
   useEffect(() => {
     function onShortcut(event: KeyboardEvent) {
+      if (connecting) return
       if (chatDialog || event.defaultPrevented || (!event.metaKey && !event.ctrlKey) || event.altKey || event.repeat || event.isComposing) return
       const key = event.key.toLowerCase()
       if (!event.shiftKey && key === "k" && searchOpen) {
@@ -193,7 +203,7 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
     }
     window.addEventListener("keydown", onShortcut)
     return () => window.removeEventListener("keydown", onShortcut)
-  }, [activeId, browse, chatDialog, closeSettings, newSession, openSearch, openSettings, searchOpen, settingsOpen, sidebar, toggleTerminal, updatePreferences])
+  }, [activeId, browse, chatDialog, closeSettings, connecting, newSession, openSearch, openSettings, searchOpen, settingsOpen, sidebar, toggleTerminal, updatePreferences])
 
   function selectSession(id: string) {
     if (directory) setDesktop((state) => editProject(state, directory, (project) => openSession(project, id)))
@@ -335,6 +345,7 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
           <ResizablePanel id="main">
             <div className="desktop-main">
               <main ref={mainRef} tabIndex={-1} className="main">
+                {!settingsOpen && runtimeRequests}
                 {(folderError || storageError) && <Alert variant="destructive" className="desktop-alert">
                   <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>
                   <AlertDescription>{folderError || storageError}</AlertDescription>
@@ -351,7 +362,7 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
                     {workingTree.actionError ? "Dismiss" : "Retry"}
                   </Button>
                 </Alert>}
-                {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} /> : session && directory
+                {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} agentSettings={agentSettings?.(desktop, setDesktop)} /> : session && directory
                   ? <Workspace key={session.id} directory={directory} session={session} runner={runner} running={running.has(session.id)}
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}
                       recent={project && <RecentSessions project={project} running={running} select={selectSession} search={openSearch} />}

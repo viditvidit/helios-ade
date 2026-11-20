@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import { Codex } from "./codex.ts"
+import { codexBinary, codexHome } from "./detection.ts"
 import type { Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
 import { activeRun, itemPart } from "../src/shared/runtime.ts"
@@ -18,13 +19,14 @@ export class Runtime {
   private runs = new Map<string, StoredRun>()
   private directory: string
   private store: Store
-  private binary = process.env.HELIOS_CODEX_BIN ?? "codex"
+  private binary = codexBinary()
   constructor(store: Store, directory: string) {
     this.store = store; this.directory = directory
     // Separate SQLite lock is released by the OS after a crash; no stale PID files.
     this.owner = new DatabaseSync(join(directory, "runtime-owner.sqlite"))
     this.owner.exec("CREATE TABLE IF NOT EXISTS owner(id INTEGER); BEGIN EXCLUSIVE;")
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS account_sources(account_id TEXT PRIMARY KEY REFERENCES accounts(id),home TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS native_sessions(thread_id TEXT PRIMARY KEY,account_id TEXT NOT NULL,native_id TEXT NOT NULL, UNIQUE(account_id,native_id));
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS run_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,data TEXT NOT NULL,created_at INTEGER NOT NULL);`)
@@ -44,7 +46,33 @@ export class Runtime {
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
   }
   view(after = 0): RuntimeView { return { runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, ...approval }) => approval) } }
-  accounts(): AccountView[] { return this.store.db.prepare("SELECT * FROM accounts ORDER BY rowid").all().map(a => ({ id: String(a.id), name: String(a.name), home: join(this.directory, "accounts", String(a.id)) })) }
+  accounts(): AccountView[] {
+    return this.store.db.prepare("SELECT a.id,a.name,s.home FROM accounts a LEFT JOIN account_sources s ON s.account_id=a.id ORDER BY s.home IS NULL,a.rowid").all()
+      .map(a => ({ id: String(a.id), name: String(a.name), home: a.home ? String(a.home) : join(this.directory, "accounts", String(a.id)), source: a.home ? "detected" : "managed" }))
+  }
+  private async detect() {
+    // Keep a running process pinned to its executable until the hub restarts.
+    if (!this.processes.size) this.binary = codexBinary()
+    const detection: NonNullable<Catalog["detection"]> = { binary: this.binary, homeFound: false }
+    try {
+      await Codex.verify(this.binary)
+      const home = codexHome()
+      detection.homeFound = Boolean(home)
+      if (home && !this.accounts().some(account => {
+        if (account.home === home) return true
+        try { return realpathSync(account.home) === home } catch { return false }
+      })) {
+        const id = randomUUID()
+        this.store.db.exec("BEGIN IMMEDIATE")
+        try {
+          this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, "Local Codex")
+          this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
+          this.store.db.exec("COMMIT")
+        } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+      }
+    } catch (error) { detection.error = error instanceof Error ? error.message : String(error) }
+    return detection
+  }
   addAccount(name: unknown) {
     if (typeof name !== "string" || !name.trim() || name.length > 80) throw new Error("Enter an account name (1–80 characters)")
     const id = randomUUID(); mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
@@ -54,6 +82,7 @@ export class Runtime {
   private async process(accountId: string) {
     const account = this.accounts().find(a => a.id === accountId)
     if (!account) throw new Error("Unknown account")
+    if (account.source === "detected" && realpathSync(account.home) !== account.home) throw new Error("The detected Codex home has moved; restore its original location before continuing")
     let pending = this.processes.get(accountId)
     if (!pending) {
       pending = Codex.verify(this.binary).then(() => new Codex(this.binary, account.home, frame => this.receive(accountId, frame), error => {
@@ -66,22 +95,29 @@ export class Runtime {
     return pending
   }
   async catalog(): Promise<Catalog> {
+    const detection = await this.detect()
     const accounts = this.accounts(); const models: Catalog["models"] = []
-    await Promise.all(accounts.map(async account => {
+    const accountModels = await Promise.all(accounts.map(async account => {
+      const available: Catalog["models"] = []
       try {
         const rpc = await this.process(account.id)
         const auth = await rpc.request<{ account: { email?: string; type: string } | null }>("account/read")
-        if (!auth.account) { account.error = "Sign in to this account"; return }
+        if (!auth.account) { account.error = "Sign in to this account"; return available }
         account.identity = auth.account.email ?? auth.account.type
         let cursor: string | null = null
         do {
-          const page: { data: { model: string; displayName: string; hidden: boolean }[]; nextCursor: string | null } = await rpc.request("model/list", { cursor })
-          models.push(...page.data.filter(m => !m.hidden).map(m => ({ id: `${account.id}/${m.model}`, name: m.displayName, provider: account.name })))
+          const page: { data: { model: string; displayName: string; hidden: boolean; isDefault: boolean }[]; nextCursor: string | null } = await rpc.request("model/list", { cursor })
+          for (const model of page.data.filter(m => !m.hidden)) {
+            const entry = { id: `${account.id}/${model.model}`, name: model.displayName, provider: account.name }
+            if (model.isDefault) available.unshift(entry); else available.push(entry)
+          }
           cursor = page.nextCursor
         } while (cursor)
       } catch (error) { account.error = String(error) }
+      return available
     }))
-    return { accounts, models }
+    models.push(...accountModels.flat())
+    return { accounts, models, detection }
   }
   async login(id: string) {
     if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account's work before changing its login")

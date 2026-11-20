@@ -43,8 +43,10 @@ export class HubClient implements WorkspaceRunner {
   async stop(threadId: string) { await this.api("/stop", { threadId }); await this.refreshRuntime() }
   run: WorkspaceRunner["run"] = async (request, options) => {
     await this.queue
-    if (!request.modelId || !request.turnId) throw new Error("Select an authenticated account and model")
-    const input = { id: request.turnId, threadId: request.sessionId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId: request.modelId }
+    const previous = this.runtime.runs.find(run => run.threadId === request.sessionId)
+    const modelId = request.modelId ?? this.models.find(model => !previous || model.id.startsWith(`${previous.accountId}/`))?.id
+    if (!modelId || !request.turnId) throw new Error("Connect a coding agent in Settings → Agent, or select an authenticated account and model")
+    const input = { id: request.turnId, threadId: request.sessionId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId }
     const view = await this.api<RuntimeView>("/runs", input)
     this.runtime = view
     return new Promise<void>((resolve, reject) => {

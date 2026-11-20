@@ -6,12 +6,25 @@ absolute executable path. The protocol was inspected using this version's
 `app-server generate-json-schema --experimental` output; no live agent turn has
 been exercised as part of this implementation.
 
-Connect to the hub, expand **Codex accounts**, and add a named account. Each account
-gets a separate `accounts/<id>` directory under the hub data directory, used as its
-`CODEX_HOME`. **Sign in** displays a device authorization URL and code. Complete
-that flow in your browser, then **Refresh accounts** to load the model catalog.
-Select an account/model in the composer before sending. Existing native threads
-stay pinned to their account; selecting another account produces an explicit error.
+Open **Settings → Agent** to connect to the hub. The workspace remains available
+for local drafting before connecting; setup does not occupy the workspace header.
+After connecting, Helios automatically looks for Codex on the hub's `PATH`, in
+common macOS/local installation locations, or at `HELIOS_CODEX_BIN` when configured.
+An explicit binary override never falls back to another installation. Compatibility
+is checked before an app-server starts. **Detect again** refreshes detection and login.
+
+If `CODEX_HOME` (or `~/.codex` by default) exists, its canonical location is registered
+once as **Local Codex**. Helios reads the account through Codex's app-server and reuses
+its login in place: credentials are never copied into Helios. Existing chats are not
+imported or resumed by detection. The detected home must remain available for its
+sessions. Detection currently supports Codex; Cursor and Antigravity remain planned.
+
+**Add a separate account** creates an isolated `accounts/<id>` directory under the
+hub data directory. **Sign in** displays a device authorization URL and code in
+Settings. Complete that flow in your browser, then **Check sign-in** to load models.
+**Runner default** uses the detected account's reported default model when available,
+or the first available managed account. Existing threads retain their account;
+an unavailable account never silently falls back to another account.
 
 The hub supervises one Codex app-server process per account over stdio. New native
 thread IDs are persisted before a turn is dispatched; later prompts resume that
