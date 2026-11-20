@@ -291,13 +291,15 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
 
   return (
     <div className="desktop">
+      {!settingsOpen && <Titlebar project={project} session={session} sidebar={showSidebar} sidePane={sidePane}
+        branch={workingTree.data?.branch ?? undefined} terminal={terminal} nativeOverlay={nativeOverlay}
+        toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} toggleTerminal={toggleTerminal} />}
       <div className="desktop-body">
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
           {showSidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
-              <Sidebar projects={desktop.projects} project={project} opening={opening} browse={browse} nativeOverlay={nativeOverlay}
+              <Sidebar projects={desktop.projects} project={project} opening={opening} browse={browse}
                 connected={Boolean(runner)} running={running} search={openSearch}
-                toggle={() => updatePreferences({ sidebarVisible: false })}
                 selectProject={(directory) => { setDesktop((state) => ({ ...state, directory })); setSettingsOpen(false) }}
                 selectSession={selectSession} addSession={newSession} onChatAction={chatAction} openSettings={openSettings} />
             </ResizablePanel>
@@ -305,10 +307,6 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
           </>}
           <ResizablePanel id="main">
             <div className="desktop-main">
-              {!settingsOpen && <Titlebar project={project} session={session} sidebar={showSidebar} sidePane={sidePane}
-                branch={workingTree.data?.branch ?? undefined} terminal={terminal} nativeOverlay={nativeOverlay}
-                toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} toggleTerminal={toggleTerminal}
-                add={newSession} select={selectSession} search={openSearch} onChatAction={chatAction} openSettings={openSettings} />}
               <main ref={mainRef} tabIndex={-1} className="main">
                 {(folderError || storageError) && <Alert variant="destructive" className="desktop-alert">
                   <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>

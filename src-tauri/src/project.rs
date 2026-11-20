@@ -1,8 +1,8 @@
 use std::{
-    collections::HashMap,
-    ffi::OsStr,
+    collections::{HashMap, HashSet},
+    ffi::{OsStr, OsString},
     fs::{self, File},
-    io::Read,
+    io::{Read, Write},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -45,6 +45,7 @@ fn within_project(root: &Path, path: &str) -> Result<PathBuf, String> {
 pub struct FileEntry {
     name: String,
     directory: bool,
+    ignored: bool,
 }
 
 #[derive(Serialize)]
@@ -67,6 +68,10 @@ fn read_preview(path: &Path) -> Result<TextPreview, String> {
     File::open(path)
         .and_then(|file| file.take(PREVIEW_LIMIT + 1).read_to_end(&mut bytes))
         .map_err(|error| error.to_string())?;
+    Ok(text_preview(bytes))
+}
+
+fn text_preview(mut bytes: Vec<u8>) -> TextPreview {
     let truncated = bytes.len() as u64 > PREVIEW_LIMIT;
     bytes.truncate(PREVIEW_LIMIT as usize);
     let text = if bytes.contains(&0) {
@@ -81,7 +86,45 @@ fn read_preview(path: &Path) -> Result<TextPreview, String> {
             Err(_) => None,
         }
     };
-    Ok(TextPreview { text, truncated })
+    TextPreview { text, truncated }
+}
+
+fn ignored_entries(directory: &Path, entries: &[FileEntry]) -> HashSet<String> {
+    if entries.is_empty() {
+        return HashSet::new();
+    }
+    let input: Vec<_> = entries
+        .iter()
+        .flat_map(|entry| {
+            b"./"
+                .iter()
+                .copied()
+                .chain(entry.name.bytes())
+                .chain(entry.directory.then_some(b'/'))
+                .chain([0])
+        })
+        .collect();
+    let Ok(mut child) = git(directory)
+        .args(["check-ignore", "-z", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return HashSet::new();
+    };
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let output = child.wait_with_output();
+    let _ = writer.join();
+    let Ok(output) = output else {
+        return HashSet::new();
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .split_terminator('\0')
+        .filter_map(|name| name.strip_prefix("./"))
+        .map(|name| name.trim_end_matches('/').to_owned())
+        .collect()
 }
 
 #[tauri::command]
@@ -90,7 +133,7 @@ pub async fn project_files(directory: String, path: String) -> Result<FileList, 
         let root = project_root(&directory)?;
         let directory = within_project(&root, &path)?;
         let mut entries = Vec::new();
-        for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+        for entry in fs::read_dir(&directory).map_err(|error| error.to_string())? {
             let Ok(entry) = entry else { continue };
             let Ok(kind) = entry.file_type() else {
                 continue;
@@ -104,6 +147,7 @@ pub async fn project_files(directory: String, path: String) -> Result<FileList, 
             entries.push(FileEntry {
                 name,
                 directory: kind.is_dir(),
+                ignored: false,
             });
             if entries.len() > LIST_LIMIT {
                 break;
@@ -116,6 +160,10 @@ pub async fn project_files(directory: String, path: String) -> Result<FileList, 
         });
         let truncated = entries.len() > LIST_LIMIT;
         entries.truncate(LIST_LIMIT);
+        let ignored = ignored_entries(&directory, &entries);
+        for entry in &mut entries {
+            entry.ignored = ignored.contains(&entry.name);
+        }
         Ok(FileList { entries, truncated })
     })
     .await
@@ -123,9 +171,188 @@ pub async fn project_files(directory: String, path: String) -> Result<FileList, 
 }
 
 #[tauri::command]
-pub async fn project_file(directory: String, path: String) -> Result<TextPreview, String> {
+pub async fn project_file(
+    directory: String,
+    path: String,
+    staged: Option<bool>,
+) -> Result<TextPreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        read_preview(&within_project(&project_root(&directory)?, &path)?)
+        let root = project_root(&directory)?;
+        if staged != Some(true) {
+            return read_preview(&within_project(&root, &path)?);
+        }
+        let mut object = OsString::from(":./");
+        object.push(relative_path(&path)?);
+        let mut child = git(&root)
+            .args([
+                OsStr::new("cat-file"),
+                OsStr::new("blob"),
+                object.as_os_str(),
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        let mut bytes = Vec::new();
+        let read = child
+            .stdout
+            .take()
+            .unwrap()
+            .take(PREVIEW_LIMIT + 1)
+            .read_to_end(&mut bytes);
+        let truncated = bytes.len() as u64 > PREVIEW_LIMIT;
+        if truncated || read.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait().map_err(|error| error.to_string())?;
+        read.map_err(|error| error.to_string())?;
+        if !status.success() && !truncated {
+            return Err("Git could not read the staged file.".into());
+        }
+        Ok(text_preview(bytes))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(Serialize)]
+struct SearchHit {
+    path: String,
+    line: Option<usize>,
+    excerpt: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ProjectSearch {
+    entries: Vec<SearchHit>,
+    limited: bool,
+}
+
+fn search_paths(root: &Path, limit: usize) -> Result<(Vec<String>, bool), String> {
+    if let Ok(paths) = git_output(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            ".",
+        ]
+        .map(OsStr::new),
+    ) {
+        let mut unique = HashSet::new();
+        let mut paths: Vec<_> = paths
+            .split(|byte| *byte == 0)
+            .filter_map(|path| std::str::from_utf8(path).ok())
+            .filter(|path| !path.is_empty() && unique.insert(*path))
+            .take(limit + 1)
+            .map(str::to_owned)
+            .collect();
+        let limited = paths.len() > limit;
+        paths.truncate(limit);
+        return Ok((paths, limited));
+    }
+
+    let mut folders = vec![root.to_owned()];
+    let mut paths = Vec::new();
+    let mut visited = 0;
+    while let Some(folder) = folders.pop() {
+        let children = match fs::read_dir(&folder) {
+            Ok(children) => children,
+            Err(error) if folder == root => return Err(error.to_string()),
+            Err(_) => continue,
+        };
+        for child in children.flatten() {
+            visited += 1;
+            if visited > limit {
+                return Ok((paths, true));
+            }
+            if child.file_name() == ".git" {
+                continue;
+            }
+            let Ok(kind) = child.file_type() else {
+                continue;
+            };
+            let path = child.path();
+            if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file() {
+                if let Some(path) = path.strip_prefix(root).ok().and_then(Path::to_str) {
+                    paths.push(path.replace(std::path::MAIN_SEPARATOR, "/"));
+                }
+            }
+        }
+    }
+    Ok((paths, false))
+}
+
+#[tauri::command]
+pub async fn project_search(
+    directory: String,
+    query: String,
+    contents: bool,
+    paths: Option<Vec<String>>,
+) -> Result<ProjectSearch, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = project_root(&directory)?;
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return Ok(ProjectSearch {
+                entries: Vec::new(),
+                limited: false,
+            });
+        }
+        let scoped = paths.is_some();
+        // ponytail: bound local search by file count and reuse the text preview limit.
+        let (mut paths, mut limited) = match paths {
+            Some(mut paths) => {
+                let limited = paths.len() > LIST_LIMIT;
+                paths.truncate(LIST_LIMIT);
+                (paths, limited)
+            }
+            None => search_paths(&root, if contents { 2_000 } else { 16_000 })?,
+        };
+        paths.sort_unstable();
+        let mut entries = Vec::new();
+        for path in paths {
+            let (line, excerpt) = if contents {
+                let Ok(preview) = within_project(&root, &path).and_then(|path| read_preview(&path))
+                else {
+                    continue;
+                };
+                limited |= preview.truncated;
+                let Some(text) = preview.text else { continue };
+                let Some((index, line)) = text
+                    .lines()
+                    .enumerate()
+                    .find(|(_, line)| line.to_lowercase().contains(&query))
+                else {
+                    continue;
+                };
+                (
+                    Some(index + 1),
+                    Some(line.trim().chars().take(160).collect()),
+                )
+            } else if path.to_lowercase().contains(&query)
+                && within_project(&root, &path).is_ok_and(|path| path.is_file())
+            {
+                (None, None)
+            } else {
+                continue;
+            };
+            if !scoped && entries.len() == 100 {
+                limited = true;
+                break;
+            }
+            entries.push(SearchHit {
+                path,
+                line,
+                excerpt,
+            });
+        }
+        Ok(ProjectSearch { entries, limited })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -137,7 +364,6 @@ fn git(directory: &Path) -> Command {
         .current_dir(directory)
         .args([
             "--no-optional-locks",
-            "--literal-pathspecs",
             "-c",
             "core.fsmonitor=false",
             "-c",
@@ -151,6 +377,7 @@ fn git(directory: &Path) -> Command {
 
 fn git_output(directory: &Path, args: &[&OsStr]) -> Result<Vec<u8>, String> {
     let output = git(directory)
+        .arg("--literal-pathspecs")
         .args(args)
         .output()
         .map_err(|error| format!("Couldn’t run Git: {error}"))?;
@@ -174,10 +401,12 @@ fn git_error(stderr: &[u8]) -> String {
 #[derive(Serialize)]
 pub struct GitChange {
     path: String,
+    previous_path: Option<String>,
     index: char,
     worktree: char,
-    additions: Option<u64>,
-    deletions: Option<u64>,
+    deleted: bool,
+    staged_counts: Option<LineTotals>,
+    unstaged_counts: Option<LineTotals>,
 }
 
 #[derive(Serialize)]
@@ -185,6 +414,7 @@ pub struct GitChanges {
     repository: bool,
     branch: Option<String>,
     entries: Vec<GitChange>,
+    total_files: usize,
     truncated: bool,
     totals: Option<LineTotals>,
 }
@@ -195,30 +425,72 @@ struct LineTotals {
     deletions: u64,
 }
 
-fn change_counts(directory: &Path) -> Result<HashMap<String, (u64, u64)>, String> {
-    let args = [
+fn change_counts(
+    directory: &Path,
+    base: Option<&str>,
+) -> Result<HashMap<String, LineTotals>, String> {
+    let mut args = vec![
         "diff",
         "--numstat",
         "-z",
         "--relative",
-        "--no-renames",
+        "--find-renames",
         "--no-ext-diff",
         "--no-textconv",
-        "HEAD",
-        "--",
-        ".",
-    ]
-    .map(OsStr::new);
+    ];
+    args.extend(base);
+    args.extend(["--", "."]);
+    let args: Vec<_> = args.into_iter().map(OsStr::new).collect();
     let output = git_output(directory, &args)?;
-    Ok(output
-        .split(|byte| *byte == 0)
-        .filter_map(|row| {
-            let mut fields = std::str::from_utf8(row).ok()?.splitn(3, '\t');
-            let additions = fields.next()?.parse().ok()?;
-            let deletions = fields.next()?.parse().ok()?;
-            Some((fields.next()?.to_owned(), (additions, deletions)))
-        })
-        .collect())
+    let mut counts = HashMap::new();
+    let mut rows = output.split(|byte| *byte == 0);
+    while let Some(row) = rows.next() {
+        let mut fields = row.splitn(3, |byte| *byte == b'\t');
+        let (Some(additions), Some(deletions), Some(mut path)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if path.is_empty() {
+            rows.next();
+            let Some(destination) = rows.next() else {
+                break;
+            };
+            path = destination;
+        }
+        if let (Some(additions), Some(deletions), Ok(path)) = (
+            std::str::from_utf8(additions)
+                .ok()
+                .and_then(|n| n.parse().ok()),
+            std::str::from_utf8(deletions)
+                .ok()
+                .and_then(|n| n.parse().ok()),
+            std::str::from_utf8(path),
+        ) {
+            counts.insert(
+                path.to_owned(),
+                LineTotals {
+                    additions,
+                    deletions,
+                },
+            );
+        }
+    }
+    Ok(counts)
+}
+
+fn untracked_line_counts(root: &Path, path: &str) -> Option<LineTotals> {
+    let path = within_project(root, path).ok()?;
+    let metadata = path.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > PREVIEW_LIMIT {
+        return None;
+    }
+    let preview = read_preview(&path).ok()?;
+    let text = preview.text?;
+    (!preview.truncated).then(|| LineTotals {
+        additions: text.lines().count() as u64,
+        deletions: 0,
+    })
 }
 
 #[tauri::command]
@@ -236,6 +508,7 @@ pub async fn project_changes(directory: String) -> Result<GitChanges, String> {
                     repository: false,
                     branch: None,
                     entries: Vec::new(),
+                    total_files: 0,
                     truncated: false,
                     totals: None,
                 });
@@ -250,50 +523,83 @@ pub async fn project_changes(directory: String) -> Result<GitChanges, String> {
             "status",
             "--porcelain=v1",
             "-z",
-            "--no-renames",
+            "--renames",
             "--untracked-files=all",
             "--",
             ".",
         ]
         .map(OsStr::new);
         let changes = git_output(&root, &args)?;
-        let counts = change_counts(&root).ok();
+        let counts = change_counts(&root, Some("HEAD")).ok();
         let totals = counts.as_ref().map(|counts| {
             counts
                 .values()
-                .fold(LineTotals::default(), |mut totals, &(additions, deletions)| {
-                    totals.additions += additions;
-                    totals.deletions += deletions;
+                .fold(LineTotals::default(), |mut totals, count| {
+                    totals.additions += count.additions;
+                    totals.deletions += count.deletions;
                     totals
                 })
         });
-        let mut counts = counts.unwrap_or_default();
-        let mut entries: Vec<_> = changes
-            .split(|byte| *byte == 0)
-            .filter_map(|row| {
-                let path = std::str::from_utf8(row.get(3..)?.strip_prefix(prefix)?).ok()?;
-                let counts = counts.remove(path);
-                Some(GitChange {
-                    path: path.into(),
-                    index: row[0].into(),
-                    worktree: row[1].into(),
-                    additions: counts.map(|(additions, _)| additions),
-                    deletions: counts.map(|(_, deletions)| deletions),
-                })
-            })
-            .take(LIST_LIMIT + 1)
-            .collect();
-        let truncated = entries.len() > LIST_LIMIT;
-        entries.truncate(LIST_LIMIT);
-        let branch = git_output(&root, &["symbolic-ref", "--quiet", "--short", "HEAD"].map(OsStr::new))
-            .or_else(|_| git_output(&root, &["rev-parse", "--short", "HEAD"].map(OsStr::new)))
-            .ok()
-            .and_then(|output| String::from_utf8(output).ok())
-            .map(|branch| branch.trim_end().to_owned());
+        let mut staged = change_counts(&root, Some("--cached")).unwrap_or_default();
+        let mut unstaged = change_counts(&root, None).unwrap_or_default();
+        let mut entries = Vec::new();
+        let mut total_files = 0;
+        let mut rows = changes.split(|byte| *byte == 0);
+        while let Some(row) = rows.next() {
+            let Some(path) = row.get(3..) else { continue };
+            let previous_path = if row[..2].iter().any(|code| matches!(code, b'R' | b'C')) {
+                rows.next()
+                    .and_then(|path| path.strip_prefix(prefix))
+                    .and_then(|path| std::str::from_utf8(path).ok())
+                    .map(str::to_owned)
+            } else {
+                None
+            };
+            let Some(path) = path
+                .strip_prefix(prefix)
+                .and_then(|path| std::str::from_utf8(path).ok())
+            else {
+                continue;
+            };
+            total_files += 1;
+            if entries.len() == LIST_LIMIT {
+                continue;
+            }
+            let deleted = row[..2].contains(&b'D')
+                && fs::symlink_metadata(root.join(path))
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+            entries.push(GitChange {
+                path: path.into(),
+                previous_path,
+                index: row[0].into(),
+                worktree: row[1].into(),
+                deleted,
+                staged_counts: if row[0] == b'?' {
+                    None
+                } else {
+                    staged.remove(path)
+                },
+                unstaged_counts: if row[0] == b'?' {
+                    untracked_line_counts(&root, path)
+                } else {
+                    unstaged.remove(path)
+                },
+            });
+        }
+        let truncated = total_files > LIST_LIMIT;
+        let branch = git_output(
+            &root,
+            &["symbolic-ref", "--quiet", "--short", "HEAD"].map(OsStr::new),
+        )
+        .or_else(|_| git_output(&root, &["rev-parse", "--short", "HEAD"].map(OsStr::new)))
+        .ok()
+        .and_then(|output| String::from_utf8(output).ok())
+        .map(|branch| branch.trim_end().to_owned());
         Ok(GitChanges {
             repository: true,
             branch,
             entries,
+            total_files,
             truncated,
             totals,
         })
@@ -304,8 +610,7 @@ pub async fn project_changes(directory: String) -> Result<GitChanges, String> {
 
 #[derive(Serialize)]
 pub struct GitDiff {
-    staged: String,
-    unstaged: String,
+    patch: String,
     preview: Option<TextPreview>,
     truncated: bool,
 }
@@ -315,47 +620,46 @@ pub async fn project_diff(
     directory: String,
     path: String,
     untracked: bool,
+    previous_path: Option<String>,
+    staged: Option<bool>,
+    full_context: Option<bool>,
 ) -> Result<GitDiff, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
         let relative = relative_path(&path)?.as_os_str();
-        let diff = |staged: bool| {
-            let mut args = vec![
-                OsStr::new("diff"),
-                OsStr::new("--no-ext-diff"),
-                OsStr::new("--no-textconv"),
-                OsStr::new("--no-color"),
-                OsStr::new("--relative"),
-            ];
-            if staged {
-                args.push(OsStr::new("--cached"));
-            }
-            args.extend([OsStr::new("--"), relative]);
-            git_output(&root, &args).map(|bytes| {
-                let length = bytes.len().min(PREVIEW_LIMIT as usize);
-                (
-                    String::from_utf8_lossy(&bytes[..length]).into_owned(),
-                    length < bytes.len(),
-                )
-            })
-        };
+        let previous = previous_path.as_deref().map(relative_path).transpose()?;
         if untracked {
-            Ok(GitDiff {
-                staged: String::new(),
-                unstaged: String::new(),
+            return Ok(GitDiff {
+                patch: String::new(),
                 preview: Some(read_preview(&within_project(&root, &path)?)?),
                 truncated: false,
-            })
-        } else {
-            let (staged, staged_truncated) = diff(true)?;
-            let (unstaged, unstaged_truncated) = diff(false)?;
-            Ok(GitDiff {
-                staged,
-                unstaged,
-                preview: None,
-                truncated: staged_truncated || unstaged_truncated,
-            })
+            });
         }
+        let mut args = vec![
+            OsStr::new("diff"),
+            OsStr::new("--no-ext-diff"),
+            OsStr::new("--no-textconv"),
+            OsStr::new("--no-color"),
+            OsStr::new("--relative"),
+            OsStr::new("--find-renames"),
+        ];
+        if staged == Some(true) {
+            args.push(OsStr::new("--cached"));
+        }
+        if full_context == Some(true) {
+            args.push(OsStr::new("--unified=131072"));
+        }
+        args.extend([OsStr::new("--"), relative]);
+        if let Some(previous) = previous {
+            args.push(previous.as_os_str());
+        }
+        let bytes = git_output(&root, &args)?;
+        let length = bytes.len().min(PREVIEW_LIMIT as usize);
+        Ok(GitDiff {
+            patch: String::from_utf8_lossy(&bytes[..length]).into_owned(),
+            preview: None,
+            truncated: length < bytes.len(),
+        })
     })
     .await
     .map_err(|error| error.to_string())?

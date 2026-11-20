@@ -5,6 +5,7 @@ fn main() {
         "browser_control",
         "project_files",
         "project_file",
+        "project_search",
         "project_changes",
         "project_diff",
         "terminal_attach",

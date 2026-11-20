@@ -1,4 +1,4 @@
-import { ArrowRight01Icon, BubbleChatIcon, CheckmarkCircle02Icon, Moon02Icon, Search01Icon, Sun01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { BubbleChatIcon, CheckmarkCircle02Icon, Moon02Icon, Search01Icon, Sun01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Command as CommandPrimitive } from "cmdk"
 import { Icon } from "@/components/ui/icon"
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
@@ -39,13 +39,9 @@ export function RecentSessions({ project, running, select, search }: {
     </header>
     <ul>{recent.map((session) => <li key={session.id}>
       <button type="button" className="recent-session" onClick={() => select(session.id)}>
-        <span className="recent-session-name">
-          <span className="truncate" title={session.title}>{session.title}</span>
-          <span className="truncate">{projectName(project.directory)}</span>
-        </span>
+        <span className="recent-session-name truncate" title={session.title}>{session.title}</span>
         <SessionStatus session={session} running={running.has(session.id)} />
-        <span className="recent-session-time"><SessionTime timestamp={session.updatedAt} trailing /></span>
-        <Icon icon={ArrowRight01Icon} size={14} />
+        <span className="recent-session-time"><SessionTime timestamp={session.updatedAt} /></span>
       </button>
     </li>)}</ul>
   </section>
@@ -63,7 +59,7 @@ export function SessionSearch({ project, open, onOpenChange, select, restoreFocu
   return <CommandDialog open={open} onOpenChange={onOpenChange}
     title="Spotlight"
     description={project ? `Find a session in ${projectName(project.directory)} or change the theme.` : "Change the theme or open a project to search its sessions."}
-    className="top-1/2 -translate-y-1/2 gap-0 shadow-none sm:max-w-[640px] motion-reduce:animate-none dark:bg-[color-mix(in_oklab,var(--popover),var(--muted)_65%)]"
+    className="top-1/2 -translate-y-1/2 gap-0 shadow-none ring-0 sm:max-w-[640px] motion-reduce:animate-none dark:bg-[color-mix(in_oklab,var(--popover),var(--muted)_65%)]"
     overlayClassName="bg-black/60 supports-backdrop-filter:backdrop-blur-none motion-reduce:animate-none"
     onCloseAutoFocus={(event) => {
       event.preventDefault()

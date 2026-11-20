@@ -251,7 +251,7 @@ export const TreeNodeTrigger = ({
       aria-pressed={!hasChildren && selectable ? isSelected : undefined}
       className={cn(
         "relative flex min-h-7 w-full min-w-0 cursor-pointer items-center rounded-md pr-2 text-left",
-        "hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+        "hover:bg-accent/60",
         isSelected && "bg-accent/60 font-medium text-foreground",
         className
       )}

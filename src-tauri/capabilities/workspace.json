@@ -8,6 +8,7 @@
     "allow-browser-control",
     "allow-project-files",
     "allow-project-file",
+    "allow-project-search",
     "allow-project-changes",
     "allow-project-diff",
     "allow-terminal-attach",

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react"
 import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
 import { IconButton } from "@/components/icon-button"
-import type { SourceMatch } from "./file-source"
+import type { SourceMatch } from "./code-lines"
 
 export function FileFind({ text, showSource, onMatch }: {
   text: string

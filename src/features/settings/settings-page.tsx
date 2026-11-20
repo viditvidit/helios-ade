@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from "react"
-import { ArrowLeft01Icon } from "@hugeicons/core-free-icons"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { ArrowLeft01Icon, ComputerIcon, Moon02Icon, Sun01Icon } from "@hugeicons/core-free-icons"
+import { RadioGroup } from "radix-ui"
 import type { FormEvent, ReactNode } from "react"
+import { TitlebarBrand } from "@/components/helios-mark"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Icon } from "@/components/ui/icon"
+import { ScrollEdges } from "@/components/scroll-edges"
 import { Kbd } from "@/components/ui/kbd"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Slider } from "@/components/ui/slider"
@@ -25,12 +28,18 @@ const sections = [
 ] as const
 
 type Section = typeof sections[number]["id"]
-const sectionOrder = [sections[1], sections[0], ...sections.slice(2)]
+const sectionsFromBottom = [...sections].reverse()
+const themes = [
+  { value: "system", label: "System", icon: ComputerIcon },
+  { value: "light", label: "Light", icon: Sun01Icon },
+  { value: "dark", label: "Dark", icon: Moon02Icon },
+] as const
 
 function jumpToSection(id: Section) {
   const heading = document.getElementById("settings-" + id)
   heading?.scrollIntoView({ block: "start" })
   heading?.focus({ preventScroll: true })
+  return heading?.closest(".settings-page")?.scrollTop
 }
 
 function SettingRow({ id, title, description, children }: { id?: string; title: string; description: string; children: ReactNode }) {
@@ -94,22 +103,44 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
   const { preferences: prefs, update, reset, storageError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const heading = useRef<HTMLHeadingElement>(null)
+  const navigationOffset = useRef<number | undefined>(undefined)
+  const [activeSection, setActiveSection] = useState<Section>(sections[0].id)
+
+  const selectSection = useCallback((id: Section) => {
+    navigationOffset.current = jumpToSection(id)
+    setActiveSection(id)
+  }, [])
+
+  function updateSection(viewport: HTMLDivElement) {
+    if (navigationOffset.current === viewport.scrollTop) return
+    navigationOffset.current = undefined
+    if (viewport.scrollTop > 0 && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1) {
+      setActiveSection(sectionsFromBottom[0].id)
+      return
+    }
+    const threshold = viewport.getBoundingClientRect().top + 36
+    const current = sectionsFromBottom.find(({ id }) => {
+      const top = document.getElementById("settings-" + id)?.getBoundingClientRect().top
+      return top !== undefined && top <= threshold
+    })
+    setActiveSection(current?.id ?? sections[0].id)
+  }
 
   useEffect(() => { heading.current?.focus() }, [])
 
   useEffect(() => {
-    function selectSection(event: KeyboardEvent) {
+    function navigateByShortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
       if (document.querySelector('[data-slot="dialog-content"], [role="listbox"][data-state="open"]')) return
       const index = Number(event.key) - 1
       const destination = sections[index]
       if (!destination) return
       event.preventDefault()
-      jumpToSection(destination.id)
+      selectSection(destination.id)
     }
-    window.addEventListener("keydown", selectSection)
-    return () => window.removeEventListener("keydown", selectSection)
-  }, [])
+    window.addEventListener("keydown", navigateByShortcut)
+    return () => window.removeEventListener("keydown", navigateByShortcut)
+  }, [selectSection])
 
   const shortcuts = [
     ["Open settings", modifier, ","],
@@ -123,22 +154,26 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
 
   return (
     <div className="settings-layout">
-      <header className="titlebar settings-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
-        <Button variant="ghost" size="icon-sm" onClick={close} aria-label="Back to workspace"><Icon icon={ArrowLeft01Icon} /></Button>
-        <h1 ref={heading} tabIndex={-1}>Settings</h1>
+      <header className="titlebar app-titlebar settings-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
+        <div className="titlebar-start" data-tauri-drag-region={nativeOverlay || undefined}>
+          <Button variant="ghost" size="icon-sm" onClick={close} aria-label="Back to workspace"><Icon icon={ArrowLeft01Icon} /></Button>
+          <h1 ref={heading} tabIndex={-1}>Settings</h1>
+        </div>
+        <TitlebarBrand nativeOverlay={nativeOverlay} />
       </header>
-      <div className="settings-page">
+      <nav aria-label="Settings sections" className="settings-nav">
+        {sections.map(({ id, title }, index) => (
+          <a key={id} href={"#settings-" + id} aria-current={id === activeSection ? "location" : undefined}
+            aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`} onClick={(event) => {
+              event.preventDefault()
+              selectSection(id)
+            }}>{title}</a>
+        ))}
+      </nav>
+      <ScrollEdges label="Settings" viewportClassName="settings-page" bottom={false} onScroll={updateSection}>
         <div className="settings-page-inner">
-          <nav aria-label="Settings sections" className="settings-nav">
-            {sections.map(({ id, title }, index) => (
-              <a key={id} href={"#settings-" + id} aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`} onClick={(event) => {
-                event.preventDefault()
-                jumpToSection(id)
-              }}>{title}</a>
-            ))}
-          </nav>
           {storageError && <p role="alert" className="text-sm text-destructive">Preferences could not be saved.</p>}
-          {sectionOrder.map(({ id, title, description }) => (
+          {sections.map(({ id, title, description }) => (
             <section key={id} className="settings-section" aria-labelledby={"settings-" + id}>
               <header className="flex flex-col gap-1">
                 <h2 id={"settings-" + id} tabIndex={-1}>{title}</h2>
@@ -156,8 +191,13 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
                 </SettingRow>
               </FieldGroup>}
               {id === "appearance" && <FieldGroup className="settings-card gap-0">
-                <SettingRow id="preference-theme" title="Theme" description="System follows your operating system appearance.">
-                  <PreferenceSelect id="preference-theme" value={prefs.theme} options={[["system", "System"], ["light", "Light"], ["dark", "Dark"]]} onChange={(theme) => update({ theme })} />
+                <SettingRow title="Theme" description="System follows your operating system appearance.">
+                  <RadioGroup.Root className="settings-theme" aria-label="Theme" orientation="horizontal" value={prefs.theme}
+                    onValueChange={(theme) => update({ theme: theme as typeof prefs.theme })}>
+                    {themes.map(({ value, label, icon }) => <RadioGroup.Item key={value} value={value} aria-label={label} title={label}>
+                      <Icon icon={icon} size={16} />
+                    </RadioGroup.Item>)}
+                  </RadioGroup.Root>
                 </SettingRow>
                 <SettingRow id="preference-density" title="Interface density" description="Adjust spacing in the workspace and session list.">
                   <PreferenceSelect id="preference-density" value={prefs.density} options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} onChange={(density) => update({ density })} />
@@ -210,7 +250,7 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
             </section>
           ))}
         </div>
-      </div>
+      </ScrollEdges>
     </div>
   )
 }

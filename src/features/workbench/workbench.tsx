@@ -3,7 +3,8 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BrowserPane, discardBrowser } from "./browser-pane"
-import { Changes } from "./changes"
+import { Changes, workingTreeFileRevision } from "./changes"
+import type { FileRevision } from "./file-diff"
 import type { useWorkingTree } from "./changes"
 import { FileTypeIcon, fileName } from "./file-types"
 import { IconButton } from "@/components/icon-button"
@@ -62,13 +63,16 @@ export function Workbench({ directory, session, edit, workingTree }: {
     edit((current) => {
       const tabs = workbenchTabs(current)
       const existing = tab.kind === "file" && tabs.find((entry) => entry.kind === "file" && entry.path === tab.path)
-      if (existing) return { activeWorkbenchTab: existing.id }
+      if (existing) return {
+        workbenchTabs: tabs.map((entry) => entry.id === existing.id ? { ...tab, id: existing.id } : entry),
+        activeWorkbenchTab: existing.id,
+      }
       return { workbenchTabs: [...tabs, tab], activeWorkbenchTab: tab.id }
     })
   }
 
-  function openFile(path: string) {
-    open({ id: uid(), kind: "file", path })
+  function openFile(path: string, revision?: FileRevision) {
+    open({ id: uid(), kind: "file", path, staged: revision?.stage === "staged" || undefined })
   }
 
   function close(tab: WorkbenchTab, restoreFocus: boolean) {
@@ -94,6 +98,13 @@ export function Workbench({ directory, session, edit, workingTree }: {
     edit((current) => ({
       workbenchTabs: workbenchTabs(current).map((tab) => tab.kind === "browser" && tab.id === id ? { ...tab, url } : tab),
     }))
+  }
+
+  function fileRevision(path: string, staged?: true): FileRevision | undefined {
+    const tree = workingTree.data
+    if (tree?.repository) return workingTreeFileRevision(tree, path, staged ? "staged" : "unstaged")
+    const report = session.files.find((file) => file.file === path && file.status !== "deleted")
+    return report && { stage: "unstaged", reportedPatch: report.patch }
   }
 
   return <Tabs value={active} onValueChange={select} activationMode="manual" className="workbench">
@@ -126,7 +137,8 @@ export function Workbench({ directory, session, edit, workingTree }: {
     </TabsContent>
     {tabs.map((tab) => tab.kind === "file"
       ? <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount>
-          <ProjectFile directory={directory} path={tab.path} />
+          <ProjectFile key={String(tab.staged)} directory={directory} path={tab.path} staged={tab.staged}
+            revision={fileRevision(tab.path, tab.staged)} />
         </TabsContent>
       : <TabsContent key={tab.id} value={tab.id} className="workbench-view">
           {active === tab.id && <BrowserPane tabId={tab.id} url={tab.url} onUrl={(url) => saveUrl(tab.id, url)} />}

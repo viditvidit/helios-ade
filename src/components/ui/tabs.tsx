@@ -60,7 +60,7 @@ function TabsTrigger({
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "relative inline-flex h-[30px] shrink-0 items-center justify-center gap-1.5 rounded-[var(--radius-pill)] px-2.5 text-[13px]/[18px] font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative inline-flex h-[30px] shrink-0 items-center justify-center gap-1.5 rounded-[var(--radius-pill)] px-2.5 text-[13px]/[18px] font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         "data-[state=active]:bg-accent data-[state=active]:text-accent-foreground group-data-[variant=line]/tabs-list:rounded-none group-data-[variant=line]/tabs-list:data-[state=active]:bg-transparent group-data-[variant=line]/tabs-list:data-[state=active]:text-foreground group-data-[variant=line]/tabs-list:data-[state=active]:shadow-[inset_0_-2px_var(--ring)]",
         "group-data-[variant=navigation]/tabs-list:h-8 group-data-[variant=navigation]/tabs-list:justify-start group-data-[variant=navigation]/tabs-list:rounded-lg group-data-[variant=navigation]/tabs-list:data-[state=active]:bg-secondary group-data-[variant=navigation]/tabs-list:data-[state=active]:text-foreground",
         className

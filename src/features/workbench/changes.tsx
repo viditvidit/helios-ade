@@ -1,17 +1,45 @@
-import { ArrowRight01Icon, GitBranchIcon, ReloadIcon } from "@hugeicons/core-free-icons"
-import { useEffect, useId, useState } from "react"
-import { Button } from "@/components/ui/button"
+import { ArrowRight01Icon, ArrowUpRight01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react"
+import { useEffect, useId, useMemo, useState } from "react"
 import { Icon } from "@/components/ui/icon"
-import { FileTypeIcon, fileName } from "./file-types"
 import { IconButton } from "@/components/icon-button"
-import { FilePreview, useProjectRead } from "./project-files"
-import type { TextPreview } from "./project-files"
+import { ScrollEdges } from "@/components/scroll-edges"
 import type { Change } from "@/shared/runner"
+import { FileDiff } from "./file-diff"
+import type { ChangeStage, FileRevision } from "./file-diff"
+import { FileTypeIcon, fileName } from "./file-types"
+import { useProjectRead } from "./project-read"
+import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./project-search"
 
 type Counts = { additions?: number | null; deletions?: number | null }
-type GitChange = Counts & { path: string; index: string; worktree: string }
-type GitChanges = { repository: boolean; branch?: string | null; entries: GitChange[]; truncated: boolean; totals: Counts | null }
-type GitDiff = { staged: string; unstaged: string; preview: TextPreview | null; truncated: boolean }
+type GitChange = { path: string; previous_path?: string | null; index: string; worktree: string; deleted: boolean; staged_counts: Counts | null; unstaged_counts: Counts | null }
+type GitChanges = { repository: boolean; branch?: string | null; entries: GitChange[]; total_files?: number; truncated: boolean; totals: Counts | null }
+type ChangedFile = { path: string; revision: FileRevision; counts: Counts | null; deleted: boolean; moved?: boolean; canOpen: boolean }
+
+const stages = [{ stage: "staged", label: "Staged" }, { stage: "unstaged", label: "Unstaged" }] as const
+
+function changedFiles(change: GitChange): ChangedFile[] {
+  const { path, index, worktree } = change
+  const conflicted = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"].includes(index + worktree)
+  return stages.flatMap(({ stage }) => {
+    const staged = stage === "staged"
+    const status = staged ? index : worktree
+    if (status === " " || (staged && (status === "?" || conflicted))) return []
+    return [{
+      path,
+      revision: { stage, untracked: index === "?", previousPath: /[RC]/.test(status) ? change.previous_path ?? undefined : undefined },
+      counts: staged ? change.staged_counts : change.unstaged_counts,
+      deleted: change.deleted && (status === "D" || conflicted),
+      moved: status === "R",
+      canOpen: staged ? status !== "D" : !change.deleted,
+    }]
+  })
+}
+
+export function workingTreeFileRevision(data: GitChanges, path: string, stage: ChangeStage) {
+  return data.entries.filter((change) => change.path === path).flatMap(changedFiles)
+    .find((entry) => entry.revision.stage === stage)?.revision
+}
 
 export function useWorkingTree(directory: string | undefined) {
   const result = useProjectRead<GitChanges>("project_changes", directory)
@@ -24,124 +52,147 @@ export function useWorkingTree(directory: string | undefined) {
   return result
 }
 
-function LocalDiff({ directory, change }: { directory: string; change: GitChange }) {
-  const { data, error } = useProjectRead<GitDiff>("project_diff", directory, change.path, change.index === "?")
-  if (error) return <p className="inspector-note" role="alert">{error}</p>
-  if (!data) return <p className="inspector-note" role="status">Loading diff…</p>
-  if (data.preview) return <FilePreview preview={data.preview} />
-  if (!data.staged && !data.unstaged) return <p className="inspector-note">No text diff available.</p>
-  return <>
-    {data.staged && <Patch label="Staged" patch={data.staged} />}
-    {data.unstaged && <Patch label="Unstaged" patch={data.unstaged} />}
-    {data.truncated && <p className="inspector-note">Large diffs are limited to 128 KB per section.</p>}
-  </>
+function DiffCounts({ additions, deletions, label, compact }: Counts & { label?: string; compact?: boolean }) {
+  if (additions == null || deletions == null || !Number.isFinite(additions) || !Number.isFinite(deletions) || (compact && !additions && !deletions)) return null
+  return <span className="diff-counts" role="group" aria-label={(label ? label + ": " : "") + additions + " additions, " + deletions + " deletions"}>
+    {(!compact || additions > 0) && <span className="diff-additions" aria-hidden="true">+{additions.toLocaleString()}</span>}
+    {(!compact || deletions > 0) && <span className="diff-deletions" aria-hidden="true">−{deletions.toLocaleString()}</span>}
+  </span>
 }
 
-function DiffCounts({ additions, deletions, label }: Counts & { label?: string }) {
-  if (additions == null || deletions == null || !Number.isFinite(additions) || !Number.isFinite(deletions)) return null
-  return <span className="diff-counts" role="group" aria-label={(label ? label + ": " : "") + additions + " additions, " + deletions + " deletions"}>
-    <span aria-hidden="true">+{additions.toLocaleString()}</span><span aria-hidden="true">−{deletions.toLocaleString()}</span>
-  </span>
+function ExpandedDiff({ id, directory, entry, refreshKey }: {
+  id: string; directory: string; entry: ChangedFile; refreshKey: number
+}) {
+  const reduceMotion = useReducedMotion()
+  const present = useIsPresent()
+  const transition = { duration: reduceMotion ? 0 : .2, ease: [.2, 0, 0, 1] as const }
+  return <motion.div id={id} className="diff-reveal" inert={!present} aria-hidden={!present || undefined}
+    initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }}
+    exit={{ height: 0, opacity: 0 }} transition={transition}>
+    <div className="diff-card-body" role="region" aria-label={"Diff for " + entry.path}>
+      <FileDiff key={refreshKey} directory={directory} path={entry.path} revision={entry.revision} />
+    </div>
+  </motion.div>
+}
+
+function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile }: {
+  directory: string; entry: ChangedFile; expanded: boolean; refreshKey: number
+  toggle: () => void; openFile: (path: string, revision: FileRevision) => void
+}) {
+  const id = useId()
+  const name = fileName(entry.path)
+  const folder = entry.path.slice(0, entry.path.length - name.length)
+  const pathHint = entry.revision.previousPath ? entry.revision.previousPath + " → " + entry.path : entry.path
+  return <li className="change-card" data-expanded={expanded || undefined}>
+    <div className="change-row">
+      <button type="button" className="change-disclosure" aria-labelledby={id + "-name"} aria-description={pathHint}
+        aria-expanded={expanded} aria-controls={expanded ? id : undefined} onClick={toggle} />
+      <span className="change-file-name" title={pathHint}>
+        <Icon icon={ArrowRight01Icon} size={14} className="change-chevron" />
+        <FileTypeIcon path={entry.path} />
+        <span className="change-path">
+          {expanded && folder && <span className="change-directory" aria-hidden="true">{folder}</span>}
+          <span id={id + "-name"} className="truncate">{name}</span>
+        </span>
+      </span>
+      {entry.canOpen && <IconButton className="change-open-file" label={"Open " + name} size="icon-xs" onClick={() => openFile(entry.path, entry.revision)}>
+        <Icon icon={ArrowUpRight01Icon} size={14} />
+      </IconButton>}
+      <span className="change-row-meta">
+        {entry.deleted ? <span className="change-kind" data-kind="deleted">Deleted</span> : <>
+          {entry.moved && <span className="change-kind">Moved</span>}
+          {entry.counts && <DiffCounts {...entry.counts} compact />}
+        </>}
+      </span>
+    </div>
+    <AnimatePresence initial={false}>
+      {expanded && <ExpandedDiff id={id} directory={directory} entry={entry} refreshKey={refreshKey} />}
+    </AnimatePresence>
+  </li>
+}
+
+function entryKey(entry: ChangedFile) {
+  return entry.revision.stage + ":" + entry.path
 }
 
 export function Changes({ directory, reported, openFile, workingTree }: {
   directory: string
   reported: Change[]
-  openFile: (path: string) => void
+  openFile: (path: string, revision: FileRevision) => void
   workingTree: ReturnType<typeof useWorkingTree>
 }) {
   const { data, error, refresh, revision } = workingTree
-  const [selectedPath, setSelectedPath] = useState<string | null>()
-  const diffId = useId()
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const [collapsed, setCollapsed] = useState<ReadonlySet<ChangeStage>>(() => new Set())
+  const [query, setQuery] = useState("")
+  const groupId = useId()
   const useReported = !data?.repository && reported.length > 0
-  const local = data?.entries ?? []
-  const entries = useReported
-    ? reported.map((file) => ({ path: file.file, status: file.status, file, counts: file, canOpen: file.status !== "deleted" }))
-    : local.map((change) => ({
-        path: change.path, change, counts: change,
-        status: change.index === "?" ? "Untracked" : change.worktree === " " ? "Staged" : change.index === " " ? "Unstaged" : "Mixed",
-        canOpen: change.index !== "D" && change.worktree !== "D",
-      }))
-  const selected = selectedPath === null ? undefined : entries.find((entry) => entry.path === selectedPath) ?? entries[0]
+  const entries = useMemo<ChangedFile[]>(() => useReported ? reported.map((file) => ({
+    path: file.file, revision: { stage: "unstaged", reportedPatch: file.patch }, counts: file,
+    deleted: file.status === "deleted", canOpen: file.status !== "deleted",
+  })) : (data?.entries ?? []).flatMap(changedFiles), [data?.entries, reported, useReported])
+  const paths = useMemo(() => [...new Set(entries.filter((entry) => !entry.deleted).map((entry) => entry.path))], [entries])
+  const { term, scope } = parseProjectSearch(query)
+  const nameTerm = term.toLowerCase()
+  const search = useProjectSearch(directory, scope === "contents" ? term : "", scope, revision, paths)
+  const contentMatches = new Set(search.data?.entries.map(({ path }) => path))
+  const visible = !term ? entries : entries.filter((entry) => scope === "names"
+    ? entry.path.toLowerCase().includes(nameTerm) || entry.revision.previousPath?.toLowerCase().includes(nameTerm)
+    : contentMatches.has(entry.path))
+  const fileCount = useReported ? reported.length : data?.total_files ?? 0
   const total = useReported
     ? reported.reduce((sum, file) => ({ additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }), { additions: 0, deletions: 0 })
     : data?.totals
 
-  return <div className="changes-pane">
-    <div className="inspector-toolbar change-list-heading">
-      <span>{data?.repository || useReported
-        ? entries.length + (data?.truncated ? "+" : "") + (entries.length === 1 ? " changed file" : " changed files")
-        : "Working tree"}</span>
-      {entries.length > 0 && total && <div className="change-totals">
-        {data?.repository && (data.truncated || local.some(({ index }) => index === "?")) && <span aria-hidden="true">Tracked</span>}
-        <DiffCounts {...total} label={useReported ? "Reported line totals" : "Tracked line totals"} />
-      </div>}
-      <IconButton label="Refresh changes" tooltip={false} onClick={refresh} size="icon-xs"><Icon icon={ReloadIcon} size={14} /></IconButton>
-    </div>
-    {entries.length > 0 ?
-      <ul className="inspector-list">
-        {entries.map((entry) => {
-          const expanded = selected === entry
-          return <li key={entry.path}>
-            <Button variant="ghost" size="sm" className="inspector-row" aria-description={entry.path} aria-expanded={expanded}
-              aria-controls={expanded ? diffId : undefined} onClick={() => setSelectedPath(expanded ? null : entry.path)}>
-              <span className="change-file-name">
-                <Icon icon={ArrowRight01Icon} className={expanded ? "rotate-90" : undefined} />
-                <FileTypeIcon path={entry.path} /><span className="truncate">{fileName(entry.path)}</span>
-              </span>
-              {entry.counts.additions == null ? <span className="inspector-row-detail">{entry.status}</span> : <DiffCounts {...entry.counts} />}
-            </Button>
-            {expanded && <div id={diffId} className="diff-card">
-              <div className="inspector-toolbar diff-heading">
-                <span className="truncate" title={entry.path}>{entry.path}</span>
-                {entry.canOpen && <Button type="button" variant="ghost" size="xs" onClick={() => openFile(entry.path)}>Open file</Button>}
-              </div>
-              <div className="diff-card-body" tabIndex={0} role="region" aria-label={"Diff for " + entry.path}>
-                {"file" in entry
-                  ? <Patch label="Reported changes" patch={entry.file.patch} />
-                  : <LocalDiff key={entry.path + ":" + revision} directory={directory} change={entry.change} />}
-              </div>
-            </div>}
-          </li>
-        })}
-      </ul>
-    : error ? <p className="inspector-note" role="alert">{error}</p>
-      : !data ? <p className="inspector-note" role="status">Checking Git changes…</p>
-      : <p className="inspector-note">{data.repository ? "No uncommitted changes." : "This project isn’t a Git repository."}</p>}
-    {data?.repository && <footer className="working-tree-footer">
-      <Icon icon={GitBranchIcon} size={14} /><span>Working tree</span>
-      {data.branch && <span className="truncate" title={data.branch}>{data.branch}</span>}
-    </footer>}
-  </div>
-}
-
-function Patch({ label, patch }: { label: string; patch: string }) {
-  if (!patch) return <p className="inspector-note">No text diff available.</p>
-  const lines = patch.trimEnd().split("\n")
-  let before = 0
-  let after = 0
-  let inHunk = false
-
-  return <>
-    <p className="inspector-note diff-label">{label}</p>
-    <div className="patch" tabIndex={0} aria-label={label + " diff"}>
-      {lines.slice(0, 800).map((line, index) => {
-        const range = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
-        if (range) {
-          inHunk = true
-          before = Number(range[1])
-          after = Number(range[2])
-          return <div key={index} className="hunk">{line}</div>
-        }
-        if (line.startsWith("diff --git ")) inHunk = false
-        const removed = inHunk && line.startsWith("-")
-        const added = inHunk && line.startsWith("+")
-        const lineNumber = removed ? before++ : added ? after++ : inHunk && line.startsWith(" ") ? (before++, after++) : ""
-        return <div key={index} className={removed ? "delete" : added ? "insert" : inHunk ? undefined : "meta"}>
-          <span className="diff-line-number" aria-hidden="true">{lineNumber}</span>{line || " "}
+  return <div className="workbench-list-pane">
+    <div className="workbench-list-header">
+      <div className="inspector-toolbar change-list-heading">
+        <div className="change-totals">
+          <span>{data?.repository || useReported ? `${fileCount.toLocaleString()} changed ${fileCount === 1 ? "file" : "files"}` : "Working tree"}</span>
+          {fileCount > 0 && total && <DiffCounts {...total} label={useReported ? "Reported line totals" : "Tracked line totals"} />}
         </div>
-      })}
-      {lines.length > 800 && <p className="inspector-note">Showing the first 800 lines.</p>}
+        <IconButton label="Refresh changes" tooltip={false} onClick={refresh} size="icon-xs"><Icon icon={ReloadIcon} size={14} /></IconButton>
+      </div>
+      <ProjectSearchInput target="changed files" query={query} setQuery={setQuery} />
     </div>
-  </>
+    <ScrollEdges label="Changed files">
+      {visible.length > 0 ? stages.map(({ stage, label }) => {
+        const files = visible.filter((entry) => entry.revision.stage === stage)
+        if (!files.length) return null
+        const groupOpen = !collapsed.has(stage)
+        const group = groupId + "-" + stage
+        return <section key={stage} className="change-group">
+          <div className="change-group-header">
+            <button type="button" className="change-group-toggle" aria-controls={group} aria-expanded={groupOpen}
+              onClick={() => setCollapsed((current) => {
+                const next = new Set(current)
+                if (next.has(stage)) next.delete(stage)
+                else next.add(stage)
+                return next
+              })}>
+              <Icon icon={ArrowRight01Icon} size={14} />{useReported ? "Reported changes" : label}<span>{files.length}</span>
+            </button>
+          </div>
+          <ul id={group} className="inspector-list" hidden={!groupOpen}>
+            {files.map((entry) => {
+              const key = entryKey(entry)
+              return <ChangeRow key={key} directory={directory} entry={entry} refreshKey={revision} expanded={expanded.has(key)}
+                toggle={() => setExpanded((current) => {
+                  const next = new Set(current)
+                  if (next.has(key)) next.delete(key)
+                  else next.add(key)
+                  return next
+                })} openFile={openFile} />
+            })}
+          </ul>
+        </section>
+      }) : error || search.error ? <p className="inspector-note" role="alert">{error || search.error}</p>
+        : search.pending ? <p className="inspector-note" role="status">Searching changed files…</p>
+        : term && entries.length > 0 ? <p className="inspector-note workbench-empty" role="status">No matching changed files.</p>
+        : !data ? <p className="inspector-note" role="status">Checking Git changes…</p>
+        : <p className="inspector-note workbench-empty">{data.repository ? "No uncommitted changes." : "This project isn’t a Git repository."}</p>}
+      {data?.truncated && <p className="inspector-note">Showing the first {data.entries.length} changed files.</p>}
+      {search.data?.limited && <p className="inspector-note">Content search was limited by file size.</p>}
+    </ScrollEdges>
+  </div>
 }

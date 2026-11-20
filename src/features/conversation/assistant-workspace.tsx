@@ -1,8 +1,10 @@
-import { ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitBranchIcon, GitPullRequestIcon, StopIcon } from "@hugeicons/core-free-icons"
+import { ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useLayoutEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
+import { HeliosMark } from "@/components/helios-mark"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
+import { WorkspaceBranch } from "@/components/workspace-branch"
 import { InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ModelPicker } from "@/components/model-picker"
@@ -50,12 +52,13 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
   }, [empty])
 
   const identity = <header className="thread-heading">
+    {empty && <HeliosMark cubesOnly size={88} />}
     <h1 title={empty ? undefined : session.title}>{empty ? "Start a session" : session.title}</h1>
     <div className="session-metadata">
       {empty
         ? <span title={directory}><Icon icon={Folder01Icon} size={15} />{projectName(directory)}</span>
         : <SessionStatus session={session} running={running} />}
-      {branch && <span className="workspace-branch" title={branch}><Icon icon={GitBranchIcon} size={14} /><span className="truncate">{branch}</span></span>}
+      {branch && <WorkspaceBranch branch={branch} />}
       <span><Icon icon={ComputerTerminal01Icon} size={14} />Local</span>
     </div>
   </header>

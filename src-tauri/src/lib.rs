@@ -24,6 +24,7 @@ pub fn run() {
             browser::browser_control,
             project::project_files,
             project::project_file,
+            project::project_search,
             project::project_changes,
             project::project_diff,
             terminal::terminal_attach,

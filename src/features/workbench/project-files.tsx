@@ -1,78 +1,63 @@
 import { ArrowDownDoubleIcon, ArrowUpDoubleIcon } from "@hugeicons/core-free-icons"
 import { invoke } from "@tauri-apps/api/core"
 import { useReducedMotion } from "motion/react"
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
+import { ScrollEdges } from "@/components/scroll-edges"
 import {
   TreeExpander, TreeIcon, TreeLabel, TreeNode, TreeNodeContent, TreeNodeTrigger,
   TreeProvider, TreeView,
 } from "@/components/ui/file-tree"
 import { FileTypeIcon, fileType } from "./file-types"
 import { FileFind } from "./file-find"
-import type { SourceMatch } from "./file-source"
+import { DiffSource, useFileDiff } from "./file-diff"
+import type { FileRevision } from "./file-diff"
+import { useProjectRead } from "./project-read"
+import type { TextPreview } from "./project-read"
+import type { SourceMatch } from "./code-lines"
 import { IconButton } from "@/components/icon-button"
 import { projectName } from "@/features/sessions"
+import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./project-search"
 
 const FileSource = lazy(() => import("./file-source").then(({ FileSource }) => ({ default: FileSource })))
 const FileMarkdown = lazy(() => import("./file-source").then(({ FileMarkdown }) => ({ default: FileMarkdown })))
 
-export type TextPreview = { text: string | null; truncated: boolean }
-type FileList = { entries: { name: string; directory: boolean }[]; truncated: boolean }
-type ReadResult<T> = { key: string; data: T } | { key: string; error: string }
+type FileList = { entries: { name: string; directory: boolean; ignored?: boolean }[]; truncated: boolean }
 
-export function useProjectRead<T>(command: string, directory: string | undefined, path = "", untracked = false) {
-  const [revision, setRevision] = useState(0)
-  const refresh = useCallback(() => setRevision((value) => value + 1), [])
-  const [result, setResult] = useState<ReadResult<T>>()
-  const key = JSON.stringify([command, directory, path, untracked, revision])
-  const current = result?.key === key ? result : undefined
-
-  useEffect(() => {
-    if (!directory) return
-    let cancelled = false
-    invoke<T>(command, { directory, path, untracked })
-      .then((data) => { if (!cancelled) setResult({ key, data }) })
-      .catch((error: unknown) => { if (!cancelled) setResult({ key, error: String(error) }) })
-    return () => { cancelled = true }
-  }, [command, directory, path, untracked, key])
-
-  return {
-    data: current && "data" in current ? current.data : undefined,
-    error: current && "error" in current ? current.error : undefined,
-    refresh,
-    revision,
-  }
-}
-
-export function FilePreview({ preview }: { preview: TextPreview }) {
-  if (preview.text === null) return <p className="inspector-note">Text preview is unavailable for this file.</p>
-  return <>
-    <pre className="file-preview" tabIndex={0} aria-label="File contents">{preview.text || "Empty file"}</pre>
-    {preview.truncated && <p className="inspector-note">Showing the first 128 KB.</p>}
-  </>
-}
-
-export function ProjectFile({ directory, path }: { directory: string; path: string }) {
-  const { data, error, refresh } = useProjectRead<TextPreview>("project_file", directory, path)
+export function ProjectFile({ directory, path, revision, staged }: {
+  directory: string; path: string; revision?: FileRevision; staged?: true
+}) {
+  const { data, error, refresh } = useProjectRead<TextPreview>("project_file", directory, path, { staged })
+  const [diff, setDiff] = useState(false)
+  const showDiff = diff && revision !== undefined
+  const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data)
   const [wrap, setWrap] = useState(false)
   const [preview, setPreview] = useState(true)
   const [match, setMatch] = useState<SourceMatch>()
   const type = fileType(path)
   const markdown = type.grammar === "markdown"
-  const showPreview = markdown && preview
+  const showPreview = markdown && preview && !showDiff
+  const searchText = showDiff ? diffSource.view?.text ?? "" : data?.text ?? ""
   const loading = <p className="inspector-note" role="status">Opening file…</p>
 
   return <>
     <div className="inspector-toolbar file-toolbar">
       <FileTypeIcon path={path} /><span className="truncate" title={path}>{path}</span>
-      <span className="file-language">{type.name}</span>
-      {markdown && <Button type="button" variant="ghost" size="xs" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>}
-      {!showPreview && <Button type="button" variant="ghost" size="xs" aria-pressed={wrap} disabled={!data?.text} onClick={() => setWrap(!wrap)}>Wrap</Button>}
-      <FileFind text={data?.text ?? ""} showSource={() => setPreview(false)} onMatch={setMatch} />
-      <Button type="button" variant="ghost" size="xs" onClick={refresh}>Refresh</Button>
+      {revision && <Button type="button" variant="ghost" size="xs" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>}
+      {markdown && !showDiff && <Button type="button" variant="ghost" size="xs" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>}
+      <Button type="button" variant="ghost" size="xs" aria-pressed={!showPreview && wrap} disabled={!searchText} onClick={() => {
+        if (showPreview) setPreview(false)
+        setWrap(showPreview || !wrap)
+      }}>Wrap</Button>
+      <FileFind text={searchText} showSource={() => { if (showPreview) setPreview(false) }} onMatch={setMatch} />
+      <Button type="button" variant="ghost" size="xs" onClick={() => {
+        refresh()
+        if (showDiff) diffSource.refresh()
+      }}>Refresh</Button>
     </div>
-    {error ? <p role="alert" className="inspector-note">{error}</p>
+    {showDiff ? <div className="file-full-diff"><DiffSource {...diffSource} wrap={wrap} match={match} /></div>
+      : error ? <p role="alert" className="inspector-note">{error}</p>
       : !data ? loading
       : data.text === null ? <p className="inspector-note">Text preview is unavailable for this file.</p>
       : !data.text ? <p className="inspector-note">Empty file.</p>
@@ -80,7 +65,7 @@ export function ProjectFile({ directory, path }: { directory: string; path: stri
           ? <FileMarkdown text={data.text} />
           : <FileSource text={data.text} grammar={type.grammar} wrap={wrap} match={match} />}
         </Suspense>}
-    {data?.truncated && <p className="inspector-note">Showing the first 128 KB.</p>}
+    {!showDiff && data?.truncated && <p className="inspector-note">Showing the first 128 KB.</p>}
   </>
 }
 
@@ -100,7 +85,7 @@ function ProjectBranch({ directory, folder = "", level = 0, openFile, listings }
       {data.entries.map((entry) => {
         const path = folder ? `${folder}/${entry.name}` : entry.name
         return <TreeNode key={path} nodeId={path} level={level}>
-          <TreeNodeTrigger className="project-tree-row" data-hidden={entry.directory && entry.name.startsWith(".") || undefined} hasChildren={entry.directory}
+          <TreeNodeTrigger className="project-tree-row" data-hidden={entry.ignored || (entry.directory && entry.name.startsWith(".")) || undefined} hasChildren={entry.directory}
             onClick={entry.directory ? undefined : () => openFile(path)}>
             <TreeExpander hasChildren={entry.directory} className="text-muted-foreground" />
             <TreeIcon hasChildren={entry.directory} className="text-muted-foreground" icon={entry.directory ? undefined : <FileTypeIcon path={path} />} />
@@ -111,7 +96,8 @@ function ProjectBranch({ directory, folder = "", level = 0, openFile, listings }
           </TreeNodeContent>}
         </TreeNode>
       })}
-      {!data.entries.length && <p className="inspector-note" style={noteStyle}>This folder is empty.</p>}
+      {!data.entries.length && <p className={folder ? "inspector-note" : "inspector-note workbench-empty"}
+        style={folder ? noteStyle : undefined}>This folder is empty.</p>}
       {data.truncated && <p className="inspector-note" style={noteStyle}>Showing up to 500 entries.</p>}
     </> : <p className="inspector-note" style={noteStyle} role="status">Loading files…</p>}
   </>
@@ -120,9 +106,14 @@ function ProjectBranch({ directory, folder = "", level = 0, openFile, listings }
 export function ProjectFiles({ directory, openFile }: { directory: string; openFile: (path: string) => void }) {
   const [revision, setRevision] = useState(0)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  const [animateFolders, setAnimateFolders] = useState(true)
   const [listings, setListings] = useState<ReadonlyMap<string, FileList>>(() => new Map())
   const [expanding, setExpanding] = useState(false)
   const [expandNote, setExpandNote] = useState("")
+  const [query, setQuery] = useState("")
+  const { term, scope } = parseProjectSearch(query)
+  const searching = Boolean(term)
+  const results = useProjectSearch(directory, term, scope, revision)
   const traversal = useRef<AbortController | null>(null)
   const reduceMotion = useReducedMotion()
 
@@ -155,12 +146,12 @@ export function ProjectFiles({ directory, openFile }: { directory: string; openF
       }
       const path = pending[index]
       try {
-        const listing = listings.get(path) ?? await invoke<FileList>("project_files", { directory, path })
+        const listing = await invoke<FileList>("project_files", { directory, path })
         found.set(path, listing)
         entriesRead += listing.entries.length
         limited ||= listing.truncated
         for (const entry of listing.entries) {
-          if (entry.directory) pending.push(path ? `${path}/${entry.name}` : entry.name)
+          if (entry.directory && !entry.ignored) pending.push(path ? `${path}/${entry.name}` : entry.name)
         }
       } catch {
         failed = true
@@ -170,18 +161,20 @@ export function ProjectFiles({ directory, openFile }: { directory: string; openF
     traversal.current = null
     setExpanding(false)
     setListings((current) => new Map([...current, ...found]))
+    setAnimateFolders(false)
     setExpanded((current) => new Set([...current, ...Array.from(found.keys()).filter(Boolean)]))
     if (failed || limited) setExpandNote("Some folders couldn’t be expanded in bulk. Open them individually.")
   }
 
-  return <>
+  return <div className="workbench-list-pane">
+    <div className="workbench-list-header">
     <div className="inspector-toolbar" aria-busy={expanding}>
       <span className="flex-1 truncate" title={directory}>{projectName(directory)}</span>
-      <IconButton label="Expand all folders" tooltip={false} size="icon-xs" disabled={expanding} onClick={() => void expandFolders()}>
+      <IconButton label="Expand all folders" tooltip={false} size="icon-xs" disabled={expanding || searching} onClick={() => void expandFolders()}>
         <Icon icon={ArrowDownDoubleIcon} />
       </IconButton>
-      <IconButton label="Collapse all folders" tooltip={false} size="icon-xs" disabled={!expanded.size && !expanding}
-        onClick={() => { cancelExpansion(); setExpanded(new Set()) }}>
+      <IconButton label="Collapse all folders" tooltip={false} size="icon-xs" disabled={searching || (!expanded.size && !expanding)}
+        onClick={() => { cancelExpansion(); setAnimateFolders(false); setExpanded(new Set()) }}>
         <Icon icon={ArrowUpDoubleIcon} />
       </IconButton>
       <Button variant="ghost" size="xs" onClick={() => {
@@ -190,11 +183,35 @@ export function ProjectFiles({ directory, openFile }: { directory: string; openF
         setRevision((value) => value + 1)
       }}>Refresh</Button>
     </div>
-    {(expanding || expandNote) && <p role="status" className="inspector-note">{expanding ? "Expanding folders…" : expandNote}</p>}
-    <TreeProvider showLines={false} indent={14} animateExpand={!reduceMotion} selectable={false} expandedIds={expanded} onExpandedChange={setExpanded}>
-      <TreeView role="group" aria-label="Project files" className="px-1.5 py-0.5">
-        <ProjectBranch key={revision} directory={directory} openFile={openFile} listings={listings} />
-      </TreeView>
-    </TreeProvider>
-  </>
+    <ProjectSearchInput target="project files" query={query} setQuery={setQuery} />
+    </div>
+    <ScrollEdges label={searching ? "File search results" : "Project file tree"}>
+      {searching ? <>
+        {results.pending && <p role="status" className="inspector-note">Searching files…</p>}
+        {results.error && <p role="alert" className="inspector-note">{results.error}</p>}
+        {results.data && <>
+          {results.data.entries.length ? <ul className="inspector-list">
+            {results.data.entries.map(({ path, line, excerpt }) => <li key={path}>
+              <Button variant="ghost" className="inspector-row file-search-result" size="sm" onClick={() => openFile(path)}>
+                <FileTypeIcon path={path} />
+                <span>
+                  <span className="truncate" title={path}>{path}{line === null ? "" : `:${line}`}</span>
+                  {excerpt && <span className="truncate" title={excerpt}>{excerpt}</span>}
+                </span>
+              </Button>
+            </li>)}
+          </ul> : <p role="status" className="inspector-note workbench-empty">No matching files.</p>}
+          {results.data.limited && <p className="inspector-note">Search was limited by project or file size. Try a more specific query or use Find in an open file.</p>}
+        </>}
+      </> : <>
+        {(expanding || expandNote) && <p role="status" className="inspector-note">{expanding ? "Expanding folders…" : expandNote}</p>}
+        <TreeProvider className="project-tree" showLines={false} indent={14} animateExpand={animateFolders && !reduceMotion}
+          selectable={false} expandedIds={expanded} onExpandedChange={(next) => { setAnimateFolders(true); setExpanded(next) }}>
+          <TreeView role="group" aria-label="Project files" className="project-tree-list px-1.5 py-0.5">
+            <ProjectBranch key={revision} directory={directory} openFile={openFile} listings={listings} />
+          </TreeView>
+        </TreeProvider>
+      </>}
+    </ScrollEdges>
+  </div>
 }

@@ -1,12 +1,13 @@
 import { common, createLowlight } from "lowlight"
 import dockerfile from "highlight.js/lib/languages/dockerfile"
 import { Markdown } from "@tanstack/markdown/react"
-import { useLayoutEffect, useMemo, useRef } from "react"
+import { useMemo } from "react"
 import type { ComponentPropsWithoutRef, ReactNode } from "react"
+import { CodeLines, markMatch } from "./code-lines"
+import type { SourceMatch } from "./code-lines"
 
 const syntax = createLowlight({ ...common, dockerfile })
 type CodeNode = ReturnType<typeof syntax.highlight>["children"][number]
-export type SourceMatch = { start: number; end: number }
 
 function renderToken(node: CodeNode, index: number, renderText: (value: string) => ReactNode) {
   if (node.type === "text") return renderText(node.value)
@@ -21,45 +22,42 @@ function highlight(text: string, grammar?: string) {
   return grammar && syntax.registered(grammar) ? syntax.highlight(grammar, text).children : undefined
 }
 
+function splitTokens(tokens: CodeNode[]) {
+  const lines: { text: string; classes?: string }[][] = [[]]
+  function visit(nodes: CodeNode[], classes?: string) {
+    for (const node of nodes) {
+      if (node.type === "text") {
+        node.value.split("\n").forEach((text, index) => {
+          if (index) lines.push([])
+          if (text) lines[lines.length - 1].push({ text, classes })
+        })
+      } else if (node.type === "element") {
+        const names = node.properties.className
+        const nested = Array.isArray(names) ? names.join(" ") : undefined
+        visit(node.children, classes && nested ? classes + " " + nested : nested ?? classes)
+      }
+    }
+  }
+  visit(tokens)
+  return lines
+}
+
 export function FileSource({ text, grammar, wrap, match }: { text: string; grammar?: string; wrap: boolean; match?: SourceMatch }) {
-  const viewport = useRef<HTMLDivElement>(null)
-  const { tokens, lines } = useMemo(() => {
-    const count = text.split("\n").length
-    return { tokens: highlight(text, grammar), lines: Array.from({ length: count }, (_, index) => index + 1).join("\n") }
+  const lines = useMemo(() => text.split("\n").map((text, index) => ({ text, number: index + 1 })), [text])
+  const tokens = useMemo(() => {
+    const result = highlight(text, grammar)
+    return result && splitTokens(result)
   }, [grammar, text])
 
-  const content = useMemo(() => {
-    let offset = 0
-    function renderText(value: string) {
-      const start = offset
-      offset += value.length
-      if (!match || match.end <= start || match.start >= offset) return value
-      const from = Math.max(0, match.start - start)
-      const to = Math.min(value.length, match.end - start)
-      return <>{value.slice(0, from)}<mark>{value.slice(from, to)}</mark>{value.slice(to)}</>
-    }
-    return tokens?.map((token, index) => renderToken(token, index, renderText)) ?? renderText(text)
-  }, [match, text, tokens])
-
-  useLayoutEffect(() => {
-    const scroller = viewport.current
-    const mark = scroller?.querySelector("mark")
-    if (!scroller || !mark) return
-    const bounds = scroller.getBoundingClientRect()
-    const target = mark.getBoundingClientRect()
-    const left = bounds.left + (scroller.querySelector(".file-lines")?.getBoundingClientRect().width ?? 0)
-    if (target.top < bounds.top || target.bottom > bounds.bottom) {
-      scroller.scrollTop += target.top - bounds.top - scroller.clientHeight / 3
-    }
-    if (target.left < left || target.right > bounds.right) {
-      scroller.scrollLeft += target.left - left - 10
-    }
-  }, [match, wrap])
-
-  return <div ref={viewport} className="file-source" data-wrap={wrap || undefined} tabIndex={0} role="region" aria-label="File source">
-    {!wrap && <pre className="file-lines" aria-hidden="true">{lines}</pre>}
-    <pre><code>{content}</code></pre>
-  </div>
+  return <CodeLines lines={lines} className="file-source" label="File source" wrap={wrap} match={match}
+    renderLine={tokens && ((index, match) => {
+      let offset = 0
+      return tokens[index]?.map((token, index) => {
+        const start = offset
+        offset += token.text.length
+        return <span key={index} className={token.classes}>{markMatch(token.text, match, start)}</span>
+      })
+    })} />
 }
 
 const markdownComponents = {

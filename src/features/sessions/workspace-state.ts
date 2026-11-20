@@ -12,7 +12,7 @@ export type Turn = {
 export type SidePanel = "changes" | "files" | "browser"
 
 export type WorkbenchTab =
-  | { id: string; kind: "file"; path: string }
+  | { id: string; kind: "file"; path: string; staged?: true }
   | { id: string; kind: "browser"; url?: string }
 
 export type Session = {
