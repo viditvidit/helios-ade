@@ -28,7 +28,7 @@ export function ModelPicker({ models, model, disabled, choose, label = "Model", 
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "composer-select" : "min-w-0"} disabled={disabled || !models.length}>
-          <span className="truncate">{selected?.name ?? label}</span><Icon icon={ArrowDown01Icon} data-icon="inline-end" />
+          <span className="truncate">{selected?.name ?? (!model && models.length ? "Runner default" : label)}</span><Icon icon={ArrowDown01Icon} data-icon="inline-end" />
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-[440px]">

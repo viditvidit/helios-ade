@@ -21,7 +21,7 @@ import type { WorkspaceRunner } from "@/shared/runner"
 const sections = [
   { id: "general", title: "General", description: "Set up your workspace and composer." },
   { id: "appearance", title: "Appearance", description: "Adjust the theme and interface spacing." },
-  { id: "agent", title: "Agent", description: "Choose defaults for new coding sessions." },
+  { id: "agent", title: "Agent", description: "Connect your hub, manage coding agents, and choose session defaults." },
   { id: "terminal", title: "Terminal", description: "Customize the project shell display." },
   { id: "browser", title: "Browser", description: "Set preferences for the embedded preview." },
   { id: "shortcuts", title: "Shortcuts", description: "Find keyboard shortcuts for everyday actions." },
@@ -99,7 +99,9 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   )
 }
 
-export function SettingsPage({ runner, close, nativeOverlay }: { runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean }) {
+export function SettingsPage({ runner, close, nativeOverlay, agentSettings, connecting }: {
+  runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean; agentSettings?: ReactNode; connecting?: boolean
+}) {
   const { preferences: prefs, update, reset, storageError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const heading = useRef<HTMLHeadingElement>(null)
@@ -156,7 +158,7 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
     <div className="settings-layout">
       <header className="titlebar app-titlebar settings-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
         <div className="titlebar-start" data-tauri-drag-region={nativeOverlay || undefined}>
-          <Button variant="ghost" size="icon-sm" onClick={close} aria-label="Back to workspace"><Icon icon={ArrowLeft01Icon} /></Button>
+          <Button variant="ghost" size="icon-sm" onClick={close} disabled={connecting} aria-label="Back to workspace"><Icon icon={ArrowLeft01Icon} /></Button>
           <h1 ref={heading} tabIndex={-1}>Settings</h1>
         </div>
         <TitlebarBrand nativeOverlay={nativeOverlay} />
@@ -203,6 +205,7 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
                   <PreferenceSelect id="preference-density" value={prefs.density} options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} onChange={(density) => update({ density })} />
                 </SettingRow>
               </FieldGroup>}
+              {id === "agent" && agentSettings}
               {id === "agent" && <FieldGroup className="settings-card gap-0">
                 <SettingRow title="Runner status" description={runner ? "Helios sends prompts to the connected runner." : "You can draft prompts while a runner is disconnected."}>
                   <Badge variant={runner ? "success" : "neutral"}>{runner ? "Connected" : "Disconnected"}</Badge>
