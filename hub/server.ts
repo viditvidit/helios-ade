@@ -46,7 +46,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/workspace", "/artifacts", "/accounts", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/workspace", "/artifacts", "/accounts", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -61,6 +61,8 @@ const server = createServer(async (request, response) => {
         switch (url.pathname) {
           case "/workspace": result = store.save(input); break
           case "/accounts": result = runtime.addAccount(input.name); break
+          case "/accounts/remove": result = await runtime.removeAccount(input.id); break;
+          case "/accounts/restore": result = runtime.restoreAccount(input.id); break;
           case "/login": result = await runtime.login(input.id); break
           case "/runs": result = runtime.start(input); break
           case "/stop": result = await runtime.stop(input.threadId); break

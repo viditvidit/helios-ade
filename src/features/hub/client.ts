@@ -1,5 +1,5 @@
 import type { Catalog, RunView, RuntimeView } from "@/shared/runtime"
-import { activeRun } from "@/shared/runtime"
+import { activeRun, CATALOG_VERSION } from "@/shared/runtime"
 import type { Model, WorkspaceRunner } from "@/shared/runner"
 import type { DesktopState } from "../sessions/workspace-state"
 import type { HubSnapshot, SavedProject } from "@/shared/hub"
@@ -22,7 +22,15 @@ export class HubClient implements WorkspaceRunner {
     if (!response.ok) throw new Error(result.error ?? `Hub returned ${response.status}`)
     return result as T
   }
-  async catalog() { const catalog = await this.api<Catalog>("/catalog"); this.models = catalog.models; return catalog }
+  async catalog() {
+    const catalog = await this.api<Catalog>("/catalog")
+    if (catalog.version !== CATALOG_VERSION || !catalog.detection || !Array.isArray(catalog.accounts) || !Array.isArray(catalog.models) || !Array.isArray(catalog.removedAccounts)) {
+      this.models = []
+      throw new Error("The hub is running an incompatible version. Restart the Helios hub, then choose Detect again.")
+    }
+    this.models = catalog.models
+    return catalog
+  }
   private async refreshRuntime() {
     if (this.polling) return
     this.polling = true

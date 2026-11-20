@@ -2,6 +2,9 @@ import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import codexLogo from "@/assets/codex.svg"
+import { Spinner } from "@/components/ui/spinner"
+import { activeRun } from "@/shared/runtime"
 import { Badge } from "@/components/ui/badge"
 import type { Approval, Catalog, RuntimeView } from "@/shared/runtime"
 import type { HubClient } from "./client"
@@ -34,6 +37,8 @@ function ApprovalForm({ approval, answer }: { approval: Approval; answer: (body:
 }
 
 export function useRuntimeControls(client?: HubClient) {
+  const [checking, setChecking] = useState(false)
+  const [checkError, setCheckError] = useState("")
   const [catalog, setCatalog] = useState<Catalog>({ accounts: [], models: [] })
   const [view, setView] = useState<RuntimeView>({ runs: [], approvals: [] })
   const [error, setError] = useState("")
@@ -41,9 +46,29 @@ export function useRuntimeControls(client?: HubClient) {
   const [login, setLogin] = useState<{ accountId: string; verificationUrl: string; userCode: string }>()
   async function refresh() {
     if (!client) return
-    const next = await client.catalog()
-    setCatalog(next)
-    setLogin(current => next.accounts.some(a => a.id === current?.accountId && a.identity) ? undefined : current)
+    setChecking(true); setCheckError("")
+    try {
+      const next = await client.catalog()
+      setCatalog(next)
+      setLogin(current => next.accounts.some(a => a.id === current?.accountId && a.identity) ? undefined : current)
+    } catch (error) {
+      setCheckError(error instanceof Error ? error.message : String(error))
+      throw error
+    } finally { setChecking(false) }
+  }
+  async function changeAccount(id: string, remove: boolean) {
+    if (!client) return
+    await client.api(remove ? "/accounts/remove" : "/accounts/restore", { id })
+    if (remove) client.models = client.models.filter(model => !model.id.startsWith(`${id}/`))
+    setLogin(current => current?.accountId === id ? undefined : current)
+    setCatalog(current => {
+      const accounts = [...current.accounts, ...(current.removedAccounts ?? [])]
+      const moved = accounts.find(account => account.id === id)
+      return { ...current, models: client.models,
+        accounts: [...current.accounts.filter(a => a.id !== id), ...(!remove && moved ? [moved] : [])],
+        removedAccounts: [...(current.removedAccounts ?? []).filter(a => a.id !== id), ...(remove && moved ? [moved] : [])] }
+    })
+    await refresh()
   }
   async function action(fn: () => Promise<unknown>) {
     setBusy(true); setError("")
@@ -55,39 +80,50 @@ export function useRuntimeControls(client?: HubClient) {
     setView(client.runtime)
     return client.subscribe(() => setView({ ...client.runtime }))
   }, [client])
-  return { catalog, view, error, busy, login, setLogin, refresh, action }
+  return { catalog, view, error, busy, checking, checkError, login, setLogin, refresh, action, changeAccount }
 }
 
 type Controls = ReturnType<typeof useRuntimeControls>
 
 export function RuntimeSettings({ client, controls }: { client: HubClient; controls: Controls }) {
   const [name, setName] = useState("")
-  const { catalog, error, busy, login, setLogin, refresh, action } = controls
-  return <div className="settings-card min-w-0 divide-y divide-border">
+  const { catalog, view, error, busy, checking, checkError, login, setLogin, refresh, action, changeAccount } = controls
+  return <div className="settings-card min-w-0 divide-y divide-border" aria-busy={checking}>
     <div className="flex flex-wrap items-center justify-between gap-3 p-4">
       <div className="min-w-0 flex-1">
         <h3 className="font-medium">Coding agents</h3>
         <p className="mt-1 text-sm text-muted-foreground">Helios detects Codex and its existing login on the hub computer.</p>
       </div>
-      <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => void action(refresh)}>{busy ? "Checking…" : "Detect again"}</Button>
+      <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => void action(refresh)}>{checking && <Spinner aria-label="Checking coding agents" />}{checking ? "Checking…" : "Detect again"}</Button>
     </div>
     <div className="flex flex-col gap-3 p-4">
-      <div className="flex items-center gap-2"><strong className="text-sm">Codex</strong>
-        <Badge variant={catalog.detection && !catalog.detection.error ? "success" : "neutral"}>{!catalog.detection ? "Checking" : catalog.detection.error ? "Unavailable" : "Detected"}</Badge>
+      <div className="flex items-center gap-3">
+        <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10">
+          <span className="block size-6 bg-emerald-600 dark:bg-emerald-400" style={{ mask: `url(${codexLogo}) center / contain no-repeat`, WebkitMask: `url(${codexLogo}) center / contain no-repeat` }} />
+        </span>
+        <strong className="text-sm">Codex</strong>
+        <Badge variant={!checking && !checkError && catalog.detection && !catalog.detection.error ? "success" : "neutral"} aria-live="polite">
+          {checking ? "Checking" : checkError ? "Check failed" : !catalog.detection ? "Not checked" : catalog.detection.error ? "Unavailable" : "Detected"}
+        </Badge>
       </div>
       {catalog.detection?.error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{catalog.detection.error}</p>}
       {catalog.detection && !catalog.detection.error && !catalog.detection.homeFound && <p className="text-sm text-muted-foreground">No existing Codex account home found. Add an account below to sign in.</p>}
       {catalog.accounts.map(account => <div key={account.id} className="min-w-0 rounded-lg border p-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2"><strong className="text-sm">{account.name}</strong><Badge variant={account.identity ? "success" : "neutral"}>{account.identity ? "Connected" : "Needs attention"}</Badge></div>
+            <div className="flex flex-wrap items-center gap-2"><strong className="text-sm">{account.name}</strong><Badge variant={account.identity && !account.error ? "success" : "neutral"}>{account.identity && !account.error ? "Connected" : "Needs attention"}</Badge></div>
             <p className="mt-1 wrap-anywhere text-sm text-muted-foreground">{account.identity ?? account.error}</p>
+            {account.identity && account.error && <p role="alert" className="mt-1 wrap-anywhere text-sm text-destructive">{account.error}</p>}
             <p className="mt-1 text-xs text-muted-foreground">{account.source === "detected" ? "Uses your existing Codex login. Credentials stay in Codex." : "Separate account managed by Helios."}</p>
           </div>
+          <div className="flex flex-wrap gap-2">
           {!account.identity && <Button size="sm" variant="outline" disabled={busy || Boolean(login)} onClick={() => void action(async () => {
             const result = await client.api<{ verificationUrl: string; userCode: string }>("/login", { id: account.id })
             setLogin({ ...result, accountId: account.id })
           })}>Sign in</Button>}
+          <Button size="sm" variant="ghost" disabled={busy || view.runs.some(run => run.accountId === account.id && activeRun(run.state))}
+            aria-label={`Remove ${account.name}`} onClick={() => void action(() => changeAccount(account.id, true))}>Remove</Button>
+          </div>
         </div>
         <details className="mt-3 text-xs text-muted-foreground"><summary className="cursor-pointer">Account location</summary><code className="mt-2 block wrap-anywhere">{account.home}</code></details>
       </div>)}
@@ -112,7 +148,16 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
           </div>
         </form>
       </details>
-      {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p>}
+      {!!catalog.removedAccounts?.length && <details className="text-sm">
+        <summary className="cursor-pointer font-medium">Removed accounts · {catalog.removedAccounts.length}</summary>
+        <p className="mt-2 text-xs text-muted-foreground">Credentials and chat history are kept. Restore an account to use its sessions again.</p>
+        {catalog.removedAccounts.map(account => <div key={account.id} className="mt-3 flex items-center justify-between gap-3">
+          <span className="min-w-0 truncate">{account.name}</span>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void action(() => changeAccount(account.id, false))}>Restore</Button>
+        </div>)}
+      </details>}
+      {(checkError || error) && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error || checkError}</p>}
+      <p className="text-xs text-muted-foreground">Removing an account keeps its credentials and history. Stop or reconcile active work before removing it.</p>
       <p className="text-xs text-muted-foreground">Codex is supported now. Cursor and Antigravity support is planned.</p>
     </div>
   </div>

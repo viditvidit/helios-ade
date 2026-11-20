@@ -9,9 +9,15 @@ been exercised as part of this implementation.
 Open **Settings → Agent** to connect to the hub. The workspace remains available
 for local drafting before connecting; setup does not occupy the workspace header.
 After connecting, Helios automatically looks for Codex on the hub's `PATH`, in
-common macOS/local installation locations, or at `HELIOS_CODEX_BIN` when configured.
+shell and nvm installation paths, macOS Codex/ChatGPT app bundles, or at `HELIOS_CODEX_BIN` when configured.
 An explicit binary override never falls back to another installation. Compatibility
-is checked before an app-server starts. **Detect again** refreshes detection and login.
+is checked before an app-server starts. Discovery tries other installed candidates
+when the first is incompatible, while keeping the exact pinned Codex version.
+Shell lookup and version probes have deadlines; account/model inspection has a
+20-second budget and does not terminate active turns when a read times out.
+**Detect again** refreshes detection and login. The spinner only appears during
+an actual request. A failed request or incompatible hub response becomes an error,
+not an indefinite “Checking” badge. Restart an outdated hub before retrying.
 
 If `CODEX_HOME` (or `~/.codex` by default) exists, its canonical location is registered
 once as **Local Codex**. Helios reads the account through Codex's app-server and reuses
@@ -25,6 +31,14 @@ Settings. Complete that flow in your browser, then **Check sign-in** to load mod
 **Runner default** uses the detected account's reported default model when available,
 or the first available managed account. Existing threads retain their account;
 an unavailable account never silently falls back to another account.
+
+**Remove** hides an account and stops its idle managed process. Its native files,
+credentials, saved runs, and session bindings remain intact. Automatic detection
+cannot re-add it; **Removed accounts → Restore** explicitly re-enables the same
+account identity. Removal is blocked while the account has active or uncertain work.
+
+The Codex mark is from [SVGL](https://github.com/pheralb/svgl/blob/main/static/library/codex_light.svg),
+with its MIT notice in `public/third-party-notices.txt`.
 
 The hub supervises one Codex app-server process per account over stdio. New native
 thread IDs are persisted before a turn is dispatched; later prompts resume that
