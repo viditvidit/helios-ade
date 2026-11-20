@@ -6,7 +6,7 @@ import { Codex } from "./codex.ts"
 import { codexBinary, codexHome } from "./detection.ts"
 import type { Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
-import { activeRun, itemPart } from "../src/shared/runtime.ts"
+import { activeRun, itemPart, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import type { AccountView, Approval, Catalog, NativeItem, RunRequest, RunView, RuntimeView } from "../src/shared/runtime.ts"
 
 type StoredRun = RunView & { runtimePid?: number; dispatched?: boolean; request: RunRequest; items: NativeItem[] }
@@ -14,18 +14,20 @@ type PendingApproval = Approval & { rpcId: string | number; accountId: string }
 export class Runtime {
   private owner: DatabaseSync
   private shuttingDown = false
+  private removing = new Set<string>()
   private processes = new Map<string, Promise<Codex>>()
   private approvals = new Map<string, PendingApproval>()
   private runs = new Map<string, StoredRun>()
   private directory: string
   private store: Store
-  private binary = codexBinary()
+  private binary = process.env.HELIOS_CODEX_BIN ?? "codex"
   constructor(store: Store, directory: string) {
     this.store = store; this.directory = directory
     // Separate SQLite lock is released by the OS after a crash; no stale PID files.
     this.owner = new DatabaseSync(join(directory, "runtime-owner.sqlite"))
     this.owner.exec("CREATE TABLE IF NOT EXISTS owner(id INTEGER); BEGIN EXCLUSIVE;")
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
       CREATE TABLE IF NOT EXISTS account_sources(account_id TEXT PRIMARY KEY REFERENCES accounts(id),home TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS native_sessions(thread_id TEXT PRIMARY KEY,account_id TEXT NOT NULL,native_id TEXT NOT NULL, UNIQUE(account_id,native_id));
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);
@@ -46,19 +48,20 @@ export class Runtime {
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
   }
   view(after = 0): RuntimeView { return { runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, ...approval }) => approval) } }
-  accounts(): AccountView[] {
-    return this.store.db.prepare("SELECT a.id,a.name,s.home FROM accounts a LEFT JOIN account_sources s ON s.account_id=a.id ORDER BY s.home IS NULL,a.rowid").all()
+  accounts(includeRemoved = false): AccountView[] {
+    return this.store.db.prepare("SELECT a.id,a.name,s.home FROM accounts a LEFT JOIN account_sources s ON s.account_id=a.id WHERE (? OR a.id NOT IN (SELECT account_id FROM removed_accounts)) ORDER BY s.home IS NULL,a.rowid").all(includeRemoved ? 1 : 0)
       .map(a => ({ id: String(a.id), name: String(a.name), home: a.home ? String(a.home) : join(this.directory, "accounts", String(a.id)), source: a.home ? "detected" : "managed" }))
   }
   private async detect() {
     // Keep a running process pinned to its executable until the hub restarts.
-    if (!this.processes.size) this.binary = codexBinary()
     const detection: NonNullable<Catalog["detection"]> = { binary: this.binary, homeFound: false }
     try {
-      await Codex.verify(this.binary)
+      if (!this.processes.size) this.binary = await codexBinary()
+      else await Codex.verify(this.binary, 4000)
+      detection.binary = this.binary
       const home = codexHome()
       detection.homeFound = Boolean(home)
-      if (home && !this.accounts().some(account => {
+      if (home && !this.accounts(true).some(account => {
         if (account.home === home) return true
         try { return realpathSync(account.home) === home } catch { return false }
       })) {
@@ -78,6 +81,27 @@ export class Runtime {
     const id = randomUUID(); mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
     this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
     return this.accounts()
+  }
+  async removeAccount(id: unknown) {
+    if (typeof id !== "string" || !this.accounts(true).some(a => a.id === id)) throw new Error("Unknown account")
+    if (this.removing.has(id)) throw new Error("Account removal is already in progress")
+    if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account's work before removing it")
+    // Retain native bindings and credentials; removed accounts require explicit restoration.
+    this.store.db.prepare("INSERT OR IGNORE INTO removed_accounts VALUES (?)").run(id)
+    this.removing.add(id)
+    const pending = this.processes.get(id)
+    try { if (pending) await (await pending.catch(() => undefined))?.close() }
+    finally {
+      if (this.processes.get(id) === pending) this.processes.delete(id)
+      this.removing.delete(id)
+    }
+    return { removed: true }
+  }
+  restoreAccount(id: unknown) {
+    if (typeof id === "string" && this.removing.has(id)) throw new Error("Account removal is still finishing. Try restoring it shortly.")
+    if (typeof id !== "string" || !this.accounts(true).some(a => a.id === id)) throw new Error("Unknown account")
+    this.store.db.prepare("DELETE FROM removed_accounts WHERE account_id=?").run(id)
+    return { restored: true }
   }
   private async process(accountId: string) {
     const account = this.accounts().find(a => a.id === accountId)
@@ -99,25 +123,31 @@ export class Runtime {
     const accounts = this.accounts(); const models: Catalog["models"] = []
     const accountModels = await Promise.all(accounts.map(async account => {
       const available: Catalog["models"] = []
+      const deadline = Date.now() + 20_000
       try {
         const rpc = await this.process(account.id)
-        const auth = await rpc.request<{ account: { email?: string; type: string } | null }>("account/read")
+        const auth = await rpc.inspect<{ account: { email?: string; type: string } | null }>("account/read", {}, deadline)
         if (!auth.account) { account.error = "Sign in to this account"; return available }
         account.identity = auth.account.email ?? auth.account.type
         let cursor: string | null = null
+        const cursors = new Set<string>()
         do {
-          const page: { data: { model: string; displayName: string; hidden: boolean; isDefault: boolean }[]; nextCursor: string | null } = await rpc.request("model/list", { cursor })
+          const page: { data: { model: string; displayName: string; hidden: boolean; isDefault: boolean }[]; nextCursor: string | null } = await rpc.inspect("model/list", { cursor }, deadline)
           for (const model of page.data.filter(m => !m.hidden)) {
             const entry = { id: `${account.id}/${model.model}`, name: model.displayName, provider: account.name }
             if (model.isDefault) available.unshift(entry); else available.push(entry)
           }
           cursor = page.nextCursor
+          if (cursor && cursors.has(cursor)) throw new Error("Codex returned a repeated model page")
+          if (cursor) cursors.add(cursor)
         } while (cursor)
       } catch (error) { account.error = String(error) }
       return available
     }))
     models.push(...accountModels.flat())
-    return { accounts, models, detection }
+    const enabled = new Set(this.accounts().map(a => a.id))
+    return { version: CATALOG_VERSION, accounts: accounts.filter(a => enabled.has(a.id)), models: models.filter(m => enabled.has(m.id.split("/")[0])), detection,
+      removedAccounts: this.accounts(true).filter(a => !enabled.has(a.id)) }
   }
   async login(id: string) {
     if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account's work before changing its login")

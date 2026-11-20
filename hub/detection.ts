@@ -1,19 +1,50 @@
-import { accessSync, constants, realpathSync, statSync } from "node:fs"
+import { accessSync, constants, globSync, realpathSync, statSync } from "node:fs"
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { homedir } from "node:os"
-import { delimiter, join, resolve } from "node:path"
+import { delimiter, isAbsolute, join, resolve } from "node:path"
+import { Codex } from "./codex.ts"
 
-export function codexBinary() {
+export async function codexBinary() {
   // An explicit override must never silently fall back to another installation.
-  if (process.env.HELIOS_CODEX_BIN) return process.env.HELIOS_CODEX_BIN
-  const candidates = [
-    ...(process.env.PATH ?? "").split(delimiter).filter(Boolean).map(directory => join(directory, "codex")),
-    join(homedir(), ".local/bin/codex"), "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
-    "/Applications/Codex.app/Contents/Resources/codex",
-  ]
-  for (const candidate of candidates) {
-    try { accessSync(candidate, constants.X_OK); if (statSync(candidate).isFile()) return candidate } catch { /* try the next location */ }
+  if (process.env.HELIOS_CODEX_BIN) {
+    await Codex.verify(process.env.HELIOS_CODEX_BIN, 4000)
+    return process.env.HELIOS_CODEX_BIN
   }
-  return "codex"
+  const home = homedir()
+  const directories = [
+    ...(process.env.PATH ?? "").split(delimiter),
+    join(home, ".local/bin"), join(home, ".bun/bin"), join(home, ".volta/bin"),
+    "/opt/homebrew/bin", "/usr/local/bin",
+  ]
+  // Desktop launches may not inherit paths installed by shell startup files.
+  try {
+    const shell = process.env.SHELL || "/bin/sh"
+    const { stdout } = await promisify(execFile)(shell, ["-lc", 'printf "\\nHELIOS_PATH=%s\\n" "$PATH"'], { timeout: 3000, killSignal: "SIGKILL", maxBuffer: 65536 })
+    directories.push(...(stdout.split("\n").find(line => line.startsWith("HELIOS_PATH="))?.slice(12).split(delimiter) ?? []))
+  } catch { /* Known install locations still work when shell startup fails. */ }
+  const candidates = directories.filter(isAbsolute).map(directory => join(directory, "codex"))
+  try { candidates.push(...globSync(join(home, ".nvm/versions/node/*/bin/codex")).sort().reverse()) } catch { /* no nvm installation */ }
+  for (const applications of ["/Applications", join(home, "Applications")]) {
+    for (const bundle of ["Codex.app/Contents/Resources/codex", "ChatGPT.app/Contents/Resources/codex", "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"]) candidates.push(join(applications, bundle))
+  }
+  const seen = new Set<string>()
+  const deadline = Date.now() + 12_000
+  let failure = "Codex was not found. Install Codex, then choose Detect again."
+  for (const candidate of candidates) {
+    try {
+      accessSync(candidate, constants.X_OK)
+      if (!statSync(candidate).isFile()) continue
+      const canonical = realpathSync(candidate)
+      if (seen.has(canonical)) continue
+      seen.add(canonical)
+    } catch { continue }
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) break
+    try { await Codex.verify(candidate, Math.min(remaining, 4000)); return candidate }
+    catch (error) { failure = error instanceof Error ? error.message : String(error) }
+  }
+  throw new Error(failure)
 }
 
 export function codexHome() {
