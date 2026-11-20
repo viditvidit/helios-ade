@@ -1,0 +1,25 @@
+export type Mode = "plan" | "build"
+
+export type Model = { id: string; name: string; provider?: string }
+
+export type Change = {
+  file: string
+  patch: string
+  status: "added" | "modified" | "deleted"
+  additions: number
+  deletions: number
+}
+
+export type TranscriptPart =
+  | { type: "text"; text: string }
+  | { type: "tool"; name: string; status: string; output: string }
+
+export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] }
+
+export interface WorkspaceRunner {
+  models?: readonly Model[]
+  run(
+    request: { directory: string; sessionId: string; prompt: string; mode: Mode; modelId?: string },
+    options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
+  ): Promise<void>
+}

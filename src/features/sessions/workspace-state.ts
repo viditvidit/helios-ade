@@ -1,0 +1,128 @@
+import type { Change, Mode, TranscriptPart } from "@/shared/runner"
+
+export type Turn = {
+  id: string
+  prompt: string
+  parts: TranscriptPart[]
+  startedAt?: number
+  error?: string
+  stopped?: true
+}
+
+export type SidePanel = "changes" | "files" | "browser"
+
+export type WorkbenchTab =
+  | { id: string; kind: "file"; path: string; staged?: true }
+  | { id: string; kind: "browser"; url?: string }
+
+export type Session = {
+  id: string
+  title: string
+  draft: string
+  mode: Mode
+  modelId?: string
+  turns: Turn[]
+  files: Change[]
+  updatedAt?: number
+  sidePanel?: SidePanel
+  browserUrl?: string
+  workbenchTabs?: WorkbenchTab[]
+  activeWorkbenchTab?: string
+}
+
+export type SessionEdit = Partial<Session> | ((session: Session) => Partial<Session>)
+
+export function sessionStatus(session: Session, running: boolean) {
+  if (running) return { label: "Running", tone: "running" }
+  const turn = session.turns.at(-1)
+  if (!turn) return { label: "Draft", tone: "neutral" }
+  if (turn.error) return { label: "Failed", tone: "error" }
+  if (turn.stopped) return { label: "Stopped", tone: "neutral" }
+  if (session.files.length) return { label: "Review ready", tone: "success" }
+  return { label: "Complete", tone: "neutral" }
+}
+
+export function recentSessions(sessions: Session[]) {
+  return [...sessions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+}
+
+export function workbenchTabs(session: Session): WorkbenchTab[] {
+  return session.workbenchTabs ?? [{ kind: "browser", id: session.id, url: session.browserUrl }]
+}
+
+export function activeWorkbenchTab(session: Session, tabs: WorkbenchTab[], hasChanges: boolean) {
+  const active = session.activeWorkbenchTab
+  if (active === "changes") return hasChanges ? "changes" : "files"
+  if (active && (active === "files" || tabs.some((tab) => tab.id === active))) return active
+  return session.sidePanel === "browser" && tabs[0]?.kind === "browser"
+    ? tabs[0].id
+    : hasChanges && session.sidePanel !== "files" ? "changes" : "files"
+}
+
+export type Project = {
+  directory: string
+  sessions: Session[]
+  tabs: string[]
+  active?: string
+}
+
+export type DesktopState = { projects: Project[]; directory?: string }
+
+const storageKey = "helios.workspace.v1"
+
+export function loadDesktop(): DesktopState {
+  try {
+    const saved: DesktopState | null = JSON.parse(localStorage.getItem(storageKey) ?? "null")
+    if (saved && Array.isArray(saved.projects)) return saved
+  } catch {
+    // A fresh workspace is still usable if local storage is unavailable.
+  }
+  return { projects: [] }
+}
+
+export function saveDesktop(state: DesktopState) {
+  localStorage.setItem(storageKey, JSON.stringify(state))
+}
+
+export function uid() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16)).join("-")
+}
+
+export function projectName(directory: string) {
+  return directory.split(/[\\/]/).filter(Boolean).at(-1) ?? directory
+}
+
+export function addProject(state: DesktopState, directory: string, defaults: Pick<Session, "mode" | "modelId">): DesktopState {
+  if (state.projects.some((project) => project.directory === directory)) return { ...state, directory }
+  return { ...state, directory, projects: [...state.projects, addSession({ directory, sessions: [], tabs: [] }, uid(), defaults)] }
+}
+
+export function editProject(state: DesktopState, directory: string, edit: (project: Project) => Project): DesktopState {
+  return { ...state, projects: state.projects.map((project) => project.directory === directory ? edit(project) : project) }
+}
+
+export function addSession(project: Project, id: string, defaults: Pick<Session, "mode" | "modelId">): Project {
+  const session: Session = { id, title: "New session", draft: "", ...defaults, turns: [], files: [], updatedAt: Date.now() }
+  return { ...project, sessions: [session, ...project.sessions], tabs: [...project.tabs, id], active: id }
+}
+
+export function openSession(project: Project, id: string): Project {
+  return { ...project, active: id, tabs: project.tabs.includes(id) ? project.tabs : [...project.tabs, id] }
+}
+
+export function closeSession(project: Project, id: string): Project {
+  const index = project.tabs.indexOf(id)
+  const tabs = project.tabs.filter((tab) => tab !== id)
+  const active = project.active === id ? tabs[index] ?? tabs[index - 1] : project.active
+  return { ...project, tabs, active }
+}
+
+export function deleteSession(project: Project, id: string): Project {
+  const sessions = project.sessions.filter((session) => session.id !== id)
+  const next = { ...closeSession(project, id), sessions }
+  return project.active === id && !next.active && sessions[0] ? openSession(next, sessions[0].id) : next
+}
+
+export function editSession(project: Project, id: string, edit: (session: Session) => Session): Project {
+  return { ...project, sessions: project.sessions.map((session) => session.id === id ? edit(session) : session) }
+}

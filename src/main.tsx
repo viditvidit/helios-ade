@@ -1,0 +1,24 @@
+import { createMemoryHistory, createRootRouteWithContext, createRouter, RouterProvider } from "@tanstack/react-router"
+import { createRoot } from "react-dom/client"
+import { Desktop } from "./app/desktop"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { PreferencesProvider } from "./shared/preferences"
+import type { WorkspaceRunner } from "./shared/runner"
+import "./styles/app.css"
+
+const root = createRootRouteWithContext<{ runner?: WorkspaceRunner }>()({
+  component: DesktopRoute,
+})
+
+function DesktopRoute() {
+  const { runner } = root.useRouteContext()
+  return <Desktop runner={runner} />
+}
+
+export function createDesktopRouter(runner?: WorkspaceRunner) {
+  return createRouter({ routeTree: root, history: createMemoryHistory(), context: { runner } })
+}
+
+createRoot(document.getElementById("root")!).render(
+  <PreferencesProvider><TooltipProvider><RouterProvider router={createDesktopRouter()} /></TooltipProvider></PreferencesProvider>,
+)

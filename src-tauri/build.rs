@@ -1,0 +1,20 @@
+fn main() {
+    println!("cargo:rerun-if-changed=icons");
+
+    let commands = &[
+        "browser_control",
+        "project_files",
+        "project_file",
+        "project_search",
+        "project_changes",
+        "project_diff",
+        "project_branches",
+        "project_git_action",
+        "terminal_attach",
+        "terminal_control",
+        "terminal_discard",
+    ];
+    let manifest = tauri_build::AppManifest::new().commands(commands);
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
+        .expect("failed to prepare Helios");
+}
