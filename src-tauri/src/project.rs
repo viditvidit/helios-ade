@@ -9,6 +9,8 @@ use std::{
 
 use serde::Serialize;
 
+pub mod git_actions;
+
 const LIST_LIMIT: usize = 500;
 const PREVIEW_LIMIT: u64 = 128 * 1024;
 
@@ -392,7 +394,7 @@ fn git_error(stderr: &[u8]) -> String {
     let message = String::from_utf8_lossy(stderr);
     let message = message.trim();
     if message.is_empty() {
-        "Git could not read the project.".into()
+        "The Git command failed.".into()
     } else {
         message.into()
     }
@@ -413,6 +415,8 @@ pub struct GitChange {
 pub struct GitChanges {
     repository: bool,
     branch: Option<String>,
+    detached: bool,
+    has_staged: bool,
     entries: Vec<GitChange>,
     total_files: usize,
     truncated: bool,
@@ -507,6 +511,8 @@ pub async fn project_changes(directory: String) -> Result<GitChanges, String> {
                 return Ok(GitChanges {
                     repository: false,
                     branch: None,
+                    detached: false,
+                    has_staged: false,
                     entries: Vec::new(),
                     total_files: 0,
                     truncated: false,
@@ -544,6 +550,7 @@ pub async fn project_changes(directory: String) -> Result<GitChanges, String> {
         let mut unstaged = change_counts(&root, None).unwrap_or_default();
         let mut entries = Vec::new();
         let mut total_files = 0;
+        let mut has_staged = false;
         let mut rows = changes.split(|byte| *byte == 0);
         while let Some(row) = rows.next() {
             let Some(path) = row.get(3..) else { continue };
@@ -562,6 +569,8 @@ pub async fn project_changes(directory: String) -> Result<GitChanges, String> {
                 continue;
             };
             total_files += 1;
+            has_staged |= matches!(row[0], b'M' | b'A' | b'D' | b'R' | b'C' | b'T')
+                && !matches!(&row[..2], b"DD" | b"AU" | b"UD" | b"UA" | b"DU" | b"AA" | b"UU");
             if entries.len() == LIST_LIMIT {
                 continue;
             }
@@ -587,17 +596,27 @@ pub async fn project_changes(directory: String) -> Result<GitChanges, String> {
             });
         }
         let truncated = total_files > LIST_LIMIT;
-        let branch = git_output(
+        let current_branch = git_output(
             &root,
-            &["symbolic-ref", "--quiet", "--short", "HEAD"].map(OsStr::new),
+            &["symbolic-ref", "--quiet", "HEAD"].map(OsStr::new),
         )
-        .or_else(|_| git_output(&root, &["rev-parse", "--short", "HEAD"].map(OsStr::new)))
         .ok()
-        .and_then(|output| String::from_utf8(output).ok())
-        .map(|branch| branch.trim_end().to_owned());
+        .and_then(|output| {
+            let name = std::str::from_utf8(&output).ok()?.trim_end();
+            name.strip_prefix("refs/heads/").map(str::to_owned)
+        });
+        let detached = current_branch.is_none();
+        let branch = current_branch.or_else(|| {
+            git_output(&root, &["rev-parse", "--short", "HEAD"].map(OsStr::new))
+                .ok()
+                .and_then(|output| String::from_utf8(output).ok())
+                .map(|branch| branch.trim_end().to_owned())
+        });
         Ok(GitChanges {
             repository: true,
             branch,
+            detached,
+            has_staged,
             entries,
             total_files,
             truncated,

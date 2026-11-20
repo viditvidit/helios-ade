@@ -50,12 +50,13 @@ export function workbenchTabs(session: Session): WorkbenchTab[] {
   return session.workbenchTabs ?? [{ kind: "browser", id: session.id, url: session.browserUrl }]
 }
 
-export function activeWorkbenchTab(session: Session, tabs = workbenchTabs(session)) {
+export function activeWorkbenchTab(session: Session, tabs: WorkbenchTab[], hasChanges: boolean) {
   const active = session.activeWorkbenchTab
-  if (active && (active === "files" || active === "changes" || tabs.some((tab) => tab.id === active))) return active
+  if (active === "changes") return hasChanges ? "changes" : "files"
+  if (active && (active === "files" || tabs.some((tab) => tab.id === active))) return active
   return session.sidePanel === "browser" && tabs[0]?.kind === "browser"
     ? tabs[0].id
-    : session.sidePanel === "files" ? "files" : "changes"
+    : hasChanges && session.sidePanel !== "files" ? "changes" : "files"
 }
 
 export type Project = {

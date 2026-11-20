@@ -5,7 +5,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BrowserPane, discardBrowser } from "./browser-pane"
 import { Changes, workingTreeFileRevision } from "./changes"
 import type { FileRevision } from "./file-diff"
-import type { useWorkingTree } from "./changes"
+import { workingTreeChangeCount } from "./project-git"
+import type { WorkingTree } from "./project-git"
 import { FileTypeIcon, fileName } from "./file-types"
 import { IconButton } from "@/components/icon-button"
 import { usePreferences } from "@/shared/preferences"
@@ -27,11 +28,12 @@ export function Workbench({ directory, session, edit, workingTree }: {
   directory: string
   session: Session
   edit: (update: SessionEdit) => void
-  workingTree: ReturnType<typeof useWorkingTree>
+  workingTree: WorkingTree
 }) {
   const { preferences } = usePreferences()
   const tabs = workbenchTabs(session)
-  const active = activeWorkbenchTab(session, tabs)
+  const hasChanges = workingTreeChangeCount(workingTree.data, session.files) > 0
+  const active = activeWorkbenchTab(session, tabs, hasChanges)
   const heading = useRef<HTMLElement>(null)
   const previous = useRef(active)
   const focusTab = useRef(false)
@@ -51,7 +53,7 @@ export function Workbench({ directory, session, edit, workingTree }: {
     }
     focusTab.current = false
     previous.current = active
-  }, [active, tabs.length])
+  }, [active, hasChanges, tabs.length])
 
   function select(id: string) {
     if (active === id) return
@@ -78,7 +80,7 @@ export function Workbench({ directory, session, edit, workingTree }: {
   function close(tab: WorkbenchTab, restoreFocus: boolean) {
     const index = tabs.findIndex((entry) => entry.id === tab.id)
     const remaining = tabs.filter((entry) => entry.id !== tab.id)
-    const fallback = remaining[index]?.id ?? remaining[index - 1]?.id ?? (tab.kind === "file" ? "files" : "changes")
+    const fallback = remaining[index]?.id ?? remaining[index - 1]?.id ?? (tab.kind === "browser" && hasChanges ? "changes" : "files")
     focusTab.current = restoreFocus
     edit({ workbenchTabs: remaining, activeWorkbenchTab: active === tab.id ? fallback : active })
     if (tab.kind === "browser") {
@@ -102,7 +104,9 @@ export function Workbench({ directory, session, edit, workingTree }: {
 
   function fileRevision(path: string, staged?: true): FileRevision | undefined {
     const tree = workingTree.data
-    if (tree?.repository) return workingTreeFileRevision(tree, path, staged ? "staged" : "unstaged")
+    if (tree?.repository) {
+      return (staged ? workingTreeFileRevision(tree, path, "staged") : undefined) ?? workingTreeFileRevision(tree, path, "unstaged")
+    }
     const report = session.files.find((file) => file.file === path && file.status !== "deleted")
     return report && { stage: "unstaged", reportedPatch: report.patch }
   }
@@ -110,7 +114,7 @@ export function Workbench({ directory, session, edit, workingTree }: {
   return <Tabs value={active} onValueChange={select} activationMode="manual" className="workbench">
     <header ref={heading} className="workbench-heading">
       <TabsList aria-label="Workspace tabs" className="workbench-tabs">
-        <TabsTrigger value="changes"><Icon icon={GitPullRequestIcon} size={15} />Changes</TabsTrigger>
+        {hasChanges && <TabsTrigger value="changes"><Icon icon={GitPullRequestIcon} size={15} />Changes</TabsTrigger>}
         <TabsTrigger value="files"><Icon icon={Folder01Icon} size={15} />Files</TabsTrigger>
         {tabs.map((tab) => {
           const url = tab.kind === "browser" ? browserAddresses[tab.id] ?? (preferences.browserRemember ? tab.url : undefined) : undefined
@@ -129,16 +133,16 @@ export function Workbench({ directory, session, edit, workingTree }: {
       <IconButton label="New browser tab" tooltip={false} className="workbench-add" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} /></IconButton>
     </header>
     {closeError && <p className="inspector-note" role="alert">{closeError}</p>}
-    <TabsContent value="changes" className="workbench-view" forceMount>
+    {hasChanges && <TabsContent value="changes" className="workbench-view" forceMount>
       <Changes directory={directory} reported={session.files} openFile={openFile} workingTree={workingTree} />
-    </TabsContent>
+    </TabsContent>}
     <TabsContent value="files" className="workbench-view" forceMount>
-      <ProjectFiles directory={directory} openFile={openFile} />
+      <ProjectFiles key={workingTree.filesRevision} directory={directory} openFile={openFile} onRefresh={workingTree.refresh} />
     </TabsContent>
     {tabs.map((tab) => tab.kind === "file"
       ? <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount>
           <ProjectFile key={String(tab.staged)} directory={directory} path={tab.path} staged={tab.staged}
-            revision={fileRevision(tab.path, tab.staged)} />
+            revision={fileRevision(tab.path, tab.staged)} refreshKey={workingTree.revision} />
         </TabsContent>
       : <TabsContent key={tab.id} value={tab.id} className="workbench-view">
           {active === tab.id && <BrowserPane tabId={tab.id} url={tab.url} onUrl={(url) => saveUrl(tab.id, url)} />}

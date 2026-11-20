@@ -4,10 +4,10 @@ import { useDefaultLayout } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { AssistantWorkspace } from "@/features/conversation"
-import type { useWorkingTree } from "@/features/workbench"
+import { Workbench, workingTreeChangeCount } from "@/features/workbench"
+import type { WorkingTree } from "@/features/workbench"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { SessionRouteFrame } from "@/components/session-frame"
-import { Workbench } from "@/features/workbench"
 import type { Session, SessionEdit } from "@/features/sessions"
 
 const TerminalPane = lazy(() => import("@/features/terminal/terminal-pane"))
@@ -20,7 +20,7 @@ type WorkspaceProps = {
   recent: ReactNode
   sidePane: boolean
   terminal: boolean
-  workingTree: ReturnType<typeof useWorkingTree>
+  workingTree: WorkingTree
   edit: (update: SessionEdit) => void
   send: (prompt: string) => Promise<void>
   stop: () => void
@@ -39,7 +39,8 @@ export function Workspace({ directory, session, runner, running, recent, sidePan
           <ResizablePanel id="chat" minSize={sidePane ? "38%" : 0}>
             <div className="chat-pane">
               <AssistantWorkspace directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
-                running={running} recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} />
+                running={running} updatingFiles={workingTree.updatingFiles} changeCount={workingTreeChangeCount(workingTree.data, session.files)}
+                recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} />
             </div>
           </ResizablePanel>
           {sidePane && <>

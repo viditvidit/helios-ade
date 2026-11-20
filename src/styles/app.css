@@ -85,6 +85,37 @@ body { -webkit-user-select: none; user-select: none; }
 .workspace-branch { max-width: 100%; font-size: 12px; }
 .workspace-branch > span { min-width: 0; overflow-wrap: anywhere; }
 .titlebar-actions { display: flex; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
+.titlebar-actions > .titlebar-git[data-slot="button"] { flex: 0 1 auto; min-width: 0; border-radius: var(--radius-pill); color: var(--muted-foreground); }
+.titlebar-git .workspace-branch > span { overflow: hidden; text-overflow: ellipsis; }
+.git-menu {
+  z-index: 50; width: min(328px, var(--radix-popover-content-available-width)); max-height: var(--radix-popover-content-available-height);
+  overflow: auto; padding: 5px; border: 1px solid var(--border); border-radius: var(--radius-2xl); background: var(--popover);
+  color: var(--popover-foreground); box-shadow: 0 6px 24px rgb(0 0 0 / .14); outline: none;
+}
+.git-menu [data-slot="input-group"] { --radius: 14px; }
+.git-menu-option { min-height: 30px; border-radius: var(--radius-xl); }
+.git-menu-option > svg:first-child { color: var(--muted-foreground); }
+.git-menu-option[data-checked="true"] { opacity: 1; }
+.git-branch-row { display: flex; align-items: center; min-width: 0; gap: 2px; padding-inline-end: 3px; border-radius: var(--radius-xl); }
+.git-branch-row:has([data-selected="true"]), .git-branch-row:focus-within { background: var(--muted); }
+.git-branch-row > .git-menu-option { flex: 1; min-width: 0; background: transparent; }
+.git-branch-controls { display: flex; flex: none; gap: 2px; }
+.git-branch-controls button { color: var(--muted-foreground); }
+.git-menu-footer { display: flex; flex-wrap: wrap; gap: 4px; border-block-start: 1px solid var(--border); padding: 3px 4px 1px; }
+.git-menu-footer button { flex: 1 0 auto; }
+.git-menu :is(.git-branch-controls, .git-menu-footer) button:disabled { background: transparent; opacity: .55; }
+.git-menu :is([data-action="create"], [data-action="commit"]) { --git-action-color: var(--success); }
+.git-menu [data-action="pull"] { --git-action-color: var(--syntax-name); }
+.git-menu [data-action="push"] { --git-action-color: var(--syntax-keyword); }
+.git-menu [data-action] > svg:first-child { color: var(--git-action-color, var(--muted-foreground)); }
+.git-menu-option:not([data-selected="true"]) [data-slot="command-shortcut"] { visibility: hidden; }
+.git-menu button:focus-visible { background: var(--accent); color: var(--foreground); }
+.git-menu button[data-action="delete"]:enabled:is(:hover, :focus-visible) { background: var(--destructive-background); color: var(--destructive); }
+.git-menu-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 8px; }
+.git-menu-form input { flex: 1 1 130px; height: 30px; border-radius: var(--radius-xl); }
+.git-menu-form button[data-action="delete"]:enabled { color: var(--destructive); }
+.git-delete-prompt { flex-basis: 100%; font-size: 12px; overflow-wrap: anywhere; }
+.git-menu-note { padding: 4px 8px; color: var(--muted-foreground); font-size: 12px; overflow-wrap: anywhere; }
 .titlebar [aria-pressed="false"] { color: var(--muted-foreground); }
 :is(.titlebar, .workspace-sidebar, .workbench, .terminal-pane) [data-slot="button"] { border-radius: var(--radius-md); }
 .thread-menu, .workspace-menu { z-index: 50; min-width: 150px; max-height: min(60dvh, 360px); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px; background: var(--popover); box-shadow: 0 6px 24px rgb(0 0 0 / .14); }
@@ -363,13 +394,14 @@ button.activity-row:hover { background: var(--accent); }
 .change-group-toggle > span { font-variant-numeric: tabular-nums; opacity: .7; }
 .change-row { position: relative; isolation: isolate; display: flex; align-items: center; gap: 3px; min-height: 28px; padding-inline: 10px; border-radius: calc(var(--radius-lg) - 1px); }
 .change-card[data-expanded] .change-row { border-end-start-radius: 0; border-end-end-radius: 0; }
-.change-row:has(.change-disclosure:hover) { background: var(--accent); }
+.change-row:has(.change-disclosure:hover, .change-open-file:hover, .change-stage-file:hover) { background: var(--accent); }
 .change-disclosure { position: absolute; inset: 0; border-radius: inherit; cursor: pointer; }
 .desktop .change-disclosure:focus-visible { background: var(--accent); }
 .change-file-name { display: flex; align-items: center; min-width: 0; gap: 6px; font-size: 13px; line-height: 18px; }
 .change-file-name, .change-row-meta { position: relative; pointer-events: none; }
-.change-open-file { position: relative; z-index: 1; }
-.change-open-file:not(:hover, :focus-visible) { color: var(--muted-foreground); }
+.change-open-file, .change-stage-file { position: relative; z-index: 1; }
+:is(.change-open-file, .change-stage-file):not(:hover, :focus-visible) { color: var(--muted-foreground); }
+.change-stage-file:disabled { pointer-events: auto; }
 @media (hover: hover) and (pointer: fine) {
   .change-row:not(:hover, :focus-within) > .change-open-file { opacity: 0; pointer-events: none; }
 }
@@ -380,8 +412,6 @@ button.activity-row:hover { background: var(--accent); }
 .change-row-meta { display: flex; flex: none; align-items: center; gap: 7px; margin-inline-start: auto; }
 .change-kind { color: var(--muted-foreground); font-size: 11px; }
 .change-kind[data-kind="deleted"] { color: var(--diff-deletions); }
-.change-chevron { flex: none; }
-.change-card[data-expanded] .change-chevron { transform: rotate(90deg); }
 .change-card { margin-block: 2px; border: 1px solid transparent; border-radius: var(--radius-lg); }
 .change-card:is([data-expanded], :has(.diff-reveal)) { margin-block: 2px 6px; border-color: var(--border); background: var(--card); }
 .diff-counts { display: inline-flex; flex: none; gap: 5px; font: 600 11px/1.4 var(--font-mono); font-variant-numeric: tabular-nums; }
@@ -389,9 +419,6 @@ button.activity-row:hover { background: var(--accent); }
 .diff-deletions { color: var(--diff-deletions); }
 .diff-reveal { display: flex; flex-direction: column; max-height: min(340px, 48dvh); overflow: hidden; border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px); }
 .diff-card-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding-block-end: 4px; border-block-start: 1px solid var(--border); }
-@media (prefers-reduced-motion: no-preference) {
-  .change-chevron { transition: transform 140ms cubic-bezier(.2, 0, 0, 1); }
-}
 .patch { overflow-x: auto; max-width: 100%; background: var(--card); font: 11px/1.75 var(--font-mono); tab-size: 4; }
 .patch :is(.meta, .hunk) { color: var(--muted-foreground); }
 .patch .hunk { background: var(--muted); }

@@ -6,7 +6,8 @@ import { DropdownMenu } from "radix-ui"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
-import { WorkspaceBranch } from "@/components/workspace-branch"
+import { GitMenu } from "@/features/workbench"
+import type { WorkingTree } from "@/features/workbench"
 import { Kbd } from "@/components/ui/kbd"
 import { TitlebarBrand } from "@/components/helios-mark"
 import { IconButton } from "@/components/icon-button"
@@ -26,7 +27,8 @@ function MenuContent({ align = "end", children }: { align?: "start" | "end"; chi
 type TitlebarProps = {
   project?: Project
   session?: Session
-  branch?: string
+  workingTree: WorkingTree
+  running: boolean
   sidebar: boolean
   nativeOverlay: boolean
   sidePane: boolean
@@ -36,7 +38,7 @@ type TitlebarProps = {
   toggleTerminal: () => void
 }
 
-export function Titlebar({ project, session, branch, sidebar, nativeOverlay, sidePane, terminal, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
+export function Titlebar({ project, session, workingTree, running, sidebar, nativeOverlay, sidePane, terminal, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
   const started = Boolean(session?.turns.length)
 
   return <header className="titlebar app-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
@@ -54,7 +56,7 @@ export function Titlebar({ project, session, branch, sidebar, nativeOverlay, sid
     </div>
     <TitlebarBrand nativeOverlay={nativeOverlay} />
     <div className="titlebar-actions">
-      {!started && branch && <WorkspaceBranch branch={branch} />}
+      {project && workingTree.data?.repository && <GitMenu key={project.directory} directory={project.directory} workingTree={workingTree} running={running} />}
       <IconButton label="Toggle terminal" tooltip={false} aria-pressed={terminal} disabled={!session} onClick={toggleTerminal}><Icon icon={ComputerTerminal01Icon} /></IconButton>
       {session &&
         <IconButton label="Toggle workbench" tooltip={false} aria-pressed={sidePane} onClick={toggleSidePane}><Icon icon={SidebarRightIcon} /></IconButton>

@@ -11,6 +11,8 @@
     "allow-project-search",
     "allow-project-changes",
     "allow-project-diff",
+    "allow-project-branches",
+    "allow-project-git-action",
     "allow-terminal-attach",
     "allow-terminal-control",
     "allow-terminal-discard"

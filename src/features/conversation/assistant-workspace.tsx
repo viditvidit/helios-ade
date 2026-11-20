@@ -20,6 +20,8 @@ type Props = {
   session: Session
   runner?: WorkspaceRunner
   running: boolean
+  updatingFiles: boolean
+  changeCount: number
   recent: ReactNode
   edit: (update: Partial<Session>) => void
   send: (prompt: string) => Promise<void>
@@ -27,14 +29,14 @@ type Props = {
   reviewChanges: () => void
 }
 
-export function AssistantWorkspace({ directory, branch, session, runner, running, recent, edit, send, stop, reviewChanges }: Props) {
+export function AssistantWorkspace({ directory, branch, session, runner, running, updatingFiles, changeCount, recent, edit, send, stop, reviewChanges }: Props) {
   const { preferences } = usePreferences()
   const scroller = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
   const following = useRef(true)
   const [atLatest, setAtLatest] = useState(true)
   const empty = session.turns.length === 0
-  const canSend = !!runner && !running && !!session.draft.trim()
+  const canSend = !!runner && !running && !updatingFiles && !!session.draft.trim()
 
   useLayoutEffect(() => {
     const scroll = scroller.current
@@ -118,9 +120,9 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
       <div className="conversation-content" ref={transcript}>
         {identity}
         <ConversationTimeline turns={session.turns} running={running} />
-        {ready && <div className="review-summary">
+        {ready && changeCount > 0 && <div className="review-summary">
           <Icon icon={GitPullRequestIcon} />
-          <div><strong>Changes ready to review</strong><p>{session.files.length} {session.files.length === 1 ? "file" : "files"} changed</p></div>
+          <div><strong>Changes ready to review</strong><p>{changeCount} {changeCount === 1 ? "file" : "files"} changed</p></div>
           <Button size="sm" variant="outline" onClick={reviewChanges}>View changes</Button>
         </div>}
       </div>

@@ -1,6 +1,6 @@
-import { ArrowRight01Icon, ArrowUpRight01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { Add01Icon, ArrowRight01Icon, ArrowUpRight01Icon, MinusSignIcon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react"
-import { useEffect, useId, useMemo, useState } from "react"
+import { useId, useMemo, useState } from "react"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/icon-button"
 import { ScrollEdges } from "@/components/scroll-edges"
@@ -8,12 +8,10 @@ import type { Change } from "@/shared/runner"
 import { FileDiff } from "./file-diff"
 import type { ChangeStage, FileRevision } from "./file-diff"
 import { FileTypeIcon, fileName } from "./file-types"
-import { useProjectRead } from "./project-read"
+import { workingTreeChangeCount } from "./project-git"
+import type { Counts, GitChange, GitChanges, WorkingTree } from "./project-git"
 import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./project-search"
 
-type Counts = { additions?: number | null; deletions?: number | null }
-type GitChange = { path: string; previous_path?: string | null; index: string; worktree: string; deleted: boolean; staged_counts: Counts | null; unstaged_counts: Counts | null }
-type GitChanges = { repository: boolean; branch?: string | null; entries: GitChange[]; total_files?: number; truncated: boolean; totals: Counts | null }
 type ChangedFile = { path: string; revision: FileRevision; counts: Counts | null; deleted: boolean; moved?: boolean; canOpen: boolean }
 
 const stages = [{ stage: "staged", label: "Staged" }, { stage: "unstaged", label: "Unstaged" }] as const
@@ -41,17 +39,6 @@ export function workingTreeFileRevision(data: GitChanges, path: string, stage: C
     .find((entry) => entry.revision.stage === stage)?.revision
 }
 
-export function useWorkingTree(directory: string | undefined) {
-  const result = useProjectRead<GitChanges>("project_changes", directory)
-  const { refresh } = result
-  useEffect(() => {
-    if (!directory) return
-    window.addEventListener("focus", refresh)
-    return () => window.removeEventListener("focus", refresh)
-  }, [directory, refresh])
-  return result
-}
-
 function DiffCounts({ additions, deletions, label, compact }: Counts & { label?: string; compact?: boolean }) {
   if (additions == null || deletions == null || !Number.isFinite(additions) || !Number.isFinite(deletions) || (compact && !additions && !deletions)) return null
   return <span className="diff-counts" role="group" aria-label={(label ? label + ": " : "") + additions + " additions, " + deletions + " deletions"}>
@@ -75,20 +62,21 @@ function ExpandedDiff({ id, directory, entry, refreshKey }: {
   </motion.div>
 }
 
-function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile }: {
+function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile, stageFile, busy }: {
   directory: string; entry: ChangedFile; expanded: boolean; refreshKey: number
   toggle: () => void; openFile: (path: string, revision: FileRevision) => void
+  stageFile?: () => void; busy: boolean
 }) {
   const id = useId()
   const name = fileName(entry.path)
   const folder = entry.path.slice(0, entry.path.length - name.length)
   const pathHint = entry.revision.previousPath ? entry.revision.previousPath + " → " + entry.path : entry.path
+  const staged = entry.revision.stage === "staged"
   return <li className="change-card" data-expanded={expanded || undefined}>
     <div className="change-row">
       <button type="button" className="change-disclosure" aria-labelledby={id + "-name"} aria-description={pathHint}
         aria-expanded={expanded} aria-controls={expanded ? id : undefined} onClick={toggle} />
       <span className="change-file-name" title={pathHint}>
-        <Icon icon={ArrowRight01Icon} size={14} className="change-chevron" />
         <FileTypeIcon path={entry.path} />
         <span className="change-path">
           {expanded && folder && <span className="change-directory" aria-hidden="true">{folder}</span>}
@@ -104,6 +92,10 @@ function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile }:
           {entry.counts && <DiffCounts {...entry.counts} compact />}
         </>}
       </span>
+      {stageFile && <IconButton className="change-stage-file" label={(staged ? "Unstage " : "Stage ") + name} size="icon-xs"
+        disabled={busy} onClick={stageFile}>
+        <Icon icon={staged ? MinusSignIcon : Add01Icon} size={14} />
+      </IconButton>}
     </div>
     <AnimatePresence initial={false}>
       {expanded && <ExpandedDiff id={id} directory={directory} entry={entry} refreshKey={refreshKey} />}
@@ -119,7 +111,7 @@ export function Changes({ directory, reported, openFile, workingTree }: {
   directory: string
   reported: Change[]
   openFile: (path: string, revision: FileRevision) => void
-  workingTree: ReturnType<typeof useWorkingTree>
+  workingTree: WorkingTree
 }) {
   const { data, error, refresh, revision } = workingTree
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
@@ -139,7 +131,7 @@ export function Changes({ directory, reported, openFile, workingTree }: {
   const visible = !term ? entries : entries.filter((entry) => scope === "names"
     ? entry.path.toLowerCase().includes(nameTerm) || entry.revision.previousPath?.toLowerCase().includes(nameTerm)
     : contentMatches.has(entry.path))
-  const fileCount = useReported ? reported.length : data?.total_files ?? 0
+  const fileCount = workingTreeChangeCount(data, reported)
   const total = useReported
     ? reported.reduce((sum, file) => ({ additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }), { additions: 0, deletions: 0 })
     : data?.totals
@@ -182,7 +174,12 @@ export function Changes({ directory, reported, openFile, workingTree }: {
                   if (next.has(key)) next.delete(key)
                   else next.add(key)
                   return next
-                })} openFile={openFile} />
+                })} openFile={openFile} busy={workingTree.busy}
+                stageFile={data?.repository ? () => void workingTree.act({
+                  kind: stage === "staged" ? "unstage" : "stage",
+                  path: entry.path,
+                  previousPath: entry.moved ? entry.revision.previousPath : undefined,
+                }) : undefined} />
             })}
           </ul>
         </section>

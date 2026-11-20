@@ -5,7 +5,7 @@ export type TextPreview = { text: string | null; truncated: boolean }
 type ReadResult<T> = { key: string } & ({ data: T } | { error: string })
 type ReadOptions = { staged?: boolean; untracked?: boolean; previousPath?: string; fullContext?: boolean }
 
-export function useProjectRead<T>(command: string, directory: string | undefined, path = "", options?: ReadOptions) {
+export function useProjectRead<T>(command: string, directory: string | undefined, path = "", options?: ReadOptions, refreshKey?: number) {
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(() => setRevision((value) => value + 1), [])
   const [result, setResult] = useState<ReadResult<T>>()
@@ -19,7 +19,7 @@ export function useProjectRead<T>(command: string, directory: string | undefined
       .then((data) => { if (!cancelled) setResult({ key, data }) })
       .catch((error: unknown) => { if (!cancelled) setResult({ key, error: String(error) }) })
     return () => { cancelled = true }
-  }, [command, directory, key, revision])
+  }, [command, directory, key, revision, refreshKey])
 
   return {
     data: current && "data" in current ? current.data : undefined,

@@ -8,6 +8,8 @@ fn main() {
         "project_search",
         "project_changes",
         "project_diff",
+        "project_branches",
+        "project_git_action",
         "terminal_attach",
         "terminal_control",
         "terminal_discard",

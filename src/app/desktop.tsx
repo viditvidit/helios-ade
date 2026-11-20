@@ -55,6 +55,7 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
   const nativeOverlay = isTauri() && navigator.platform.startsWith("Mac")
   const terminal = activeId ? terminalDocks.has(activeId) : false
   const workingTree = useWorkingTree(directory)
+  const gitError = workingTree.actionError ?? (isTauri() ? workingTree.error : undefined)
   const { refresh: refreshWorkingTree } = workingTree
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "helios:projects", panelIds: showSidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
@@ -145,7 +146,7 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
         setSearchOpen(false)
         return
       }
-      if (document.querySelector('[data-slot="dialog-content"][data-state="open"], [data-slot="thread-menu"], [data-slot="workspace-menu"], [role="listbox"][data-state="open"]')) return
+      if (document.querySelector('[data-slot="dialog-content"][data-state="open"], [data-slot="thread-menu"], [data-slot="workspace-menu"], [data-slot="git-menu"], [role="listbox"][data-state="open"]')) return
       if (!event.shiftKey && key === ",") {
         event.preventDefault()
         if (settingsOpen) closeSettings()
@@ -233,7 +234,7 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
   }
 
   async function run(input: string) {
-    if (!directory || !session || !runner || inflight.current.has(session.id)) return
+    if (!directory || !session || !runner || workingTree.updatingFiles || inflight.current.has(session.id)) return
     const prompt = input.trim()
     if (!prompt) return
 
@@ -263,6 +264,7 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
       if (inflight.current.get(id) !== controller || controller.signal.aborted) return
       if (update.type === "changes") {
         updateSession(projectDirectory, id, (session) => ({ ...session, files: update.files }))
+        refreshWorkingTree()
       } else {
         updateTurn((turn) => {
           const last = turn.parts.at(-1)
@@ -292,7 +294,8 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
   return (
     <div className="desktop">
       {!settingsOpen && <Titlebar project={project} session={session} sidebar={showSidebar} sidePane={sidePane}
-        branch={workingTree.data?.branch ?? undefined} terminal={terminal} nativeOverlay={nativeOverlay}
+        workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
+        terminal={terminal} nativeOverlay={nativeOverlay}
         toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} toggleTerminal={toggleTerminal} />}
       <div className="desktop-body">
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
@@ -316,6 +319,13 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
                   <Icon icon={Alert02Icon} /><AlertTitle>Couldn’t close a deleted chat’s pane</AlertTitle>
                   <AlertDescription>Restart Helios to close any remaining preview or terminal.</AlertDescription>
                   <Button variant="ghost" size="xs" className="w-fit" onClick={() => setCleanupError(false)}>Dismiss</Button>
+                </Alert>}
+                {gitError && <Alert variant="destructive" className="desktop-alert">
+                  <Icon icon={Alert02Icon} /><AlertTitle>{workingTree.actionError ? "Git action failed" : "Couldn’t read Git status"}</AlertTitle>
+                  <AlertDescription className="whitespace-pre-line wrap-anywhere">{gitError}</AlertDescription>
+                  <Button variant="ghost" size="xs" className="w-fit" onClick={workingTree.actionError ? workingTree.dismissError : refreshWorkingTree}>
+                    {workingTree.actionError ? "Dismiss" : "Retry"}
+                  </Button>
                 </Alert>}
                 {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} /> : session && directory
                   ? <Workspace key={session.id} directory={directory} session={session} runner={runner} running={running.has(session.id)}

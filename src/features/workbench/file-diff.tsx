@@ -9,11 +9,11 @@ export type FileRevision = { stage: ChangeStage; previousPath?: string; untracke
 type GitDiff = { patch: string; preview: TextPreview | null; truncated: boolean }
 type DiffView = { lines: CodeLine[]; text: string; label: string; notice?: string; empty?: string }
 
-export function useFileDiff(directory: string, path: string, revision?: FileRevision, fullContext = false, source?: TextPreview) {
+export function useFileDiff(directory: string, path: string, revision?: FileRevision, fullContext = false, source?: TextPreview, refreshKey?: number) {
   const reported = revision?.reportedPatch
   const { data, error, refresh } = useProjectRead<GitDiff>("project_diff", revision && reported === undefined ? directory : undefined, path, {
     staged: revision?.stage === "staged", untracked: revision?.untracked ?? false, previousPath: revision?.previousPath, fullContext,
-  })
+  }, refreshKey)
   const view = useMemo<DiffView | undefined>(() => {
     if (!data && reported === undefined) return undefined
     const patch = data?.patch ?? reported ?? ""

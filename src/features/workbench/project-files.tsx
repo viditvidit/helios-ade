@@ -25,13 +25,13 @@ const FileMarkdown = lazy(() => import("./file-source").then(({ FileMarkdown }) 
 
 type FileList = { entries: { name: string; directory: boolean; ignored?: boolean }[]; truncated: boolean }
 
-export function ProjectFile({ directory, path, revision, staged }: {
-  directory: string; path: string; revision?: FileRevision; staged?: true
+export function ProjectFile({ directory, path, revision, staged, refreshKey }: {
+  directory: string; path: string; revision?: FileRevision; staged?: true; refreshKey: number
 }) {
-  const { data, error, refresh } = useProjectRead<TextPreview>("project_file", directory, path, { staged })
+  const { data, error, refresh } = useProjectRead<TextPreview>("project_file", directory, path, { staged: staged && revision?.stage === "staged" }, refreshKey)
   const [diff, setDiff] = useState(false)
   const showDiff = diff && revision !== undefined
-  const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data)
+  const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data, refreshKey)
   const [wrap, setWrap] = useState(false)
   const [preview, setPreview] = useState(true)
   const [match, setMatch] = useState<SourceMatch>()
@@ -103,7 +103,7 @@ function ProjectBranch({ directory, folder = "", level = 0, openFile, listings }
   </>
 }
 
-export function ProjectFiles({ directory, openFile }: { directory: string; openFile: (path: string) => void }) {
+export function ProjectFiles({ directory, openFile, onRefresh }: { directory: string; openFile: (path: string) => void; onRefresh: () => void }) {
   const [revision, setRevision] = useState(0)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [animateFolders, setAnimateFolders] = useState(true)
@@ -181,6 +181,7 @@ export function ProjectFiles({ directory, openFile }: { directory: string; openF
         cancelExpansion()
         setListings(new Map())
         setRevision((value) => value + 1)
+        onRefresh()
       }}>Refresh</Button>
     </div>
     <ProjectSearchInput target="project files" query={query} setQuery={setQuery} />
