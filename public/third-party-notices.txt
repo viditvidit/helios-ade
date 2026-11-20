@@ -1,4 +1,4 @@
-Codex SVG from https://github.com/pheralb/svgl/blob/main/static/library/codex_light.svg
+Codex, Cursor, Antigravity, and OpenCode SVGs from https://github.com/pheralb/svgl/tree/main/static/library
 
 MIT License
 

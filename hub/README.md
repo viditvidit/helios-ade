@@ -34,10 +34,11 @@ an unavailable account never silently falls back to another account.
 
 **Remove** hides an account and stops its idle managed process. Its native files,
 credentials, saved runs, and session bindings remain intact. Automatic detection
-cannot re-add it; **Removed accounts → Restore** explicitly re-enables the same
-account identity. Removal is blocked while the account has active or uncertain work.
+cannot re-add it; **Undo** after removal explicitly re-enables the same account identity. Settings
+does not show a removed-account history. **Rename** changes the display name in
+Settings and the model picker without changing native identity. Removal is blocked while the account has active or uncertain work.
 
-The Codex mark is from [SVGL](https://github.com/pheralb/svgl/blob/main/static/library/codex_light.svg),
+The Codex, Cursor, Antigravity, and OpenCode marks are from [SVGL](https://github.com/pheralb/svgl/blob/main/static/library/codex_light.svg),
 with its MIT notice in `public/third-party-notices.txt`.
 
 The hub supervises one Codex app-server process per account over stdio. New native
