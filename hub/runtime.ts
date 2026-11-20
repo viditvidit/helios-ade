@@ -82,6 +82,12 @@ export class Runtime {
     this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
     return this.accounts()
   }
+  renameAccount(id: unknown, name: unknown) {
+    if (typeof id !== "string" || !this.accounts().some(account => account.id === id)) throw new Error("This connection is no longer available. Refresh connections and try again.")
+    if (typeof name !== "string" || !name.trim() || name.length > 80) throw new Error("Enter a connection name (1–80 characters)")
+    this.store.db.prepare("UPDATE accounts SET name=? WHERE id=?").run(name.trim(), id)
+    return { id, name: name.trim() }
+  }
   async removeAccount(id: unknown) {
     if (typeof id !== "string" || !this.accounts(true).some(a => a.id === id)) throw new Error("Unknown account")
     if (this.removing.has(id)) throw new Error("Account removal is already in progress")
