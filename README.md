@@ -25,6 +25,31 @@ Open Settings from the titlebar or with Cmd+, on macOS and Ctrl+, elsewhere. Hel
 
 ## Connect a runner
 
+### Persistent hub storage
+
+The optional hub requires Node.js 24. Set `HELIOS_HUB_TOKEN` to a randomly generated
+secret of at least 32 characters, then run `npm run hub`. Enter that token on the
+desktop connection screen. The token stays in memory in the desktop client.
+The server listens only on `127.0.0.1:1421`; it is not a public network service.
+
+Use `npm run hub -- --data-dir /absolute/path` to override `~/.helios/hub`.
+That directory holds `state.sqlite` and content-addressed files in `artifacts/`.
+Projects reference directories; repository contents are not copied into SQLite.
+Stop the hub before backing up the entire directory, including SQLite sidecars.
+
+On the first connection to a hub, existing device conversations are imported by
+identity. Existing hub threads take precedence. The original device state is kept
+under `helios.workspace.pre-hub` in webview storage. Drafts and layout stay local.
+Subsequent connections load the hub without reimporting stale device history.
+Device-storage mode remains available, but offline changes after that initial
+import are not automatically synchronized.
+
+Concurrent stale writes are rejected, preserving the hub and local recovery copy.
+After a save failure, reload before making further shared edits. Automatic live
+cross-client refresh and agent execution are not yet connected to this storage API.
+
+`npm run check:hub` checks the service types; the usual build checks the renderer.
+
 Implement the `WorkspaceRunner` interface defined in [src/shared/runner.ts](src/shared/runner.ts) and pass the adapter to `createDesktopRouter(runner)` at the mount in [src/main.tsx](src/main.tsx). The adapter receives the project directory, session ID, prompt, mode, and optional model ID. It can expose a model catalog and stream text, tool results, or diffs. Honor its abort signal to support Stop. The shipped desktop starts with the runner disconnected.
 
 ## Source layout
