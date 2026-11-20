@@ -16,6 +16,7 @@
         "title": "Helios",
         "width": 1440,
         "height": 860,
+        "maximized": true,
         "minWidth": 560,
         "minHeight": 480,
         "titleBarStyle": "Overlay",

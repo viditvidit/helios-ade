@@ -101,8 +101,8 @@ body { -webkit-user-select: none; user-select: none; }
 .git-branch-row > .git-menu-option { flex: 1; min-width: 0; background: transparent; }
 .git-branch-controls { display: flex; flex: none; gap: 2px; }
 .git-branch-controls button { color: var(--muted-foreground); }
-.git-menu-footer { display: flex; flex-wrap: wrap; gap: 4px; border-block-start: 1px solid var(--border); padding: 3px 4px 1px; }
-.git-menu-footer button { flex: 1 0 auto; }
+.git-menu-footer { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; }
+.git-menu-footer button { flex: 1 0 68px; padding-inline: 4px; }
 .git-menu :is(.git-branch-controls, .git-menu-footer) button:disabled { background: transparent; opacity: .55; }
 .git-menu :is([data-action="create"], [data-action="commit"]) { --git-action-color: var(--success); }
 .git-menu [data-action="pull"] { --git-action-color: var(--syntax-name); }
