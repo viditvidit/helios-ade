@@ -18,9 +18,20 @@ export class HubClient implements WorkspaceRunner {
       headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(70_000),
     })
+    if (response.status === 404) throw new Error("This hub does not support the requested action. Restart the hub to load the latest version.")
+    if (response.status === 401) throw new Error("Hub access was rejected. Reconnect with the current access token.")
     const result = await response.json()
     if (!response.ok) throw new Error(result.error ?? `Hub returned ${response.status}`)
     return result as T
+  }
+  async downloadArchive(hash: string) {
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Invalid archive identity")
+    const response = await fetch(`http://127.0.0.1:1421/artifacts/${hash}`, { headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(30_000) })
+    if (!response.ok) throw new Error("Archive unavailable. Reconnect to the hub and try again.")
+    const url = URL.createObjectURL(await response.blob())
+    const link = document.createElement("a")
+    link.href = url; link.download = `codex-${hash.slice(0, 12)}.jsonl`; link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
   async catalog() {
     const catalog = await this.api<Catalog>("/catalog")
@@ -88,6 +99,8 @@ export class HubClient implements WorkspaceRunner {
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),
     })
+    if (response.status === 404) throw new Error("This hub does not support the requested action. Restart the hub to load the latest version.")
+    if (response.status === 401) throw new Error("Hub access was rejected. Reconnect with the current access token.")
     const result = await response.json()
     if (!response.ok) throw new Error(result.error ?? `Hub returned ${response.status}`)
     validateProjects(result.projects)
@@ -128,6 +141,10 @@ export class HubClient implements WorkspaceRunner {
     }
     this.runtime = await this.api<RuntimeView>("/runtime")
     localStorage.setItem(importKey, "complete")
+    return this.restore(snapshot, local)
+  }
+  private restore(snapshot: HubSnapshot, local: DesktopState) {
+    for (const project of snapshot.projects) this.identities.set(project.directory, project)
     const restored: DesktopState = { directory: local.directory ?? snapshot.projects[0]?.directory, projects: snapshot.projects.map(p => {
       const view = local.projects.find(v => v.directory === p.directory)
       return { ...p, tabs: view?.tabs.filter(id => p.sessions.some(t => t.id === id)) ?? [], active: view?.active,
@@ -135,6 +152,13 @@ export class HubClient implements WorkspaceRunner {
     }) }
     this.previous = JSON.stringify(this.projectData(restored))
     return restored
+  }
+  async importCodex(local: DesktopState, accountId: string, selections: import("@/shared/imports").ImportSelection[]) {
+    await this.save(local)
+    const snapshot = await this.api<HubSnapshot>("/imports/codex", { accountId, selections, expectedRevision: this.revision })
+    validateProjects(snapshot.projects)
+    this.revision = snapshot.revision
+    return this.restore(snapshot, local)
   }
   save(state: DesktopState) {
     const projects = this.projectData(state)

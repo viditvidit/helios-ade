@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { DesktopState } from "../sessions/workspace-state"
 import type { WorkspaceRunner } from "@/shared/runner"
+import { ImportSettings } from "./import-settings"
 import { HubClient } from "./client"
 import { RuntimeRequests, RuntimeSettings, useRuntimeControls } from "./runtime-controls"
 
@@ -27,7 +28,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     finally { setBusy(false) }
   }
 
-  return <Desktop runner={runner ?? client} persistence={client} connecting={busy}
+  return <Desktop runner={runner ?? client} persistence={client} connecting={busy} downloadArchive={client ? hash => client.downloadArchive(hash) : undefined}
     runtimeRequests={client && <RuntimeRequests client={client} controls={controls} />}
     agentSettings={(state, restore) => <>
       <div className="settings-card min-w-0 p-4">
@@ -44,5 +45,6 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
         </form>}
       </div>
       {client && <RuntimeSettings client={client} controls={controls} />}
+      {client && <ImportSettings client={client} accounts={controls.catalog.accounts} state={state} restore={restore} lock={setBusy} />}
     </>} />
 }

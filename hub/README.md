@@ -73,7 +73,7 @@ ownership lock is automatically released by the OS after a crash. Graceful hub
 shutdown terminates its managed process groups and marks affected runs for
 reconciliation. This does not promise exactly-once external side effects.
 
-Phase 2 covers local execution. Remote hosts, native history import, participant
+Phase 2 covers local execution. Remote hosts, participant
 handoffs, and isolated worker worktrees remain later phases. Account login changes
 are blocked while that account has active or uncertain runs.
 
@@ -83,3 +83,26 @@ Validation commands (compilation only):
 npm run check:hub
 npm run build
 ```
+
+## Local Codex imports (Phase 3)
+
+Settings → Agent → Import Codex chats discovers JSONL transcripts in the selected
+connection's `sessions` and `archived_sessions` folders. Select up to 20 chats and
+map each to an existing or new absolute project directory on the hub computer.
+Discovery is limited to 2,000 files; each transcript is limited to 32 MB. Skipped
+sources and malformed records are reported, never represented as complete history.
+
+Imports retain native IDs, host/home provenance, and a content-addressed copy of the
+original transcript. The chat notice can download that archive. Text messages are
+normalized for viewing; tool records and embedded attachment data remain in the
+archive. External attachment files are not copied; their references may become
+unavailable. Reimport uses deterministic identities and updates the existing chat.
+Project mapping and provenance commit atomically with a durable event; conflicting
+workspace revisions abort the import. Source files and credentials are untouched.
+
+This adapter reports **history only**: the native Codex store does not provide a
+verified exclusive ownership lease through the filesystem importer. Helios blocks
+execution for imported IDs, rather than silently creating or resuming a native
+conversation. Native continuation remains unavailable until ownership can be
+established. Discovery/import starts no Codex runtime. Antigravity, Cursor, OpenCode,
+and remote-store import remain outside this phase.

@@ -24,6 +24,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, digest TEXT NOT NULL, response TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS imports(thread_id TEXT PRIMARY KEY,provider TEXT NOT NULL,host TEXT NOT NULL,home TEXT NOT NULL,native_id TEXT NOT NULL,archive TEXT NOT NULL,gaps TEXT NOT NULL, UNIQUE(provider,host,home,native_id));
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       PRAGMA user_version=1;`)
     this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('hub_id',?)").run(randomUUID())
@@ -36,6 +37,8 @@ export class Store {
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
     for (const p of projects) for (const thread of p.sessions) {
+      const imported = this.db.prepare("SELECT native_id,archive,gaps FROM imports WHERE thread_id=?").get(thread.id)
+      if (imported) thread.importInfo = { nativeId: String(imported.native_id), archive: String(imported.archive), gaps: JSON.parse(String(imported.gaps)), continuation: "history-only" }
       const runs = this.runtimeTurns().filter(r => r.threadId === thread.id)
       const ids = new Set(runs.map(r => r.id))
       thread.turns = [...thread.turns.filter((t: { id: string }) => !ids.has(t.id)), ...runs.map(r => r.turn)]

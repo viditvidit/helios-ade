@@ -35,7 +35,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
   const transcript = useRef<HTMLDivElement>(null)
   const following = useRef(true)
   const [atLatest, setAtLatest] = useState(true)
-  const empty = session.turns.length === 0
+  const empty = session.turns.length === 0 && !session.importInfo
   const canSend = !!runner && !running && !updatingFiles && !!session.draft.trim()
 
   useLayoutEffect(() => {
@@ -65,7 +65,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
     </div>
   </header>
 
-  const composer = <div className="composer-position">
+  const composer = session.importInfo ? <p className="composer-meta">History only · Native continuation is unavailable.</p> : <div className="composer-position">
     <form aria-label="Prompt composer" onSubmit={(event) => {
       event.preventDefault()
       if (canSend) void send(session.draft)
