@@ -167,6 +167,7 @@ export class Runtime {
     const thread = this.store.db.prepare("SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || realpathSync(String(thread.directory)) !== realpathSync(input.directory)) throw new Error("Save this thread in its project before running")
     if ([...this.runs.values()].some(r => activeRun(r.state) && (r.threadId === input.threadId || realpathSync(r.request.directory) === realpathSync(input.directory)))) throw new Error("This workspace has active or uncertain work; resolve it first")
+    if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("This imported chat is history-only. Native source ownership has not been established; no new session was started.")
     const accountId = input.modelId.split("/")[0]
     if (!this.accounts().some(a => a.id === accountId) || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     const binding = this.store.db.prepare("SELECT * FROM native_sessions WHERE thread_id=?").get(input.threadId)

@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { Store, Conflict } from "./store.ts"
+import { Imports } from "./imports.ts"
 import { Runtime } from "./runtime.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
@@ -16,6 +17,7 @@ const hash = (value: string) => createHash("sha256").update(value).digest()
 const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
 const store = new Store(directory)
 const runtime = new Runtime(store, directory)
+const imports = new Imports(store, runtime)
 store.runtimeTurns = () => runtime.view().runs
 const server = createServer(async (request, response) => {
   response.setHeader("Cache-Control", "no-store")
@@ -46,7 +48,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/workspace", "/artifacts", "/accounts", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -61,6 +63,8 @@ const server = createServer(async (request, response) => {
         switch (url.pathname) {
           case "/workspace": result = store.save(input); break
           case "/accounts": result = runtime.addAccount(input.name); break
+          case "/imports/discover": result = await imports.discover(input.accountId); break
+          case "/imports/codex": result = await imports.import(input); break
           case "/accounts/rename": result = runtime.renameAccount(input.id, input.name); break
           case "/accounts/remove": result = await runtime.removeAccount(input.id); break;
           case "/accounts/restore": result = runtime.restoreAccount(input.id); break;

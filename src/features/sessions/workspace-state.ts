@@ -16,6 +16,7 @@ export type WorkbenchTab =
   | { id: string; kind: "browser"; url?: string }
 
 export type Session = {
+  importInfo?: import("@/shared/imports").ImportInfo
   id: string
   title: string
   draft: string

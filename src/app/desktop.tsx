@@ -27,12 +27,13 @@ import type { Session, ThreadAction, Turn } from "@/features/sessions"
 import { activeRun } from "@/shared/runtime"
 import type { DesktopState } from "@/features/sessions/workspace-state"
 
-export function Desktop({ runner, initialState, persistence, agentSettings, runtimeRequests, connecting = false }: {
+export function Desktop({ runner, initialState, persistence, agentSettings, runtimeRequests, downloadArchive, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void> }
   agentSettings?: (state: DesktopState, restore: (state: DesktopState) => void) => ReactNode
   runtimeRequests?: ReactNode
+  downloadArchive?: (hash: string) => Promise<void>
   connecting?: boolean
 }) {
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
@@ -346,6 +347,16 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
             <div className="desktop-main">
               <main ref={mainRef} tabIndex={-1} className="main">
                 {!settingsOpen && runtimeRequests}
+                {!settingsOpen && session?.importInfo && <Alert className="desktop-alert">
+                  <AlertTitle>Imported Codex chat · History only</AlertTitle>
+                  <AlertDescription>
+                    <details><summary className="cursor-pointer focus-visible:bg-accent">Source and history gaps</summary>
+                    <p className="wrap-anywhere">Native session: {session.importInfo.nativeId}</p>
+                    {downloadArchive && <Button size="sm" variant="outline" onClick={() => void downloadArchive(session.importInfo!.archive).catch(error => setStorageError(String(error)))}>Download source archive</Button>}
+                    <ul className="list-disc pl-4">{session.importInfo.gaps.map(gap => <li key={gap}>{gap}</li>)}</ul>
+                    </details>
+                  </AlertDescription>
+                </Alert>}
                 {(folderError || storageError) && <Alert variant="destructive" className="desktop-alert">
                   <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>
                   <AlertDescription>{folderError || storageError}</AlertDescription>
@@ -363,7 +374,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
                   </Button>
                 </Alert>}
                 {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} agentSettings={agentSettings?.(desktop, setDesktop)} /> : session && directory
-                  ? <Workspace key={session.id} directory={directory} session={session} runner={runner} running={running.has(session.id)}
+                  ? <Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}
                       recent={project && <RecentSessions project={project} running={running} select={selectSession} search={openSearch} />}
                       edit={(update) => updateSession(directory, session.id, (session) => (
