@@ -1,0 +1,207 @@
+import { DatabaseSync } from "node:sqlite"
+import { mkdirSync, realpathSync } from "node:fs"
+import { join } from "node:path"
+import { randomUUID } from "node:crypto"
+import { Codex } from "./codex.ts"
+import type { Frame } from "./codex.ts"
+import type { Store } from "./store.ts"
+import { activeRun, itemPart } from "../src/shared/runtime.ts"
+import type { AccountView, Approval, Catalog, NativeItem, RunRequest, RunView, RuntimeView } from "../src/shared/runtime.ts"
+
+type StoredRun = RunView & { runtimePid?: number; dispatched?: boolean; request: RunRequest; items: NativeItem[] }
+type PendingApproval = Approval & { rpcId: string | number; accountId: string }
+export class Runtime {
+  private owner: DatabaseSync
+  private shuttingDown = false
+  private processes = new Map<string, Promise<Codex>>()
+  private approvals = new Map<string, PendingApproval>()
+  private runs = new Map<string, StoredRun>()
+  private directory: string
+  private store: Store
+  private binary = process.env.HELIOS_CODEX_BIN ?? "codex"
+  constructor(store: Store, directory: string) {
+    this.store = store; this.directory = directory
+    // Separate SQLite lock is released by the OS after a crash; no stale PID files.
+    this.owner = new DatabaseSync(join(directory, "runtime-owner.sqlite"))
+    this.owner.exec("CREATE TABLE IF NOT EXISTS owner(id INTEGER); BEGIN EXCLUSIVE;")
+    store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS native_sessions(thread_id TEXT PRIMARY KEY,account_id TEXT NOT NULL,native_id TEXT NOT NULL, UNIQUE(account_id,native_id));
+      CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS run_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,data TEXT NOT NULL,created_at INTEGER NOT NULL);`)
+    for (const row of store.db.prepare("SELECT data FROM runs ORDER BY rowid").all()) {
+      const run = JSON.parse(String(row.data)) as StoredRun
+      this.runs.set(run.id, run)
+      if (activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = "Hub restarted during execution. Reconcile before continuing; the prompt was not replayed."; this.persist(run) }
+    }
+  }
+  private persist(run: StoredRun, event: unknown = { state: run.state }) {
+    this.store.db.exec("BEGIN IMMEDIATE")
+    try {
+      const row = this.store.db.prepare("INSERT INTO run_events(run_id,data,created_at) VALUES (?,?,?)").run(run.id, JSON.stringify(Buffer.byteLength(JSON.stringify(event)) > 65536 ? { artifact: this.store.putArtifact(Buffer.from(JSON.stringify(event))) } : event), Date.now())
+      run.sequence = Number(row.lastInsertRowid)
+      this.store.db.prepare("INSERT INTO runs VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(run.id, run.threadId, JSON.stringify(run))
+      this.store.db.exec("COMMIT")
+    } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+  }
+  view(after = 0): RuntimeView { return { runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, ...approval }) => approval) } }
+  accounts(): AccountView[] { return this.store.db.prepare("SELECT * FROM accounts ORDER BY rowid").all().map(a => ({ id: String(a.id), name: String(a.name), home: join(this.directory, "accounts", String(a.id)) })) }
+  addAccount(name: unknown) {
+    if (typeof name !== "string" || !name.trim() || name.length > 80) throw new Error("Enter an account name (1–80 characters)")
+    const id = randomUUID(); mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
+    this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
+    return this.accounts()
+  }
+  private async process(accountId: string) {
+    const account = this.accounts().find(a => a.id === accountId)
+    if (!account) throw new Error("Unknown account")
+    let pending = this.processes.get(accountId)
+    if (!pending) {
+      pending = Codex.verify(this.binary).then(() => new Codex(this.binary, account.home, frame => this.receive(accountId, frame), error => {
+        this.processes.delete(accountId)
+        for (const run of this.runs.values()) if (run.accountId === accountId && activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = error.message; this.clearApprovals(run.id); this.persist(run) }
+      }))
+      this.processes.set(accountId, pending)
+      void pending.catch(() => { if (this.processes.get(accountId) === pending) this.processes.delete(accountId) })
+    }
+    return pending
+  }
+  async catalog(): Promise<Catalog> {
+    const accounts = this.accounts(); const models: Catalog["models"] = []
+    await Promise.all(accounts.map(async account => {
+      try {
+        const rpc = await this.process(account.id)
+        const auth = await rpc.request<{ account: { email?: string; type: string } | null }>("account/read")
+        if (!auth.account) { account.error = "Sign in to this account"; return }
+        account.identity = auth.account.email ?? auth.account.type
+        let cursor: string | null = null
+        do {
+          const page: { data: { model: string; displayName: string; hidden: boolean }[]; nextCursor: string | null } = await rpc.request("model/list", { cursor })
+          models.push(...page.data.filter(m => !m.hidden).map(m => ({ id: `${account.id}/${m.model}`, name: m.displayName, provider: account.name })))
+          cursor = page.nextCursor
+        } while (cursor)
+      } catch (error) { account.error = String(error) }
+    }))
+    return { accounts, models }
+  }
+  async login(id: string) {
+    if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account's work before changing its login")
+    return (await this.process(id)).request("account/login/start", { type: "chatgptDeviceCode" }) }
+  start(input: RunRequest) {
+    if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
+    if (this.shuttingDown) throw new Error("Hub is shutting down")
+    const previous = this.runs.get(input.id)
+    if (previous) { if (JSON.stringify(previous.request) !== JSON.stringify(input)) throw new Error("Run identity reused"); return this.view() }
+    if ([...this.runs.values()].filter(r => activeRun(r.state)).length >= 3) throw new Error("Three runs are already active or awaiting reconciliation")
+    const thread = this.store.db.prepare("SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
+    if (!thread || realpathSync(String(thread.directory)) !== realpathSync(input.directory)) throw new Error("Save this thread in its project before running")
+    if ([...this.runs.values()].some(r => activeRun(r.state) && (r.threadId === input.threadId || realpathSync(r.request.directory) === realpathSync(input.directory)))) throw new Error("This workspace has active or uncertain work; resolve it first")
+    const accountId = input.modelId.split("/")[0]
+    if (!this.accounts().some(a => a.id === accountId) || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
+    const binding = this.store.db.prepare("SELECT * FROM native_sessions WHERE thread_id=?").get(input.threadId)
+    if (binding && binding.account_id !== accountId) throw new Error("This thread belongs to a different account. Account handoffs are not supported yet.")
+    const run: StoredRun = { id: input.id, threadId: input.threadId, accountId, request: input, state: "starting", sequence: 0, items: [], nativeThreadId: binding ? String(binding.native_id) : undefined, turn: { id: input.id, prompt: input.prompt, parts: [], startedAt: Date.now() } }
+    this.persist(run); this.runs.set(run.id, run)
+    void this.launch(run).catch(error => { if (!activeRun(run.state)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
+    return this.view()
+  }
+  private async launch(run: StoredRun) {
+    const rpc = await this.process(run.accountId)
+    run.runtimePid = rpc.pid; this.persist(run)
+    const model = run.request.modelId.slice(run.accountId.length + 1)
+    const settings = { cwd: run.request.directory, model, approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: run.request.mode === "plan" ? "read-only" : "workspace-write" }
+    const result = run.nativeThreadId
+      ? await rpc.request<{ thread: { id: string } }>("thread/resume", { ...settings, threadId: run.nativeThreadId, excludeTurns: true })
+      : await rpc.request<{ thread: { id: string } }>("thread/start", { ...settings, ephemeral: false })
+    if (!result.thread?.id || (run.nativeThreadId && result.thread.id !== run.nativeThreadId)) throw new Error("Native session identity mismatch")
+    run.nativeThreadId = result.thread.id
+    this.store.db.prepare("INSERT INTO native_sessions VALUES (?,?,?) ON CONFLICT(thread_id) DO NOTHING").run(run.threadId, run.accountId, run.nativeThreadId)
+    this.persist(run)
+    if (run.state !== "starting") return
+    run.state = "running"; run.dispatched = true; this.persist(run)
+    const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
+      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: run.request.prompt }], model,
+      approvalPolicy: "on-request", approvalsReviewer: "user",
+      sandboxPolicy: run.request.mode === "plan" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", writableRoots: [run.request.directory], networkAccess: false },
+      collaborationMode: { mode: run.request.mode === "plan" ? "plan" : "default", settings: { model, developer_instructions: null } },
+    })
+    run.nativeTurnId = turn.turn.id; this.persist(run)
+  }
+  private clearApprovals(runId: string) { for (const [id, a] of this.approvals) if (a.runId === runId) this.approvals.delete(id) }
+  private receive(accountId: string, frame: Frame) {
+    const p = frame.params ?? {}
+    const run = [...this.runs.values()].find(r => r.accountId === accountId && r.nativeThreadId === p.threadId && activeRun(r.state))
+    if (!run) { if (frame.method && frame.id !== undefined) void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+    if (frame.id !== undefined && frame.method) {
+      if (!["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/tool/requestUserInput"].includes(frame.method)) { void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+      const approval: PendingApproval = { id: randomUUID(), rpcId: frame.id, accountId, runId: run.id, threadId: run.threadId, method: frame.method, details: JSON.stringify(p, null, 2), questions: p.questions as Approval["questions"] }
+      this.approvals.set(approval.id, approval); this.persist(run, { approval }); return
+    }
+    if (typeof p.turnId === "string") run.nativeTurnId = p.turnId
+    if (frame.method === "item/agentMessage/delta" && typeof p.itemId === "string" && typeof p.delta === "string") {
+      let item = run.items.find(i => i.id === p.itemId)
+      if (!item) { item = { id: p.itemId, type: "agentMessage", text: "" }; run.items.push(item) }
+      item.text = (item.text ?? "") + p.delta
+    } else if (frame.method === "item/commandExecution/outputDelta" && typeof p.itemId === "string" && typeof p.delta === "string") {
+      const item = run.items.find(i => i.id === p.itemId)
+      if (item) item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta
+    } else if (["item/started", "item/completed"].includes(frame.method ?? "") && p.item) {
+      const item = p.item as NativeItem
+      const index = run.items.findIndex(i => i.id === item.id)
+      if (index < 0) run.items.push(item); else run.items[index] = item
+    } else if (frame.method === "turn/completed") {
+      const turn = p.turn as { id: string; status: string; error?: { message: string } }
+      run.nativeTurnId = turn.id
+      run.state = turn.status === "completed" ? "completed" : turn.status === "interrupted" ? "interrupted" : "failed"
+      if (run.state === "interrupted") run.turn.stopped = true
+      if (turn.error) run.turn.error = turn.error.message
+      this.clearApprovals(run.id)
+    }
+    run.turn.parts = run.items.flatMap(item => { const part = itemPart(item); return part ? [part] : [] })
+    this.persist(run, frame)
+  }
+  async answer(input: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> }) {
+    const approval = this.approvals.get(input.id)
+    if (!approval) throw new Error("This approval is no longer pending")
+    let response: unknown
+    if (approval.questions) {
+      for (const q of approval.questions) if (!Array.isArray(input.answers?.[q.id]?.answers) || !input.answers![q.id].answers.every(a => typeof a === "string" && a.length <= 100_000)) throw new Error("Answer each question")
+      response = { answers: input.answers }
+    } else {
+      if (!["accept", "decline", "cancel"].includes(input.decision ?? "")) throw new Error("Invalid approval decision")
+      response = { decision: input.decision }
+    }
+    const rpc = await this.process(approval.accountId)
+    if (!this.approvals.delete(input.id)) throw new Error("Approval was already answered")
+    this.persist(this.runs.get(approval.runId)!, { approvalId: input.id, responding: true })
+    rpc.reply(approval.rpcId, response)
+    return this.view()
+  }
+  async stop(threadId: string) {
+    const run = [...this.runs.values()].find(r => r.threadId === threadId && activeRun(r.state))
+    if (!run) return this.view()
+    if (run.state === "uncertain") throw new Error("Reconcile this run first")
+    if (!run.nativeTurnId) throw new Error("Turn is still starting; retry Stop shortly")
+    await (await this.process(run.accountId)).request("turn/interrupt", { threadId: run.nativeThreadId, turnId: run.nativeTurnId })
+    return this.view()
+  }
+  async reconcile(id: string) {
+    const run = this.runs.get(id)
+    if (!run || run.state !== "uncertain") throw new Error("Run is not awaiting reconciliation")
+    if (run.runtimePid) {
+      try { process.kill(run.runtimePid, 0); throw new Error("The previous Codex process still exists. Stop it on the hub before reconciling.") }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error }
+    }
+    if (!run.nativeThreadId) { run.state = "failed"; run.turn.error = "Stopped before a native turn could be submitted."; this.persist(run); return this.view() }
+    const rpc = await this.process(run.accountId)
+    const state = await rpc.request<{ thread: { status: { type: string } } }>("thread/read", { threadId: run.nativeThreadId })
+    if (!["idle", "notLoaded"].includes(state.thread.status.type)) throw new Error("Native session is still active or unavailable; cannot release it")
+    run.state = "interrupted"; run.turn.stopped = true
+    run.turn.error = "Native session is inactive. Earlier output may be incomplete; inspect workspace changes before continuing. The original session will be resumed."
+    this.persist(run); return this.view()
+  }
+  async close() {
+    this.shuttingDown = true
+    await Promise.allSettled([...this.processes.values()].map(async rpc => (await rpc).close()))
+    this.owner.close()
+  }
+}

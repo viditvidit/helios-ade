@@ -2,12 +2,15 @@ import { DatabaseSync } from "node:sqlite"
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs"
 import { join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
+import { activeRun } from "../src/shared/runtime.ts"
+import type { RunView } from "../src/shared/runtime.ts"
 import { validateProjects } from "../src/shared/hub.ts"
 import type { HubCommand, HubSnapshot, SavedProject } from "../src/shared/hub.ts"
 
 export class Conflict extends Error {}
 
 export class Store {
+  runtimeTurns: () => RunView[] = () => []
   readonly db: DatabaseSync
   readonly artifacts: string
   readonly hubId: string
@@ -32,6 +35,11 @@ export class Store {
       id: String(row.id), workspaceId: String(row.workspace_id), hostId: String(row.host_id), directory: String(row.directory),
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
+    for (const p of projects) for (const thread of p.sessions) {
+      const runs = this.runtimeTurns().filter(r => r.threadId === thread.id)
+      const ids = new Set(runs.map(r => r.id))
+      thread.turns = [...thread.turns.filter((t: { id: string }) => !ids.has(t.id)), ...runs.map(r => r.turn)]
+    }
     return { hubId: this.hubId, revision, projects }
   }
   save(command: HubCommand): HubSnapshot {
@@ -48,12 +56,18 @@ export class Store {
       }
       const current = this.snapshot()
       if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
+      for (const run of this.runtimeTurns()) {
+        const nextProject = command.projects.find(p => p.sessions.some(t => t.id === run.threadId))
+        const currentProject = current.projects.find(p => p.sessions.some(t => t.id === run.threadId))
+        if (activeRun(run.state) && !nextProject) throw new Conflict("Stop or reconcile active work before deleting its thread")
+        if (nextProject && currentProject && nextProject.directory !== currentProject.directory) throw new Conflict("Native workspace relocation is not supported yet")
+      }
       this.db.exec("DELETE FROM threads; DELETE FROM projects;")
       const project = this.db.prepare("INSERT INTO projects VALUES (?,?,?,?)")
       const thread = this.db.prepare("INSERT INTO threads VALUES (?,?,?)")
       for (const p of command.projects) {
         project.run(p.id, p.workspaceId, p.hostId, p.directory)
-        for (const t of p.sessions) thread.run(t.id, p.id, JSON.stringify(t))
+        for (const t of p.sessions) thread.run(t.id, p.id, JSON.stringify({ ...t, turns: t.turns.filter(turn => !this.runtimeTurns().some(run => run.id === turn.id)) }))
       }
       this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(command.projects), Date.now())
       const result = this.snapshot()

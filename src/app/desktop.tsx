@@ -23,6 +23,7 @@ import {
   openSession, RecentSessions, saveDesktop, SessionSearch, uid, workbenchTabs,
 } from "@/features/sessions"
 import type { Session, ThreadAction, Turn } from "@/features/sessions"
+import { activeRun } from "@/shared/runtime"
 import type { DesktopState } from "@/features/sessions/workspace-state"
 
 export function Desktop({ runner, initialState, persistence }: { runner?: WorkspaceRunner; initialState?: DesktopState; persistence?: { save: (state: DesktopState) => Promise<void> } }) {
@@ -45,6 +46,23 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
   const [cleanupError, setCleanupError] = useState(false)
   const inflight = useRef(new Map<string, AbortController>())
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
+
+  useEffect(() => runner?.subscribe?.(runs => {
+    setRunning(new Set(runs.filter(r => activeRun(r.state)).map(r => r.threadId)))
+    setDesktop(state => {
+      let changed = false
+      const projects = state.projects.map(project => ({ ...project, sessions: project.sessions.map(session => {
+        const updates = runs.filter(r => r.threadId === session.id)
+        if (!updates.length) return session
+        const ids = new Set(updates.map(r => r.id))
+        const turns = [...session.turns.filter(t => !ids.has(t.id)), ...updates.map(r => r.turn)]
+        if (JSON.stringify(turns) === JSON.stringify(session.turns)) return session
+        changed = true
+        return { ...session, turns }
+      }) }))
+      return changed ? { ...state, projects } : state
+    })
+  }), [runner])
 
   const project = desktop.projects.find((item) => item.directory === desktop.directory)
   const session = project?.sessions.find((item) => item.id === project.active)
@@ -215,6 +233,7 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
       setChatDialog(undefined)
       return
     }
+    if (runner?.subscribe && running.has(id)) { setStorageError("Stop or reconcile this thread before deleting it."); setChatDialog(undefined); return }
     inflight.current.get(id)?.abort()
     inflight.current.delete(id)
     setRunning(new Set(inflight.current.keys()))
@@ -236,7 +255,7 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
   }
 
   async function run(input: string) {
-    if (!directory || !session || !runner || workingTree.updatingFiles || inflight.current.has(session.id)) return
+    if (!directory || !session || !runner || workingTree.updatingFiles || inflight.current.has(session.id) || running.has(session.id)) return
     const prompt = input.trim()
     if (!prompt) return
 
@@ -264,7 +283,9 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
 
     function onUpdate(update: RunnerUpdate) {
       if (inflight.current.get(id) !== controller || controller.signal.aborted) return
-      if (update.type === "changes") {
+      if (update.type === "turn") {
+        updateTurn(() => update.turn)
+      } else if (update.type === "changes") {
         updateSession(projectDirectory, id, (session) => ({ ...session, files: update.files }))
         refreshWorkingTree()
       } else {
@@ -279,7 +300,8 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
     }
 
     try {
-      await runner.run({ directory, sessionId: id, prompt, mode: session.mode, modelId: session.modelId }, { signal: controller.signal, onUpdate })
+      await persistence?.save(desktop)
+      await runner.run({ directory, sessionId: id, turnId: turn.id, prompt, mode: session.mode, modelId: session.modelId }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, error: error instanceof Error ? error.message : String(error) }))
     } finally {
@@ -287,7 +309,7 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
         if (controller.signal.aborted) updateTurn((turn) => ({ ...turn, stopped: true }))
         updateSession(projectDirectory, id, (session) => ({ ...session, updatedAt: Date.now() }))
         inflight.current.delete(id)
-        setRunning(new Set(inflight.current.keys()))
+        if (!runner.subscribe) setRunning(new Set(inflight.current.keys()))
         refreshWorkingTree()
       }
     }
@@ -336,7 +358,10 @@ export function Desktop({ runner, initialState, persistence }: { runner?: Worksp
                       edit={(update) => updateSession(directory, session.id, (session) => (
                         { ...session, ...(typeof update === "function" ? update(session) : update) }
                       ))}
-                      send={run} stop={() => inflight.current.get(session.id)?.abort()}
+                      send={run} stop={() => {
+                        if (runner?.stop) void runner.stop(session.id).catch(error => setStorageError(String(error)))
+                        else inflight.current.get(session.id)?.abort()
+                      }}
                       showChanges={() => {
                         updatePreferences({ contextVisible: true })
                         updateSession(directory, session.id, (session) => ({ ...session, activeWorkbenchTab: "changes" }))

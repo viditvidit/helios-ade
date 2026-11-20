@@ -50,7 +50,7 @@ cross-client refresh and agent execution are not yet connected to this storage A
 
 `npm run check:hub` checks the service types; the usual build checks the renderer.
 
-Implement the `WorkspaceRunner` interface defined in [src/shared/runner.ts](src/shared/runner.ts) and pass the adapter to `createDesktopRouter(runner)` at the mount in [src/main.tsx](src/main.tsx). The adapter receives the project directory, session ID, prompt, mode, and optional model ID. It can expose a model catalog and stream text, tool results, or diffs. Honor its abort signal to support Stop. The shipped desktop starts with the runner disconnected.
+Implement the `WorkspaceRunner` interface defined in [src/shared/runner.ts](src/shared/runner.ts) and pass the adapter to `createDesktopRouter(runner)` at the mount in [src/main.tsx](src/main.tsx). The adapter receives the project directory, session ID, prompt, mode, and optional model ID. It can expose a model catalog and stream text, tool results, or diffs. Honor its abort signal to support Stop. Device-storage mode starts with the runner disconnected. Connecting to the hub enables the Codex runner; see [Codex runtime setup](hub/README.md) for account sign-in, version requirements, and recovery behavior.
 
 ## Source layout
 

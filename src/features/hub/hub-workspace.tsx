@@ -8,6 +8,7 @@ import { loadDesktop } from "../sessions/workspace-state"
 import type { DesktopState } from "../sessions/workspace-state"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { HubClient } from "./client"
+import { RuntimeControls } from "./runtime-controls"
 
 export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [connection, setConnection] = useState<{ client: HubClient; state: DesktopState }>()
@@ -15,7 +16,12 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [token, setToken] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  if (connection || local) return <Desktop runner={runner} initialState={connection?.state} persistence={connection?.client} />
+  const [, refreshCatalog] = useState(0)
+  if (connection) return <div className="flex h-screen flex-col overflow-hidden">
+    <RuntimeControls client={connection.client} catalogChanged={() => refreshCatalog(n => n + 1)} />
+    <div className="min-h-0 flex-1"><Desktop runner={runner ?? connection.client} initialState={connection.state} persistence={connection.client} /></div>
+  </div>
+  if (local) return <Desktop runner={runner} />
   return <main className="flex h-screen items-center justify-center p-8">
     <form className="flex w-full max-w-md flex-col gap-4" onSubmit={async event => {
       event.preventDefault(); setBusy(true); setError("")
