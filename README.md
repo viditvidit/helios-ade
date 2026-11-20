@@ -1,0 +1,63 @@
+# Helios
+
+Helios is a Tauri 2 desktop workspace with React, TanStack Router, and Vite. Open a local project folder to create session tabs and draft prompts. Projects, tabs, and drafts are saved on the device.
+
+## Run locally
+
+Install Node.js 22.12 or newer, Rust via rustup, and the native Tauri prerequisites for your platform. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+
+```sh
+npm ci
+npm run tauri dev
+```
+
+Build a native package with `npm run tauri build`.
+
+## Terminal and browser
+
+Open the terminal from the titlebar or with `` Ctrl+` ``. It runs your local shell in the project folder. The shell stays active when the dock is hidden or you switch sessions. Drag the top edge to resize the dock.
+
+Select **Preview** in the side pane. Enter an HTTP or HTTPS address, a local dev server such as `localhost:3000`, or a search. Each session restores its last address. The preview runs in an isolated Tauri webview.
+
+## Settings
+
+Open Settings from the titlebar or with Cmd+, on macOS and Ctrl+, elsewhere. Helios saves the theme, workspace layout, composer shortcuts, agent defaults, terminal appearance, and browser preferences on the device.
+
+## Connect a runner
+
+Implement the `WorkspaceRunner` interface defined in [src/shared/runner.ts](src/shared/runner.ts) and pass the adapter to `createDesktopRouter(runner)` at the mount in [src/main.tsx](src/main.tsx). The adapter receives the project directory, session ID, prompt, mode, and optional model ID. It can expose a model catalog and stream text, tool results, or diffs. Honor its abort signal to support Stop. The shipped desktop starts with the runner disconnected.
+
+## Source layout
+
+- `src/app` composes the desktop shell, titlebar, and workspace panes.
+- `src/features` owns conversations, sessions, settings, the terminal, and the workbench. The workbench owns file viewing, changes, and the browser preview.
+- `src/components` contains reusable Helios controls and shared UI primitives. `src/shared` contains preferences and the runner interface. `src/styles` holds global styles and theme tokens.
+- `src-tauri/src` implements native project, browser, and terminal operations.
+
+## UI source
+
+Helios uses shadcn/ui for desktop controls.
+
+## Third-party notices
+
+MIT License
+
+Copyright (c) 2019 - 2022 Tauri Programme within The Commons Conservancy
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

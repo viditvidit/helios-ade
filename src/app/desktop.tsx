@@ -1,0 +1,389 @@
+import { open } from "@tauri-apps/plugin-dialog"
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import { Alert02Icon } from "@hugeicons/core-free-icons"
+import { useDefaultLayout } from "react-resizable-panels"
+import { Icon } from "@/components/ui/icon"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
+import { usePreferences } from "@/shared/preferences"
+import { SettingsPage } from "@/features/settings/settings-page"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { closeBrowser, discardBrowser, useWorkingTree } from "@/features/workbench"
+import { Sidebar, Titlebar } from "./desktop-chrome"
+import type { RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
+import { SessionPanelFrame, SessionRouteFrame } from "@/components/session-frame"
+import { Workspace } from "./workspace"
+import {
+  addProject, addSession, closeSession, deleteSession, editProject, editSession, loadDesktop,
+  openSession, RecentSessions, saveDesktop, SessionSearch, uid, workbenchTabs,
+} from "@/features/sessions"
+import type { Session, ThreadAction, Turn } from "@/features/sessions"
+
+export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
+  const [desktop, setDesktop] = useState(loadDesktop)
+  const { preferences, update: updatePreferences } = usePreferences()
+  const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel } = preferences
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [draftWorkbench, setDraftWorkbench] = useState<string>()
+  const settingsReturnFocus = useRef<HTMLElement>(null)
+  const searchReturnFocus = useRef<HTMLElement>(null)
+  const chatReturnFocus = useRef<HTMLElement>(null)
+  const mainRef = useRef<HTMLElement>(null)
+  const [chatDialog, setChatDialog] = useState<{ kind: "rename" | "delete"; directory: string; id: string; title: string }>()
+  const [chatName, setChatName] = useState("")
+  const [terminalDocks, setTerminalDocks] = useState<ReadonlySet<string>>(new Set())
+  const [opening, setOpening] = useState(false)
+  const [folderError, setFolderError] = useState("")
+  const [storageError, setStorageError] = useState(false)
+  const [cleanupError, setCleanupError] = useState(false)
+  const inflight = useRef(new Map<string, AbortController>())
+  const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
+
+  const project = desktop.projects.find((item) => item.directory === desktop.directory)
+  const session = project?.sessions.find((item) => item.id === project.active)
+  const directory = project?.directory
+  const activeId = session?.id
+  const started = Boolean(session?.turns.length)
+  const sidePane = started ? contextVisible : !!activeId && draftWorkbench === activeId
+  const showSidebar = sidebar && !settingsOpen
+  const nativeOverlay = isTauri() && navigator.platform.startsWith("Mac")
+  const terminal = activeId ? terminalDocks.has(activeId) : false
+  const workingTree = useWorkingTree(directory)
+  const { refresh: refreshWorkingTree } = workingTree
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: "helios:projects", panelIds: showSidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
+  })
+
+  const openSettings = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) settingsReturnFocus.current = document.activeElement
+    setSettingsOpen(true)
+  }, [])
+
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false)
+    requestAnimationFrame(() => {
+      const trigger = settingsReturnFocus.current
+      if (trigger?.isConnected) trigger.focus()
+      else mainRef.current?.focus()
+    })
+  }, [])
+
+  const openSearch = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) searchReturnFocus.current = document.activeElement
+    setSearchOpen(true)
+  }, [])
+
+  function toggleWorkbench() {
+    if (!started) setDraftWorkbench(sidePane ? undefined : activeId)
+    else updatePreferences({ contextVisible: !sidePane })
+  }
+
+  const toggleTerminal = useCallback(() => {
+    if (!activeId) return
+    setTerminalDocks((docks) => {
+      const next = new Set(docks)
+      if (!next.delete(activeId)) next.add(activeId)
+      return next
+    })
+  }, [activeId])
+
+  useEffect(() => {
+    function save() {
+      try {
+        saveDesktop(desktop)
+        setStorageError(false)
+      } catch {
+        setStorageError(true)
+      }
+    }
+    if (!running.size) return save()
+    // ponytail: batch local writes while the runner is streaming.
+    const timer = window.setTimeout(save, 250)
+    window.addEventListener("pagehide", save, { once: true })
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener("pagehide", save)
+    }
+  }, [desktop, running.size])
+
+  const browse = useCallback(async () => {
+    if (opening) return
+    setOpening(true)
+    setFolderError("")
+    try {
+      const directory = await open({ directory: true, title: "Open project" })
+      if (directory) {
+        setDesktop((state) => addProject(state, directory, { mode: defaultMode, modelId: defaultModel }))
+        setSettingsOpen(false)
+      }
+    } catch (error) {
+      setFolderError(String(error))
+    } finally {
+      setOpening(false)
+    }
+  }, [opening, defaultMode, defaultModel])
+
+  const newSession = useCallback(() => {
+    if (!directory) return void browse()
+    const id = uid()
+    setDesktop((state) => editProject(state, directory, (project) => addSession(project, id, { mode: defaultMode, modelId: defaultModel })))
+    setSettingsOpen(false)
+  }, [browse, directory, defaultMode, defaultModel])
+
+  useEffect(() => {
+    function onShortcut(event: KeyboardEvent) {
+      if (chatDialog || event.defaultPrevented || (!event.metaKey && !event.ctrlKey) || event.altKey || event.repeat || event.isComposing) return
+      const key = event.key.toLowerCase()
+      if (!event.shiftKey && key === "k" && searchOpen) {
+        event.preventDefault()
+        setSearchOpen(false)
+        return
+      }
+      if (document.querySelector('[data-slot="dialog-content"][data-state="open"], [data-slot="thread-menu"], [data-slot="workspace-menu"], [role="listbox"][data-state="open"]')) return
+      if (!event.shiftKey && key === ",") {
+        event.preventDefault()
+        if (settingsOpen) closeSettings()
+        else openSettings()
+        return
+      }
+      if (settingsOpen) return
+      if (!event.shiftKey && key === "k") {
+        event.preventDefault()
+        openSearch()
+      } else if (event.shiftKey && key === "o") {
+        event.preventDefault()
+        void browse()
+      } else if (event.shiftKey && key === "b") {
+        event.preventDefault()
+        updatePreferences({ sidebarVisible: !sidebar })
+      } else if (!event.shiftKey && event.ctrlKey && !event.metaKey && key === "`" && activeId) {
+        event.preventDefault()
+        toggleTerminal()
+      } else if (!event.shiftKey && key === "t") {
+        event.preventDefault()
+        newSession()
+      }
+    }
+    window.addEventListener("keydown", onShortcut)
+    return () => window.removeEventListener("keydown", onShortcut)
+  }, [activeId, browse, chatDialog, closeSettings, newSession, openSearch, openSettings, searchOpen, settingsOpen, sidebar, toggleTerminal, updatePreferences])
+
+  function selectSession(id: string) {
+    if (directory) setDesktop((state) => editProject(state, directory, (project) => openSession(project, id)))
+    setSettingsOpen(false)
+  }
+
+  function closeTab(id: string) {
+    if (directory) setDesktop((state) => editProject(state, directory, (project) => closeSession(project, id)))
+    const target = project?.sessions.find((session) => session.id === id)
+    if (target && isTauri()) {
+      workbenchTabs(target).forEach((tab) => {
+        if (tab.kind === "browser") void closeBrowser(tab.id).catch(() => {})
+      })
+    }
+  }
+
+  function chatAction(id: string, kind: ThreadAction, trigger: HTMLElement) {
+    const target = project?.sessions.find((chat) => chat.id === id)
+    if (!directory || !target) return
+    if (kind === "close") {
+      closeTab(id)
+      requestAnimationFrame(() => { if (!trigger.isConnected) mainRef.current?.focus() })
+      return
+    }
+    chatReturnFocus.current = trigger
+    setChatName(target.title)
+    setChatDialog({ kind, directory, id, title: target.title })
+  }
+
+  function confirmChatAction() {
+    if (!chatDialog) return
+    const { directory, id, kind } = chatDialog
+    if (kind === "rename") {
+      const title = chatName.trim()
+      if (!title) return
+      updateSession(directory, id, (session) => ({ ...session, title }))
+      setChatDialog(undefined)
+      return
+    }
+    inflight.current.get(id)?.abort()
+    inflight.current.delete(id)
+    setRunning(new Set(inflight.current.keys()))
+    setTerminalDocks((docks) => new Set([...docks].filter((sessionId) => sessionId !== id)))
+    setDesktop((state) => editProject(state, directory, (current) => deleteSession(current, id)))
+    setChatDialog(undefined)
+
+    if (isTauri()) {
+      const target = desktop.projects.find((project) => project.directory === directory)?.sessions.find((session) => session.id === id)
+      const browserTabs = target ? workbenchTabs(target).filter((tab) => tab.kind === "browser") : []
+      void Promise.allSettled([...browserTabs.map((tab) => discardBrowser(tab.id)), invoke("terminal_discard", { sessionId: id })]).then((results) => {
+        if (results.some((result) => result.status === "rejected")) setCleanupError(true)
+      })
+    }
+  }
+
+  function updateSession(directory: string, id: string, update: (session: Session) => Session) {
+    setDesktop((state) => editProject(state, directory, (project) => editSession(project, id, update)))
+  }
+
+  async function run(input: string) {
+    if (!directory || !session || !runner || inflight.current.has(session.id)) return
+    const prompt = input.trim()
+    if (!prompt) return
+
+    const id = session.id
+    const projectDirectory = directory
+    const turn: Turn = { id: uid(), prompt, parts: [], startedAt: Date.now() }
+    const controller = new AbortController()
+    if (!started && draftWorkbench === id && !contextVisible) updatePreferences({ contextVisible: true })
+    inflight.current.set(id, controller)
+    setRunning(new Set(inflight.current.keys()))
+    updateSession(directory, id, (session) => ({
+      ...session,
+      draft: "",
+      updatedAt: turn.startedAt,
+      title: session.title === "New session" ? prompt.split(/\s+/).join(" ").slice(0, 80) : session.title,
+      turns: [...session.turns, turn],
+    }))
+
+    function updateTurn(change: (turn: Turn) => Turn) {
+      updateSession(projectDirectory, id, (session) => ({
+        ...session,
+        turns: session.turns.map((entry) => entry.id === turn.id ? change(entry) : entry),
+      }))
+    }
+
+    function onUpdate(update: RunnerUpdate) {
+      if (inflight.current.get(id) !== controller || controller.signal.aborted) return
+      if (update.type === "changes") {
+        updateSession(projectDirectory, id, (session) => ({ ...session, files: update.files }))
+      } else {
+        updateTurn((turn) => {
+          const last = turn.parts.at(-1)
+          const parts = update.type === "text" && last?.type === "text"
+            ? [...turn.parts.slice(0, -1), { type: "text" as const, text: last.text + update.text }]
+            : [...turn.parts, update]
+          return { ...turn, parts }
+        })
+      }
+    }
+
+    try {
+      await runner.run({ directory, sessionId: id, prompt, mode: session.mode, modelId: session.modelId }, { signal: controller.signal, onUpdate })
+    } catch (error) {
+      if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, error: error instanceof Error ? error.message : String(error) }))
+    } finally {
+      if (inflight.current.get(id) === controller) {
+        if (controller.signal.aborted) updateTurn((turn) => ({ ...turn, stopped: true }))
+        updateSession(projectDirectory, id, (session) => ({ ...session, updatedAt: Date.now() }))
+        inflight.current.delete(id)
+        setRunning(new Set(inflight.current.keys()))
+        refreshWorkingTree()
+      }
+    }
+  }
+
+  return (
+    <div className="desktop">
+      <div className="desktop-body">
+        <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
+          {showSidebar && <>
+            <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
+              <Sidebar projects={desktop.projects} project={project} opening={opening} browse={browse} nativeOverlay={nativeOverlay}
+                connected={Boolean(runner)} running={running} search={openSearch}
+                toggle={() => updatePreferences({ sidebarVisible: false })}
+                selectProject={(directory) => { setDesktop((state) => ({ ...state, directory })); setSettingsOpen(false) }}
+                selectSession={selectSession} addSession={newSession} onChatAction={chatAction} openSettings={openSettings} />
+            </ResizablePanel>
+            <ResizeHandle aria-label="Resize project sidebar" />
+          </>}
+          <ResizablePanel id="main">
+            <div className="desktop-main">
+              {!settingsOpen && <Titlebar project={project} session={session} sidebar={showSidebar} sidePane={sidePane}
+                branch={workingTree.data?.branch ?? undefined} terminal={terminal} nativeOverlay={nativeOverlay}
+                toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} toggleTerminal={toggleTerminal}
+                add={newSession} select={selectSession} search={openSearch} onChatAction={chatAction} openSettings={openSettings} />}
+              <main ref={mainRef} tabIndex={-1} className="main">
+                {(folderError || storageError) && <Alert variant="destructive" className="desktop-alert">
+                  <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>
+                  <AlertDescription>{folderError || "Workspace changes could not be saved on this device."}</AlertDescription>
+                </Alert>}
+                {cleanupError && <Alert variant="warning" className="desktop-alert">
+                  <Icon icon={Alert02Icon} /><AlertTitle>Couldn’t close a deleted chat’s pane</AlertTitle>
+                  <AlertDescription>Restart Helios to close any remaining preview or terminal.</AlertDescription>
+                  <Button variant="ghost" size="xs" className="w-fit" onClick={() => setCleanupError(false)}>Dismiss</Button>
+                </Alert>}
+                {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} /> : session && directory
+                  ? <Workspace key={session.id} directory={directory} session={session} runner={runner} running={running.has(session.id)}
+                      sidePane={sidePane} terminal={terminal} workingTree={workingTree}
+                      recent={project && <RecentSessions project={project} running={running} select={selectSession} search={openSearch} />}
+                      edit={(update) => updateSession(directory, session.id, (session) => (
+                        { ...session, ...(typeof update === "function" ? update(session) : update) }
+                      ))}
+                      send={run} stop={() => inflight.current.get(session.id)?.abort()}
+                      showChanges={() => {
+                        updatePreferences({ contextVisible: true })
+                        updateSession(directory, session.id, (session) => ({ ...session, activeWorkbenchTab: "changes" }))
+                      }}
+                      closeTerminal={toggleTerminal} />
+                  : <SessionRouteFrame>
+                      <SessionPanelFrame>
+                        <div className="project-landing">
+                          <Empty>
+                            <EmptyHeader>
+                              <EmptyTitle>{project ? "Start a conversation" : "Open a project"}</EmptyTitle>
+                              <EmptyDescription>{project ? "Create a new session to plan or work on this project." : "Choose a local folder to open the workspace, terminal, and preview."}</EmptyDescription>
+                            </EmptyHeader>
+                            <EmptyContent><Button onClick={project ? newSession : browse} disabled={opening}>
+                              {project ? "New session" : "Choose folder"}
+                            </Button></EmptyContent>
+                          </Empty>
+                          {project && <RecentSessions project={project} running={running} select={selectSession} search={openSearch} />}
+                        </div>
+                      </SessionPanelFrame>
+                    </SessionRouteFrame>}
+              </main>
+            </div>
+          </ResizablePanel>
+        </ResizableGroup>
+      </div>
+      <SessionSearch project={project} open={searchOpen} onOpenChange={setSearchOpen} select={selectSession} restoreFocus={() => {
+        const trigger = searchReturnFocus.current
+        if (trigger?.isConnected) trigger.focus()
+        else mainRef.current?.focus()
+      }} />
+      <Dialog open={Boolean(chatDialog)} onOpenChange={(open) => { if (!open) setChatDialog(undefined) }}>
+        <DialogContent showCloseButton={false} aria-describedby={chatDialog?.kind === "rename" ? undefined : "delete-chat-description"} onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          const trigger = chatReturnFocus.current
+          if (trigger?.isConnected) trigger.focus()
+          else mainRef.current?.focus()
+        }}>
+          <form className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); confirmChatAction() }}>
+            <DialogHeader>
+              <DialogTitle>{chatDialog?.kind === "rename" ? "Rename session" : "Delete session?"}</DialogTitle>
+              {chatDialog?.kind === "delete" && <DialogDescription id="delete-chat-description">“{chatDialog.title}” and its local messages and draft will be permanently deleted.</DialogDescription>}
+            </DialogHeader>
+            {chatDialog?.kind === "rename" && <div className="flex flex-col gap-2">
+              <Label htmlFor="chat-name">Session name</Label>
+              <Input id="chat-name" required pattern={".*\\S.*"} maxLength={120} value={chatName} onFocus={(event) => event.currentTarget.select()}
+                onChange={(event) => { setChatName(event.target.value) }} />
+            </div>}
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setChatDialog(undefined)}>Cancel</Button>
+              <Button type="submit" variant={chatDialog?.kind === "rename" ? "default" : "destructive"}>
+                {chatDialog?.kind === "rename" ? "Save" : "Delete session"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}

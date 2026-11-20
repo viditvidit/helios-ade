@@ -1,0 +1,87 @@
+/* Helios monochrome foundations from the approved Vercel-style Figma design. */
+:root {
+  color-scheme: light;
+  --radius: 10px;
+  --radius-pill: 999px;
+  --background: #ffffff;
+  --foreground: #171717;
+  --card: #ffffff;
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: var(--foreground);
+  --primary-foreground: #ffffff;
+  --secondary: #f2f2f2;
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: #555555;
+  --accent: #ebebeb;
+  --accent-foreground: var(--foreground);
+  --border: #dddddd;
+  --input: #c9c9c9;
+  --ring: var(--focus-fill);
+  --focus-fill: #303030;
+  --focus-foreground: #ffffff;
+  --sidebar: #fafafa;
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+  --theme-accent: var(--foreground);
+  --chat-tint: var(--secondary);
+  --running: #754607;
+  --running-background: #fff0d4;
+  --waiting: #535353;
+  --waiting-background: #efefef;
+  --success: #146438;
+  --success-background: #e6f5ea;
+  --destructive: #a4232e;
+  --destructive-background: #fceaec;
+  --diff-additions: #006c38;
+  --diff-deletions: #c21b37;
+  --terminal-surface: #fafafa;
+  --terminal-selection: var(--accent);
+  --syntax-keyword: #862599;
+  --syntax-string: #00703c;
+  --syntax-literal: #9c4200;
+  --syntax-name: #0854b5;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0a0a0a;
+  --foreground: #ededed;
+  --card: #171717;
+  --primary-foreground: #171717;
+  --secondary: #202020;
+  --muted-foreground: #a3a3a3;
+  --accent: #292929;
+  --border: #292929;
+  --input: #393939;
+  --focus-fill: #cccccc;
+  --focus-foreground: #151515;
+  --sidebar: #111111;
+  --running: #ffc469;
+  --running-background: #382912;
+  --waiting: #d1d1d1;
+  --waiting-background: #282828;
+  --success: #83d9a2;
+  --success-background: #122d1e;
+  --destructive: #ffa0a0;
+  --destructive-background: #351a1c;
+  --diff-additions: #43e88a;
+  --diff-deletions: #ff757d;
+  --terminal-surface: #070707;
+  --syntax-keyword: #e6a4ff;
+  --syntax-string: #65e19a;
+  --syntax-literal: #ffad57;
+  --syntax-name: #77bbff;
+}
+
+::selection {
+  background: var(--chat-tint);
+  color: var(--foreground);
+}
