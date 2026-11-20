@@ -1,0 +1,48 @@
+import type { Change, Mode, TranscriptPart } from "./runner.js"
+
+export type SavedTurn = { id: string; prompt: string; parts: TranscriptPart[]; startedAt?: number; error?: string; stopped?: true }
+export type SavedThread = { id: string; title: string; mode: Mode; modelId?: string; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
+export type SavedProject = { id: string; workspaceId: string; hostId: string; directory: string; sessions: SavedThread[] }
+export type HubSnapshot = { hubId: string; revision: number; projects: SavedProject[] }
+export type HubCommand = { id: string; expectedRevision: number; projects: SavedProject[] }
+
+// Validate imported and network data before it becomes durable state.
+export function validateProjects(value: unknown): asserts value is SavedProject[] {
+  const ids = new Set<string>()
+  function object(v: unknown): Record<string, unknown> {
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Expected an object")
+    return v as Record<string, unknown>
+  }
+  function string(v: unknown) { if (typeof v !== "string") throw new Error("Expected text") }
+  function id(v: unknown) {
+    if (typeof v !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(v) || ids.has(v)) throw new Error("Invalid or duplicate identity")
+    ids.add(v)
+  }
+  function array(v: unknown): unknown[] { if (!Array.isArray(v)) throw new Error("Expected a list"); return v }
+  function timestamp(v: unknown) { if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0)) throw new Error("Invalid timestamp") }
+  for (const input of array(value)) {
+    const p = object(input); id(p.id); id(p.workspaceId); string(p.hostId); string(p.directory)
+    if (p.hostId !== "local" || !String(p.directory).startsWith("/")) throw new Error("Only absolute local workspace paths are supported")
+    for (const input of array(p.sessions)) {
+      const t = object(input); id(t.id); string(t.title); timestamp(t.updatedAt)
+      if (t.mode !== "plan" && t.mode !== "build") throw new Error("Invalid mode")
+      if (t.modelId !== undefined) string(t.modelId)
+      for (const input of array(t.turns)) {
+        const turn = object(input); id(turn.id); string(turn.prompt); timestamp(turn.startedAt)
+        if (turn.error !== undefined) string(turn.error)
+        if (turn.stopped !== undefined && turn.stopped !== true) throw new Error("Invalid stopped state")
+        for (const input of array(turn.parts)) {
+          const part = object(input)
+          if (part.type === "text") string(part.text)
+          else if (part.type === "tool") { string(part.name); string(part.status); string(part.output) }
+          else throw new Error("Unknown transcript part")
+        }
+      }
+      for (const input of array(t.files)) {
+        const file = object(input); string(file.file); string(file.patch)
+        if (!["added", "modified", "deleted"].includes(String(file.status))) throw new Error("Invalid change status")
+        for (const key of ["additions", "deletions"]) if (!Number.isSafeInteger(file[key]) || Number(file[key]) < 0) throw new Error("Invalid change count")
+      }
+    }
+  }
+}

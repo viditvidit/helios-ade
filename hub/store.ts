@@ -1,0 +1,82 @@
+import { DatabaseSync } from "node:sqlite"
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs"
+import { join } from "node:path"
+import { createHash, randomUUID } from "node:crypto"
+import { validateProjects } from "../src/shared/hub.ts"
+import type { HubCommand, HubSnapshot, SavedProject } from "../src/shared/hub.ts"
+
+export class Conflict extends Error {}
+
+export class Store {
+  readonly db: DatabaseSync
+  readonly artifacts: string
+  readonly hubId: string
+  constructor(directory: string) {
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    this.artifacts = join(directory, "artifacts")
+    mkdirSync(this.artifacts, { recursive: true, mode: 0o700 })
+    this.db = new DatabaseSync(join(directory, "state.sqlite"))
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, workspace_id TEXT UNIQUE NOT NULL, host_id TEXT NOT NULL, directory TEXT NOT NULL, UNIQUE(host_id,directory));
+      CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, digest TEXT NOT NULL, response TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      PRAGMA user_version=1;`)
+    this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('hub_id',?)").run(randomUUID())
+    this.hubId = String(this.db.prepare("SELECT value FROM metadata WHERE key='hub_id'").get()!.value)
+  }
+  snapshot(): HubSnapshot {
+    const revision = Number((this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS revision FROM events").get()!).revision)
+    const projects = this.db.prepare("SELECT * FROM projects ORDER BY rowid").all().map(row => ({
+      id: String(row.id), workspaceId: String(row.workspace_id), hostId: String(row.host_id), directory: String(row.directory),
+      sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
+    }))
+    return { hubId: this.hubId, revision, projects }
+  }
+  save(command: HubCommand): HubSnapshot {
+    if (!command || typeof command.id !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(command.id) || !Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) throw new Error("Invalid command")
+    validateProjects(command.projects)
+    const digest = createHash("sha256").update(JSON.stringify(command)).digest("hex")
+    this.db.exec("BEGIN IMMEDIATE")
+    try {
+      const previous = this.db.prepare("SELECT digest,response FROM receipts WHERE id=?").get(command.id)
+      if (previous) {
+        if (previous.digest !== digest) throw new Conflict("Command identity was reused with different content")
+        this.db.exec("COMMIT")
+        return JSON.parse(String(previous.response))
+      }
+      const current = this.snapshot()
+      if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
+      this.db.exec("DELETE FROM threads; DELETE FROM projects;")
+      const project = this.db.prepare("INSERT INTO projects VALUES (?,?,?,?)")
+      const thread = this.db.prepare("INSERT INTO threads VALUES (?,?,?)")
+      for (const p of command.projects) {
+        project.run(p.id, p.workspaceId, p.hostId, p.directory)
+        for (const t of p.sessions) thread.run(t.id, p.id, JSON.stringify(t))
+      }
+      this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(command.projects), Date.now())
+      const result = this.snapshot()
+      this.db.prepare("INSERT INTO receipts VALUES (?,?,?)").run(command.id, digest, JSON.stringify(result))
+      this.db.exec("COMMIT")
+      return result
+    } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error }
+  }
+  events(after: number) {
+    return this.db.prepare("SELECT sequence,kind,payload,created_at AS createdAt FROM events WHERE sequence>? ORDER BY sequence LIMIT 100").all(after).map(e => ({ ...e, payload: JSON.parse(String(e.payload)) as SavedProject[] }))
+  }
+  putArtifact(bytes: Uint8Array) {
+    const hash = createHash("sha256").update(bytes).digest("hex")
+    const destination = join(this.artifacts, hash)
+    if (!existsSync(destination)) {
+      const temporary = join(this.artifacts, `${hash}.${randomUUID()}`)
+      writeFileSync(temporary, bytes, { mode: 0o600, flag: "wx" })
+      renameSync(temporary, destination)
+    }
+    return hash
+  }
+  artifact(hash: string) {
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Invalid artifact identity")
+    return readFileSync(join(this.artifacts, hash))
+  }
+}

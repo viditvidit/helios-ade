@@ -23,9 +23,10 @@ import {
   openSession, RecentSessions, saveDesktop, SessionSearch, uid, workbenchTabs,
 } from "@/features/sessions"
 import type { Session, ThreadAction, Turn } from "@/features/sessions"
+import type { DesktopState } from "@/features/sessions/workspace-state"
 
-export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
-  const [desktop, setDesktop] = useState(loadDesktop)
+export function Desktop({ runner, initialState, persistence }: { runner?: WorkspaceRunner; initialState?: DesktopState; persistence?: { save: (state: DesktopState) => Promise<void> } }) {
+  const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
   const { preferences, update: updatePreferences } = usePreferences()
   const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -40,7 +41,7 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
   const [terminalDocks, setTerminalDocks] = useState<ReadonlySet<string>>(new Set())
   const [opening, setOpening] = useState(false)
   const [folderError, setFolderError] = useState("")
-  const [storageError, setStorageError] = useState(false)
+  const [storageError, setStorageError] = useState("")
   const [cleanupError, setCleanupError] = useState(false)
   const inflight = useRef(new Map<string, AbortController>())
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
@@ -98,9 +99,10 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
     function save() {
       try {
         saveDesktop(desktop)
-        setStorageError(false)
-      } catch {
-        setStorageError(true)
+        if (persistence) void persistence.save(desktop).then(() => setStorageError(""), error => setStorageError(String(error)))
+        else setStorageError("")
+      } catch (error) {
+        setStorageError(String(error))
       }
     }
     if (!running.size) return save()
@@ -111,7 +113,7 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
       window.clearTimeout(timer)
       window.removeEventListener("pagehide", save)
     }
-  }, [desktop, running.size])
+  }, [desktop, running.size, persistence])
 
   const browse = useCallback(async () => {
     if (opening) return
@@ -313,7 +315,7 @@ export function Desktop({ runner }: { runner?: WorkspaceRunner }) {
               <main ref={mainRef} tabIndex={-1} className="main">
                 {(folderError || storageError) && <Alert variant="destructive" className="desktop-alert">
                   <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>
-                  <AlertDescription>{folderError || "Workspace changes could not be saved on this device."}</AlertDescription>
+                  <AlertDescription>{folderError || storageError}</AlertDescription>
                 </Alert>}
                 {cleanupError && <Alert variant="warning" className="desktop-alert">
                   <Icon icon={Alert02Icon} /><AlertTitle>Couldn’t close a deleted chat’s pane</AlertTitle>

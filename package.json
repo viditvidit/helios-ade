@@ -4,6 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "hub": "node hub/server.ts",
+    "check:hub": "tsc -p hub/tsconfig.json",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri"

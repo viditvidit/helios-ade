@@ -60,6 +60,8 @@ export function activeWorkbenchTab(session: Session, tabs: WorkbenchTab[], hasCh
 }
 
 export type Project = {
+  id?: string
+  workspaceId?: string
   directory: string
   sessions: Session[]
   tabs: string[]
@@ -94,7 +96,7 @@ export function projectName(directory: string) {
 
 export function addProject(state: DesktopState, directory: string, defaults: Pick<Session, "mode" | "modelId">): DesktopState {
   if (state.projects.some((project) => project.directory === directory)) return { ...state, directory }
-  return { ...state, directory, projects: [...state.projects, addSession({ directory, sessions: [], tabs: [] }, uid(), defaults)] }
+  return { ...state, directory, projects: [...state.projects, addSession({ id: uid(), workspaceId: uid(), directory, sessions: [], tabs: [] }, uid(), defaults)] }
 }
 
 export function editProject(state: DesktopState, directory: string, edit: (project: Project) => Project): DesktopState {
