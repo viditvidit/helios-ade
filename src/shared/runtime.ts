@@ -1,0 +1,19 @@
+import type { Mode, Model, TranscriptPart } from "./runner.js"
+import type { SavedTurn } from "./hub.js"
+
+export type RunRequest = { id: string; threadId: string; directory: string; prompt: string; mode: Mode; modelId: string }
+export type RunState = "starting" | "running" | "completed" | "interrupted" | "failed" | "uncertain"
+export type RunView = { id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; state: RunState; turn: SavedTurn; sequence: number }
+export type Approval = { id: string; runId: string; threadId: string; method: string; details: string; questions?: { id: string; question: string; isSecret?: boolean; options?: { label: string; description: string }[] | null }[] }
+export type RuntimeView = { runs: RunView[]; approvals: Approval[] }
+export type AccountView = { id: string; name: string; home: string; identity?: string; error?: string }
+export type Catalog = { accounts: AccountView[]; models: Model[] }
+export const activeRun = (state: RunState) => state === "starting" || state === "running" || state === "uncertain"
+export type NativeItem = { id: string; type: string; text?: string; command?: string; status?: string; aggregatedOutput?: string; tool?: string; result?: unknown; changes?: unknown }
+export function itemPart(item: NativeItem): TranscriptPart | undefined {
+  if (item.type === "agentMessage") return { type: "text", text: item.text ?? "" }
+  if (["commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"].includes(item.type)) return {
+    type: "tool", name: item.command ?? item.tool ?? item.type, status: item.status ?? "completed",
+    output: item.aggregatedOutput ?? (item.result !== undefined ? JSON.stringify(item.result) : item.changes !== undefined ? JSON.stringify(item.changes) : ""),
+  }
+}

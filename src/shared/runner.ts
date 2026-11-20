@@ -14,12 +14,14 @@ export type TranscriptPart =
   | { type: "text"; text: string }
   | { type: "tool"; name: string; status: string; output: string }
 
-export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] }
+export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }
 
 export interface WorkspaceRunner {
+  subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
+  stop?: (threadId: string) => Promise<void>
   models?: readonly Model[]
   run(
-    request: { directory: string; sessionId: string; prompt: string; mode: Mode; modelId?: string },
+    request: { directory: string; sessionId: string; turnId?: string; prompt: string; mode: Mode; modelId?: string },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }

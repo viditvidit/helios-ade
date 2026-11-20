@@ -1,8 +1,70 @@
+import type { Catalog, RunView, RuntimeView } from "@/shared/runtime"
+import { activeRun } from "@/shared/runtime"
+import type { Model, WorkspaceRunner } from "@/shared/runner"
 import type { DesktopState } from "../sessions/workspace-state"
 import type { HubSnapshot, SavedProject } from "@/shared/hub"
 import { validateProjects } from "@/shared/hub"
 
-export class HubClient {
+export class HubClient implements WorkspaceRunner {
+  models: Model[] = []
+  private listeners = new Set<(runs: RunView[]) => void>()
+  private poll?: ReturnType<typeof setInterval>
+  private polling = false
+  runtime: RuntimeView = { runs: [], approvals: [] }
+  connectionError = ""
+  async api<T>(path: string, body?: unknown): Promise<T> {
+    const response = await fetch(`http://127.0.0.1:1421${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(70_000),
+    })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error ?? `Hub returned ${response.status}`)
+    return result as T
+  }
+  async catalog() { const catalog = await this.api<Catalog>("/catalog"); this.models = catalog.models; return catalog }
+  private async refreshRuntime() {
+    if (this.polling) return
+    this.polling = true
+    try {
+      const cursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
+      const update = await this.api<RuntimeView>(`/runtime?after=${cursor}`)
+      const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
+      for (const run of update.runs) runs.set(run.id, run)
+      this.runtime = { runs: [...runs.values()], approvals: update.approvals }; this.connectionError = ""
+    } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
+    finally { this.polling = false; for (const listener of this.listeners) listener(this.runtime.runs) }
+  }
+  subscribe = (listener: (runs: RunView[]) => void) => {
+    this.listeners.add(listener)
+    if (!this.poll) { void this.refreshRuntime(); this.poll = setInterval(() => void this.refreshRuntime(), 1000) }
+    return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearInterval(this.poll); this.poll = undefined } }
+  }
+  async stop(threadId: string) { await this.api("/stop", { threadId }); await this.refreshRuntime() }
+  run: WorkspaceRunner["run"] = async (request, options) => {
+    await this.queue
+    if (!request.modelId || !request.turnId) throw new Error("Select an authenticated account and model")
+    const input = { id: request.turnId, threadId: request.sessionId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId: request.modelId }
+    const view = await this.api<RuntimeView>("/runs", input)
+    this.runtime = view
+    return new Promise<void>((resolve, reject) => {
+      const receive = (runs: RunView[]) => {
+        const run = runs.find(r => r.id === input.id)
+        if (!run) return
+        options.onUpdate({ type: "turn", turn: run.turn })
+        if (!activeRun(run.state) || run.state === "uncertain") {
+          unsubscribe(); options.signal.removeEventListener("abort", stop)
+          if (run.turn.error) reject(new Error(run.turn.error)); else resolve()
+        }
+      }
+      const stop = () => { void this.stop(request.sessionId).catch(error => { this.connectionError = String(error) }) }
+      const unsubscribe = this.subscribe(receive)
+      options.signal.addEventListener("abort", stop, { once: true })
+      if (options.signal.aborted) stop()
+      receive(view.runs)
+    })
+  }
+
   private revision = 0
   private previous = ""
   private queue: Promise<void> = Promise.resolve()
@@ -31,7 +93,7 @@ export class HubClient {
         this.identities.set(p.directory, identity)
       }
       return { ...identity, hostId: "local", directory: p.directory, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, mode: t.mode, modelId: t.modelId, turns: t.turns, files: t.files, updatedAt: t.updatedAt,
+        id: t.id, title: t.title, mode: t.mode, modelId: t.modelId, turns: t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
   }
@@ -54,13 +116,15 @@ export class HubClient {
       snapshot = await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
       this.revision = snapshot.revision
     }
-    this.previous = JSON.stringify(snapshot.projects)
+    this.runtime = await this.api<RuntimeView>("/runtime")
     localStorage.setItem(importKey, "complete")
-    return { directory: local.directory ?? snapshot.projects[0]?.directory, projects: snapshot.projects.map(p => {
+    const restored: DesktopState = { directory: local.directory ?? snapshot.projects[0]?.directory, projects: snapshot.projects.map(p => {
       const view = local.projects.find(v => v.directory === p.directory)
       return { ...p, tabs: view?.tabs.filter(id => p.sessions.some(t => t.id === id)) ?? [], active: view?.active,
         sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
     }) }
+    this.previous = JSON.stringify(this.projectData(restored))
+    return restored
   }
   save(state: DesktopState) {
     const projects = this.projectData(state)

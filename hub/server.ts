@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { Store, Conflict } from "./store.ts"
+import { Runtime } from "./runtime.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
 if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--data-dir requires a path")
@@ -14,6 +15,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invali
 const hash = (value: string) => createHash("sha256").update(value).digest()
 const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
 const store = new Store(directory)
+const runtime = new Runtime(store, directory)
+store.runtimeTurns = () => runtime.view().runs
 const server = createServer(async (request, response) => {
   response.setHeader("Cache-Control", "no-store")
   response.setHeader("X-Content-Type-Options", "nosniff")
@@ -29,7 +32,13 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", "http://localhost")
     let result: unknown
-    if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
+    if (request.method === "GET" && url.pathname === "/runtime") {
+      const after = Number(url.searchParams.get("after") ?? 0)
+      if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
+      result = runtime.view(after)
+    }
+    else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
+    else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
     else if (request.method === "GET" && url.pathname === "/events") {
       const after = Number(url.searchParams.get("after") ?? 0)
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
@@ -37,7 +46,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/workspace", "/artifacts"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/workspace", "/artifacts", "/accounts", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -45,7 +54,20 @@ const server = createServer(async (request, response) => {
         chunks.push(Buffer.from(chunk))
       }
       const body = Buffer.concat(chunks)
-      result = url.pathname === "/workspace" ? store.save(JSON.parse(body.toString("utf8"))) : { hash: store.putArtifact(body) }
+      if (url.pathname === "/artifacts") result = { hash: store.putArtifact(body) }
+      else {
+        const input = JSON.parse(body.toString("utf8"))
+        if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
+        switch (url.pathname) {
+          case "/workspace": result = store.save(input); break
+          case "/accounts": result = runtime.addAccount(input.name); break
+          case "/login": result = await runtime.login(input.id); break
+          case "/runs": result = runtime.start(input); break
+          case "/stop": result = await runtime.stop(input.threadId); break
+          case "/reconcile": result = await runtime.reconcile(input.id); break
+          case "/answer": result = await runtime.answer(input); break
+        }
+      }
     } else { response.writeHead(404); response.end(); return }
     response.writeHead(200, { "Content-Type": "application/json" }); response.end(JSON.stringify(result))
   } catch (error) {
@@ -55,6 +77,15 @@ const server = createServer(async (request, response) => {
 })
 server.requestTimeout = 30_000
 server.listen(port, "127.0.0.1", () => process.stdout.write(`Helios hub listening on 127.0.0.1:${port}\n`))
-function shutdown() { server.close(() => { store.db.close(); process.exit(0) }); server.closeIdleConnections() }
+let closing = false
+async function shutdown() {
+  if (closing) return
+  closing = true
+  const stopped = new Promise<void>(resolve => server.close(() => resolve()))
+  server.closeIdleConnections()
+  await runtime.close()
+  await stopped
+  store.db.close(); process.exit(0)
+}
 process.on("SIGTERM", shutdown)
 process.on("SIGINT", shutdown)
