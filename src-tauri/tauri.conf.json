@@ -30,7 +30,7 @@
       "capabilities": [
         "workspace"
       ],
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self'",
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'",
       "devCsp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:1420; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
     }
   },
