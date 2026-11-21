@@ -1,6 +1,13 @@
 export type Mode = "plan" | "build"
 
-export type Model = { id: string; name: string; provider?: string; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string }
+export type Model = { id: string; name: string; provider?: string; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }
+export type Skill = { name: string; description: string }
+export type ChatOperation = { kind: "compact" | "goal" } | { kind: "review"; baseBranch?: string }
+export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation) => Promise<void>
+
+export function resolveReasoningEffort(model?: Model, preferred?: string) {
+  return preferred && model?.reasoningEfforts?.includes(preferred) ? preferred : model?.defaultReasoningEffort
+}
 
 export type Change = {
   file: string
@@ -19,15 +26,17 @@ export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] }
 export interface WorkspaceRunner {
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computers?: (directory: string) => Promise<import("./hosts.js").WorkspaceComputer[]>
+  computerFor?: (directory: string, threadId: string, participantId?: string, modelId?: string) => Promise<import("./hosts.js").WorkspaceComputer>
   workspaceFor?: (threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./hosts.js").WorkspaceAccess
   team?: import("./team.js").TeamAccess
   participants?: import("./participants.js").ParticipantAccess
   resumeSource?: (threadId: string, modelId?: string) => Promise<import("./imports.js").SourceContinuation>
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
   stop?: (threadId: string) => Promise<void>
+  skills?: (threadId: string, modelId: string, computerId?: string) => Promise<Skill[]>
   models?: readonly Model[]
   run(
-    request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string },
+    request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; operation?: ChatOperation },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }

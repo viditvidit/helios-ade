@@ -84,7 +84,7 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   </Message>
 })
 
-export function ConversationTimeline({ turns, running, sourceChat, planDecision, agent = "codex" }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction; agent?: ComponentProps<typeof AgentIcon>["agent"] | null }) {
+export function ConversationTimeline({ turns, running, sourceChat, planDecision, agent = "codex", monochrome = false }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
   return (
     <section aria-label="Conversation" className="thread-messages">
       {turns.map((turn, index) => {
@@ -99,7 +99,7 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision,
               <div className="agent-identity">{agent && <AgentIcon agent={agent} compact />}<span>{turn.participantName ?? "Codex"}</span><SessionTime timestamp={turn.startedAt} trailing /></div>
               <ResponseParts parts={turn.parts} planDecision={index === turns.length - 1 ? planDecision : undefined} />
               {active && <div className="flex min-w-0 items-start gap-1 text-sm text-muted-foreground" role="status">
-                <span className="shrink-0"><HeliosMark cubesOnly size={22} decorative loading /></span>
+                <span className="shrink-0"><HeliosMark cubesOnly size={22} decorative loading monochrome={monochrome} /></span>
                 <span className="wrap-anywhere">{turnActivity(turn)}</span>
               </div>}
               {turn.stopped && <span className="text-xs text-muted-foreground">Stopped</span>}

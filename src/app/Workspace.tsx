@@ -7,7 +7,7 @@ import { AssistantWorkspace } from "@/features/Conversations"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { Workbench, workingTreeChangeCount } from "@/features/Workbench"
 import type { WorkingTree } from "@/features/Workbench"
-import type { Mode, WorkspaceRunner } from "@/shared/runner"
+import type { SendPrompt, WorkspaceRunner } from "@/shared/runner"
 import { SessionRouteFrame } from "@/components/SessionFrame"
 import { uid } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
@@ -33,19 +33,20 @@ type WorkspaceProps = {
   recent: ReactNode
   sidePane: boolean
   sideChats: Session[]
+  createSideChat: (prompt: string, modelId?: string) => void
   renderSideChat: (chat: Session) => ReactNode
   showWorkbench: () => void
   terminal: boolean
   workingTree: WorkingTree
   workbenchReview?: { files: Session["files"]; workspace: ReturnType<typeof useWorkspaceAccess>; workingTree: WorkingTree }
   edit: (update: SessionEdit) => void
-  send: (prompt: string, mode?: Mode) => Promise<void>
+  send: SendPrompt
   stop: () => void
   closeTerminal: () => void
   showChanges: () => void
 }
 
-export function Workspace({ computer, directory, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, directory, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
@@ -72,7 +73,7 @@ export function Workspace({ computer, directory, session, runner, running, loadi
                 sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}
-                runtimeRequests={runtimeRequests} recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} />
+                runtimeRequests={runtimeRequests} recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} />
             </div>
           </ResizablePanel>
           {sidePane && <>

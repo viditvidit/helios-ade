@@ -20,7 +20,7 @@ import type { Store } from "./store.ts"
 import { activeRun, itemParts, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import type { AccountView, Approval, Catalog, NativeItem, RunRequest, RunView, RuntimeView } from "../src/shared/runtime.ts"
 
-type StoredRun = RunView & { injectedContext?: string; deviceSequence?: number; context?: ContextPacket; runtimePid?: number; dispatched?: boolean; request: RunRequest; items: NativeItem[] }
+type StoredRun = RunView & { injectedContext?: string; deviceSequence?: number; context?: ContextPacket; runtimePid?: number; dispatched?: boolean; request: RunRequest; items: NativeItem[]; goalStatus?: string; goalTurnActive?: boolean }
 type PendingApproval = Approval & { rpcId: string | number; accountId: string }
 export class Runtime {
   workspaceLocked: (directory: string) => boolean = () => false
@@ -105,7 +105,7 @@ export class Runtime {
       this.store.db.exec("COMMIT")
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
   }
-  view(after = 0): RuntimeView { return { runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, context: _context, injectedContext: _injected, deviceSequence: _remoteSequence, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, ...approval }) => approval) } }
+  view(after = 0): RuntimeView { return { runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, context: _context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, ...approval }) => approval) } }
   accounts(includeRemoved = false): AccountView[] {
     return this.store.db.prepare("SELECT a.id,a.name,s.home FROM accounts a LEFT JOIN account_sources s ON s.account_id=a.id WHERE (? OR a.id NOT IN (SELECT account_id FROM removed_accounts)) ORDER BY s.home IS NULL,a.rowid").all(includeRemoved ? 1 : 0)
       .map(a => ({ id: String(a.id), name: String(a.name), home: a.home ? String(a.home) : join(this.directory, "accounts", String(a.id)), source: a.home ? "detected" : "managed" }))
@@ -205,11 +205,14 @@ export class Runtime {
           model: string; displayName: string; hidden: boolean; isDefault: boolean
           defaultReasoningEffort?: string
           supportedReasoningEfforts?: { reasoningEffort: string }[]
+          serviceTiers?: { id: string }[]; additionalSpeedTiers?: string[]; defaultServiceTier?: string
         }[]; nextCursor: string | null } = await rpc.inspect("model/list", { cursor }, deadline)
         for (const model of page.data.filter(m => !m.hidden)) {
           const entry = { id: `${account.id}/${model.model}`, name: model.displayName, provider: account.name,
             reasoningEfforts: model.supportedReasoningEfforts?.map(option => option.reasoningEffort),
             defaultReasoningEffort: model.defaultReasoningEffort,
+            supportsFast: model.serviceTiers?.some(tier => tier.id === "priority") || model.additionalSpeedTiers?.includes("fast"),
+            defaultFast: model.defaultServiceTier === "priority",
           }
           if (model.isDefault) available.unshift(entry); else available.push(entry)
         }
@@ -262,16 +265,44 @@ export class Runtime {
   workspaceActive(directory: string, readOnly = false) {
     return [...this.runs.values()].some(run => activeRun(run.state) && realpathSync(run.request.directory) === realpathSync(directory) && (!readOnly || run.request.mode !== "plan"))
   }
-  start(input: RunRequest, assignment?: Assignment, injectedContext?: string) {
+  async skillCatalog(accountId: string, directory: string, forceReload = false) {
+    if (typeof directory !== "string" || !directory.startsWith("/") || !this.accounts().some(account => account.id === accountId)) throw new Error("Select an available Codex account and workspace")
+    const cwd = realpathSync(directory)
+    const rpc = await this.process(accountId)
+    const result = await rpc.inspect<{ data: { cwd: string; skills: { name: string; description: string; path: string; enabled: boolean }[] }[] }>("skills/list", { cwds: [cwd], forceReload }, Date.now() + 15_000)
+    return result.data.find(entry => entry.cwd === cwd)?.skills.filter(skill => skill.enabled) ?? []
+  }
+  async skills(input: { threadId: string; modelId: string; computerId?: string }) {
+    if (typeof input.threadId !== "string" || typeof input.modelId !== "string") throw new Error("Select a chat and model")
+    const project = this.store.db.prepare("SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
+    if (!project) throw new Error("Save the chat before loading skills")
+    const account = input.modelId.split("/")[0]
+    const device = accountDevice(account)
+    if (device) {
+      if (input.computerId && input.computerId !== device.hostId) throw new Error("Select the computer that owns this account")
+      if (this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
+      const { directory } = this.devices!.location(input.threadId, device.hostId)
+      return this.devices!.call<import("../src/shared/runner.ts").Skill[]>(device.hostId, "/device/skills", { accountId: device.accountId, directory })
+    }
+    if (input.computerId ? input.computerId !== "local" : this.executionHosts?.location(input.threadId)) throw new Error("Skill discovery is unavailable for remote execution using a local account")
+    return (await this.skillCatalog(account, String(project.directory), true)).map(({ name, description }) => ({ name, description }))
+  }
+  start(input: RunRequest, assignment?: Assignment, injectedContext?: string, deviceSideChat = false) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
     if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
+    if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
+    const operation = input.operation
+    if (operation !== undefined && (!operation || !["compact", "review", "goal"].includes(operation.kind) || assignment)) throw new Error("Invalid chat command")
+    if (operation?.kind === "goal" && input.prompt.length > 4000) throw new Error("Keep the goal within 4,000 characters")
+    if (operation?.kind === "review" && operation.baseBranch !== undefined && (typeof operation.baseBranch !== "string" || !/^[^\s\x00-\x1f]{1,255}$/.test(operation.baseBranch))) throw new Error("Enter a valid base branch")
     if (this.executionHosts?.pending().some(p=>p.directory===input.directory)) throw new Error("Reconcile the remote workspace operation before starting another turn")
     if (this.shuttingDown) throw new Error("Hub is shutting down")
     const previous = this.runs.get(input.id)
     if (previous) { if (JSON.stringify(previous.request) !== JSON.stringify(input)) throw new Error("Run identity reused"); return this.view() }
     if ([...this.runs.values()].filter(r => activeRun(r.state)).length >= 3) throw new Error("Three runs are already active or awaiting reconciliation")
-    const thread = this.store.db.prepare("SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
+    const thread = this.store.db.prepare("SELECT p.directory,t.data FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || (!assignment && realpathSync(String(thread.directory)) !== realpathSync(input.directory))) throw new Error("Save this thread in its project before running")
+    const sideChat = deviceSideChat || Boolean(JSON.parse(String(thread.data)).parentThreadId)
     const source = this.store.db.prepare("SELECT archive,native_id,host,home FROM imports WHERE thread_id=?").get(input.threadId)
     if (source && !input.participantId) throw new Error("Select a participant before replying to this chat")
     const accountId = input.modelId.split("/")[0]
@@ -287,17 +318,32 @@ export class Runtime {
       if (host) execution = this.devices!.location(input.threadId, host.id)
     }
     const physicalDirectory = execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? input.directory
-    if ((!assignment && this.workspaceLocked(input.directory)) || [...this.runs.values()].some(r => activeRun(r.state) && ((!assignment && !r.assignmentId && r.threadId === input.threadId) || (input.participantId && r.participantId === input.participantId) || (!((assignment?.senderId || injectedContext) && input.mode === "plan" && r.request.mode === "plan") && (r.hostId ?? "local") === (execution?.hostId ?? "local") && (r.executionDirectory ?? realpathSync(r.request.directory)) === physicalDirectory)))) throw new Error("This workspace has active or uncertain work; resolve it first")
+    if (operation && execution && !device) throw new Error("This chat command needs local execution or a device-owned account")
+    if (device && (operation || input.serviceTier || sideChat) && this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
+    if ((!assignment && this.workspaceLocked(input.directory)) || [...this.runs.values()].some(run => {
+      if (!activeRun(run.state)) return false
+      if ((!assignment && !run.assignmentId && run.threadId === input.threadId) || (input.participantId && run.participantId === input.participantId)) return true
+      const canShare = input.mode === "plan" && run.request.mode === "plan" &&
+        (sideChat || run.sideChat ? run.state !== "uncertain" : assignment?.senderId || injectedContext)
+      return !canShare && (run.hostId ?? "local") === (execution?.hostId ?? "local") &&
+        (run.executionDirectory ?? realpathSync(run.request.directory)) === physicalDirectory
+    })) throw new Error("This workspace has active or uncertain work; resolve it first")
     if (![...this.accounts(), ...(this.devices?.accounts() ?? [])].some(a => a.id === accountId) || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
     const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined)
+    if (!member) throw new Error("Reconnect the original Codex account to resume this chat")
+    if (operation?.kind === "compact" && !member.nativeId) throw new Error("Send a message before compacting this participant’s context")
+    if (operation && !device) {
+      // Turn overrides persist in Codex. These native commands have no environment parameter.
+      const latest = [...this.runs.values()].findLast(run => run.participantId === member.id && run.dispatched)
+      if (latest?.hostId) throw new Error("Send a message on This computer before running this command locally")
+    }
     const originalNativeId = source?.archive && member.nativeId === source.native_id ? member.nativeId : undefined
     if (originalNativeId && (device?.hostId ?? "local") !== source?.host) throw new Error("Select the original session’s computer and account")
-    if (!member) throw new Error("Reconnect the original Codex account to resume this chat")
     if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
-    const run: StoredRun = { injectedContext, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+    const run: StoredRun = { injectedContext, sideChat: sideChat ? true : undefined, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, senderName: assignment?.senderName, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: previousMember.participantName ?? "Codex" } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
@@ -313,7 +359,7 @@ export class Runtime {
     run.contextStatus = "ready"; this.persist(run)
     if (run.runtimeHostId) {
       const device = accountDevice(run.accountId)!
-      const input: DeviceRun = { coordinatorId: this.store.hubId, participantName: member.name, nativeId: member.nativeId, sourceHome, context: run.context.text,
+      const input: DeviceRun = { coordinatorId: this.store.hubId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
         request: { ...run.request, computerId: "local", participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)
       const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/runs", input)
@@ -347,27 +393,57 @@ export class Runtime {
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
       env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tools: { helios_context_read: { approval_mode: "approve" }, helios_assign_task: { approval_mode: "approve" }, helios_team_status: { approval_mode: "approve" }, helios_message_peer: { approval_mode: "approve" } } }
-    const settings = { config: { "mcp_servers.helios_context": contextServer }, cwd: run.request.directory, model, approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: run.request.mode === "plan" ? "read-only" : "workspace-write" }
-    const result = run.nativeThreadId
-      ? await rpc.request<{ thread: { id: string; canAcceptDirectInput?: boolean | null } }>("thread/resume", { ...settings, threadId: run.nativeThreadId, excludeTurns: true })
-      : await rpc.request<{ thread: { id: string } }>("thread/start", { ...settings, ephemeral: false })
+    const operation = run.request.operation
+    const approvalPolicy = "on-request"
+    const settings = { config: { "mcp_servers.helios_context": contextServer,
+      ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: run.request.directory, model,
+      ...(operation && { serviceTier: run.request.serviceTier }),
+      approvalPolicy, approvalsReviewer: "user", sandbox: run.request.mode === "plan" ? "read-only" : "workspace-write" }
+    const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null } }>(
+      run.nativeThreadId ? "thread/resume" : "thread/start",
+      run.nativeThreadId ? { ...settings, threadId: run.nativeThreadId, excludeTurns: true } : { ...settings, ephemeral: false },
+    )
     if (!result.thread?.id || (run.nativeThreadId && result.thread.id !== run.nativeThreadId)) throw new Error("Native session identity mismatch")
-    if (importedNativeId && "canAcceptDirectInput" in result.thread && result.thread.canAcceptDirectInput === false) throw new Error("This Codex thread cannot accept new prompts")
+    if (operation && result.thread.status?.type === "active") throw new Error("The native Codex session is active. Wait for it to finish before using this command.")
+    if (importedNativeId && result.thread.canAcceptDirectInput === false) throw new Error("This Codex thread cannot accept new prompts")
     run.nativeThreadId = result.thread.id
     this.participants.bind(member.id, run.nativeThreadId)
     run.context.nativeId = run.nativeThreadId
     this.persist(run)
+    const tags = operation || run.hostId ? [] : [...run.request.prompt.matchAll(/(?:^|\s)\$([\w.:-]+)/g)].map(match => match[1])
+    const skillInputs = tags.length ? [...new Map((await this.skillCatalog(run.accountId, run.request.directory)).filter(skill => tags.includes(skill.name)).reverse()
+      .map(({ name, path }) => [name, { type: "skill", name, path }])).values()] : []
     if (run.state !== "starting") return
+    if (operation) {
+      await this.launchOperation(rpc, run, operation)
+      return
+    }
     run.state = "running"; run.dispatched = true; this.persist(run)
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
-      environments, threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: run.context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }], model,
-      approvalPolicy: "on-request", approvalsReviewer: "user",
+      environments, threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: run.context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...skillInputs], model,
+      serviceTierForTurn: run.request.serviceTier,
+      approvalPolicy, approvalsReviewer: "user",
       sandboxPolicy: run.request.mode === "plan" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", writableRoots: [run.executionDirectory ?? run.request.directory], networkAccess: false },
       collaborationMode: { mode: run.request.mode === "plan" ? "plan" : "default", settings: { model, reasoning_effort: run.request.reasoningEffort, developer_instructions: null } },
     })
     run.nativeTurnId = turn.turn.id
     run.context.delivery = "acknowledged"; run.contextStatus = "delivered"
     this.persist(run)
+  }
+  private async launchOperation(rpc: Codex, run: StoredRun, operation: NonNullable<RunRequest["operation"]>) {
+    const threadId = run.nativeThreadId!
+    if (operation.kind === "goal") run.goalStatus = "active"
+    run.state = "running"; run.dispatched = true; run.contextStatus = "delivered"; this.persist(run)
+    if (operation.kind === "goal") {
+      await rpc.request("thread/goal/set", { threadId, origin: "user", objective: run.request.prompt, status: "active" })
+    } else if (operation.kind === "compact") {
+      await rpc.request("thread/compact/start", { threadId })
+    } else if (operation.kind === "review") {
+      const target = operation.baseBranch ? { type: "baseBranch", branch: operation.baseBranch } : { type: "uncommittedChanges" }
+      const result = await rpc.request<{ turn: { id: string } }>("review/start", { threadId, target })
+      run.nativeTurnId ??= result.turn.id
+      this.persist(run)
+    }
   }
   private clearApprovals(runId: string) { for (const [id, a] of this.approvals) if (a.runId === runId) this.approvals.delete(id) }
   private receive(accountId: string, frame: Frame) {
@@ -379,8 +455,15 @@ export class Runtime {
       const approval: PendingApproval = { id: randomUUID(), rpcId: frame.id, accountId, runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName, method: frame.method, details: JSON.stringify(p, null, 2), questions: p.questions as Approval["questions"] }
       this.approvals.set(approval.id, approval); this.persist(run, { approval }); return
     }
-    if (typeof p.turnId === "string") run.nativeTurnId = p.turnId
-    if (frame.method === "item/agentMessage/delta" && typeof p.itemId === "string" && typeof p.delta === "string") {
+    if (!run.goalStatus && typeof p.turnId === "string") run.nativeTurnId = p.turnId
+    if (frame.method === "turn/started" && typeof (p.turn as { id?: string } | undefined)?.id === "string") {
+      run.nativeTurnId = (p.turn as { id: string }).id
+      if (run.goalStatus) run.goalTurnActive = true
+    } else if (run.goalStatus && (frame.method === "thread/goal/updated" || frame.method === "thread/goal/cleared")) {
+      const status = frame.method === "thread/goal/cleared" ? "paused" : (p.goal as { status?: string } | undefined)?.status
+      if (status) run.goalStatus = status
+      if (!run.goalTurnActive) this.finishGoal(run)
+    } else if (frame.method === "item/agentMessage/delta" && typeof p.itemId === "string" && typeof p.delta === "string") {
       let item = run.items.find(i => i.id === p.itemId)
       if (!item) { item = { id: p.itemId, type: "agentMessage", text: "" }; run.items.push(item) }
       item.text = (item.text ?? "") + p.delta
@@ -400,13 +483,30 @@ export class Runtime {
     } else if (frame.method === "turn/completed") {
       const turn = p.turn as { id: string; status: string; error?: { message: string } }
       run.nativeTurnId = turn.id
-      run.state = turn.status === "completed" ? "completed" : turn.status === "interrupted" ? "interrupted" : "failed"
-      if (run.state === "interrupted") run.turn.stopped = true
+      if (run.goalStatus) {
+        run.goalTurnActive = false
+        if (turn.status !== "completed" && run.goalStatus === "active") {
+          run.state = "uncertain"
+          run.turn.error = "A goal turn stopped while its objective was active. Check the native goal before reconciling."
+        }
+        this.finishGoal(run)
+      } else {
+        run.state = turn.status === "completed" ? "completed" : turn.status === "interrupted" ? "interrupted" : "failed"
+        if (run.state === "interrupted") run.turn.stopped = true
+      }
       if (turn.error) run.turn.error = turn.error.message
       this.clearApprovals(run.id)
     }
     run.turn.parts = itemParts(run.items)
     this.persist(run, frame)
+  }
+  private finishGoal(run: StoredRun) {
+    if (run.goalStatus === "complete") run.state = "completed"
+    else if (run.goalStatus === "paused") { run.state = "interrupted"; run.turn.stopped = true }
+    else if (run.goalStatus && run.goalStatus !== "active") {
+      run.state = "failed"
+      run.turn.error = run.goalStatus === "blocked" ? "Codex blocked this goal." : "The goal reached a usage or token limit."
+    }
   }
   async answer(input: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> }) {
     const approval = this.approvals.get(input.id)
@@ -442,8 +542,13 @@ export class Runtime {
     }
     if (run.state === "uncertain") throw new Error("Reconcile this run first")
     if (!run.dispatched) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run); return this.view() }
+    const rpc = await this.process(run.accountId)
+    if (run.request.operation?.kind === "goal") {
+      await rpc.request("thread/goal/set", { threadId: run.nativeThreadId, origin: "user", status: "paused" })
+      if (!run.goalTurnActive) return this.view()
+    }
     if (!run.nativeTurnId) throw new Error("Turn is still starting; retry Stop shortly")
-    await (await this.process(run.accountId)).request("turn/interrupt", { threadId: run.nativeThreadId, turnId: run.nativeTurnId })
+    await rpc.request("turn/interrupt", { threadId: run.nativeThreadId, turnId: run.nativeTurnId })
     return this.view()
   }
   async reconcile(id: string) {
@@ -463,6 +568,10 @@ export class Runtime {
     const rpc = await this.process(run.accountId)
     const state = await rpc.request<{ thread: { status: { type: string } } }>("thread/read", { threadId: run.nativeThreadId })
     if (!["idle", "notLoaded"].includes(state.thread.status.type)) throw new Error("Native session is still active or unavailable; cannot release it")
+    if (run.request.operation?.kind === "goal") {
+      const { goal } = await rpc.request<{ goal: { status: string } | null }>("thread/goal/get", { threadId: run.nativeThreadId })
+      if (goal?.status === "active") throw new Error("The native goal is still active. Pause it in Codex before reconciling.")
+    }
     run.state = "interrupted"; run.turn.stopped = true
     run.turn.error = "Native session is inactive. Earlier output may be incomplete; inspect workspace changes before continuing. The original session will be resumed."
     this.persist(run); return this.view()

@@ -398,12 +398,17 @@ body { -webkit-user-select: none; user-select: none; }
 .chat-composer .composer-input { display: block; width: 100%; min-height: 56px; max-height: 27vh; resize: none; padding: 12px 12px 5px; border: 0; border-radius: 17px 17px 5px 5px; box-shadow: none; background: transparent; font-size: 14px; transition: none; }
 .composer-toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 7px 7px 12px; }
 .composer-toolbar .composer-select { min-width: 0; padding-inline: 6px; border-color: transparent; background: transparent; border-radius: var(--radius-sm); font-weight: 400; }
-.composer-reasoning { text-transform: capitalize; }
 .composer-toolbar .composer-select:disabled { color: var(--muted-foreground); }
 .composer-toolbar .composer-select:hover:not(:disabled) { background: var(--secondary); }
 .composer-execution { display: inline-flex; align-items: center; gap: 5px; min-width: 0; margin-inline-start: auto; padding: 3px 8px; border-radius: var(--radius-pill); background: var(--secondary); color: var(--secondary-foreground); font-size: 12px; }
 .composer-execution svg { flex: none; }
 .composer-toolbar .composer-action { flex: none; border-radius: var(--radius-pill); }
+.effort-slider-fill { background-image: linear-gradient(90deg, var(--helios-mark-start), var(--helios-mark-middle) 52%, var(--helios-mark-end)); }
+@media (prefers-reduced-motion: no-preference) {
+  .effort-slider > span:has(> [role="slider"]), .effort-slider-fill {
+    transition: left 120ms cubic-bezier(.2, 0, 0, 1), right 120ms cubic-bezier(.2, 0, 0, 1);
+  }
+}
 .composer-meta { text-align: end; padding-top: 5px; color: var(--muted-foreground); font-size: 11px; }
 @media (prefers-reduced-motion: reduce) {
   :is(.chat-controls, .chat-control-actions) [data-slot="button"] { transition: none; }
