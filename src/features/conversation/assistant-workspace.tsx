@@ -1,10 +1,15 @@
-import { ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, StopIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./use-chat-scroll"
 import { useEffect } from "react"
 import { ParticipantPicker, useParticipants } from "./participant-picker"
 import type { ReactNode } from "react"
 import { HeliosMark } from "@/components/helios-mark"
 import { Button } from "@/components/ui/button"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { ActivityRow } from "@/components/ui/activity-row"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Message, MessageContent } from "@/components/ui/message"
+import { Spinner } from "@/components/ui/spinner"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/workspace-branch"
 import { InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
@@ -23,6 +28,9 @@ type Props = {
   runner?: WorkspaceRunner
   running: boolean
   loading: boolean
+  sourceError?: string
+  sourceLoading?: boolean
+  retrySource?: () => void
   updatingFiles: boolean
   changeCount: number
   recent: ReactNode
@@ -32,7 +40,7 @@ type Props = {
   reviewChanges: () => void
 }
 
-export function AssistantWorkspace({ directory, branch, session, runner, running, loading, updatingFiles, changeCount, recent, edit, send, stop, reviewChanges }: Props) {
+export function AssistantWorkspace({ directory, branch, session, runner, running, loading, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, recent, edit, send, stop, reviewChanges }: Props) {
   const { preferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
   const { scroller, transcript, atLatest, latest, events } = useChatScroll(session.id, empty)
@@ -115,6 +123,21 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
         <ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)} />
+        {sourceLoading && !session.turns.length && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Loading conversation…</p>}
+        {sourceError && <Message className={session.turns.length ? "mt-5" : undefined}><MessageContent>
+          <Alert variant="destructive">
+            <Icon icon={AlertCircleIcon} />
+            <AlertTitle>Couldn’t load this conversation</AlertTitle>
+            <AlertDescription>{sourceError.includes("ENOENT") ? "The original chat file could not be found. It may have been moved or deleted." : "Something went wrong while reading this chat. Try again."}</AlertDescription>
+          </Alert>
+          <div className="flex items-start gap-4">
+            <Button size="xs" variant="outline" onClick={retrySource}><Icon icon={ReloadIcon} data-icon="inline-start" />Retry</Button>
+            <Collapsible className="min-w-0 flex-1">
+              <CollapsibleTrigger asChild><ActivityRow label="Technical details" /></CollapsibleTrigger>
+              <CollapsibleContent><pre className="tool-output" tabIndex={0} aria-label="Error details">{sourceError}</pre></CollapsibleContent>
+            </Collapsible>
+          </div>
+        </MessageContent></Message>}
         {ready && changeCount > 0 && <div className="review-summary">
           <Icon icon={GitPullRequestIcon} />
           <div><strong>Changes ready to review</strong><p>{changeCount} {changeCount === 1 ? "file" : "files"} changed</p></div>
