@@ -139,6 +139,10 @@ See [Work on a project across computers](../docs/device-workspaces.md) for setup
   Inspect interrupted Git and terminal operations before reconciling or restarting
   them. The hub stores saved SSH passwords in macOS Keychain or Linux Secret Service.
 
+## Project preview tunnels
+
+The coordinator owns session-scoped port watches for mapped devices. A project watch connects a selected development port to a loopback port on the other computer over SSH. Local-to-device watches use remote stream-local forwarding and a device-side Node listener. Closing the settings panel leaves watches running. Stopping a watch or stopping the hub releases its SSH process. [Usage and examples](../features.md#preview-tunnels-for-cross-device-testing)
+
 ## Where things live
 
 | Entry | Responsibility |
