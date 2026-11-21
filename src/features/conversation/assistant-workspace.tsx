@@ -20,6 +20,7 @@ type Props = {
   session: Session
   runner?: WorkspaceRunner
   running: boolean
+  loading: boolean
   updatingFiles: boolean
   changeCount: number
   recent: ReactNode
@@ -29,14 +30,14 @@ type Props = {
   reviewChanges: () => void
 }
 
-export function AssistantWorkspace({ directory, branch, session, runner, running, updatingFiles, changeCount, recent, edit, send, stop, reviewChanges }: Props) {
+export function AssistantWorkspace({ directory, branch, session, runner, running, loading, updatingFiles, changeCount, recent, edit, send, stop, reviewChanges }: Props) {
   const { preferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
   const { scroller, transcript, atLatest, latest, events } = useChatScroll(session.id, empty)
   const canSend = !!runner && !running && !updatingFiles && !!session.draft.trim()
 
   const identity = <header className="thread-heading">
-    <HeliosMark cubesOnly size={88} />
+    <HeliosMark cubesOnly size={88} loading={loading || running} />
     <h1>Start a session</h1>
     <div className="session-metadata">
       <span title={directory}><Icon icon={Folder01Icon} size={15} />{projectName(directory)}</span>

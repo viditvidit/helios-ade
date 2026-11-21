@@ -395,6 +395,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
     <div className="desktop">
       {!settingsOpen && <Titlebar project={project} session={session} sidebar={showSidebar} sidePane={sidePane}
         workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
+        loading={connecting || opening || source.loading}
         terminal={terminal} nativeOverlay={nativeOverlay}
         sideChats={relatedChats} openSideChat={selectSession}
         toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} toggleTerminal={toggleTerminal} />}
@@ -437,6 +438,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
                 </Alert>}
                 {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} agentSettings={agentSettings?.(desktop, setDesktop)} /> : session && directory
                   ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
+                      loading={connecting || opening || source.loading}
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}
                       sideChats={relatedChats}
                       renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} />}

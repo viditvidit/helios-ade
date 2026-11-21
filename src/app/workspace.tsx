@@ -21,6 +21,7 @@ type WorkspaceProps = {
   session: Session
   runner?: WorkspaceRunner
   running: boolean
+  loading: boolean
   recent: ReactNode
   sidePane: boolean
   sideChats: Session[]
@@ -35,7 +36,7 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ directory, session, runner, running, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ directory, session, runner, running, loading, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
     const id = uid()
@@ -58,6 +59,7 @@ export function Workspace({ directory, session, runner, running, recent, sidePan
           <ResizablePanel id="chat" minSize={sidePane ? "38%" : 0}>
             <div className="chat-pane">
               <AssistantWorkspace directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
+                loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}
                 recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} />
             </div>

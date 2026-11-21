@@ -29,6 +29,7 @@ type TitlebarProps = {
   session?: Session
   workingTree: WorkingTree
   running: boolean
+  loading: boolean
   sidebar: boolean
   nativeOverlay: boolean
   sidePane: boolean
@@ -40,7 +41,7 @@ type TitlebarProps = {
   toggleTerminal: () => void
 }
 
-export function Titlebar({ project, session, workingTree, running, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
+export function Titlebar({ project, session, workingTree, running, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
   const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
 
   return <header className="titlebar app-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
@@ -56,7 +57,7 @@ export function Titlebar({ project, session, workingTree, running, sidebar, nati
         <span className="truncate" title={chat?.title} aria-current={chat ? "page" : undefined}>{chat?.title ?? (project ? "Sessions" : "Workspace")}</span>
       </div>
     </div>
-    <TitlebarBrand nativeOverlay={nativeOverlay} />
+    <TitlebarBrand nativeOverlay={nativeOverlay} loading={loading || running || workingTree.busy} />
     <div className="titlebar-actions">
       {project && workingTree.data?.repository && <GitMenu key={project.directory} directory={project.directory} workingTree={workingTree} running={running} />}
       {sideChats.length > 0 && <DropdownMenu.Root>
