@@ -25,6 +25,7 @@ export type WorkbenchTab =
 
 export type Session = {
   participantId?: string
+  parentThreadId?: string
   importInfo?: import("@/shared/imports").ImportInfo
   id: string
   title: string
@@ -33,6 +34,7 @@ export type Session = {
   mode: Mode
   modelId?: string
   reasoningEffort?: string
+  fast?: boolean
   turns: Turn[]
   files: Change[]
   updatedAt?: number
@@ -47,8 +49,8 @@ export type SessionEdit = Partial<Session> | ((session: Session) => Partial<Sess
 
 export function sessionStatus(session: Session, running: boolean) {
   if (running) return { label: "Running", tone: "running" }
-  if (session.importInfo) return { label: "Codex chat", tone: "neutral" }
   const turn = session.turns.at(-1)
+  if (session.importInfo && (!turn || turn.id.startsWith("import-"))) return { label: "Codex chat", tone: "neutral" }
   if (!turn) return { label: "Draft", tone: "neutral" }
   if (turn.error) return { label: "Failed", tone: "error" }
   if (turn.stopped) return { label: "Stopped", tone: "neutral" }
@@ -116,6 +118,15 @@ export type Project = {
 
 export type DesktopState = { projects: Project[]; directory?: string }
 
+export function sideChatParent(project: Project | undefined, chat: Session | undefined) {
+  if (chat?.parentThreadId) return project?.sessions.find(parent => parent.id === chat.parentThreadId)
+  const info = chat?.importInfo
+  const parentId = info?.parentNativeId
+  if (!chat || !info || !parentId) return undefined
+  return project?.sessions.find(parent => parent.id !== chat.id && parent.importInfo?.nativeId === parentId &&
+    parent.importInfo.sourceHost === info.sourceHost && parent.importInfo.sourceHome === info.sourceHome)
+}
+
 const storageKey = "helios.workspace.v1"
 
 export function loadDesktop(): DesktopState {
@@ -181,7 +192,14 @@ export function closeSession(project: Project, id: string): Project {
 }
 
 export function deleteSession(project: Project, id: string): Project {
-  const sessions = project.sessions.filter((session) => session.id !== id)
+  const parent = sideChatParent(project, project.sessions.find(session => session.id === id))
+  const sessions = project.sessions.filter(session => session.id !== id).map(session => {
+    if (session.parentThreadId === id) return { ...session, parentThreadId: undefined }
+    if (session.id === parent?.id && workbenchTabs(session).some(tab => tab.kind === "side-chat" && tab.chatId === id)) {
+      return closeWorkbenchTab(session, `side-chat:${id}`, session.files.length > 0)
+    }
+    return session
+  })
   const next = { ...closeSession(project, id), sessions }
   return project.active === id && !next.active && sessions[0] ? openSession(next, sessions[0].id) : next
 }

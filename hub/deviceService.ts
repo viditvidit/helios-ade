@@ -39,19 +39,29 @@ export class DeviceService {
     const existing = this.store.db.prepare('SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?').get(threadId)
     if (existing && existing.directory !== directory) throw new Error('Native participant belongs to another workspace; hand off to a new participant')
     const member = this.runtime.participants.list(threadId)[0]
-    if (input.nativeId && member?.nativeId !== input.nativeId) throw new Error('Original native session is unavailable on this device; no replacement was started')
+    if (input.nativeId && member?.nativeId !== input.nativeId) {
+      if (member || !input.sourceHome || !this.runtime.accounts().some(account => account.id === input.request.modelId.split('/')[0] && account.home === input.sourceHome)) throw new Error('Original native session is unavailable on this device; no replacement was started')
+    }
+    if (input.sourceHome && input.nativeId) {
+      const model = await this.runtime.sourceModel(input.sourceHome, input.nativeId, directory, input.request.modelId)
+      if (model !== input.request.modelId) throw new Error('The original Codex account changed')
+    }
     this.store.db.exec('BEGIN IMMEDIATE')
     try {
+      if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
       const project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
       const projectId = project ? String(project.id) : randomUUID()
       if (!project) this.store.db.prepare('INSERT INTO projects VALUES (?,?,?,?)').run(projectId, randomUUID(), 'local', directory)
       if (!existing) this.store.db.prepare('INSERT INTO threads VALUES (?,?,?)').run(threadId, projectId, JSON.stringify({ id: threadId, title: input.participantName, mode: input.request.mode, turns: [], files: [] }))
-      if (!member) this.runtime.participants.add({ id: input.request.participantId!, threadId, name: input.participantName, modelId: input.request.modelId })
+      if (!member) {
+        this.runtime.participants.add({ id: input.request.participantId!, threadId, name: input.participantName, modelId: input.request.modelId })
+        if (input.nativeId) this.runtime.participants.bind(input.request.participantId!, input.nativeId)
+      }
       this.store.db.prepare('INSERT INTO device_admissions VALUES (?,?,?)').run(input.request.id, digest, JSON.stringify(input))
       this.store.db.exec('COMMIT')
     } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
     // The admission is durable before Runtime can launch anything. An interrupted admission is never retried automatically.
-    return this.runtime.start({ ...input.request, threadId }, undefined, input.context)
+    return this.runtime.start({ ...input.request, threadId }, undefined, input.context, input.sideChat === true)
   }
   poll(after: number): DevicePoll {
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid device cursor')

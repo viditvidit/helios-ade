@@ -47,6 +47,7 @@ Build the renderer with `npm run build` or a native desktop package with
 
 ## Read more
 
+- [Feature guide and cross-device preview examples](features.md)
 - [Work on a project across computers](docs/device-workspaces.md)
 - [Helios terminology](GLOSSARY.md)
 - [Third-party asset notices](public/third-party-notices.txt)

@@ -1,3 +1,4 @@
+import { PreviewTunnels } from './PreviewTunnels'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -29,7 +30,7 @@ export function ProjectSettings({ client, directory, hostId }: { client: HubClie
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
-  return <section className="settings-card space-y-4 p-4">
+  return <><section className="settings-card space-y-4 p-4">
     <h3 className="font-medium">Project folders</h3>
     {rows.filter(row => row.directory).map(row => <div key={row.id}><p>{row.name}</p><p className="break-all text-xs text-muted-foreground">{row.directory}</p></div>)}
     {target ? <form className="space-y-3 border-t pt-3" onSubmit={event => { event.preventDefault(); void add() }}>
@@ -41,5 +42,5 @@ export function ProjectSettings({ client, directory, hostId }: { client: HubClie
       <Button size="sm" disabled={busy || (!!destination && !destination.startsWith('/'))}>{busy && <Spinner />}{busy ? 'Setting up project…' : 'Add device'}</Button>
     </form> : <p className="text-sm text-muted-foreground">Connect another computer in Devices to add a project folder.</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-  </section>
+  </section><PreviewTunnels client={client} directory={directory} devices={rows.filter(row => row.kind !== 'local' && row.directory)} /></>
 }

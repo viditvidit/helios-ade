@@ -61,12 +61,23 @@ snapshot before making further shared edits.
   links. The importer uses the native SQLite index when available and scans
   session records for older homes. It skips archived and internal worker chats
   and keeps native parent links for side chats.
+- **Reply to a linked local chat.** Open it on **This computer** and send a reply
+  through the normal composer. You can choose a model from the original account
+  before the first reply. The hub verifies
+  the original account home, native thread, and project folder. It binds the
+  existing thread to a participant and preserves the original display history in
+  the hub. New turns resume that same native thread and appear in the same
+  Helios chat. Use one client at a time for that thread.
 - **SSH source chats.** Select a connected host, optionally specify its Codex home,
   and link up to 20 chats at a time to an existing Helios project. The source host
   and project execution host can differ. Helios stores provenance and reads the
-  original transcript on demand. Linked chats are read-only because Helios cannot
-  establish exclusive native ownership. A disconnected source retains its
-  identity and reports unavailable history. Remote links cannot open in local Codex.
+  original transcript on demand. An SSH-linked chat can continue on the owning
+  device after its account, native session, and mapped checkout are verified.
+  If the source is unavailable, an explicitly selected participant can use
+  its own session and the last available source transcript.
+
+The saved chat effort carries through source continuation. The client sends the
+saved value when the model supports it and uses the model default otherwise.
 
 ## Runs, participants, and recovery
 
@@ -76,6 +87,23 @@ it. Plan mode uses a read-only sandbox and Build mode uses workspace-write.
 The desktop shows requests for command or file approval and answers to agent
 questions. Run projections carry sequence numbers so reconnecting can catch up
 from the last observed revision.
+In-progress tool items carry an activity title derived from the native command
+actions, search query, or tool description when available.
+
+`/side` creates a separate chat with its own participant and native
+session. On its first turn the hub includes bounded excerpts from the parent.
+The context bridge can retrieve the parent’s transcript on demand, and the
+side chat follows the parent’s computer. The run scheduler admits its turns
+when the selected workspace is eligible, with conflicting writers serialized.
+
+Composer goals, compaction, and review use native Codex commands through the
+same admission and receipt flow as prompts. A persistent goal holds its run
+slot between Codex turns. Stop pauses it before interrupting any active turn.
+Skills are listed from the selected account and checkout. The hub resolves
+tagged skill names against that catalog when sending a prompt. These commands
+and skill discovery are available on the hub computer and for device-owned
+accounts. Reconnect a device in Settings → Devices to install the current
+service before using them there.
 
 Sending the same run ID with the same request returns the existing receipt.
 Dispatch is recorded before execution. A process failure after dispatch can mark
@@ -96,6 +124,8 @@ alongside the current request. Existing managed sessions retain their native
 identity when the hub creates their default participant.
 
 Use **Team** to assign work to a worker or send an addressed read-only peer message.
+Repeat assignments and peer messages use the worker's recorded execution computer and worktree.
+Native chat commands leave shared context pending for a subsequent ordinary turn.
 The scheduler permits up to three active runs and protects workspaces against
 concurrent writers. Worker assignments use isolated worktrees where supported.
 **Review result** shows the captured patch, including untracked and binary files.
@@ -132,6 +162,10 @@ See [Work on a project across computers](../docs/device-workspaces.md) for setup
   been resolved. The coordinator reconnects to recorded run receipts on restart.
   Inspect interrupted Git and terminal operations before reconciling or restarting
   them. The hub stores saved SSH passwords in macOS Keychain or Linux Secret Service.
+
+## Project preview tunnels
+
+The coordinator owns session-scoped port watches for mapped devices. A project watch connects a selected development port to a loopback port on the other computer over SSH. Local-to-device watches use remote stream-local forwarding and a device-side Node listener. Closing the settings panel leaves watches running. Stopping a watch or stopping the hub releases its SSH process. [Usage and examples](../features.md#preview-tunnels-for-cross-device-testing)
 
 ## Where things live
 

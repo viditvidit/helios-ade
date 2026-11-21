@@ -20,7 +20,7 @@ export class Participants {
     }
   }
   list(threadId: string): Participant[] {
-    return this.store.db.prepare("SELECT * FROM participants WHERE thread_id=? ORDER BY rowid").all(threadId).map(row => ({
+    return this.store.db.prepare("SELECT p.* FROM participants p LEFT JOIN imports i ON i.thread_id=p.thread_id AND i.archive<>'' AND i.native_id=p.native_id WHERE p.thread_id=? ORDER BY i.thread_id IS NULL,p.rowid").all(threadId).map(row => ({
       runtimeHostId: accountDevice(String(row.account_id))?.hostId, id: String(row.id), threadId, name: String(row.name), accountId: String(row.account_id), modelId: String(row.model_id),
       ...(row.native_id ? { nativeId: String(row.native_id) } : {}),
     }))
