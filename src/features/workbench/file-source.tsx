@@ -4,7 +4,7 @@ import { Markdown } from "@tanstack/markdown/react"
 import { useMemo } from "react"
 import type { ComponentPropsWithoutRef, ReactNode } from "react"
 import { CodeLines, markMatch } from "./code-lines"
-import type { SourceMatch } from "./code-lines"
+import type { CodeLine, SourceMatch } from "./code-lines"
 
 const syntax = createLowlight({ ...common, dockerfile })
 type CodeNode = ReturnType<typeof syntax.highlight>["children"][number]
@@ -44,20 +44,48 @@ function splitTokens(tokens: CodeNode[]) {
 
 export function FileSource({ text, grammar, wrap, match }: { text: string; grammar?: string; wrap: boolean; match?: SourceMatch }) {
   const lines = useMemo(() => text.split("\n").map((text, index) => ({ text, number: index + 1 })), [text])
-  const tokens = useMemo(() => {
-    const result = highlight(text, grammar)
-    return result && splitTokens(result)
-  }, [grammar, text])
+  return <HighlightedCodeLines lines={lines} grammar={grammar} className="file-source" label="File source" wrap={wrap} match={match} />
+}
 
-  return <CodeLines lines={lines} className="file-source" label="File source" wrap={wrap} match={match}
-    renderLine={tokens && ((index, match) => {
-      let offset = 0
-      return tokens[index]?.map((token, index) => {
-        const start = offset
-        offset += token.text.length
-        return <span key={index} className={token.classes}>{markMatch(token.text, match, start)}</span>
+export function HighlightedCodeLines({ grammar, diff, ...props }: Omit<ComponentPropsWithoutRef<typeof CodeLines>, "renderLine"> & {
+  grammar?: string
+  diff?: boolean
+}) {
+  const { lines } = props
+  const tokens = useMemo(() => {
+    const result = new Map<number, ReturnType<typeof splitTokens>[number]>()
+    const highlightSide = (side: "insert" | "delete") => {
+      const source: string[] = []
+      const indexes: number[] = []
+      lines.forEach((line, index) => {
+        if (diff && (line.number === undefined || (line.kind && line.kind !== side))) return
+        indexes.push(index)
+        source.push(diff && line.kind ? line.text.slice(1) : line.text)
       })
-    })} />
+      const highlighted = highlight(source.join("\n"), grammar)
+      if (!highlighted) return
+      splitTokens(highlighted).forEach((tokens, row) => {
+        const index = indexes[row]
+        if (index !== undefined && (side === "insert" || lines[index].kind === "delete")) result.set(index, tokens)
+      })
+    }
+    highlightSide("insert")
+    if (diff && lines.some(line => line.kind === "delete")) highlightSide("delete")
+    return result
+  }, [diff, grammar, lines])
+
+  return <CodeLines {...props} renderLine={(index, match) => {
+    const lineTokens = tokens.get(index)
+    if (!lineTokens) return
+    const line: CodeLine = lines[index]
+    const marker = diff && line.kind ? line.text.slice(0, 1) : ""
+    let offset = marker.length
+    return <>{markMatch(marker, match)}{lineTokens.map((token, index) => {
+      const start = offset
+      offset += token.text.length
+      return <span key={index} className={token.classes}>{markMatch(token.text, match, start)}</span>
+    })}</>
+  }} />
 }
 
 const markdownComponents = {

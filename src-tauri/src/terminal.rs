@@ -85,6 +85,10 @@ impl Terminal {
         command.cwd(directory);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
+        #[cfg(target_os = "macos")]
+        if env::var_os("CLICOLOR").is_none() && env::var_os("NO_COLOR").is_none() {
+            command.env("CLICOLOR", "1");
+        }
 
         let pair = native_pty_system()
             .openpty(size)
