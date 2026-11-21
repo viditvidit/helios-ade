@@ -394,7 +394,7 @@ export class Runtime {
       const item = run.items.find(i => i.id === p.itemId)
       if (item) item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta
     } else if (["item/started", "item/completed"].includes(frame.method ?? "") && p.item) {
-      const item = p.item as NativeItem
+      const item = { status: frame.method === "item/started" ? "inProgress" : "completed", ...p.item as NativeItem }
       const index = run.items.findIndex(i => i.id === item.id)
       if (index < 0) run.items.push(item); else run.items[index] = item
     } else if (frame.method === "turn/completed") {

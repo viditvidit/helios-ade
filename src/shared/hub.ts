@@ -41,7 +41,10 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
             string(part.text)
             if (part.phase !== undefined && part.phase !== "commentary" && part.phase !== "reasoning") throw new Error("Invalid message phase")
           }
-          else if (part.type === "tool") { string(part.name); string(part.status); string(part.output) }
+          else if (part.type === "tool") {
+            string(part.name); string(part.status); string(part.output)
+            if (part.activity !== undefined) string(part.activity)
+          }
           else throw new Error("Unknown transcript part")
         }
       }

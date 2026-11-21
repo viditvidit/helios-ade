@@ -11,8 +11,26 @@ export type AccountView = { hostId?: string; hostName?: string; id: string; name
 export const CATALOG_VERSION = 2
 export type Catalog = { deviceKind?: DeviceKind; version?: number; removedAccounts?: AccountView[]; accounts: AccountView[]; models: Model[]; detection?: { binary: string; error?: string; homeFound: boolean } }
 export const activeRun = (state: RunState) => state === "starting" || state === "running" || state === "uncertain"
-export type NativeItem = { id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; aggregatedOutput?: string; tool?: string; result?: unknown; changes?: unknown }
+export type NativeItem = { id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; aggregatedOutput?: string; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; commandActions?: { type: string; name?: string; query?: string | null }[] }
 export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
+
+function activityTitle(item: NativeItem): string {
+  if (item.type === "commandExecution") {
+    const action = item.commandActions?.find(action => action.type !== "unknown")
+    if (action?.type === "read") return action.name ? `Reading ${action.name}` : "Reading files…"
+    if (action?.type === "listFiles") return "Listing files…"
+    if (action?.type === "search") return action.query ? `Searching for “${action.query}”` : "Searching files…"
+    return "Running a command…"
+  }
+  if (item.type === "fileChange") return "Applying file changes…"
+  if (item.type === "webSearch") return item.query ? `Searching the web for “${item.query}”` : "Searching the web…"
+  if (item.arguments && typeof item.arguments === "object") {
+    const args = item.arguments as Record<string, unknown>
+    const title = [args.title, args.description].find(value => typeof value === "string" && value.trim())
+    if (typeof title === "string") return title.trim().split("\n", 1)[0]
+  }
+  return item.tool ? `Running ${item.tool.replaceAll("_", " ")}…` : "Calling a tool…"
+}
 
 function itemPart(item: NativeItem): TranscriptPart | undefined {
   if (item.type === "agentMessage") return { type: "text", text: item.text ?? "", ...(item.phase === "commentary" ? { phase: "commentary" } : {}) }
@@ -21,6 +39,7 @@ function itemPart(item: NativeItem): TranscriptPart | undefined {
   if (["commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"].includes(item.type)) return {
     type: "tool", name: item.command ?? item.tool ?? item.type, status: item.status ?? "completed",
     output: item.aggregatedOutput ?? (item.result !== undefined ? JSON.stringify(item.result) : item.changes !== undefined ? JSON.stringify(item.changes) : ""),
+    ...(item.status === "inProgress" ? { activity: activityTitle(item) } : {}),
   }
 }
 
