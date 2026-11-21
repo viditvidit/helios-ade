@@ -302,10 +302,7 @@ participant handoff with shared context. Files, Git operations, terminal session
 and loopback previews follow the selected participant, including worker worktrees.
 There is no fallback to another machine or account when a device is unavailable.
 
-The Agent account field also retains **Use a hub account**: this binds the project
-to a remote execution workspace while its native session and subscription remain
-on the hub. This mode requires a compatible `codex exec-server` on the configured
-port. It is separate from the device-owned account mappings.
+Choosing a computer in the title bar selects its project folder for both the workbench and the next chat turn. The account setting in Devices applies to projects on that computer. **Use local account** keeps the Codex session on the local computer and runs commands in the selected remote checkout through its Codex executor. **Use [computer name]’s account** uses the account and native session on that computer. Existing chats can switch computers between turns, and earlier runs keep their recorded execution locations.
 
 Delegated commands are persisted before dispatch on both ends. The device retains
 run/approval state and native IDs; the coordinator polls revisions with bounded

@@ -14,10 +14,10 @@ export class HostTerminals {
   private hosts: Hosts
   private local: boolean
   constructor(store: Store, hosts: Hosts, local = false) { this.local=local;this.store=store;this.hosts=hosts;store.db.exec("CREATE TABLE IF NOT EXISTS host_terminals(id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL,state TEXT NOT NULL)") }
-  async attach(input: {sessionId: string;directory: string;owner: number;size:{cols:number;rows:number}}): Promise<{attached:boolean}> {
+  async attach(input: {hostId?: string;sessionId: string;directory: string;owner: number;size:{cols:number;rows:number}}): Promise<{attached:boolean}> {
     if(!validSize(input.size))throw new Error("Invalid terminal dimensions")
     if(!/^[\w-]{1,120}$/.test(input.sessionId)||!Number.isSafeInteger(input.owner))throw new Error("Invalid terminal identity")
-    const location=this.local ? {hostId:"local",directory:await realpath(input.directory)} : this.hosts.locations().find(l=>l.localDirectory===input.directory);if(!location)throw new Error("Remote terminal location unavailable")
+    const location=this.local ? {hostId:"local",directory:await realpath(input.directory)} : this.hosts.workspace(input.directory, input.hostId);if(!location)throw new Error("Remote terminal location unavailable")
     const old=this.sessions.get(input.sessionId)
     if(old){if(old.hostId!==location.hostId||old.directory!==location.directory||old.owner>input.owner)throw new Error("Terminal ownership changed");old.owner=input.owner;return {attached:true}}
     if(this.store.db.prepare("SELECT 1 FROM host_terminals WHERE id=? AND state='active'").get(input.sessionId))throw new Error("Hub restarted during this terminal session. Inspect remote processes, then choose Restart; no commands were replayed.")

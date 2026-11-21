@@ -1,3 +1,6 @@
+import { accountDevice } from "../src/shared/devices.ts"
+import { pipeline } from "node:stream/promises"
+import type { Readable } from "node:stream"
 import { SshPasswords } from "./ssh-passwords.ts"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -30,10 +33,25 @@ export class Hosts {
     this.store = store
     this.savedPasswords = new SshPasswords(store.hubId)
     store.db.exec("CREATE TABLE IF NOT EXISTS hosts(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS workspace_locations(project_id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL); CREATE TABLE IF NOT EXISTS host_commands(id TEXT PRIMARY KEY,directory TEXT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,result TEXT)")
+    store.db.exec(`CREATE TABLE IF NOT EXISTS device_account_sources(host_id TEXT PRIMARY KEY, source TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS device_workspaces(project_id TEXT NOT NULL,host_id TEXT NOT NULL,directory TEXT NOT NULL,PRIMARY KEY(project_id,host_id));
+      INSERT OR IGNORE INTO device_account_sources SELECT DISTINCT host_id,'local' FROM workspace_locations;
+      INSERT OR IGNORE INTO device_workspaces SELECT project_id,host_id,directory FROM workspace_locations;`)
+  }
+  accountSource(hostId: string, source: "local" | "device") {
+    this.store.db.prepare("INSERT INTO device_account_sources VALUES (?,?) ON CONFLICT(host_id) DO UPDATE SET source=excluded.source").run(hostId, source)
   }
   catalog() { return { hosts: this.hosts(), locations: this.locations(), pending: this.pending() } }
-  hosts(): Host[] { return this.store.db.prepare("SELECT data FROM hosts ORDER BY rowid").all().map(row => JSON.parse(String(row.data))) }
+  hosts(): Host[] { return this.store.db.prepare("SELECT h.data,s.source FROM hosts h LEFT JOIN device_account_sources s ON s.host_id=h.id ORDER BY h.rowid").all().map(row => ({ ...JSON.parse(String(row.data)), accountSource: row.source ?? "device" })) }
   locations(): WorkspaceLocation[] { return this.store.db.prepare("SELECT l.*,p.directory AS local FROM workspace_locations l JOIN projects p ON p.id=l.project_id").all().map(r=>({projectId:String(r.project_id),localDirectory:String(r.local),hostId:String(r.host_id),directory:String(r.directory)})) }
+  private ownsWorkspaces(hostId: string) {
+    return Boolean(this.store.db.prepare("SELECT 1 FROM device_workspaces w JOIN projects p ON p.id=w.project_id WHERE w.host_id=? LIMIT 1").get(hostId))
+  }
+  workspace(directory: string, hostId?: string) {
+    if (hostId === undefined) return this.locations().find(l => l.localDirectory === directory)
+    const row = this.store.db.prepare("SELECT w.directory FROM device_workspaces w JOIN projects p ON p.id=w.project_id WHERE w.host_id=? AND p.directory=?").get(hostId, directory)
+    return row ? { hostId, directory: String(row.directory) } : undefined
+  }
   location(threadId: string) { const row=this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(threadId); return this.locations().find(l=>l.projectId===row?.project_id) }
   host(id: string) { const host = this.hosts().find(h=>h.id===id); if(!host)throw new Error("SSH host unavailable"); return host }
   password(id: string, password: string) {
@@ -67,28 +85,33 @@ export class Hosts {
     if(input.sshPort!==undefined&&(!Number.isInteger(input.sshPort)||input.sshPort<1||input.sshPort>65535))throw new Error("Invalid SSH port")
     const old = this.hosts().find(h=>h.id===input.id)
     if(old && (old.target!==input.target || (old.sshPort??22)!==(input.sshPort??22))) throw new Error("Create a separate host to change its SSH address")
-    if(old && (old.executorPort!==input.executorPort || old.tokenFile!==input.tokenFile) && this.locations().some(l=>l.hostId===old.id)) throw new Error("Cannot change the executor while this host owns workspaces")
+    if(old && (old.executorPort!==input.executorPort || old.tokenFile!==input.tokenFile) && old.accountSource === "local" && this.ownsWorkspaces(old.id)) throw new Error("Cannot change the executor while this host owns workspaces")
     if(!old && this.hosts().some(h=>h.target===input.target&&(h.sshPort??22)===(input.sshPort??22))) throw new Error("This SSH address is already saved. Edit its existing connection.")
     this.persist({passwordSaved:old?.passwordSaved,id:input.id,name:input.name,target:input.target,node:input.node,codex:input.codex,executorPort:input.executorPort,tokenFile:input.tokenFile,sshPort:input.sshPort,status:"unchecked"}); return this.catalog()
   }
   private persist(host: Host) { this.store.db.prepare("INSERT INTO hosts VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(host.id,JSON.stringify(host)) }
-  async call<T>(hostId: string, input: Record<string,unknown>): Promise<T> {
+  async call<T>(hostId: string, input: Record<string,unknown>, body?: Readable): Promise<T> {
     const host=this.host(hostId)
     try {
       const command=remoteRuntime(host.node,["--input-type=module","-e",input.command==="setupProject"?readFileSync(new URL("./remote-project-setup.mjs",import.meta.url),"utf8"):input.command==="update"?updateScript:script,Buffer.from(JSON.stringify(input)).toString("base64")])
       const ssh=this.ssh(host)
-      const {stdout}=await execute("ssh",[...ssh.args,command],{env:ssh.env,timeout:["setupProject","update"].includes(String(input.command))?180_000:30_000,maxBuffer:32*1024*1024})
+      const request=execute("ssh",[...ssh.args,command],{env:ssh.env,timeout:["setupProject","update"].includes(String(input.command))?180_000:30_000,maxBuffer:32*1024*1024})
+      const upload = body && pipeline(body, request.child.stdin!).catch(error => {
+        // A reused destination can close stdin before the archive finishes.
+        if (error.code !== "EPIPE" && error.code !== "ERR_STREAM_PREMATURE_CLOSE") { request.child.kill(); throw error }
+      })
+      const [{ stdout }] = await Promise.all([request, upload])
       const result=JSON.parse(stdout); if(result.error)throw new Error(result.error); return result.result as T
     } catch(error) {
       const failure=error as {stdout?:string;stderr?:string;message?:string}
       let reason="Connection or operation failed"
       try {reason="SSH connected; remote helper failed: "+(JSON.parse(failure.stdout??"").error??reason)} catch {reason=failure.stderr?.slice(-500)||(!failure.stdout?failure.message?.split("\n")[0]?.replace(/^Command failed:.*/, "Remote command failed"):reason)||reason}
       throw new Error(`SSH ${host.name}: ${reason}`)
-    }
+    } finally { body?.destroy() }
   }
   pending(): {id:string;directory:string}[] { return this.store.db.prepare("SELECT id,directory FROM host_commands WHERE state='pending'").all().map(r=>({id:String(r.id),directory:String(r.directory)})) }
-  async operation(input: {id?:string;directory:string;command:string;[key:string]:unknown}) {
-    const location=this.locations().find(l=>l.localDirectory===input.directory)
+  async operation(input: {hostId?:string;id?:string;directory:string;command:string;[key:string]:unknown}) {
+    const location=this.workspace(input.directory, input.hostId)
     if(!location)throw new Error("Remote workspace mapping unavailable")
     return this.at(location, input)
   }
@@ -133,12 +156,25 @@ export class Hosts {
     if(typeof directory!=="string"||!directory.startsWith("/"))throw new Error("Use an absolute remote workspace path")
     this.host(hostId)
     const project=this.store.db.prepare("SELECT id FROM projects WHERE id=?").get(projectId);if(!project)throw new Error("Project unavailable")
-    if(this.store.db.prepare("SELECT 1 FROM participants p JOIN threads t ON t.id=p.thread_id WHERE t.project_id=? AND p.native_id IS NOT NULL").get(projectId))throw new Error("This project has native sessions. Moving execution requires Phase 9; choose a new project for this host.")
-    const checked=await this.call<{directory:string}>(hostId,{command:"verify",directory})
-    // Recheck after SSH returns: a native session may have started in the meantime.
-    if(this.store.db.prepare("SELECT 1 FROM runs r JOIN threads t ON t.id=r.thread_id WHERE t.project_id=?").get(projectId))throw new Error("Project execution has already started; the location was not changed")
-    this.store.db.prepare("INSERT INTO workspace_locations VALUES (?,?,?) ON CONFLICT(project_id) DO UPDATE SET host_id=excluded.host_id,directory=excluded.directory").run(projectId,hostId,checked.directory)
+    const checked = await this.call<{directory: string}>(hostId, { command: "verify", directory })
+    this.host(hostId)
+    this.store.db.exec("BEGIN IMMEDIATE")
+    try {
+      this.linkWorkspace(projectId, hostId, checked.directory)
+      this.accountSource(hostId, "local")
+      this.store.db.exec("COMMIT")
+    } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
     return this.catalog()
+  }
+  linkWorkspace(projectId: string, hostId: string, directory: string) {
+    if (!this.store.db.prepare("SELECT 1 FROM projects WHERE id=?").get(projectId)) throw new Error("Project unavailable")
+    const existing = this.store.db.prepare("SELECT directory FROM device_workspaces WHERE project_id=? AND host_id=?").get(projectId, hostId)
+    if (existing && existing.directory !== directory) {
+      const participants = this.store.db.prepare("SELECT p.account_id FROM participants p JOIN threads t ON t.id=p.thread_id WHERE t.project_id=?").all(projectId)
+      if (participants.some(p => accountDevice(String(p.account_id))?.hostId === hostId)) throw new Error("This computer has participants in the existing folder. Keep their original workspace.")
+      if (this.store.runtimeTurns().some(run => run.hostId === hostId && run.executionDirectory === existing.directory && activeRun(run.state))) throw new Error("Finish or reconcile active work before changing its folder.")
+    }
+    this.store.db.prepare("INSERT INTO device_workspaces VALUES (?,?,?) ON CONFLICT(project_id,host_id) DO UPDATE SET directory=excluded.directory").run(projectId, hostId, directory)
   }
   async tunnel(hostId: string, remotePort: number): Promise<number> {
     const key=`${hostId}:${remotePort}`, pending=this.connecting.get(key)
@@ -166,6 +202,6 @@ export class Hosts {
     const port=await this.tunnel(hostId,Number(url.port|| (url.protocol==="https:"?443:80)))
     url.hostname="127.0.0.1";url.port=String(port);return url.href
   }
-  remove(id: string) {if(this.store.db.prepare("SELECT 1 FROM devices WHERE host_id=?").get(id))throw new Error("This device owns agent connections; keep its SSH address to preserve session access");if(this.updating.has(id))throw new Error("Wait for this device to finish updating");if(this.store.db.prepare("SELECT 1 FROM imports i JOIN threads t ON t.id=i.thread_id WHERE i.host=? LIMIT 1").get(id))throw new Error("This host owns linked source chats. Remove those links before removing the host.");if(this.locations().some(l=>l.hostId===id))throw new Error("This host owns project workspaces");if(this.host(id).passwordSaved)this.savedPasswords.remove(id);this.store.db.prepare("DELETE FROM hosts WHERE id=?").run(id);this.passwords.delete(id);return this.catalog()}
+  remove(id: string) {if(this.store.db.prepare("SELECT 1 FROM devices WHERE host_id=?").get(id))throw new Error("This device owns agent connections; keep its SSH address to preserve session access");if(this.updating.has(id))throw new Error("Wait for this device to finish updating");if(this.store.db.prepare("SELECT 1 FROM imports i JOIN threads t ON t.id=i.thread_id WHERE i.host=? LIMIT 1").get(id))throw new Error("This host owns linked source chats. Remove those links before removing the host.");if(this.ownsWorkspaces(id))throw new Error("This host owns project workspaces");if(this.host(id).passwordSaved)this.savedPasswords.remove(id);this.store.db.prepare("DELETE FROM hosts WHERE id=?").run(id);this.passwords.delete(id);return this.catalog()}
   close() {this.passwords.clear();if(this.askpassDirectory)rmSync(this.askpassDirectory,{recursive:true,force:true});for(const tunnel of this.tunnels.values())tunnel.process.kill();this.tunnels.clear()}
 }
