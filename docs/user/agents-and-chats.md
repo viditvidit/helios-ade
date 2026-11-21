@@ -1,0 +1,77 @@
+# Agents, chats, and history
+
+[User guide](README.md)
+
+A Helios chat is the conversation you see. A participant is an agent in that chat with its own account, model, native session, and working folder. The native session is the conversation the provider's CLI opens and resumes. One chat can contain several of these sessions.
+
+## Switch agents in the same chat
+
+Open the composer model picker and select a different model or account. The left rail shows providers. The right pane lists models under each account on the selected computer. If multiple participants use the selected account and none is already selected, Helios asks which participant to use.
+
+For example, use Cursor to inspect a UI bug, then choose a Codex model to make the change once Cursor finishes. The first Codex turn opens its own native session and receives relevant excerpts from the chat. Both turns can use the same checkout. If you return to Cursor, Helios resumes its original native session and supplies relevant context from the intervening work.
+
+```mermaid
+flowchart LR
+    C["One Helios chat"]
+    C --> R1["Turn 1 · Cursor"] --> A["Cursor native session"]
+    C --> R2["Turn 2 · Codex"] --> B["Codex native session"]
+    C --> R3["Turn 3 · Cursor"] --> A
+    R1 -. Shared context .-> R2
+    R2 -. Shared context .-> R3
+```
+
+The handoff contains bounded, attributed excerpts and a summary of Git changes. The agent can request earlier messages or tool output through the context bridge when available. For a precise follow-up, name the relevant decision or file in your prompt.
+
+Use **Add another agent** when you want to name a separate participant explicitly, including a worker for **Team**. [Delegation and worktrees](collaboration.md)
+
+### What a selection changes
+
+| You choose | What the next turn does |
+| --- | --- |
+| Another model under the current participant's account | Uses the selected model in that participant's existing native session. |
+| An account already used by another participant | Resumes that participant's native session and includes relevant intervening work. |
+| A new account in this chat | Creates a participant and starts its native session when you send. Shared context includes earlier work from the chat. |
+| A device with another account | Uses that account and the device's mapped checkout. Earlier turns retain the account and folder recorded at execution. |
+
+For the login example, a good first Codex message is “Apply Cursor's fix to token refresh. Read its diagnosis if you need the trace, then compare it with the current code.” Codex can see working-tree changes when it runs in the same checkout. On a different computer, the file changes need to reach that checkout separately through Git or a reviewed worker patch.
+
+## Choose a mode
+
+| Mode or control | Behavior |
+| --- | --- |
+| Codex **Read-only Plan** | Uses Helios's read-only sandbox. The agent can inspect the project and propose changes. |
+| Codex **Build** | Allows edits in the selected workspace. Respond to command and file approvals when requested. |
+| Cursor and Antigravity native modes | Use the modes and permissions advertised by the connected CLI. They hold the workspace write lock even when the label describes planning or questions. |
+| **Reasoning effort** and **Fast** | Appear when supported by the selected model. An unsupported composer command gives feedback in a toast. |
+
+Cursor and Antigravity show provider-supplied labels such as **Plan · Native** when those modes are advertised. Read the in-chat approval or question to see what the agent needs. For example, Cursor can pause for a plan decision and continue on the original run when you respond. A toast reports brief feedback such as an unsupported `/fast` command. Pending requests remain in the conversation.
+
+Type `@` to reference project files, folders, or devices. Type `/` to see commands. Codex also supports skill suggestions with `$`. Commands and file attachments depend on the agent and route. [Composer reference](../../src/features/Conversations/README.md)
+
+## Send a follow-up while work runs
+
+**Queue** saves a follow-up for the active turn's participant, model, computer, and checkout. The hub sends queued messages in order after successful work, even if you reload the desktop. When Antigravity advertises live steering, **Send live** can deliver text to the current run instead.
+
+For example, while an agent repairs login, queue “Summarize the files you changed and any remaining edge cases.” If you choose **Stop**, the follow-up becomes **Held**. Use **Resume** when you are ready to send it to its saved target, or **Discard** to remove it. Failed and uncertain turns can also leave a follow-up held. A model selected later in the composer does not change a queued message's target. [Run recovery](../operations/hub-and-recovery.md#recover-a-run)
+
+## Edit from here
+
+In an idle managed Cursor or Antigravity chat, use **Edit from here** on an earlier user message. Helios opens a new chat, copies the turns before that message, and puts the chosen prompt in the new composer for editing. Its first send opens a fresh native session. The original chat stays available.
+
+For example, you can try a new prompt after a design discussion while keeping the original implementation chat. The two chats still use the same project checkout when you run both there. Any edits already on disk are visible to the new chat. Inspect **Changes** first if the original turn modified files.
+
+## Open linked history
+
+Open the project first, then choose **Settings → Imports → Import chats**. Helios matches readable chats from connected accounts to added projects by their folder or device mapping. Imported chats appear alongside chats started in Helios. For a Codex history source on SSH, you can also choose the source explicitly and link specific chats.
+
+| Source | What you can do |
+| --- | --- |
+| Managed Helios chat | Select a participant and continue its existing native session. |
+| Linked Codex chat | Read the original transcript. Reply as the original account when Helios can verify its session, account home, and checkout. |
+| Linked Cursor or Antigravity chat | Read text replay when the CLI advertises both session listing and transcript loading. **Continue in a new Helios session** starts fresh with the retained conversation available as context. |
+
+If the device or account is unavailable, the link stays associated with its original source. Some linked transcripts can show their last cached copy. Native tool results or attachments may be missing from ACP history. [Discovery and replay implementation](../../hub/providerHistory.ts)
+
+For example, open a project whose local folder you previously used in Cursor, then choose **Import chats**. If the installed CLI can list and replay that session, the linked chat appears next to Helios chats. Open it to read the available transcript. Choose **Continue in a new Helios session** to carry the transcript into a fresh chat, then choose the account and model you want for the first managed turn.
+
+Next, [delegate work or ask a read-only peer](collaboration.md).
