@@ -11,6 +11,7 @@ import { Icon } from "@/components/ui/icon"
 import { ScrollEdges } from "@/components/scroll-edges"
 import { Kbd } from "@/components/ui/kbd"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { resolveBrowserAddress } from "@/features/workbench"
@@ -21,26 +22,22 @@ import type { WorkspaceRunner } from "@/shared/runner"
 const sections = [
   { id: "general", title: "General", description: "Set up your workspace and composer." },
   { id: "appearance", title: "Appearance", description: "Adjust the theme and interface spacing." },
-  { id: "agent", title: "Agent", description: "Connect your hub, manage coding agents, and choose session defaults." },
+  { id: "agent", title: "Agents", description: "Manage coding agents and choose session defaults." },
+  { id: "devices", title: "Devices", description: "Connect remote computers and choose project workspace locations." },
+  { id: "connections", title: "Connections", description: "Manage your connection to the Helios hub." },
+  { id: "imports", title: "Imports", description: "Bring existing coding-agent conversations into your workspace." },
   { id: "terminal", title: "Terminal", description: "Customize the project shell display." },
   { id: "browser", title: "Browser", description: "Set preferences for the embedded preview." },
   { id: "shortcuts", title: "Shortcuts", description: "Find keyboard shortcuts for everyday actions." },
 ] as const
 
 type Section = typeof sections[number]["id"]
-const sectionsFromBottom = [...sections].reverse()
+export type SettingsPanels = Partial<Record<"agent" | "devices" | "connections" | "imports", ReactNode>>
 const themes = [
   { value: "system", label: "System", icon: ComputerIcon },
   { value: "light", label: "Light", icon: Sun01Icon },
   { value: "dark", label: "Dark", icon: Moon02Icon },
 ] as const
-
-function jumpToSection(id: Section) {
-  const heading = document.getElementById("settings-" + id)
-  heading?.scrollIntoView({ block: "start" })
-  heading?.focus({ preventScroll: true })
-  return heading?.closest(".settings-page")?.scrollTop
-}
 
 function SettingRow({ id, title, description, children }: { id?: string; title: string; description: string; children: ReactNode }) {
   return (
@@ -99,34 +96,15 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   )
 }
 
-export function SettingsPage({ runner, close, nativeOverlay, agentSettings, connecting }: {
-  runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean; agentSettings?: ReactNode; connecting?: boolean
+export function SettingsPage({ runner, close, nativeOverlay, panels, connecting }: {
+  runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean; panels?: SettingsPanels; connecting?: boolean
 }) {
   const { preferences: prefs, update, reset, storageError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const heading = useRef<HTMLHeadingElement>(null)
-  const navigationOffset = useRef<number | undefined>(undefined)
   const [activeSection, setActiveSection] = useState<Section>(sections[0].id)
 
-  const selectSection = useCallback((id: Section) => {
-    navigationOffset.current = jumpToSection(id)
-    setActiveSection(id)
-  }, [])
-
-  function updateSection(viewport: HTMLDivElement) {
-    if (navigationOffset.current === viewport.scrollTop) return
-    navigationOffset.current = undefined
-    if (viewport.scrollTop > 0 && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1) {
-      setActiveSection(sectionsFromBottom[0].id)
-      return
-    }
-    const threshold = viewport.getBoundingClientRect().top + 36
-    const current = sectionsFromBottom.find(({ id }) => {
-      const top = document.getElementById("settings-" + id)?.getBoundingClientRect().top
-      return top !== undefined && top <= threshold
-    })
-    setActiveSection(current?.id ?? sections[0].id)
-  }
+  const selectSection = useCallback((id: Section) => { setActiveSection(id) }, [])
 
   useEffect(() => { heading.current?.focus() }, [])
 
@@ -157,7 +135,7 @@ export function SettingsPage({ runner, close, nativeOverlay, agentSettings, conn
   ]
 
   return (
-    <div className="settings-layout">
+    <Tabs value={activeSection} onValueChange={value=>selectSection(value as Section)} className="settings-layout">
       <header className="titlebar app-titlebar settings-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
         <div className="titlebar-start" data-tauri-drag-region={nativeOverlay || undefined}>
           <Button variant="ghost" size="icon-sm" onClick={close} disabled={connecting} aria-label="Back to workspace"><Icon icon={ArrowLeft01Icon} /></Button>
@@ -165,20 +143,16 @@ export function SettingsPage({ runner, close, nativeOverlay, agentSettings, conn
         </div>
         <TitlebarBrand nativeOverlay={nativeOverlay} loading={connecting} />
       </header>
-      <nav aria-label="Settings sections" className="settings-nav">
+      <TabsList aria-label="Settings sections" className="settings-nav" variant="navigation">
         {sections.map(({ id, title }, index) => (
-          <a key={id} href={"#settings-" + id} aria-current={id === activeSection ? "location" : undefined}
-            aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`} onClick={(event) => {
-              event.preventDefault()
-              selectSection(id)
-            }}>{title}</a>
+          <TabsTrigger key={id} value={id} aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`}>{title}</TabsTrigger>
         ))}
-      </nav>
-      <ScrollEdges label="Settings" viewportClassName="settings-page" bottom={false} onScroll={updateSection}>
+      </TabsList>
+      <ScrollEdges key={activeSection} label="Settings" viewportClassName="settings-page" bottom={false}>
         <div className="settings-page-inner">
           {storageError && <p role="alert" className="text-sm text-destructive">Preferences could not be saved.</p>}
           {sections.map(({ id, title, description }) => (
-            <section key={id} className="settings-section" aria-labelledby={"settings-" + id}>
+            <TabsContent key={id} value={id} className="settings-section">
               <header className="flex flex-col gap-1">
                 <h2 id={"settings-" + id} tabIndex={-1}>{title}</h2>
                 <p className="text-muted-foreground">{description}</p>
@@ -207,7 +181,7 @@ export function SettingsPage({ runner, close, nativeOverlay, agentSettings, conn
                   <PreferenceSelect id="preference-density" value={prefs.density} options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} onChange={(density) => update({ density })} />
                 </SettingRow>
               </FieldGroup>}
-              {id === "agent" && agentSettings}
+              {(id === "agent" || id === "devices" || id === "connections" || id === "imports") && panels?.[id]}
               {id === "agent" && <FieldGroup className="settings-card gap-0">
                 <SettingRow title="Runner status" description={runner ? "Helios sends prompts to the connected runner." : "You can draft prompts while a runner is disconnected."}>
                   <Badge variant={runner ? "success" : "neutral"}>{runner ? "Connected" : "Disconnected"}</Badge>
@@ -252,10 +226,10 @@ export function SettingsPage({ runner, close, nativeOverlay, agentSettings, conn
               {id === "general" && <div className="settings-actions">
                 <Button variant="outline" size="sm" onClick={reset}>Restore defaults</Button>
               </div>}
-            </section>
+            </TabsContent>
           ))}
         </div>
       </ScrollEdges>
-    </div>
+    </Tabs>
   )
 }
