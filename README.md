@@ -4,12 +4,15 @@ Helios is a Tauri 2 desktop workspace with React, TanStack Router, and Vite. Ope
 
 ## Run locally
 
-Install Node.js 22.12 or newer, Rust via rustup, and the native Tauri prerequisites for your platform. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+Install Node.js 24 or newer, Rust via rustup, and the native Tauri prerequisites for your platform. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 ```sh
 npm ci
 npm run tauri dev
 ```
+
+Tauri dev starts and connects to the local hub automatically. Stop any manually
+started hub before launching Tauri dev so it can use port 1421.
 
 Build a native package with `npm run tauri build`.
 
@@ -27,7 +30,7 @@ Open Settings from the titlebar or with Cmd+, on macOS and Ctrl+, elsewhere. Hel
 
 ### Persistent hub storage
 
-The optional hub requires Node.js 24. From the project directory, start it with:
+For a standalone hub outside Tauri dev, run the following from the project directory:
 
 ```sh
 export HELIOS_HUB_TOKEN="$(openssl rand -hex 32)"

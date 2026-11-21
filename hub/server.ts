@@ -84,7 +84,10 @@ const server = createServer(async (request, response) => {
   }
 })
 server.requestTimeout = 30_000
-server.listen(port, "127.0.0.1", () => process.stdout.write(`Helios hub listening on 127.0.0.1:${port}\n`))
+server.listen(port, "127.0.0.1", () => {
+  process.stdout.write(`Helios hub listening on 127.0.0.1:${port}\n`)
+  if (process.connected) process.send?.("ready")
+})
 let closing = false
 async function shutdown() {
   if (closing) return
@@ -97,3 +100,4 @@ async function shutdown() {
 }
 process.on("SIGTERM", shutdown)
 process.on("SIGINT", shutdown)
+if (process.connected) process.on("disconnect", shutdown)
