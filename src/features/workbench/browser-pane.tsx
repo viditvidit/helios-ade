@@ -21,6 +21,7 @@ type BrowserAction =
 let browserQueue = Promise.resolve()
 const closedTabs = new Set<string>()
 const liveAddresses = new Map<string, string>()
+const computerTabs = new Map<string, Map<string, string>>()
 
 function browser(tabId: string, action: BrowserAction) {
   if (action.kind !== "close" && closedTabs.has(tabId)) return Promise.resolve(null)
@@ -31,13 +32,16 @@ function browser(tabId: string, action: BrowserAction) {
 }
 
 export function closeBrowser(tabId: string) {
-  liveAddresses.delete(tabId)
-  return browser(tabId, { kind: "close" })
+  const ids = [tabId, ...computerTabs.get(tabId)?.values() ?? []]
+  computerTabs.delete(tabId)
+  return Promise.all(ids.map(id => { liveAddresses.delete(id); return browser(id, { kind: "close" }) })).then(() => null)
 }
 
 export function discardBrowser(tabId: string) {
-  void browser(tabId, { kind: "layout", bounds: null }).catch(() => {})
-  closedTabs.add(tabId)
+  for (const id of [tabId, ...computerTabs.get(tabId)?.values() ?? []]) {
+    void browser(id, { kind: "layout", bounds: null }).catch(() => {})
+    closedTabs.add(id)
+  }
   return closeBrowser(tabId)
 }
 
@@ -56,7 +60,18 @@ function paneBounds(element: HTMLElement): Bounds | null {
   return width > 0 && height > 0 ? { left, top, width, height } : null
 }
 
-export function BrowserPane({ tabId, url, directory, onUrl }: { tabId: string; url?: string; directory: string; onUrl: (url: string) => void }) {
+type BrowserProps = { tabId: string; url?: string; directory: string; onUrl: (url: string) => void }
+export function BrowserPane(props: BrowserProps) {
+  const workspace = useWorkspaceAccess()
+  const scope = workspace.id ?? workspace.label(props.directory)
+  let scopes = computerTabs.get(props.tabId)
+  if (!scopes) { scopes = new Map(); computerTabs.set(props.tabId, scopes) }
+  if (!scopes.has(scope)) scopes.set(scope, crypto.randomUUID())
+  const tabId = scopes.get(scope)!
+  return <BrowserView key={tabId} {...props} tabId={tabId} url={workspace.id ? undefined : props.url} />
+}
+
+function BrowserView({ tabId, url, directory, onUrl }: BrowserProps) {
   const workspace = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const host = useRef<HTMLDivElement>(null)
@@ -93,7 +108,7 @@ export function BrowserPane({ tabId, url, directory, onUrl }: { tabId: string; u
       loaded = current
       liveAddresses.set(tabId, current)
       if (document.activeElement !== input.current) setAddress(current)
-      saveUrl.current(current)
+      if (!workspace.remote(directory)) saveUrl.current(current)
     }
 
     function report(error: unknown) {

@@ -25,6 +25,8 @@ function MenuContent({ align = "end", children }: { align?: "start" | "end"; chi
 }
 
 type TitlebarProps = {
+  workspaceKey?: string
+  computerSelector?: ReactNode
   project?: Project
   session?: Session
   workingTree: WorkingTree
@@ -41,7 +43,7 @@ type TitlebarProps = {
   toggleTerminal: () => void
 }
 
-export function Titlebar({ project, session, workingTree, running, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
+export function Titlebar({ workspaceKey, computerSelector, project, session, workingTree, running, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
   const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
 
   return <header className="titlebar app-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
@@ -59,7 +61,8 @@ export function Titlebar({ project, session, workingTree, running, loading, side
     </div>
     <TitlebarBrand nativeOverlay={nativeOverlay} loading={loading || running || workingTree.busy} />
     <div className="titlebar-actions">
-      {project && workingTree.data?.repository && <GitMenu key={project.directory} directory={project.directory} workingTree={workingTree} running={running} />}
+      {computerSelector}
+      {project && workingTree.data?.repository && <GitMenu key={`${project.directory}:${workspaceKey ?? "default"}`} directory={project.directory} workingTree={workingTree} running={running} />}
       {sideChats.length > 0 && <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><IconButton label="Side chats" tooltip={false}><Icon icon={MessageMultiple01Icon} /></IconButton></DropdownMenu.Trigger>
         <MenuContent>

@@ -1,7 +1,8 @@
 import { accountDevice } from "@/shared/devices"
 import { deviceWorkspace } from "./device-workspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
-import type { HostCatalog, WorkspaceAccess } from "@/shared/hosts"
+import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
+import type { DeviceCatalog } from "@/shared/devices"
 import type { Catalog, RunView, RuntimeView } from "@/shared/runtime"
 import { activeRun, CATALOG_VERSION } from "@/shared/runtime"
 import type { Model, WorkspaceRunner } from "@/shared/runner"
@@ -14,12 +15,44 @@ export class HubClient implements WorkspaceRunner {
   hosts: HostCatalog = { hosts: [], locations: [] }
   workspace: WorkspaceAccess = this.workspaceAccess()
   private deviceWorkspaces = new Map<string, WorkspaceAccess>()
-  workspaceFor = (threadId: string, participantId?: string, modelId?: string) => {
+  private localWorkspace: WorkspaceAccess = {
+    id: "local-checkout", remote: () => false, label: () => "This computer", preview: async url => url,
+    invoke: nativeInvoke,
+  }
+  computers = async (directory: string): Promise<WorkspaceComputer[]> => {
+    await this.queue
+    const [devices] = await Promise.all([this.api<DeviceCatalog>("/devices"), this.refreshHosts()])
+    const projectId = this.identities.get(directory)?.id
+    const result: WorkspaceComputer[] = [{ id: "local", name: "This computer", directory, kind: "local", available: true }]
+    for (const location of devices.workspaces.filter(l => l.projectId === projectId)) {
+      const host = this.hosts.hosts.find(h => h.id === location.hostId)
+      result.push({ id: location.hostId, name: host?.name ?? "Unavailable device", directory: location.directory, kind: "device", available: !!host && devices.devices.some(d => d.hostId === host.id && d.status === "connected") })
+    }
+    for (const location of this.hosts.locations.filter(l => l.projectId === projectId)) {
+      const host = this.hosts.hosts.find(h => h.id === location.hostId)
+      if (!result.some(c => c.id === location.hostId)) result.push({ id: location.hostId, name: host?.name ?? "Unavailable device", directory: location.directory, kind: "executor", available: host?.status === "connected" })
+    }
+    return result
+  }
+  workspaceFor = (threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
+    if (computer?.kind === "local") return this.localWorkspace
+    if (computer?.kind === "executor") {
+      const key = `executor:${computer.id}:${computer.directory}`
+      if (!this.deviceWorkspaces.has(key)) {
+        const checked = () => {
+          if (!this.hosts.locations.some(l => l.hostId === computer.id && l.directory === computer.directory)) throw new Error("This workspace mapping changed. Select its computer again.")
+          return this.workspace
+        }
+        this.deviceWorkspaces.set(key, { id: key, remote: () => true, label: () => computer.name,
+          invoke: (command, args) => checked().invoke(command, args), preview: (url, directory) => checked().preview(url, directory) })
+      }
+      return this.deviceWorkspaces.get(key)!
+    }
     const previous = this.runtime.runs.filter(r => r.threadId === threadId && (!participantId || r.participantId === participantId)).at(-1)
-    const hostId = accountDevice(modelId?.split("/")[0] ?? previous?.accountId ?? "")?.hostId
+    const hostId = computer?.id ?? accountDevice(modelId?.split("/")[0] ?? previous?.accountId ?? "")?.hostId
     if (!hostId) return this.workspace
-    const key = `${threadId}:${participantId ?? ""}:${hostId}:${previous?.executionDirectory ?? "project"}`
-    if (!this.deviceWorkspaces.has(key)) this.deviceWorkspaces.set(key, deviceWorkspace(this, { threadId, participantId, modelId }, hostId, key))
+    const key = computer ? `${threadId}:checkout:${hostId}:${computer.directory}` : `${threadId}:${participantId ?? ""}:${hostId}:${previous?.executionDirectory ?? "project"}`
+    if (!this.deviceWorkspaces.has(key)) this.deviceWorkspaces.set(key, deviceWorkspace(this, computer ? { threadId, hostId } : { threadId, participantId, modelId }, hostId, key))
     return this.deviceWorkspaces.get(key)!
   }
   private remoteTerminals = new Set<string>()

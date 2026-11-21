@@ -19,6 +19,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { closeBrowser, discardBrowser, useWorkingTree, workingTreeChangeCount } from "@/features/workbench"
 import { Sidebar, Titlebar } from "./desktop-chrome"
+import { ComputerSelector } from "./computer-selector"
+import type { WorkspaceComputer } from "@/shared/hosts"
 import type { Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/session-frame"
 import { Workspace } from "./workspace"
@@ -57,6 +59,8 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const { preferences, update: updatePreferences } = usePreferences()
   const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsSection, setSettingsSection] = useState<"general" | "devices">("general")
+  const [computerViews, setComputerViews] = useState<Record<string, WorkspaceComputer | undefined>>({})
   const [searchOpen, setSearchOpen] = useState(false)
   const [draftWorkbench, setDraftWorkbench] = useState<string>()
   const settingsReturnFocus = useRef<HTMLElement>(null)
@@ -105,7 +109,8 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const nativeOverlay = isTauri() && mac
   const terminal = activeId ? terminalDocks.has(activeId) : false
   const inheritedWorkspace = useWorkspaceAccess()
-  const workspace = runner?.workspaceFor?.(session?.id ?? "", session?.participantId ?? session?.turns.at(-1)?.participantId, session?.modelId) ?? inheritedWorkspace
+  const computer = directory ? computerViews[directory] : undefined
+  const workspace = runner?.workspaceFor?.(session?.id ?? "", session?.participantId ?? session?.turns.at(-1)?.participantId, session?.modelId, computer) ?? inheritedWorkspace
   const workingTree = useWorkingTree(directory, workspace)
   const hasChanges = workingTreeChangeCount(workingTree.data, session?.files ?? []) > 0
   const gitError = workingTree.actionError ?? (isTauri() ? workingTree.error : undefined)
@@ -125,7 +130,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 
   const openSettings = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) settingsReturnFocus.current = document.activeElement
-    setSettingsOpen(true)
+    setSettingsSection("general"); setSettingsOpen(true)
   }, [])
 
   const closeSettings = useCallback(() => {
@@ -396,7 +401,9 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 
   return (
     <WorkspaceAccessContext.Provider value={workspace}><div className="desktop">
-      {!settingsOpen && <Titlebar project={project} session={session} sidebar={showSidebar} sidePane={sidePane}
+      {!settingsOpen && <Titlebar workspaceKey={workspace.id} project={project} session={session} sidebar={showSidebar} sidePane={sidePane}
+        computerSelector={directory && session && <ComputerSelector key={directory} directory={directory} label={workspace.label(directory)} selected={computer} list={runner?.computers}
+          onSelect={value => setComputerViews(current => ({ ...current, [directory]: value }))} onSettings={() => { openSettings(); setSettingsSection("devices") }} />}
         workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
         loading={connecting || opening || source.loading}
         terminal={terminal} nativeOverlay={nativeOverlay}
@@ -432,7 +439,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                     {workingTree.actionError ? "Dismiss" : "Retry"}
                   </Button>
                 </Alert>}
-                {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop)} /> : session && directory
+                {settingsOpen ? <SettingsPage initialSection={settingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop)} /> : session && directory
                   ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
                       sourceGaps={source.gaps} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={runtimeRequests?.(session.id)}
