@@ -1,3 +1,8 @@
+import { writeFileSync } from "node:fs"
+import { realpath } from "node:fs/promises"
+import { Devices } from "./devices.ts"
+import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
+import { activeRun } from "../src/shared/runtime.ts"
 import { createServer } from "node:http"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
@@ -16,11 +21,12 @@ const directory = resolve(directoryFlag >= 0 ? process.argv[directoryFlag + 1] :
 const token = process.env.HELIOS_HUB_TOKEN
 if (!token || token.length < 32) throw new Error("Set HELIOS_HUB_TOKEN to a random value of at least 32 characters")
 const port = Number(process.env.HELIOS_HUB_PORT ?? 1421)
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid hub port")
+if (!Number.isInteger(port) || port < (process.env.HELIOS_DEVICE === "1" ? 0 : 1) || port > 65535) throw new Error("Invalid hub port")
 const hash = (value: string) => createHash("sha256").update(value).digest()
 const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
 const store = new Store(directory)
 const hosts = new Hosts(store)
+const devices = new Devices(store, hosts)
 const runtime = new Runtime(store, directory, hosts)
 const terminals = new HostTerminals(store, hosts)
 const team = new Team(store, runtime, directory)
@@ -32,6 +38,7 @@ await imports.reconcileManagedLinks()
 runtime.context.readSource = id => readImport(id)
 const server = createServer(async (request, response) => {
   response.setHeader("Cache-Control", "no-store")
+  response.setHeader("X-Helios-Device", store.hubId)
   response.setHeader("X-Content-Type-Options", "nosniff")
   const origin = request.headers.origin
   if (origin && !origins.has(origin)) { response.writeHead(403); response.end(); return }
@@ -46,7 +53,9 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", "http://localhost")
     let result: unknown
-    if (request.method === "GET" && url.pathname === "/runtime") {
+    if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, active: runtime.view().runs.some(r => activeRun(r.state)) }
+    else if (request.method === "GET" && url.pathname === "/devices") result = devices.catalog()
+    else if (request.method === "GET" && url.pathname === "/runtime") {
       const after = Number(url.searchParams.get("after") ?? 0)
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
       result = runtime.view(after)
@@ -66,7 +75,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/devices/connect", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -79,6 +88,14 @@ const server = createServer(async (request, response) => {
         const input = JSON.parse(body.toString("utf8"))
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
+          case "/devices/connect": result = await devices.connect(input.hostId); break
+          case "/devices/bind": result = await devices.bind(input.projectId, input.hostId, input.directory); break
+          case "/device/workspace":
+            if (input.command !== "verify" || typeof input.directory !== "string" || !input.directory.startsWith("/")) throw new Error("Invalid workspace request")
+            result = { directory: await realpath(input.directory) }; break
+          case "/device/shutdown":
+            if (process.env.HELIOS_DEVICE !== "1" || runtime.view().runs.some(r => activeRun(r.state))) throw new Error("Resolve active device work before updating")
+            result = {}; setTimeout(() => void shutdown(), 200); break
           case "/imports/remote/image": result = await remoteImports.image(input.id, input.path); break
           case "/imports/remote/discover": result = await remoteImports.discover(input); break
           case "/imports/remote/link": result = await remoteImports.link(input); break
@@ -138,7 +155,10 @@ const server = createServer(async (request, response) => {
 })
 server.requestTimeout = 30_000
 server.listen(port, "127.0.0.1", () => {
-  process.stdout.write(`Helios hub listening on 127.0.0.1:${port}\n`)
+  const actualPort = (server.address() as { port: number }).port
+  process.env.HELIOS_HUB_PORT = String(actualPort)
+  if (process.env.HELIOS_DEVICE_CONNECTION) writeFileSync(process.env.HELIOS_DEVICE_CONNECTION, JSON.stringify({ token, port: actualPort }), { mode: 0o600 })
+  process.stdout.write(`Helios hub listening on 127.0.0.1:${actualPort}\n`)
   if (process.connected) process.send?.("ready")
 })
 let closing = false
