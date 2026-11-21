@@ -15,7 +15,7 @@ export class Imports {
     this.store = store; this.runtime = runtime
   }
   private account(id: unknown) {
-    const account = this.runtime.accounts().find(account => account.id === id)
+    const account = this.runtime.accounts().find(account => account.id === id && (!account.providerKind || account.providerKind === "codex"))
     if (!account) throw new Error("Select an available Codex connection")
     return account
   }
@@ -24,7 +24,7 @@ export class Imports {
     return new Set(rows.map(row => String(row.native_id)))
   }
   async reconcileManagedLinks() {
-    const accounts = await Promise.all(this.runtime.accounts(true).map(async account => ({
+    const accounts = await Promise.all(this.runtime.accounts(true).filter(account => !account.providerKind || account.providerKind === "codex").map(async account => ({
       id: account.id, home: await realpath(account.home).catch(() => undefined),
     })))
     const db = this.store.db
@@ -61,7 +61,7 @@ export class Imports {
   async read(id: unknown) {
     if (typeof id !== "string") throw new Error("Invalid chat identity")
     const source = this.store.db.prepare("SELECT i.* FROM imports i JOIN threads t ON t.id=i.thread_id WHERE i.thread_id=? AND i.provider='codex'").get(id)
-    const homes = await Promise.all(this.runtime.accounts().map(account => realpath(account.home).catch(() => undefined)))
+    const homes = await Promise.all(this.runtime.accounts().filter(account => !account.providerKind || account.providerKind === "codex").map(account => realpath(account.home).catch(() => undefined)))
     if (!source || !homes.includes(String(source.home))) throw new Error("Connect this chat’s Codex account to read it")
     const found = await this.provider.discover(String(source.home))
     const candidate = found.conversations.find(chat => chat.nativeId === source.native_id)

@@ -1,7 +1,7 @@
 import type { Change, Mode, TranscriptPart } from "./runner.js"
 
-export type SavedTurn = { senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; startedAt?: number; error?: string; stopped?: true }
-export type SavedThread = { participantId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
+export type SavedTurn = { steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; startedAt?: number; error?: string; stopped?: true }
+export type SavedThread = { agentMode?: string; participantId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type SavedProject = { id: string; workspaceId: string; hostId: string; directory: string; sessions: SavedThread[] }
 export type HubSnapshot = { hubId: string; revision: number; projects: SavedProject[] }
 export type HubCommand = { id: string; expectedRevision: number; projects: SavedProject[] }
@@ -27,6 +27,7 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
       const t = object(input); id(t.id); string(t.title); timestamp(t.updatedAt)
       if (t.mode !== "plan" && t.mode !== "build") throw new Error("Invalid mode")
       if (t.modelId !== undefined) string(t.modelId)
+      if (t.agentMode !== undefined) string(t.agentMode)
       if (t.reasoningEffort !== undefined) string(t.reasoningEffort)
       if (t.participantId !== undefined) string(t.participantId)
       for (const input of array(t.turns)) {

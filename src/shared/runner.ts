@@ -1,6 +1,6 @@
 export type Mode = "plan" | "build"
 
-export type Model = { id: string; name: string; provider?: string; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string }
+export type Model = { id: string; name: string; provider?: string; providerKind?: import("./runtime.js").ProviderKind; capabilities?: import("./runtime.js").ProviderCapabilities; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string }
 
 export type Change = {
   file: string
@@ -23,10 +23,11 @@ export interface WorkspaceRunner {
   team?: import("./team.js").TeamAccess
   participants?: import("./participants.js").ParticipantAccess
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
+  steer?: (request: import("./runtime.js").SteerRequest) => Promise<void>
   stop?: (threadId: string) => Promise<void>
   models?: readonly Model[]
   run(
-    request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string },
+    request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }
