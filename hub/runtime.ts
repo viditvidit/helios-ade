@@ -6,7 +6,7 @@ import { Codex } from "./codex.ts"
 import { codexBinary, codexHome } from "./detection.ts"
 import type { Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
-import { activeRun, itemPart, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { activeRun, itemParts, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import type { AccountView, Approval, Catalog, NativeItem, RunRequest, RunView, RuntimeView } from "../src/shared/runtime.ts"
 
 type StoredRun = RunView & { runtimePid?: number; dispatched?: boolean; request: RunRequest; items: NativeItem[] }
@@ -34,6 +34,8 @@ export class Runtime {
       CREATE TABLE IF NOT EXISTS run_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,data TEXT NOT NULL,created_at INTEGER NOT NULL);`)
     for (const row of store.db.prepare("SELECT data FROM runs ORDER BY rowid").all()) {
       const run = JSON.parse(String(row.data)) as StoredRun
+      // Recover plans from native items saved before they were rendered.
+      run.turn.parts = itemParts(run.items)
       this.runs.set(run.id, run)
       if (activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = "Hub restarted during execution. Reconcile before continuing; the prompt was not replayed."; this.persist(run) }
     }
@@ -235,7 +237,7 @@ export class Runtime {
       if (turn.error) run.turn.error = turn.error.message
       this.clearApprovals(run.id)
     }
-    run.turn.parts = run.items.flatMap(item => { const part = itemPart(item); return part ? [part] : [] })
+    run.turn.parts = itemParts(run.items)
     this.persist(run, frame)
   }
   async answer(input: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> }) {

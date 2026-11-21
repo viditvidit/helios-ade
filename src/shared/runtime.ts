@@ -11,11 +11,21 @@ export const CATALOG_VERSION = 1
 export type Catalog = { version?: number; removedAccounts?: AccountView[]; accounts: AccountView[]; models: Model[]; detection?: { binary: string; error?: string; homeFound: boolean } }
 export const activeRun = (state: RunState) => state === "starting" || state === "running" || state === "uncertain"
 export type NativeItem = { id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; aggregatedOutput?: string; tool?: string; result?: unknown; changes?: unknown }
-export function itemPart(item: NativeItem): TranscriptPart | undefined {
+export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
+
+function itemPart(item: NativeItem): TranscriptPart | undefined {
   if (item.type === "agentMessage") return { type: "text", text: item.text ?? "", ...(item.phase === "commentary" ? { phase: "commentary" } : {}) }
+  if (item.type === "plan" && typeof item.text === "string" && item.text.trim()) return { type: "text", text: proposedPlanText(item.text) }
   if (item.type === "reasoning" && Array.isArray(item.summary)) return { type: "text", text: item.summary.filter(s => typeof s === "string").join("\n\n"), phase: "reasoning" }
   if (["commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"].includes(item.type)) return {
     type: "tool", name: item.command ?? item.tool ?? item.type, status: item.status ?? "completed",
     output: item.aggregatedOutput ?? (item.result !== undefined ? JSON.stringify(item.result) : item.changes !== undefined ? JSON.stringify(item.changes) : ""),
   }
+}
+
+export function itemParts(items: NativeItem[]): TranscriptPart[] {
+  return items.flatMap(item => {
+    const part = itemPart(item)
+    return part ? [part] : []
+  })
 }

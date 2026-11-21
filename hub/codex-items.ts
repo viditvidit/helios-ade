@@ -1,4 +1,5 @@
 import type { TranscriptPart } from "../src/shared/runner.ts"
+import { proposedPlanText } from "../src/shared/runtime.ts"
 
 export type SourceMessage = { role: string; text: string; images?: string[]; time?: number; phase?: "commentary" | "reasoning"; part?: TranscriptPart }
 const textContent = (value: unknown): string => typeof value === "string" ? value : Array.isArray(value)
@@ -10,7 +11,7 @@ export function codexItem(value: unknown, time?: number): SourceMessage | undefi
   const item = value as Record<string, unknown>
   // Codex emits plans as their own completed items, not AgentMessage content.
   if (item.type === "Plan" && typeof item.text === "string") return {
-    role: "assistant", text: `<proposed_plan>\n${item.text}\n</proposed_plan>`, time,
+    role: "assistant", text: proposedPlanText(item.text), time,
   }
   if (item.type === "UserMessage" || item.type === "AgentMessage") return {
     role: item.type === "UserMessage" ? "user" : "assistant", text: textContent(item.content), time,
