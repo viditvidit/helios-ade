@@ -23,15 +23,15 @@ function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "too
   const trailing = status && <span className="text-xs">{status === "inProgress" ? "Running" : status}</span>
 
   return output ? <Collapsible>
-      <CollapsibleTrigger asChild><ActivityRow label={name} title={name} trailing={trailing} /></CollapsibleTrigger>
-      <CollapsibleContent>
-        <pre className="tool-output" tabIndex={0} aria-label={`${name} output`}>{output}</pre>
-      </CollapsibleContent>
-    </Collapsible> : <div className="activity-row">
-      <Icon icon={CommandLineIcon} className="shrink-0" />
-      <span className="flex-1 truncate" title={name}>{name}</span>
-      {trailing}
-    </div>
+    <CollapsibleTrigger asChild><ActivityRow label={name} title={name} trailing={trailing} /></CollapsibleTrigger>
+    <CollapsibleContent>
+      <pre className="tool-output" tabIndex={0} aria-label={`${name} output`}>{output}</pre>
+    </CollapsibleContent>
+  </Collapsible> : <div className="activity-row">
+    <Icon icon={CommandLineIcon} className="shrink-0" />
+    <span className="flex-1 truncate" title={name}>{name}</span>
+    {trailing}
+  </div>
 }
 
 function turnActivity({ contextStatus, parts, runState }: Turn) {
@@ -93,7 +93,7 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision,
         const active = turn.runState ? ["starting", "running"].includes(turn.runState) : running && index === turns.length - 1
         const hasResponse = turn.parts.length > 0 || active || turn.stopped || turn.error
         return <Fragment key={turn.id}>
-          {turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {index > 0 && <AgentIcon agent={turns[index - 1].providerKind ?? "codex"} size={16} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={16} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
+          {turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {index > 0 && <AgentIcon agent={turns[index - 1].providerKind ?? "codex"} size={12} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
           {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
           <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} />
           {editFrom && <div className="flex justify-end"><Button size="xs" variant="ghost" onClick={() => editFrom(turn.id)}>Edit from here</Button></div>}
