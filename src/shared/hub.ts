@@ -1,7 +1,7 @@
 import type { Change, Mode, TranscriptPart } from "./runner.js"
 
 export type SavedTurn = { senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; startedAt?: number; error?: string; stopped?: true }
-export type SavedThread = { participantId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
+export type SavedThread = { participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type SavedProject = { id: string; workspaceId: string; hostId: string; directory: string; sessions: SavedThread[] }
 export type HubSnapshot = { hubId: string; revision: number; projects: SavedProject[] }
 export type HubCommand = { id: string; expectedRevision: number; projects: SavedProject[] }
@@ -23,11 +23,14 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
   for (const input of array(value)) {
     const p = object(input); id(p.id); id(p.workspaceId); string(p.hostId); string(p.directory)
     if (p.hostId !== "local" || !String(p.directory).startsWith("/")) throw new Error("Only absolute local workspace paths are supported")
-    for (const input of array(p.sessions)) {
-      const t = object(input); id(t.id); string(t.title); timestamp(t.updatedAt)
+    const sessions = array(p.sessions).map(object)
+    for (const t of sessions) {
+      id(t.id); string(t.title); timestamp(t.updatedAt)
+      if (t.parentThreadId !== undefined && !sessions.some(parent => parent !== t && parent.id === t.parentThreadId && parent.parentThreadId === undefined)) throw new Error("Side chats need a primary chat in the same project")
       if (t.mode !== "plan" && t.mode !== "build") throw new Error("Invalid mode")
       if (t.modelId !== undefined) string(t.modelId)
       if (t.reasoningEffort !== undefined) string(t.reasoningEffort)
+      if (t.fast !== undefined && typeof t.fast !== "boolean") throw new Error("Invalid Fast setting")
       if (t.participantId !== undefined) string(t.participantId)
       for (const input of array(t.turns)) {
         const turn = object(input); id(turn.id); string(turn.prompt); timestamp(turn.startedAt)

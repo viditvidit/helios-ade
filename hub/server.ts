@@ -40,7 +40,7 @@ const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
 const team = new Team(store, runtime, directory)
 const deviceService = new DeviceService(store, runtime, directory)
 const deviceRuns = new DeviceRuns(devices, runtime)
-async function teamTool(caller: { threadId: string; participantId?: string; id: string }, input: { tool: string; args?: Record<string, unknown> }) {
+async function teamTool(caller: { threadId: string; participantId?: string; sideChat?: true; id: string }, input: { tool: string; args?: Record<string, unknown> }) {
   if (input.tool === "helios_team_status") return { participants: runtime.participants.list(caller.threadId), assignments: team.list(caller.threadId) }
   if (input.tool === "helios_assign_task") return team.assign({ ...input.args, threadId: caller.threadId, leadId: caller.participantId, computerId: runtime.view().runs.find(run => run.id === caller.id)?.hostId ?? "local" } as Parameters<typeof team.assign>[0])
   if (input.tool === "helios_message_peer") return team.message({ ...input.args, threadId: caller.threadId } as Parameters<typeof team.message>[0], { id: caller.participantId!, runId: caller.id })
@@ -98,7 +98,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -131,6 +131,11 @@ const server = createServer(async (request, response) => {
           case "/device/terminal/read": result = deviceTerminals.read(input.sessionId, input.owner, input.after); break
           case "/device/terminal/control": result = deviceTerminals.control(input) ?? {}; break
           case "/device/source-model": result = await runtime.sourceModel(input.home, input.nativeId, input.directory, input.modelId); break
+          case "/skills": result = await runtime.skills(input); break
+          case "/device/skills":
+            if (process.env.HELIOS_DEVICE !== "1") throw new Error("Skill lookup is available on a connected device")
+            result = (await runtime.skillCatalog(input.accountId, input.directory, true)).map(({ name, description }) => ({ name, description }))
+            break
           case "/device/runs": result = await deviceService.admit(input); break
           case "/device/control": result = await deviceService.control(input); break
           case "/device/reply": result = deviceService.reply(input); break

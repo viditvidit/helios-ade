@@ -1,11 +1,12 @@
 import { accountDevice } from "@/shared/devices"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./useChatScroll"
-import { useContext, useEffect } from "react"
+import { useCallback, useContext, useEffect } from "react"
 import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { MessageFiles } from "./MessageText"
 import { SourceImageContext } from "./ChatImage"
 import { PromptMentions } from "./PromptMentions"
+import { useComposerCommands } from "./useComposerCommands"
 import { TeamPanel } from "./TeamPanel"
 import { ParticipantPicker, useParticipants } from "./ParticipantPicker"
 import type { ReactNode } from "react"
@@ -21,7 +22,7 @@ import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ModelPicker } from "@/components/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import type { Mode, WorkspaceRunner } from "@/shared/runner"
+import type { Mode, SendPrompt, WorkspaceRunner } from "@/shared/runner"
 import { PlanDecision } from "./PlanView"
 import { ConversationTimeline } from "./ConversationTimeline"
 import { projectName, sessionStatus } from "@/features/Sessions"
@@ -47,12 +48,14 @@ type Props = {
   runtimeRequests?: ReactNode
   recent: ReactNode
   edit: (update: Partial<Session>) => void
-  send: (prompt: string, mode?: Mode) => Promise<void>
+  send: SendPrompt
   stop: () => void
   reviewChanges: () => void
+  createSideChat?: (prompt: string, modelId?: string) => void
+  isSideChat?: boolean
 }
 
-export function AssistantWorkspace({ computer, directory, branch, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, stop, reviewChanges }: Props) {
+export function AssistantWorkspace({ computer, directory, branch, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
@@ -75,21 +78,28 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
   const models = modelAccount ? accountModels.filter(model => model.id.startsWith(`${modelAccount}/`)) : session.importInfo ? [] : accountModels
   const selectedModel = models.find(model => model.id === session.modelId) ?? (originalSelected ? undefined : models.find(model => model.id === member?.modelId) ?? models[0])
   const memberModel = selectedModel?.id
-  const efforts = selectedModel?.reasoningEfforts
-  const reasoning = session.reasoningEffort && efforts?.includes(session.reasoningEffort) ? session.reasoningEffort : selectedModel?.defaultReasoningEffort
   useEffect(() => {
     if (originalSelected || running || participants.loading || participants.error || !runner?.participants || !memberModel) return
-    if (session.participantId !== selectedId || session.modelId !== memberModel) edit({ participantId: selectedId, modelId: memberModel, reasoningEffort: undefined })
+    if (session.participantId !== selectedId || session.modelId !== memberModel) edit({ participantId: selectedId, modelId: memberModel })
   }, [originalSelected, running, participants.loading, participants.error, runner, selectedId, memberModel, session.participantId, session.modelId, edit])
   const executionHost = runner?.remoteExecutionHost?.(directory, session.id, selectedId, memberModel ?? (originalSelected ? models[0]?.id : undefined), computer) ?? "This computer"
   const originalAvailable = Boolean(sourceAccountId && accountModels.some(model => model.id.startsWith(`${sourceAccountId}/`)) && runner?.resumeSource)
   const participantReady = originalSelected ? originalAvailable :
     (!session.importInfo || Boolean(member)) && (!runner?.participants || (!participants.loading && !participants.error && !!memberModel && session.modelId === memberModel && session.participantId === selectedId))
-  const canSend = !!runner && participantReady && !running && !updatingFiles && !!session.draft.trim()
+  const canRun = !!runner && participantReady && !running && !updatingFiles
+  const sideChat = Boolean(isSideChat || session.parentThreadId)
+  const commands = useComposerCommands({ session, model: selectedModel, hasModels: models.length > 0, canRun, running, edit, send,
+    createSideChat: createSideChat && (prompt => createSideChat(prompt, memberModel ?? models[0]?.id)),
+    nativeCommands: Boolean(runner?.skills) && computer?.kind !== "executor" })
+  const canSend = Boolean(commands.submit) || (canRun && !!session.draft.trim())
+  const discoverSkills = runner?.skills
+  const skillModel = memberModel ?? models[0]?.id
+  const skillComputer = computer?.id
+  const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer), [discoverSkills, session.id, skillModel, skillComputer])
 
   const identity = <header className="thread-heading">
-    <HeliosMark cubesOnly size={88} loading={loading || running} />
-    <h1>Start a session</h1>
+    <HeliosMark cubesOnly size={88} loading={loading || running} monochrome={sideChat} />
+    <h1>{sideChat ? "Side chat" : "Start a session"}</h1>
     <div className="session-metadata">
       <span title={directory}><Icon icon={Folder01Icon} size={15} />{projectName(directory)}</span>
       {branch && <WorkspaceBranch branch={branch} />}
@@ -100,12 +110,13 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
   const controls = (runner?.participants || runner?.team) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
     {runner?.participants && <ParticipantPicker access={runner.participants} threadId={session.id} members={members} selected={selectedId} models={accountModels}
       disabled={running || updatingFiles || participants.loading || Boolean(participants.error)} added={participants.setMembers}
-      chooseOriginal={sourceOnly ? () => edit({ participantId: undefined, modelId: undefined, reasoningEffort: undefined }) : undefined}
-      choose={member => edit({ participantId: member.id, modelId: member.modelId, reasoningEffort: undefined })} />}
+      chooseOriginal={sourceOnly ? () => edit({ participantId: undefined, modelId: undefined }) : undefined}
+      choose={member => edit({ participantId: member.id, modelId: member.modelId })} />}
     {runner?.team && <div className="chat-control-actions"><TeamPanel access={runner.team} threadId={session.id} members={participants.members} computerId={computer?.id ?? member?.runtimeHostId ?? "local"} /></div>}
   </div>
 
   const composer = <div className="composer-position">
+    {commands.notice && <p role={commands.notice.error ? "alert" : "status"} className={commands.notice.error ? "mb-2 text-xs text-destructive" : "sr-only"}>{commands.notice.text}</p>}
     {participants.loading && <p role="status" className="mb-2 text-xs text-muted-foreground">Loading participants…</p>}
     {participants.error && <p role="alert" className="mb-2 text-sm text-destructive">
       {participants.error}<Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry</Button>
@@ -116,12 +127,15 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
     <div className="chat-composer">
       <form aria-label="Prompt composer" onSubmit={(event) => {
         event.preventDefault()
-        if (canSend) void send(session.draft)
+        if (commands.submit) commands.submit()
+        else if (canSend) void send(session.draft)
       }}>
         <PromptMentions directory={directory} computers={runner?.computers} rows={2} aria-label="Prompt"
-          placeholder={empty ? "Describe a change, ask a question, or paste an issue…" : "Send a follow-up…"}
+          commands={commands.items} loadSkills={discoverSkills && skillModel && computer?.kind !== "executor" ? loadSkills : undefined}
+          autoFocus={sideChat && empty}
+          placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" : "Send a follow-up…"}
           className="composer-input" value={session.draft}
-          change={(draft) => edit({ draft })}
+          change={(draft) => { commands.clearNotice(); edit({ draft }) }}
           onKeyDown={(event) => {
             const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
             if (event.key !== "Enter" || event.shiftKey || event.altKey || composing) return
@@ -137,18 +151,11 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
             <SelectContent position="popper"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>
           <ModelPicker inline models={models} model={memberModel} disabled={running}
+            fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
+            openPicker={commands.picker} closePicker={commands.closePicker}
             label="Select model" choose={(modelId) => {
-              if (modelId !== session.modelId) edit({ modelId, reasoningEffort: undefined })
-            }} />
-          {!!efforts?.length && <Select value={reasoning ?? ""} disabled={running}
-            onValueChange={(reasoningEffort) => edit({ reasoningEffort })}>
-            <SelectTrigger size="sm" className="composer-select composer-reasoning" aria-label={reasoning ? `Reasoning effort: ${reasoning}` : "Reasoning effort"}>
-              <SelectValue placeholder="Reasoning" />
-            </SelectTrigger>
-            <SelectContent side="top" position="popper">
-              <SelectGroup>{efforts.map(effort => <SelectItem key={effort} value={effort} className="capitalize">{effort}</SelectItem>)}</SelectGroup>
-            </SelectContent>
-          </Select>}
+              if (modelId !== session.modelId) edit({ modelId })
+            }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
           <span className="composer-execution" title={`Execution on ${executionHost}`}>
             <Icon icon={ComputerTerminal01Icon} size={14} /><span className="truncate">{running ? "Running on" : "Runs on"} {executionHost}</span>
           </span>
@@ -177,14 +184,14 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
-        <ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)}
+        <ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)} monochrome={sideChat}
           planDecision={canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} />
         </SourceImageContext.Provider></MessageFiles.Provider>
         {sourceLoading && !session.turns.length && <div role="status">
-          <HeliosMark cubesOnly size={36} decorative loading />
+          <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />
           <span className="sr-only">Loading conversation…</span>
         </div>}
         {sourceError && <Message className={session.turns.length ? "mt-5" : undefined}><MessageContent>
@@ -214,7 +221,7 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
       <Button type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
         aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
         <Icon icon={ArrowDown02Icon} />{unread && <span>New message</span>}
-        {running && !atLatest && <HeliosMark cubesOnly size={30} decorative loading />}
+        {running && !atLatest && <HeliosMark cubesOnly size={30} decorative loading monochrome={sideChat} />}
       </Button>
     </div>
     {composer}

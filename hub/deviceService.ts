@@ -60,7 +60,7 @@ export class DeviceService {
       this.store.db.exec('COMMIT')
     } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
     // The admission is durable before Runtime can launch anything. An interrupted admission is never retried automatically.
-    return this.runtime.start({ ...input.request, threadId }, undefined, input.context)
+    return this.runtime.start({ ...input.request, threadId }, undefined, input.context, input.sideChat === true)
   }
   poll(after: number): DevicePoll {
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid device cursor')

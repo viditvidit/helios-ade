@@ -131,7 +131,7 @@ export class Imports {
       this.runtime.participants.bind(participantId, nativeId)
       db.prepare("UPDATE imports SET archive=? WHERE thread_id=?").run(archive, threadId)
       const data = JSON.parse(String(current.data)) as SavedThread
-      db.prepare("UPDATE threads SET data=? WHERE id=?").run(JSON.stringify({ ...data, participantId, modelId, reasoningEffort: undefined }), threadId)
+      db.prepare("UPDATE threads SET data=? WHERE id=?").run(JSON.stringify({ ...data, participantId, modelId }), threadId)
       const event = db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
         .run(randomUUID(), "codex.resumed", JSON.stringify(this.store.snapshot().projects), Date.now())
       db.exec("COMMIT")
