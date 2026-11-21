@@ -15,7 +15,7 @@ export function HostDeviceRow({host,busy,pending,action,edit}:{host:Host;busy:bo
   const updating=pending===`${host.id}:/hosts/update`
   const working=pending.startsWith(`${host.id}:`)
   const status=updating?'Updating Codex':working?'Connecting':host.updateRequired?'Update required':host.status==='connected'?'SSH connected':host.status==='unchecked'?'Not checked':'Needs attention'
-  return <Collapsible className="rounded-lg border">
+  return <Collapsible className="min-w-0">
     <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-3 text-left">
       <Icon icon={ComputerIcon} className="size-5 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5"><span className="truncate text-sm font-medium">{host.name}</span><span className="truncate text-xs text-muted-foreground">{host.target}</span></span>
