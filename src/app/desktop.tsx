@@ -22,6 +22,7 @@ import { Sidebar, Titlebar } from "./desktop-chrome"
 import type { RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/session-frame"
 import { Workspace } from "./workspace"
+import { FindReferencedThread } from "@/features/conversation/message-text"
 import {
   addProject, addSession, closeSession, deleteSession, editProject, editSession, loadDesktop,
   openSession, RecentSessions, saveDesktop, SessionSearch, uid, workbenchTabs,
@@ -259,12 +260,20 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
     return () => window.removeEventListener("keydown", onShortcut)
   }, [activeId, browse, chatDialog, closeSettings, connecting, directory, hasChanges, mac, newSession, openSearch, openSettings, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
 
-  function selectSession(id: string) {
-    if (directory) {
-      if (sideChatParent(project, project?.sessions.find(chat => chat.id === id))) updatePreferences({ contextVisible: true })
-      setDesktop(state => editProject(state, directory, project => openChat(project, id, hasChanges)))
+  function selectSession(id: string, target = project) {
+    if (target) {
+      if (sideChatParent(target, target.sessions.find(chat => chat.id === id))) updatePreferences({ contextVisible: true })
+      setDesktop(state => editProject({ ...state, directory: target.directory }, target.directory, current =>
+        openChat(current, id, target.directory === directory && hasChanges)))
     }
     setSettingsOpen(false)
+  }
+
+  function findReferencedThread(nativeId: string) {
+    const matches = (chat: Session) => chat.importInfo?.nativeId === nativeId
+    const target = project?.sessions.some(matches) ? project : desktop.projects.find(item => item.sessions.some(matches))
+    const chat = target?.sessions.find(matches)
+    return chat ? () => selectSession(chat.id, target) : undefined
   }
 
   function closeTab(id: string) {
@@ -427,7 +436,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
                   </Button>
                 </Alert>}
                 {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} agentSettings={agentSettings?.(desktop, setDesktop)} /> : session && directory
-                  ? <Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
+                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}
                       sideChats={relatedChats}
                       renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} />}
@@ -444,7 +453,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
                         updatePreferences({ contextVisible: true })
                         updateSession(directory, session.id, current => selectWorkbenchTab(current, "changes", hasChanges))
                       }}
-                      closeTerminal={toggleTerminal} />
+                      closeTerminal={toggleTerminal} /></FindReferencedThread.Provider>
                   : <SessionRouteFrame>
                       <SessionPanelFrame>
                         <div className="project-landing">

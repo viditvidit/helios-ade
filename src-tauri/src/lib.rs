@@ -32,6 +32,7 @@ pub fn run() {
         .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             browser::browser_control,
+            browser::open_external_url,
             dev_hub_token,
             project::project_files,
             project::project_file,
