@@ -1,3 +1,4 @@
+import { participantLabel } from "@/shared/runtime"
 import { useState } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
@@ -32,7 +33,7 @@ export function AcpApprovalCard({ approval, answer }: { approval: Approval; answ
   return <form aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-sm" onSubmit={event => { event.preventDefault(); if (approval.questions) void submit() }}>
     <div className="flex flex-wrap items-center gap-2">
       <AgentIcon agent={approval.providerKind ?? "codex"} compact />
-      <span className="min-w-0 flex-1 truncate font-medium">{approval.participantName ?? "Codex"}</span>
+      <span className="min-w-0 flex-1 truncate font-medium">{participantLabel(approval.participantName, approval.providerKind)}</span>
       <Badge variant="waiting">{approval.questions ? "Input needed" : "Approval needed"}</Badge>
     </div>
     <div className="flex min-w-0 flex-col gap-1">

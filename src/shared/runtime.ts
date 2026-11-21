@@ -3,6 +3,12 @@ import type { ChatOperation, Mode, Model, TranscriptPart } from "./runner.js"
 import type { SavedTurn } from "./hub.js"
 
 export type ProviderKind = "codex" | "cursor" | "antigravity"
+export function participantLabel(name?: string, provider?: ProviderKind) {
+  const label = provider === "cursor" ? "Cursor" : provider === "antigravity" ? "Antigravity" : "Codex"
+  // Older ACP turns used the automatically assigned Codex label.
+  return !name ? label : label !== "Codex" ? name.replace(/^Codex(?= *(?:[2-9]|[1-9]\d+)?$)/, label) : name
+}
+
 export type AgentMode = { id: string; name: string }
 export type AgentCommand = { name: string; description: string }
 export type ProviderCapabilities = { modes: AgentMode[]; commands?: AgentCommand[]; steer?: boolean; images?: boolean; audio?: boolean; embeddedContext?: boolean }
