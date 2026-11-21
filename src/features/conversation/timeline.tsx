@@ -16,8 +16,7 @@ import type { TranscriptPart } from "@/shared/runner"
 import type { Turn } from "@/features/sessions"
 
 function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "tool" }>) {
-  const trailing = status && <span className="tool-status text-xs text-muted-foreground"
-    data-done={/^(done|complete|completed|success|succeeded|ok)$/i.test(status) || undefined}>{status}</span>
+  const trailing = status && <span className="text-xs">{status}</span>
 
   return output ? <Collapsible>
       <CollapsibleTrigger asChild><ActivityRow label={name} title={name} trailing={trailing} /></CollapsibleTrigger>
@@ -25,7 +24,7 @@ function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "too
         <pre className="tool-output" tabIndex={0} aria-label={`${name} output`}>{output}</pre>
       </CollapsibleContent>
     </Collapsible> : <div className="activity-row">
-      <Icon icon={CommandLineIcon} className="shrink-0 text-muted-foreground" />
+      <Icon icon={CommandLineIcon} className="shrink-0" />
       <span className="flex-1 truncate" title={name}>{name}</span>
       {trailing}
     </div>
@@ -40,7 +39,7 @@ function ResponseParts({ parts }: { parts: TranscriptPart[] }) {
     else groups.push({ trace, parts: [part] })
   }
   return groups.map((group, index) => group.trace ? <Collapsible key={index}>
-    <CollapsibleTrigger asChild><ActivityRow className="activity-summary" label="Work details" /></CollapsibleTrigger>
+    <CollapsibleTrigger asChild><ActivityRow label="Work details" /></CollapsibleTrigger>
     <CollapsibleContent className="flex flex-col gap-3 border-l pl-4">
       {group.parts.map((part, i) => part.type === "tool" ? <ToolCall key={i} {...part} /> : <div key={i} className="text-xs text-muted-foreground"><MessageText text={part.text} /></div>)}
     </CollapsibleContent>
@@ -49,7 +48,7 @@ function ResponseParts({ parts }: { parts: TranscriptPart[] }) {
 
 const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceChat }: { turn: Turn; previousParts?: TranscriptPart[]; sourceChat: boolean }) {
   const files = useContext(MessageFiles)
-  const { body, images } = useMemo(() => messageAttachments(turn.prompt, sourceChat ? turn.images : undefined), [turn.prompt, turn.images, sourceChat])
+  const { body, images } = useMemo(() => messageAttachments(turn.prompt, sourceChat ? turn.images : undefined, sourceChat), [turn.prompt, turn.images, sourceChat])
   return <Message align="end">
     <MessageContent>
       {images.length > 0 && <ul aria-label="Image attachments" className="flex flex-wrap justify-end gap-2">
