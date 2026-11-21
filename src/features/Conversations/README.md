@@ -59,3 +59,7 @@ The model picker groups connected accounts by provider. Selecting a model from
 another account either selects its participant or binds one on the next turn.
 Prior native sessions remain attached to their participants. Composer command
 feedback uses toasts, and pending approvals remain beside the conversation.
+
+On the hub runner, queued follow-ups survive a reload or restart. A held
+follow-up can be resumed or discarded from the conversation. Its model,
+participant, computer, and checkout are recorded when it is queued.

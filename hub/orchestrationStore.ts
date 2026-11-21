@@ -1,0 +1,255 @@
+import { randomUUID } from "node:crypto"
+import type { DatabaseSync } from "./database.ts"
+import type { SavedThread, SavedTurn } from "../src/shared/hub.ts"
+import type { ContextPacket } from "../src/shared/participants.ts"
+import type { TranscriptPart } from "../src/shared/runner.ts"
+import type { Approval, NativeItem, RunRequest, RunView } from "../src/shared/runtime.ts"
+
+export type StoredRun = RunView & {
+  request: RunRequest; items: NativeItem[]; injectedContext?: string; deviceSequence?: number
+  context?: ContextPacket; runtimePid?: number; dispatched?: boolean; goalStatus?: string; goalTurnActive?: boolean
+  parentRunId?: string; stopRequested?: boolean
+}
+
+export function isProviderChild(item: NativeItem) {
+  return item.type === "collabAgentToolCall" || item.backgroundWork === true || (item.type === "mcpToolCall" && (item.childAgent === true || item.tool === "Antigravity subagent"))
+}
+
+const json = <T>(value: unknown): T => JSON.parse(String(value)) as T
+
+export class OrchestrationStore {
+  private db: DatabaseSync
+  private artifact: (bytes: Buffer) => string
+  constructor(db: DatabaseSync, artifact: (bytes: Buffer) => string) {
+    this.db = db
+    this.artifact = artifact
+  }
+
+  static schema(db: DatabaseSync) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS orchestration_events(
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT NOT NULL UNIQUE,
+        thread_id TEXT NOT NULL,run_id TEXT,event_type TEXT NOT NULL,created_at INTEGER NOT NULL,payload TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS orchestration_events_thread ON orchestration_events(thread_id,sequence);
+      CREATE INDEX IF NOT EXISTS orchestration_events_run ON orchestration_events(run_id,sequence);
+      CREATE TABLE IF NOT EXISTS orchestration_receipts(
+        command_id TEXT PRIMARY KEY,digest TEXT NOT NULL,run_id TEXT NOT NULL,result_sequence INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS orchestration_turns(
+        turn_id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,run_id TEXT,ordinal INTEGER NOT NULL,data TEXT NOT NULL);
+      CREATE UNIQUE INDEX IF NOT EXISTS orchestration_turns_run ON orchestration_turns(run_id) WHERE run_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS orchestration_turns_thread ON orchestration_turns(thread_id,ordinal,turn_id);
+      CREATE TABLE IF NOT EXISTS orchestration_messages(
+        turn_id TEXT NOT NULL,position INTEGER NOT NULL,role TEXT NOT NULL,body TEXT NOT NULL,phase TEXT,
+        PRIMARY KEY(turn_id,position),FOREIGN KEY(turn_id) REFERENCES orchestration_turns(turn_id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS orchestration_activity(
+        turn_id TEXT NOT NULL,position INTEGER NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,data TEXT NOT NULL,
+        PRIMARY KEY(turn_id,position),FOREIGN KEY(turn_id) REFERENCES orchestration_turns(turn_id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS orchestration_native_items(
+        run_id TEXT NOT NULL,ordinal INTEGER NOT NULL,item_id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(run_id,ordinal));
+      CREATE TABLE IF NOT EXISTS orchestration_provider_threads(
+        participant_id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,account_id TEXT NOT NULL,native_id TEXT NOT NULL,
+        UNIQUE(account_id,native_id));
+      CREATE INDEX IF NOT EXISTS orchestration_provider_threads_by_thread ON orchestration_provider_threads(thread_id);
+      CREATE TABLE IF NOT EXISTS orchestration_provider_sessions(
+        run_id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,participant_id TEXT,provider TEXT NOT NULL,account_id TEXT NOT NULL,
+        computer_id TEXT NOT NULL,directory TEXT NOT NULL,native_id TEXT,process_id INTEGER,status TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS orchestration_provider_sessions_by_thread ON orchestration_provider_sessions(thread_id,participant_id);
+      CREATE TABLE IF NOT EXISTS orchestration_requests(
+        id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,run_id TEXT NOT NULL,status TEXT NOT NULL,data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS orchestration_requests_run ON orchestration_requests(run_id,status);
+      CREATE TABLE IF NOT EXISTS orchestration_queue(
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,thread_id TEXT NOT NULL,after_run_id TEXT NOT NULL,
+        request TEXT NOT NULL,state TEXT NOT NULL,reason TEXT);
+      CREATE INDEX IF NOT EXISTS orchestration_queue_by_thread ON orchestration_queue(thread_id,state,sequence);
+      CREATE TABLE IF NOT EXISTS orchestration_children(
+        id TEXT PRIMARY KEY,parent_run_id TEXT NOT NULL,thread_id TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS orchestration_children_by_parent ON orchestration_children(parent_run_id);
+    `)
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'").get()) OrchestrationStore.runColumns(db)
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='threads'").get()) OrchestrationStore.threadColumns(db)
+  }
+
+  static threadColumns(db: DatabaseSync) {
+    const columns = new Set(db.prepare("PRAGMA table_info(threads)").all().map(row => row.name))
+    for (const column of ["title TEXT", "updated_at INTEGER", "selected_model_id TEXT"]) {
+      if (!columns.has(column.split(" ")[0])) db.exec(`ALTER TABLE threads ADD COLUMN ${column}`)
+    }
+    db.exec("CREATE INDEX IF NOT EXISTS orchestration_threads_project_updated ON threads(project_id,updated_at,id)")
+  }
+
+  static runColumns(db: DatabaseSync) {
+    const columns = new Set(db.prepare("PRAGMA table_info(runs)").all().map(row => row.name))
+    for (const column of ["ordinal INTEGER", "provider TEXT", "status TEXT", "provider_thread_id TEXT", "parent_run_id TEXT"]) {
+      if (!columns.has(column.split(" ")[0])) db.exec(`ALTER TABLE runs ADD COLUMN ${column}`)
+    }
+    db.exec("CREATE UNIQUE INDEX IF NOT EXISTS orchestration_runs_thread_ordinal ON runs(thread_id,ordinal); CREATE INDEX IF NOT EXISTS orchestration_runs_thread_status ON runs(thread_id,status)")
+  }
+
+  append(threadId: string, runId: string | null, type: string, payload: unknown) {
+    const encoded = JSON.stringify(payload)
+    const data = Buffer.byteLength(encoded) > 65536 ? JSON.stringify({ artifact: this.artifact(Buffer.from(encoded)) }) : encoded
+    const row = this.db.prepare("INSERT INTO orchestration_events(event_id,thread_id,run_id,event_type,created_at,payload) VALUES (?,?,?,?,?,?)")
+      .run(randomUUID(), threadId, runId, type, Date.now(), data)
+    return Number(row.lastInsertRowid)
+  }
+
+  receipt(id: string) {
+    const row = this.db.prepare("SELECT digest FROM orchestration_receipts WHERE command_id=?").get(id)
+    return row ? String(row.digest) : undefined
+  }
+
+  writeReceipt(run: StoredRun, digest: string) {
+    this.db.prepare("INSERT INTO orchestration_receipts VALUES (?,?,?,?)").run(run.id, digest, run.id, run.sequence)
+  }
+
+  saveRun(run: StoredRun, event: unknown) {
+    const ordinal = Number(this.db.prepare("SELECT ordinal FROM runs WHERE id=?").get(run.id)?.ordinal ??
+      this.db.prepare("SELECT COALESCE(MAX(ordinal),0)+1 AS ordinal FROM runs WHERE thread_id=?").get(run.threadId)?.ordinal ?? 1)
+    const provider = run.turn.providerKind ?? "codex"
+    const { turn, items, ...metadata } = run
+    const changes = this.writeTurn(run.threadId, turn, ordinal, run.id)
+    for (const [index, item] of items.entries()) {
+      this.db.prepare(`INSERT INTO orchestration_native_items VALUES (?,?,?,?)
+        ON CONFLICT(run_id,ordinal) DO UPDATE SET item_id=excluded.item_id,data=excluded.data WHERE data<>excluded.data`)
+        .run(run.id, index, item.id, JSON.stringify(item))
+    }
+    const state = { status: run.state, stopRequested: run.stopRequested, dispatched: run.dispatched === true, nativeId: run.nativeThreadId, nativeTurnId: run.nativeTurnId,
+      participantId: run.participantId, provider, computerId: run.hostId ?? "local", directory: run.executionDirectory ?? run.request.directory }
+    run.sequence = this.append(run.threadId, run.id, "run.projected", { state, changes, cause: this.eventKind(event) })
+    this.db.prepare(`INSERT INTO runs(id,thread_id,data,ordinal,provider,status,provider_thread_id,parent_run_id) VALUES (?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET data=excluded.data,ordinal=excluded.ordinal,provider=excluded.provider,status=excluded.status,
+      provider_thread_id=excluded.provider_thread_id,parent_run_id=excluded.parent_run_id`)
+      .run(run.id, run.threadId, JSON.stringify({ ...metadata, sequence: run.sequence }), ordinal, provider, run.state,
+        run.nativeThreadId ? run.participantId ?? null : null, run.parentRunId ?? null)
+    if (run.runtimePid || run.nativeThreadId || run.runtimeHostId) {
+      this.db.prepare(`INSERT INTO orchestration_provider_sessions VALUES (?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(run_id) DO UPDATE SET native_id=excluded.native_id,process_id=excluded.process_id,status=excluded.status`)
+        .run(run.id, run.threadId, run.participantId ?? null, provider, run.accountId, state.computerId, state.directory,
+          run.nativeThreadId ?? null, run.runtimePid ?? null, run.state)
+    }
+    for (const item of items) if (isProviderChild(item)) {
+      const status = item.status ?? "completed"
+      const resolved = ["running", "pending", "inProgress", "in_progress"].includes(status) &&
+        ["interrupted", "uncertain", "failed"].includes(run.state) ? run.state : status
+      this.child(`${run.id}:${item.id}`, run.id, run.threadId, item.backgroundWork ? "background" : "native", resolved, item)
+    }
+    if (run.parentRunId) this.child(run.id, run.parentRunId, run.threadId, "team", run.state, { runId: run.id })
+  }
+
+  private eventKind(event: unknown) {
+    if (event && typeof event === "object" && "method" in event && typeof event.method === "string") return event.method
+    return undefined
+  }
+
+  loadRuns(): StoredRun[] {
+    return this.db.prepare("SELECT id,data FROM runs ORDER BY rowid").all().map(row => {
+      const metadata = json<Omit<StoredRun, "turn" | "items">>(row.data)
+      const turn = this.db.prepare("SELECT * FROM orchestration_turns WHERE run_id=?").get(row.id)
+      if (!turn) throw new Error("A saved run is missing its transcript projection")
+      const items = this.db.prepare("SELECT data FROM orchestration_native_items WHERE run_id=? ORDER BY ordinal").all(row.id).map(item => json<NativeItem>(item.data))
+      return { ...metadata, turn: this.readTurn(turn), items }
+    })
+  }
+
+  writeThread(thread: SavedThread, projectId: string) {
+    const { turns, ...shell } = thread
+    const before = this.db.prepare("SELECT project_id,data FROM threads WHERE id=?").get(thread.id)
+    this.db.prepare(`INSERT INTO threads(id,project_id,data,title,updated_at,selected_model_id) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,data=excluded.data,title=excluded.title,
+      updated_at=excluded.updated_at,selected_model_id=excluded.selected_model_id`)
+      .run(thread.id, projectId, JSON.stringify(shell), thread.title, thread.updatedAt ?? null, thread.modelId ?? null)
+    const ids = new Set(turns.map(turn => turn.id))
+    const removed: string[] = []
+    for (const row of this.db.prepare("SELECT turn_id FROM orchestration_turns WHERE thread_id=? AND run_id IS NULL").all(thread.id)) {
+      if (!ids.has(String(row.turn_id))) {
+        this.db.prepare("DELETE FROM orchestration_turns WHERE turn_id=?").run(row.turn_id)
+        removed.push(String(row.turn_id))
+      }
+    }
+    const changes = turns.flatMap((turn, index) => {
+      const change = this.writeTurn(thread.id, turn, index + 1, null)
+      return change ? [change] : []
+    })
+    if (before?.project_id !== projectId || before.data !== JSON.stringify(shell) || changes.length || removed.length) {
+      this.append(thread.id, null, "thread.projected", { projectId, shell, changes, removed })
+    }
+  }
+
+  removeThread(threadId: string) {
+    this.db.prepare("DELETE FROM orchestration_turns WHERE thread_id=? AND run_id IS NULL").run(threadId)
+    if (this.db.prepare("DELETE FROM threads WHERE id=?").run(threadId).changes) this.append(threadId, null, "thread.removed", {})
+  }
+
+  history(threadId: string, managed = false) {
+    return this.db.prepare(`SELECT * FROM orchestration_turns WHERE thread_id=? AND run_id IS ${managed ? "NOT " : ""}NULL ORDER BY ordinal,turn_id`)
+      .all(threadId).map(row => this.readTurn(row))
+  }
+
+  private readTurn(row: Record<string, unknown>): SavedTurn {
+    const id = String(row.turn_id)
+    const prompt = String(this.db.prepare("SELECT body FROM orchestration_messages WHERE turn_id=? AND position=-1").get(id)?.body ?? "")
+    const parts = this.parts(id)
+    return { ...json<Omit<SavedTurn, "prompt" | "parts">>(row.data), prompt, parts }
+  }
+
+  private parts(id: string): TranscriptPart[] {
+    const rows = this.db.prepare(`SELECT position,body,phase,NULL AS data FROM orchestration_messages WHERE turn_id=? AND position>=0
+      UNION ALL SELECT position,NULL,NULL,data FROM orchestration_activity WHERE turn_id=? ORDER BY position`).all(id, id)
+    return rows.map(row => row.data !== null ? json<TranscriptPart>(row.data) : {
+      type: "text", text: String(row.body), ...(row.phase ? { phase: String(row.phase) as "reasoning" | "commentary" } : {}),
+    })
+  }
+
+  private writeTurn(threadId: string, turn: SavedTurn, ordinal: number, runId: string | null) {
+    const { prompt, parts, ...metadata } = turn
+    const encoded = JSON.stringify(metadata)
+    const old = this.db.prepare("SELECT thread_id,run_id,data,ordinal FROM orchestration_turns WHERE turn_id=?").get(turn.id)
+    if (old && (old.thread_id !== threadId || old.run_id !== runId)) throw new Error("Turn identity belongs to another conversation record")
+    const oldParts = old ? this.parts(turn.id) : []
+    const oldPrompt = this.db.prepare("SELECT body FROM orchestration_messages WHERE turn_id=? AND position=-1").get(turn.id)?.body
+    if (!old || old.data !== encoded || old.ordinal !== ordinal) this.db.prepare(`INSERT INTO orchestration_turns VALUES (?,?,?,?,?)
+      ON CONFLICT(turn_id) DO UPDATE SET ordinal=excluded.ordinal,data=excluded.data`).run(turn.id, threadId, runId, ordinal, encoded)
+    if (oldPrompt !== prompt) this.db.prepare(`INSERT INTO orchestration_messages VALUES (?,-1,'user',?,NULL)
+      ON CONFLICT(turn_id,position) DO UPDATE SET body=excluded.body`).run(turn.id, prompt)
+    const changes = []
+    for (let index = 0; index < Math.max(parts.length, oldParts.length); index++) {
+      const part = parts[index], previous = oldParts[index]
+      if (JSON.stringify(part) === JSON.stringify(previous)) continue
+      if (previous?.type === "text" && part?.type !== "text") this.db.prepare("DELETE FROM orchestration_messages WHERE turn_id=? AND position=?").run(turn.id, index)
+      if (previous?.type === "tool" && part?.type !== "tool") this.db.prepare("DELETE FROM orchestration_activity WHERE turn_id=? AND position=?").run(turn.id, index)
+      if (part?.type === "text") this.db.prepare(`INSERT INTO orchestration_messages VALUES (?,?,'assistant',?,?)
+        ON CONFLICT(turn_id,position) DO UPDATE SET body=excluded.body,phase=excluded.phase`).run(turn.id, index, part.text, part.phase ?? null)
+      if (part?.type === "tool") this.db.prepare(`INSERT INTO orchestration_activity VALUES (?,?,?,?,?)
+        ON CONFLICT(turn_id,position) DO UPDATE SET kind=excluded.kind,status=excluded.status,data=excluded.data`)
+        .run(turn.id, index, part.activity ?? part.name, part.status, JSON.stringify(part))
+      const suffix = part?.type === "text" && previous?.type === "text" && part.phase === previous.phase && part.text.startsWith(previous.text)
+        ? part.text.slice(previous.text.length) : undefined
+      changes.push(suffix !== undefined ? { position: index, append: suffix } : { position: index, part: part ?? null })
+    }
+    if (!old || changes.length || old.data !== encoded || old.ordinal !== ordinal || oldPrompt !== prompt) return {
+      turnId: turn.id, ordinal, metadata: old?.data === encoded ? undefined : metadata, prompt: oldPrompt === prompt ? undefined : prompt, parts: changes,
+    }
+  }
+
+  syncRequests(run: StoredRun, pending: Approval[]) {
+    const previous = this.db.prepare("SELECT id,data FROM orchestration_requests WHERE run_id=? AND status='pending'").all(run.id)
+    const ids = new Set(pending.map(approval => approval.id))
+    const existing = new Set(previous.map(row => String(row.id)))
+    for (const approval of pending) if (!existing.has(approval.id)) this.request(approval)
+    for (const row of previous) if (!ids.has(String(row.id))) this.request(json<Approval>(row.data), "closed")
+  }
+
+  request(approval: Approval, status = "pending") {
+    this.db.prepare("INSERT INTO orchestration_requests VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status")
+      .run(approval.id, approval.threadId, approval.runId, status, JSON.stringify(approval))
+    this.append(approval.threadId, approval.runId, "request." + status, status === "pending" ? approval : { id: approval.id })
+  }
+
+  child(id: string, parentRunId: string, threadId: string, kind: string, status: string, data: object) {
+    const encoded = JSON.stringify(data)
+    const result = this.db.prepare(`INSERT INTO orchestration_children VALUES (?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET status=excluded.status,data=excluded.data WHERE status<>excluded.status OR data<>excluded.data`)
+      .run(id, parentRunId, threadId, kind, status, encoded)
+    if (result.changes) this.append(threadId, parentRunId, "child.projected", { id, kind, status, data })
+  }
+}

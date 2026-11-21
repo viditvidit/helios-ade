@@ -41,7 +41,7 @@ export class ProviderHistory {
 
   async discover(accountId: unknown, directory?: string): Promise<{ home: string; chats: ImportCandidate[] }> {
     const account = this.account(accountId)
-    const owned = new Set(this.store.db.prepare("SELECT native_id FROM participants p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=?").all(account.id).map(row => row.native_id))
+    const owned = new Set(this.store.db.prepare("SELECT native_id FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=?").all(account.id).map(row => row.native_id))
     if (!isAcp(account)) {
       const home = await realpath(account.home)
       const { conversations } = await this.codex.discover(home)
@@ -72,7 +72,7 @@ export class ProviderHistory {
   async replay(accountId: unknown, cwd: string, nativeId: string): Promise<SourceChat> {
     if (typeof cwd !== "string" || !isAbsolute(cwd) || typeof nativeId !== "string" || !nativeId || nativeId.length > 4096) throw new Error("Invalid ACP source")
     const account = this.account(accountId)
-    if (this.store.db.prepare("SELECT 1 FROM participants WHERE account_id=? AND native_id=?").get(account.id, nativeId)) throw new Error("Open the managed Helios chat for this session")
+    if (this.store.db.prepare("SELECT 1 FROM orchestration_provider_threads WHERE account_id=? AND native_id=?").get(account.id, nativeId)) throw new Error("Open the managed Helios chat for this session")
     const agent = await this.agent(account)
     const turns: SavedTurn[] = []
     let size = 0
@@ -143,7 +143,7 @@ export class ProviderHistory {
       let changed = false
       for (const source of sources.flat().slice(0, 1000)) {
         const { id: accountId, host, provider, home, chat, cwd, target } = source
-        if (db.prepare("SELECT 1 FROM participants p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=? AND p.native_id=?").get(accountId, chat.nativeId) ||
+        if (db.prepare("SELECT 1 FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=? AND p.native_id=?").get(accountId, chat.nativeId) ||
           db.prepare("SELECT 1 FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, home, chat.nativeId)) continue
         let projectId = target
         if (!projectId) {
@@ -154,9 +154,7 @@ export class ProviderHistory {
           continue
         }
         const id = `${provider}-${provider === "codex" ? identity(host, home, chat.nativeId) : identity(host, accountId, chat.nativeId)}`
-        db.prepare("INSERT INTO threads(id,project_id,data) VALUES (?,?,?)").run(id, projectId, JSON.stringify({
-          id, title: chat.title, mode: "plan", turns: [], files: [], updatedAt: chat.updatedAt,
-        }))
+        this.store.writeThread({ id, title: chat.title, mode: "plan", turns: [], files: [], updatedAt: chat.updatedAt }, projectId)
         db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id) VALUES (?,?,?,?,?,'',?,?)")
           .run(id, provider, host, home, chat.nativeId, JSON.stringify(chat.gaps), chat.parentNativeId ?? null)
         changed = true

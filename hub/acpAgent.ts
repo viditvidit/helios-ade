@@ -235,7 +235,9 @@ export function acpItem(message: AcpMessage, previous: NativeItem | undefined, c
     return { id: previous?.type === "reasoning" ? previous.id : "", type: "reasoning", summary: [(previous?.type === "reasoning" ? previous.summary?.[0] ?? "" : "") + text] }
   }
   if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string") return {
-    id: string(update.toolCallId) ?? "", type: "mcpToolCall", tool: cursor ? string(update.title) : antigravityToolTitle(update), status: string(update.status),
+    id: string(update.toolCallId) ?? "", type: "mcpToolCall",
+    ...(!cursor && update.kind === "execute" ? { backgroundWork: record(update.rawInput).IsDaemon !== true } : {}),
+    tool: cursor ? string(update.title) : antigravityToolTitle(update), status: string(update.status),
     ...(update.content !== undefined || update.rawOutput !== undefined ? { aggregatedOutput: JSON.stringify(update.content ?? update.rawOutput).slice(0, 32_000) } : {}),
   }
   if (update.sessionUpdate === "plan") return {
