@@ -163,11 +163,11 @@ export function Sidebar({ projects, project, opening, running, connected, remote
       </section>)}
     </div>
     <footer className="workspace-sidebar-footer">
-      <div className="sidebar-runner">
+      {(!connected || currentHost) && <div className="sidebar-runner">
         <span className="session-status" data-tone={connected ? "success" : "neutral"}><span className="status-dot" aria-hidden="true" /></span>
-        {currentHost && <Icon icon={ComputerTerminal01Icon} size={14} />}
-        <span className="truncate" title={currentHost}>{connected ? currentHost ? `Execution on ${currentHost}` : "Local runner connected" : "Runner disconnected"}</span>
-      </div>
+        {connected && currentHost && <Icon icon={ComputerTerminal01Icon} size={14} />}
+        <span className="truncate" title={currentHost}>{connected ? `Execution on ${currentHost}` : "Runner disconnected"}</span>
+      </div>}
       <Button className="sidebar-command sidebar-settings" variant="ghost" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
         <Icon icon={Settings01Icon} /><span>Settings</span><Kbd aria-hidden="true">{modifier} ,</Kbd>
       </Button>
