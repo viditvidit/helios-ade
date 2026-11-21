@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite"
+import { DatabaseSync } from "./database.ts"
 import { readdir, realpath } from "node:fs/promises"
 import { join, relative, isAbsolute } from "node:path"
 import { createHash } from "node:crypto"

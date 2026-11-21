@@ -47,7 +47,7 @@ try {
     const env = { ...process.env, HELIOS_DEVICE: '1', HELIOS_DEVICE_RELEASE: input.release, HELIOS_HUB_TOKEN: config.token, HELIOS_HUB_PORT: String(config.port), HELIOS_DEVICE_CONNECTION: join(root, 'connection.json') }
     for (const key of ['HELIOS_SSH_PASSWORD', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN']) delete env[key]
     if (input.codex) env.HELIOS_CODEX_BIN = input.codex
-    const child = spawn(process.execPath, [join(release, 'hub/server.ts'), '--data-dir', join(root, 'data')], { detached: true, stdio: ['ignore', log.fd, log.fd], env })
+    const child = spawn(process.execPath, [join(release, 'hub/server.js'), '--data-dir', join(root, 'data')], { detached: true, stdio: ['ignore', log.fd, log.fd], env })
     child.unref(); await log.close()
     for (let n = 0; n < 100; n++) {
       await new Promise(r => setTimeout(r, 100))

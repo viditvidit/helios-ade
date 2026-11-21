@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite"
+import { DatabaseSync } from "./database.ts"
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs"
 import { join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"

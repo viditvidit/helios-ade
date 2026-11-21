@@ -29,6 +29,7 @@ const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https:/
 const store = new Store(directory)
 const hosts = new Hosts(store)
 const devices = new Devices(store, hosts)
+hosts.connected = id => devices.discover(id)
 const runtime = new Runtime(store, directory, hosts, devices)
 const terminals = new HostTerminals(store, hosts)
 const deviceTerminals = new HostTerminals(store, hosts, true)
@@ -130,11 +131,15 @@ const server = createServer(async (request, response) => {
           case "/hosts/terminal/control": result = terminals.control(input) ?? {}; break
           case "/hosts/reconcile": if (input.reviewed !== true) throw new Error("Inspect remote changes before reconciling"); result = hosts.reconcile(input.id); break
           case "/hosts/update": result = await hosts.update(input.id); break
-          case "/hosts/password": hosts.password(input.id,input.password); result = await hosts.probe(input.id); break
-          case "/hosts/save": result = hosts.save(input); break
+          case "/hosts/password": hosts.password(input.id,input.password); result = input.password ? await hosts.probe(input.id) : hosts.catalog(); break
+          case "/hosts/save":
+            if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before editing it")
+            result = hosts.save(input); break
           case "/hosts/probe": result = await hosts.probe(input.id); break
           case "/hosts/bind": result = await hosts.bind(input.projectId, input.hostId, input.directory); break
-          case "/hosts/remove": result = hosts.remove(input.id); break
+          case "/hosts/remove":
+            if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before removing it")
+            result = hosts.remove(input.id); break
           case "/hosts/workspace": {
             const location = hosts.locations().find(l => l.localDirectory === input.directory)
             if (!location) throw new Error("Remote workspace mapping unavailable")
@@ -191,6 +196,7 @@ server.listen(port, "127.0.0.1", () => {
   }
   process.stdout.write(`Helios hub listening on 127.0.0.1:${actualPort}\n`)
   if (process.connected) process.send?.("ready")
+  for (const host of hosts.hosts()) if (host.status === "connected") devices.discover(host.id)
 })
 let closing = false
 async function shutdown() {

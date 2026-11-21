@@ -224,7 +224,7 @@ introduced. Compilation/static checks only; no live multi-agent runs or tests.
 In Settings → Agent → Execution hosts, add an existing Linux SSH alias or
 `user@host`, the absolute Node/Codex executables, and the executor's loopback port.
 The hub uses your existing SSH configuration with batch authentication and strict
-host-key checking. The remote machine needs Node 24+, Python 3 and Codex 0.171.0.
+host-key checking. The remote machine uses its own Node (with fetch and AbortSignal.timeout), Python 3 and Codex 0.171.0. Its Node version does not need to match the hub.
 Start `codex exec-server --listen ws://127.0.0.1:4222` on that machine first. If
 using capability-token authentication, enter its remote token-file path; the token
 is read into memory for the executor connection and is not persisted by Helios.
@@ -281,7 +281,7 @@ attachment needs a source-side ownership protocol before it can be enabled.
 Settings → Devices now connects a persistent Helios runtime on an existing SSH
 computer. New connections deploy the dependency-free hub under
 `~/.helios/devices/<coordinator-hub-id>/releases/<content-hash>` and keep its SQLite
-state in `data/`. Node 24+, Git, and compatible Codex (currently 0.171.0) must be
+state in `data/`. Node with fetch and AbortSignal.timeout, Git, and compatible Codex (currently 0.171.0) must be
 available there; Python 3 is needed for its terminal. SSH host keys must already
 be trusted. Setup reuses the existing service, validates its identity, and only
 updates it after active runs, terminals, and uncertain workspace operations have
@@ -329,3 +329,7 @@ VM provisioning, live process migration, and relocating an existing native sessi
 remain outside this change. No provider credentials or native stores are migrated.
 Validation: targeted hub/frontend compilation, production build, installer syntax,
 and diff checks. No tests or live SSH/agent-turn checks were run.
+
+Remote service code is compiled to JavaScript on the hub before transfer. SQLite uses the device’s built-in Node module when available, otherwise Python 3’s sqlite3 module through a private local socket. The fallback retains a live SQLite connection so transactions, WAL durability, and exclusive ownership locks remain intact. No Node installation or project configuration is changed.
+
+SSH passwords are saved in the hub computer’s macOS Keychain or Linux Secret Service (via secret-tool), scoped to the hub and host ID. Host records contain only a saved-password flag. Passwords are sent to the credential-store utility over stdin, reused after restarts, and deleted when forgotten or when the host is removed. Previously memory-only passwords must be entered once to save them.

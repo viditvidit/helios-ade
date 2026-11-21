@@ -9,7 +9,7 @@ const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,m
 const git = (args) => run('git',['-c','core.hooksPath=/dev/null',...args],input.directory)
 async function main() {
   if(input.command==='probe') {
-    if(process.platform!=='linux'||Number(process.versions.node.split('.')[0])<18) throw Error('Linux with Node.js 18 or newer is required')
+    if(process.platform!=='linux') throw Error('This workspace adapter supports Linux devices')
     const version=(await run(input.codex,['--version'])).trim()
     return {version, token:input.tokenFile?(await readFile(input.tokenFile,'utf8')).trim():undefined}
   }

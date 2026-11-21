@@ -1,7 +1,8 @@
+import { deviceKind } from "./device-kind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice } from "../src/shared/devices.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
-import { DatabaseSync } from "node:sqlite"
+import { DatabaseSync } from "./database.ts"
 import { mkdirSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -197,9 +198,10 @@ export class Runtime {
       const deadline = Date.now() + 20_000
       try {
         const rpc = await this.process(account.id)
-        const auth = await rpc.inspect<{ account: { email?: string; type: string } | null }>("account/read", {}, deadline)
+        const auth = await rpc.inspect<{ account: { email?: string; type: string; planType?: string } | null }>("account/read", {}, deadline)
         if (!auth.account) { account.error = "Sign in to this account"; return available }
         account.identity = auth.account.email ?? auth.account.type
+        account.plan = typeof auth.account.planType === "string" ? auth.account.planType : undefined
         let cursor: string | null = null
         const cursors = new Set<string>()
         do {
@@ -218,7 +220,7 @@ export class Runtime {
     models.push(...accountModels.flat())
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
-    return { version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)], detection,
+    return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)], detection,
       removedAccounts: [...this.accounts(true).filter(a => !enabled.has(a.id)), ...catalogs.flatMap(c => c.removedAccounts)] }
   }
   async login(id: string) {
