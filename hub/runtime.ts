@@ -91,9 +91,13 @@ export class Runtime {
         run.participantId = member.id; run.participantName = member.name
         run.turn.participantId = member.id; run.turn.participantName = member.name
       }
+      if (member && run.participantId === member.id) {
+        run.participantName = member.name
+        run.turn.participantName = member.name
+      }
       const previous = previousByThread.get(run.threadId)
       if (run.turn.handoffFrom && previous && previous.participantId !== run.participantId) {
-        run.turn.handoffFrom = participantLabel(run.turn.handoffFrom, previous.turn.providerKind)
+        run.turn.handoffFrom = participantLabel(previous.participantName ?? run.turn.handoffFrom, previous.turn.providerKind)
       }
       if (run.dispatched) previousByThread.set(run.threadId, run)
       this.runs.set(run.id, run)

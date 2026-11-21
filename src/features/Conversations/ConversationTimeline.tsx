@@ -93,7 +93,7 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision,
         const active = turn.runState ? ["starting", "running"].includes(turn.runState) : running && index === turns.length - 1
         const hasResponse = turn.parts.length > 0 || active || turn.stopped || turn.error
         return <Fragment key={turn.id}>
-          {turn.handoffFrom && <p className="text-center text-xs text-muted-foreground">Handoff · {turn.handoffFrom} → {participantLabel(turn.participantName, turn.providerKind)}</p>}
+          {turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {index > 0 && <AgentIcon agent={turns[index - 1].providerKind ?? "codex"} size={16} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={16} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
           {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
           <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} />
           {editFrom && <div className="flex justify-end"><Button size="xs" variant="ghost" onClick={() => editFrom(turn.id)}>Edit from here</Button></div>}
