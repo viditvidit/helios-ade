@@ -44,7 +44,7 @@ Independent chats can run alongside one another. Within a shared chat, the first
 
 The current scheduler admits up to three active or uncertain runs per hub, protects a participant from overlapping runs, and prevents conflicting writers in the same workspace. Contributor assignments wait for an ordinary active turn in their chat to finish, then eligible workers can run in parallel in isolated worktrees. Parallelism means separate execution workspaces, not several agents editing the same checkout unchecked.
 
-Local workers and device-owned workers have supported worktree paths. The **Use local account** remote-compute path currently supports sequential work and read-only peers, not contributor worktrees or remote team integration. Preserve these capability checks rather than treating every account/location combination as interchangeable.
+Local workers, device-owned workers, and **Use local account** remote workers support isolated contributor worktrees and reviewed integration. Preserve the account and execution ownership of each path and surface unavailable devices.
 
 Completed worker changes are captured for **Review result**. **Integrate reviewed changes** applies the approved patch to the index of a clean destination at the recorded base revision. Diverged destinations require manual integration, with the worker checkout retained. Keep assignments, approvals, results, and durable run receipts attached to the chat so reconnecting resumes observation of the original work rather than launching it again.
 
@@ -90,6 +90,8 @@ Use each feature's existing entrypoint where it exposes the needed symbol. Keep 
 Use PascalCase for renderer feature directories and first-party component files, camelCase for renderer hooks and helpers and hub TypeScript and JavaScript modules, kebab-case for `components/ui` primitives, and snake_case for hub Python helpers. Keep entrypoints such as `main.tsx`, `index.ts`, and `server.ts`.
 
 Give each meaningful package and feature a concise README. When adding or materially changing a module, update the owning README with its purpose, responsibility, main flow, and any setup people need. Keep the README about current behavior and link to related owners.
+
+When a change affects behavior, workflow, setup, or project rules, update AGENTS.md and the relevant feature guides and READMEs in the same change. Check each document against the implemented behavior and keep it current.
 
 ## Working with the user
 

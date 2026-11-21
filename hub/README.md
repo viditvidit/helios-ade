@@ -76,6 +76,9 @@ snapshot before making further shared edits.
   If the source is unavailable, an explicitly selected participant can use
   its own session and the last available source transcript.
 
+The saved chat effort carries through source continuation. The client sends the
+saved value when the model supports it and uses the model default otherwise.
+
 ## Runs, participants, and recovery
 
 [Runtime](runtime.ts) supervises one Codex app-server per account. The first
@@ -86,6 +89,21 @@ questions. Run projections carry sequence numbers so reconnecting can catch up
 from the last observed revision.
 In-progress tool items carry an activity title derived from the native command
 actions, search query, or tool description when available.
+
+`/side` creates a separate chat with its own participant and native
+session. On its first turn the hub includes bounded excerpts from the parent.
+The context bridge can retrieve the parent’s transcript on demand, and the
+side chat follows the parent’s computer. The run scheduler admits its turns
+when the selected workspace is eligible, with conflicting writers serialized.
+
+Composer goals, compaction, and review use native Codex commands through the
+same admission and receipt flow as prompts. A persistent goal holds its run
+slot between Codex turns. Stop pauses it before interrupting any active turn.
+Skills are listed from the selected account and checkout. The hub resolves
+tagged skill names against that catalog when sending a prompt. These commands
+and skill discovery are available on the hub computer and for device-owned
+accounts. Reconnect a device in Settings → Devices to install the current
+service before using them there.
 
 Sending the same run ID with the same request returns the existing receipt.
 Dispatch is recorded before execution. A process failure after dispatch can mark
