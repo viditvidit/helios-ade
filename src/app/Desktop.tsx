@@ -30,6 +30,7 @@ import {
   openSession, RecentSessions, saveDesktop, SessionSearch, sideChatParent, uid, workbenchTabs,
 } from "@/features/Sessions"
 import type { Project, Session, ThreadAction, Turn } from "@/features/Sessions"
+import { accountDevice } from "@/shared/devices"
 import { activeRun } from "@/shared/runtime"
 import { activeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab, workbenchTabOrder } from "@/features/Sessions/workspaceState"
 import type { DesktopState } from "@/features/Sessions/workspaceState"
@@ -57,7 +58,6 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const [settingsSection, setSettingsSection] = useState<"general" | "devices" | "project">("general")
   const [selectedComputer, setComputer] = useState<WorkspaceComputer | undefined>(runner?.computers ? { id: "local", name: "This computer", kind: "local", directory: "", available: true } : undefined)
   const [searchOpen, setSearchOpen] = useState(false)
-  const [draftWorkbench, setDraftWorkbench] = useState<string>()
   const settingsReturnFocus = useRef<HTMLElement>(null)
   const searchReturnFocus = useRef<HTMLElement>(null)
   const chatReturnFocus = useRef<HTMLElement>(null)
@@ -89,6 +89,8 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     })
   }), [runner])
 
+  const [sideComputers, setSideComputers] = useState<Record<string, WorkspaceComputer | undefined>>({})
+  const [reviewChatId, setReviewChatId] = useState<string>()
   const remote = selectedComputer && selectedComputer.kind !== "local"
   const visibleProjects = remote ? desktop.projects.filter(p => selectedComputer.projects?.[p.directory]) : desktop.projects
   const project = visibleProjects.find((item) => item.directory === desktop.directory)
@@ -108,8 +110,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const relatedChats = session?.importInfo ? project?.sessions.filter(item => item.id !== session.id && item.importInfo?.parentNativeId === session.importInfo!.nativeId && item.importInfo.sourceHost === session.importInfo!.sourceHost && item.importInfo.sourceHome === session.importInfo!.sourceHome) ?? [] : []
   const directory = project?.directory
   const activeId = session?.id
-  const started = Boolean(session?.turns.length || session?.importInfo)
-  const sidePane = started ? contextVisible : !!activeId && draftWorkbench === activeId
+  const sidePane = Boolean(session && contextVisible)
   const showSidebar = sidebar && !settingsOpen
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
@@ -117,9 +118,12 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const inheritedWorkspace = useWorkspaceAccess()
   const localSource = session?.importInfo?.sourceHost === "local"
   const computer: WorkspaceComputer | undefined = selectedComputer && directory ? { ...selectedComputer, ...selectedComputer.projects?.[directory] } : selectedComputer ??
-    (localSource && directory ? { id: "local", name: "This computer", kind: "local", directory, available: true } : undefined)
+    (localSource && !session?.participantId && directory ? { id: "local", name: "This computer", kind: "local", directory, available: true } : undefined)
   const workspace = runner?.workspaceFor?.(session?.id ?? "", session?.participantId ?? session?.turns.at(-1)?.participantId, session?.modelId, computer) ?? inheritedWorkspace
   const workingTree = useWorkingTree(directory, workspace)
+  const reviewChat = relatedChats.find(chat => chat.id === reviewChatId)
+  const reviewWorkspace = reviewChat && (runner?.workspaceFor?.(reviewChat.id, reviewChat.participantId, reviewChat.modelId, sideComputers[reviewChat.id]) ?? workspace)
+  const reviewTree = useWorkingTree(reviewChat ? directory : undefined, reviewWorkspace ?? workspace)
   const hasChanges = workingTreeChangeCount(workingTree.data, session?.files ?? []) > 0
   const gitError = workingTree.actionError ?? (isTauri() ? workingTree.error : undefined)
   const { refresh: refreshWorkingTree } = workingTree
@@ -157,9 +161,8 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   }, [])
 
   const toggleWorkbench = useCallback(() => {
-    if (!started) setDraftWorkbench(sidePane ? undefined : activeId)
-    else updatePreferences({ contextVisible: !sidePane })
-  }, [activeId, sidePane, started, updatePreferences])
+    if (activeId) updatePreferences({ contextVisible: !sidePane })
+  }, [activeId, sidePane, updatePreferences])
 
   const toggleTerminal = useCallback(() => {
     if (!activeId) return
@@ -349,13 +352,13 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     setDesktop((state) => editProject(state, directory, (project) => editSession(project, id, update)))
   }
 
-  async function run(session: Session, input: string, requestedMode?: Mode) {
+  async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer) {
     if (!directory || !runner || workingTree.updatingFiles || inflight.current.has(session.id) || running.has(session.id)) return
     const localSource = session.importInfo?.sourceHost === "local"
-    const computerId = computer?.id ?? (localSource ? "local" : undefined)
-    const firstSourceTurn = session.importInfo?.continuation === "history-only"
+    const computerId = target?.id ?? (session.importInfo && (localSource && !session.participantId || session.modelId && !accountDevice(session.modelId.split("/")[0])) ? "local" : undefined)
+    const firstSourceTurn = session.importInfo?.continuation === "history-only" && !session.participantId
     const resume = firstSourceTurn ? runner.resumeSource : undefined
-    if (session.importInfo && (!localSource || computerId !== "local" || (firstSourceTurn && !resume))) return
+    if (firstSourceTurn && !resume) return
     const prompt = input.trim()
     if (!prompt) return
 
@@ -363,7 +366,6 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     const projectDirectory = directory
     const turn: Turn = { id: uid(), prompt, parts: [], startedAt: Date.now() }
     const controller = new AbortController()
-    if (!started && draftWorkbench === id && !contextVisible) updatePreferences({ contextVisible: true })
     inflight.current.set(id, controller)
     setRunning(new Set(inflight.current.keys()))
     updateSession(directory, id, (session) => ({
@@ -414,7 +416,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
       }
       if (controller.signal.aborted) return
       const modelId = binding?.modelId ?? session.modelId
-      await runner.run({ directory, computerId, sessionId: id, participantId: binding?.participantId ?? session.participantId ?? (computer ? undefined : session.turns.at(-1)?.participantId), turnId: turn.id, prompt, mode: requestedMode ?? session.mode, modelId, reasoningEffort: modelId === session.modelId ? session.reasoningEffort : undefined }, { signal: controller.signal, onUpdate })
+      await runner.run({ directory, computerId, sessionId: id, participantId: binding?.participantId ?? session.participantId ?? (target ? undefined : session.turns.at(-1)?.participantId), turnId: turn.id, prompt, mode: requestedMode ?? session.mode, modelId, reasoningEffort: modelId === session.modelId ? session.reasoningEffort : undefined }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, error: error instanceof Error ? error.message : String(error) }))
     } finally {
@@ -430,7 +432,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   }
 
   function stop(session: Session) {
-    if (runner?.stop && session.importInfo?.continuation !== "history-only") void runner.stop(session.id).catch(error => setStorageError(String(error)))
+    if (runner?.stop && (session.participantId || session.importInfo?.continuation !== "history-only")) void runner.stop(session.id).catch(error => setStorageError(String(error)))
     else inflight.current.get(session.id)?.abort()
   }
 
@@ -442,14 +444,14 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
         workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
         loading={connecting || opening || source.loading}
         terminal={terminal} nativeOverlay={nativeOverlay}
-        sideChats={relatedChats} openSideChat={selectSession}
+        sideChats={relatedChats} openSideChat={selectSession} onSideChatAction={chatAction}
         toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} toggleTerminal={toggleTerminal} />}
       <div className="desktop-body">
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
           {showSidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
               <Sidebar projects={visibleProjects} project={project && { ...project, active: session?.id }} opening={opening} browse={browse}
-                remoteHost={chat => directory && !chat.importInfo ? runner?.remoteExecutionHost?.(directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined) : undefined}
+                remoteHost={chat => directory ? runner?.remoteExecutionHost?.(directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined) : undefined}
                 connected={Boolean(runner)} running={running} search={openSearch}
                 selectProject={(directory) => { setDesktop((state) => ({ ...state, directory })); setSettingsOpen(false) }}
                 selectSession={selectSession} addSession={newSession} onChatAction={chatAction} openSettings={openSettings} />
@@ -481,11 +483,14 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                       runtimeRequests={runtimeRequests?.(session.id)}
                       loading={connecting || opening || source.loading}
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}
+                       workbenchReview={reviewChat && reviewWorkspace ? { files: reviewChat.files, workspace: reviewWorkspace, workingTree: reviewTree } : undefined}
                       sideChats={relatedChats}
-                      renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} runner={runner} computer={computer}
+                      renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} runner={runner} computer={sideComputers[chat.id]}
+                         computerSelector={runner?.computers && <ComputerSelector directory={directory} list={runner.computers} selected={sideComputers[chat.id]} label="Follow active agent" onSelect={target => setSideComputers(previous => ({ ...previous, [chat.id]: target }))} />}
                         running={running.has(chat.id) || inflight.current.has(chat.id)} updatingFiles={workingTree.updatingFiles} runtimeRequests={runtimeRequests?.(chat.id)}
-                        edit={update => updateSession(directory, chat.id, current => ({ ...current, ...update }))}
-                        send={(prompt, mode) => run(chat, prompt, mode)} stop={() => stop(chat)} />}
+                        changeCount={chat.files.length} reviewChanges={() => { setReviewChatId(chat.id); updateSession(directory, session.id, current => selectWorkbenchTab(current, "changes", true)) }}
+                         edit={update => updateSession(directory, chat.id, current => ({ ...current, ...update }))}
+                        send={(prompt, mode) => run(chat, prompt, mode, sideComputers[chat.id] ?? null)} stop={() => stop(chat)} />}
                       showWorkbench={() => updatePreferences({ contextVisible: true })}
                       recent={project && <RecentSessions project={project} running={running} select={selectSession} search={openSearch} />}
                       edit={(update) => updateSession(directory, session.id, (session) => (
@@ -493,6 +498,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                       ))}
                       send={(prompt, mode) => run(session, prompt, mode)} stop={() => stop(session)}
                       showChanges={() => {
+                        setReviewChatId(undefined)
                         updatePreferences({ contextVisible: true })
                         updateSession(directory, session.id, current => selectWorkbenchTab(current, "changes", hasChanges))
                       }}

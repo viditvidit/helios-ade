@@ -68,7 +68,7 @@ export class HubClient implements WorkspaceRunner {
       return this.deviceWorkspaces.get(key)!
     }
     const previous = this.runtime.runs.filter(r => r.threadId === threadId && (!participantId || r.participantId === participantId)).at(-1)
-    const hostId = computer?.id ?? accountDevice(modelId?.split("/")[0] ?? previous?.accountId ?? "")?.hostId
+    const hostId = computer?.id ?? accountDevice(modelId?.split("/")[0] ?? previous?.accountId ?? "")?.hostId ?? previous?.hostId
     if (!hostId) return this.workspace
     const key = computer ? `${threadId}:checkout:${hostId}:${computer.directory}` : `${threadId}:${participantId ?? ""}:${hostId}:${previous?.executionDirectory ?? "project"}`
     if (!this.deviceWorkspaces.has(key)) this.deviceWorkspaces.set(key, deviceWorkspace(this, computer ? { threadId, hostId } : { threadId, participantId, modelId }, hostId, key))

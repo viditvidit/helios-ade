@@ -9,12 +9,17 @@ import type { ImportSelection, SourceChat, SourceContinuation } from "../src/sha
 import type { SavedThread } from "../src/shared/hub.ts"
 import { validateProjects } from "../src/shared/hub.ts"
 
+import type { RemoteImports } from "./remoteImports.ts"
+import { accountDevice } from "../src/shared/devices.ts"
+
 export class Imports {
   private provider = new CodexImporter()
   private store: Store
   private runtime: Runtime
-  constructor(store: Store, runtime: Runtime) {
+  private remote?: RemoteImports
+  constructor(store: Store, runtime: Runtime, remote?: RemoteImports) {
     this.store = store; this.runtime = runtime
+    this.remote = remote
   }
   private account(id: unknown) {
     const account = this.runtime.accounts().find(account => account.id === id)
@@ -88,34 +93,41 @@ export class Imports {
     if (input.modelId !== undefined && typeof input.modelId !== "string") throw new Error("Invalid model selection")
     const { threadId, expectedRevision } = input
     const db = this.store.db
-    const lookup = db.prepare(`SELECT i.home,i.native_id,i.archive,p.directory,t.data FROM imports i
+    const lookup = db.prepare(`SELECT i.host,i.home,i.native_id,i.archive,p.directory,t.data FROM imports i
       JOIN threads t ON t.id=i.thread_id JOIN projects p ON p.id=t.project_id
-      WHERE i.thread_id=? AND i.provider='codex' AND i.host='local'`)
+      WHERE i.thread_id=? AND i.provider='codex'`)
     const source = lookup.get(threadId)
-    if (!source) throw new Error("Resume is available for local Codex chats")
+    if (!source) throw new Error("Original Codex session unavailable")
+    const host = String(source.host)
+    const remote = host !== "local"
     const home = String(source.home), nativeId = String(source.native_id), directory = String(source.directory)
-    const account = await this.sourceAccount(home)
+    const account = remote ? this.runtime.devices?.accounts().find(account => account.hostId === host && account.home === home && !account.error) : await this.sourceAccount(home)
     if (!account) throw new Error("Connect the original Codex account in Settings → Agents")
-    const history = source.archive ? undefined : await this.history(home, nativeId)
-    if (history && await realpath(history.directory) !== await realpath(directory)) throw new Error("Open the chat in its original project folder to resume it")
-    const modelId = await this.runtime.importedModel(account, nativeId, directory, input.modelId)
+    const history = source.archive ? undefined : remote ? await this.remote!.read(threadId) : await this.history(home, nativeId)
+    if (history && "directory" in history && await realpath(String(history.directory)) !== await realpath(directory)) throw new Error("Open the chat in its original project folder to resume it")
+    if (input.modelId && !input.modelId.startsWith(`${account.id}/`)) throw new Error("Choose a model from the original account")
+    const device = accountDevice(account.id)
+    const modelId = device ? `${account.id}/${(await this.runtime.devices!.call<string>(host, "/device/source-model", { home, nativeId, directory: this.runtime.devices!.location(threadId, host).directory, modelId: input.modelId && device.accountId + input.modelId.slice(account.id.length) })).split("/").slice(1).join("/")}` : await this.runtime.importedModel(account, nativeId, directory, input.modelId)
     db.exec("BEGIN IMMEDIATE")
     try {
       const current = lookup.get(threadId)
       const snapshot = this.store.snapshot()
-      if (!current || current.home !== home || current.native_id !== nativeId || current.directory !== directory || snapshot.revision !== expectedRevision) throw new Conflict("The workspace changed. Reload before resuming this chat.")
-      const registered = this.runtime.accounts().find(candidate => candidate.id === account.id)
-      if (!registered || realpathSync(registered.home) !== home) throw new Error("The original Codex account is no longer available")
+      if (!current || current.host !== host || current.home !== home || current.native_id !== nativeId || current.directory !== directory || snapshot.revision !== expectedRevision) throw new Conflict("The workspace changed. Reload before resuming this chat.")
+      const registered = (remote ? this.runtime.devices?.accounts() : this.runtime.accounts())?.find(candidate => candidate.id === account.id)
+      if (!registered || (remote ? registered.home : realpathSync(registered.home)) !== home) throw new Error("The original Codex account is no longer available")
       const owner = db.prepare("SELECT id,thread_id,model_id FROM participants WHERE account_id=? AND native_id=?").get(account.id, nativeId)
       if (current.archive && owner?.thread_id === threadId) {
         db.exec("COMMIT")
         return { revision: snapshot.revision, participantId: String(owner.id), modelId: input.modelId ?? String(owner.model_id) }
       }
-      if (!history || owner || this.runtime.participants.list(threadId).length) throw new Error("This native session already has a Helios participant")
+      if (!history || owner) throw new Error("This native session already has a Helios participant")
       if (this.runtime.workspaceLocked(directory) || this.runtime.workspaceActive(directory)) throw new Error("Resolve active work in this project before resuming the chat")
       const participantId = randomUUID()
       const archive = this.store.putArtifact(Buffer.from(JSON.stringify({ turns: history.turns, gaps: history.gaps })))
-      this.runtime.participants.add({ id: participantId, threadId, name: "Codex", modelId })
+      const names = this.runtime.participants.list(threadId).map(member => member.name.toLowerCase())
+      let name = "Codex"
+      for (let i = 2; names.includes(name.toLowerCase()); i++) name = `Codex ${i}`
+      this.runtime.participants.add({ id: participantId, threadId, name, modelId })
       this.runtime.participants.bind(participantId, nativeId)
       db.prepare("UPDATE imports SET archive=? WHERE thread_id=?").run(archive, threadId)
       const data = JSON.parse(String(current.data)) as SavedThread

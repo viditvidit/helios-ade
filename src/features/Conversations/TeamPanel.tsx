@@ -11,7 +11,7 @@ import { Spinner } from "@/components/ui/spinner"
 import type { TeamAccess, Assignment } from "@/shared/team"
 import type { Participant } from "@/shared/participants"
 
-export function TeamPanel({ access, threadId, members }: { access: TeamAccess; threadId: string; members: Participant[] }) {
+export function TeamPanel({ access, threadId, members, computerId }: { access: TeamAccess; threadId: string; members: Participant[]; computerId?: string }) {
   const [open, setOpen] = useState(false)
   const [assignments, setAssignments] = useState<Assignment[]>([])
   const [kind, setKind] = useState("task")
@@ -49,7 +49,7 @@ export function TeamPanel({ access, threadId, members }: { access: TeamAccess; t
       <form className="flex flex-col gap-3" onSubmit={async event => {
         event.preventDefault(); if (!members[0] || !worker || !prompt.trim()) return
         setBusy(true); setError("")
-        try { setAssignments(kind === "peer" ? await access.message({ id: commandId, threadId, recipientId: worker, prompt: prompt.trim() }) : await access.assign({ id: commandId, threadId, leadId: members[0].id, workerId: worker, prompt: prompt.trim(), mode: "build" })); setPrompt(""); setCommandId(crypto.randomUUID()) }
+        try { setAssignments(kind === "peer" ? await access.message({ id: commandId, threadId, recipientId: worker, prompt: prompt.trim() }) : await access.assign({ id: commandId, threadId, leadId: members[0].id, workerId: worker, prompt: prompt.trim(), mode: "build", computerId })); setPrompt(""); setCommandId(crypto.randomUUID()) }
         catch (error) { setError(error instanceof Error ? error.message : String(error)) }
         finally { setBusy(false) }
       }}>

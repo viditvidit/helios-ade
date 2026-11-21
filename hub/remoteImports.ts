@@ -9,10 +9,12 @@ import { validateProjects } from "../src/shared/hub.ts"
 const script = remoteFiles(["hub/remoteImport.mjs"])["hub/remoteImport.mjs"]
 const modulePaths=["hub/database.ts","hub/sqlite_bridge.py","hub/codexImport.ts","hub/codexIndex.ts","hub/codexHistory.ts","hub/codexItems.ts","src/shared/chatImages.ts","src/shared/runtime.ts"]
 const modules=remoteFiles(modulePaths)
+import type { Devices } from "./devices.ts"
 export class RemoteImports {
   private store:Store
   private hosts:Hosts
-  constructor(store:Store,hosts:Hosts){this.store=store;this.hosts=hosts;store.db.exec("CREATE TABLE IF NOT EXISTS remote_sources(id TEXT PRIMARY KEY,host_id TEXT NOT NULL,home TEXT NOT NULL,UNIQUE(host_id,home))")}
+  readonly devices?: Devices
+  constructor(store:Store,hosts:Hosts,devices?:Devices){this.store=store;this.hosts=hosts;this.devices=devices;store.db.exec("CREATE TABLE IF NOT EXISTS remote_sources(id TEXT PRIMARY KEY,host_id TEXT NOT NULL,home TEXT NOT NULL,UNIQUE(host_id,home)); CREATE TABLE IF NOT EXISTS remote_source_transcripts(thread_id TEXT PRIMARY KEY,artifact TEXT NOT NULL)")}
   sources():RemoteSource[]{return this.store.db.prepare("SELECT * FROM remote_sources ORDER BY rowid").all().map(r=>({id:String(r.id),hostId:String(r.host_id),home:String(r.home)}))}
   private source(id:string){const source=this.sources().find(s=>s.id===id);if(!source)throw new Error("Remote source unavailable");return source}
   private async call<T>(hostId:string,input:Record<string,unknown>):Promise<T>{
@@ -45,9 +47,20 @@ export class RemoteImports {
   async read(id:string){
     const source=this.store.db.prepare("SELECT i.* FROM imports i JOIN threads t ON t.id=i.thread_id WHERE i.thread_id=? AND i.host<>'local'").get(id)
     if(!source)throw new Error("Remote source link unavailable")
-    const history=await this.call<ImportedHistory & {home:string}>(String(source.host),{command:"read",home:String(source.home),nativeId:String(source.native_id)})
-    if(history.home!==source.home||history.nativeId!==source.native_id)throw new Error("Source identity changed; the original link was preserved")
-    return {turns:history.turns,gaps:[...history.gaps,"Attachments outside the original project or embedded transcript are unavailable."]}
+    if (source.archive) return JSON.parse(this.store.artifact(String(source.archive)).toString()) as { turns: ImportedHistory["turns"]; gaps: string[] }
+    try {
+      const history=await this.call<ImportedHistory & {home:string}>(String(source.host),{command:"read",home:String(source.home),nativeId:String(source.native_id)})
+      if(history.home!==source.home||history.nativeId!==source.native_id)throw new Error("Source identity changed; the original link was preserved")
+      const transcript = {turns:history.turns,gaps:[...history.gaps,"Attachments outside the original project or embedded transcript are unavailable."]}
+      const artifact = this.store.putArtifact(Buffer.from(JSON.stringify(transcript)))
+      this.store.db.prepare("INSERT INTO remote_source_transcripts VALUES (?,?) ON CONFLICT(thread_id) DO UPDATE SET artifact=excluded.artifact").run(id, artifact)
+      return { ...transcript, accountId: this.devices?.accounts().find(account => account.hostId === source.host && account.home === source.home && !account.error)?.id }
+    } catch (error) {
+      const cached = this.store.db.prepare("SELECT artifact FROM remote_source_transcripts WHERE thread_id=?").get(id)
+      if (!cached) throw error
+      const transcript = JSON.parse(this.store.artifact(String(cached.artifact)).toString()) as { turns: ImportedHistory["turns"]; gaps: string[] }
+      return { ...transcript, gaps: [...transcript.gaps, "Showing the last available source transcript."] }
+    }
   }
   async link(input:{sourceId:string;projectId:string;keys:string[];expectedRevision:number}){
     if(!Number.isSafeInteger(input.expectedRevision)||!Array.isArray(input.keys)||!input.keys.length||input.keys.length>20||!input.keys.every(k=>typeof k==='string'&&/^[a-f0-9]{64}$/.test(k)))throw new Error("Select up to 20 source chats")
