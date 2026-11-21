@@ -2,4 +2,5 @@ export type HostInput = { sshPort?: number; id: string; name: string; target: st
 export type Host = HostInput & { status: "unchecked" | "connected" | "unavailable"; error?: string; codexVersion?: string; requiredCodexVersion?: string; updateRequired?: boolean; executorRestartRequired?: boolean }
 export type WorkspaceLocation = { projectId: string; localDirectory: string; hostId: string; directory: string }
 export type HostCatalog = { pending?: {id:string;directory:string}[]; hosts: Host[]; locations: WorkspaceLocation[] }
+export type WorkspaceComputer = { id: string; name: string; directory: string; kind: "local" | "device" | "executor"; available: boolean }
 export type WorkspaceAccess = { id?: string; remote(directory: string): boolean; invoke<T>(command: string, args: Record<string, unknown>): Promise<T>; preview(url: string, directory: string): Promise<string>; label(directory: string): string }

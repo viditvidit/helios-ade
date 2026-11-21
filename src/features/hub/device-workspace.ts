@@ -1,9 +1,9 @@
 import type { WorkspaceAccess } from '@/shared/hosts'
 import type { HubClient } from './client'
 
-export function deviceWorkspace(client: HubClient, scope: { threadId: string; participantId?: string; modelId?: string }, hostId: string, identity: string): WorkspaceAccess {
+export function deviceWorkspace(client: HubClient, scope: { threadId: string; participantId?: string; modelId?: string; hostId?: string }, hostId: string, identity: string): WorkspaceAccess {
   const polls = new Map<string, { owner: number; timer: ReturnType<typeof setInterval> }>()
-  const terminalId = (id: unknown) => `${id}_${scope.participantId ?? hostId}`
+  const terminalId = (id: unknown) => `${id}_${scope.hostId ? `checkout_${hostId}` : scope.participantId ?? hostId}`
   return {
     id: identity,
     remote: () => true,

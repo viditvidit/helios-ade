@@ -93,13 +93,13 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   )
 }
 
-export function SettingsPage({ runner, close, nativeOverlay, panels, connecting }: {
-  runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean; panels?: SettingsPanels; connecting?: boolean
+export function SettingsPage({ runner, close, nativeOverlay, panels, connecting, initialSection = "general" }: {
+  runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean; panels?: SettingsPanels; connecting?: boolean; initialSection?: Section
 }) {
   const { preferences: prefs, update, reset, storageError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const heading = useRef<HTMLHeadingElement>(null)
-  const [activeSection, setActiveSection] = useState<Section>(sections[0].id)
+  const [activeSection, setActiveSection] = useState<Section>(initialSection)
 
   const selectSection = useCallback((id: Section) => { setActiveSection(id) }, [])
 

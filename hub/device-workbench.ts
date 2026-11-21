@@ -4,7 +4,7 @@ import type { Devices } from './devices.ts'
 import type { Hosts } from './hosts.ts'
 import { accountDevice } from '../src/shared/devices.ts'
 
-type Scope = { threadId: string; participantId?: string; modelId?: string }
+type Scope = { threadId: string; participantId?: string; modelId?: string; hostId?: string }
 export class DeviceWorkbench {
   private store: Store
   private runtime: Runtime
@@ -15,6 +15,7 @@ export class DeviceWorkbench {
     store.db.exec('CREATE TABLE IF NOT EXISTS device_terminals(id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL)')
   }
   private target(input: Scope) {
+    if (input.hostId) return this.devices.location(input.threadId, input.hostId)
     const members = this.runtime.participants.list(input.threadId)
     const member = input.participantId ? members.find(m => m.id === input.participantId) : members[0]
     if (input.participantId && !member) throw new Error('Selected participant unavailable')

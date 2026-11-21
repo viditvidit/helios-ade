@@ -28,7 +28,8 @@ export function useWorkingTree(directory: string | undefined, access?: Workspace
   const { refresh } = result
   const actionInProgress = useRef(false)
   const [pending, setPending] = useState<{ directory: string; updatesFiles: boolean }>()
-  const [failure, setFailure] = useState<{ directory: string; message: string }>()
+  const scope = (access ?? inherited).id
+  const [failure, setFailure] = useState<{ directory: string; scope?: string; message: string }>()
   const [filesRevision, setFilesRevision] = useState(0)
 
   useEffect(() => {
@@ -48,7 +49,7 @@ export function useWorkingTree(directory: string | undefined, access?: Workspace
       if (updatesFiles) setFilesRevision((value) => value + 1)
       return true
     } catch (error) {
-      setFailure({ directory, message: String(error) })
+      setFailure({ directory, scope, message: String(error) })
       return false
     } finally {
       refresh()
@@ -61,7 +62,7 @@ export function useWorkingTree(directory: string | undefined, access?: Workspace
     ...result, act, filesRevision,
     busy: Boolean(pending),
     updatingFiles: pending?.directory === directory && !!pending?.updatesFiles,
-    actionError: failure?.directory === directory ? failure?.message : undefined,
+    actionError: failure?.directory === directory && failure?.scope === scope ? failure?.message : undefined,
     dismissError: () => setFailure(undefined),
   }
 }
