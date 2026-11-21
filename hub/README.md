@@ -57,11 +57,13 @@ snapshot before making further shared edits.
   credentials. **Undo** restores that identity. Active or uncertain work must
   be resolved before removing an account or changing its login. Existing
   chats retain their account binding and surface an error if it is unavailable.
-- **Settings → Imports.** Local Codex chats are linked to their original project
-  directories as accounts become available. **Refresh chats** updates those
-  links. The importer uses the native SQLite index when available and scans
-  session records for older homes. It skips archived and internal worker chats
-  and keeps native parent links for side chats.
+- **Settings → Imports.** Helios links history from connected providers to
+  added projects using the canonical checkout path or an explicit device
+  mapping. Different folders discovered on the hub appear as project
+  suggestions. Codex uses its native index and session records. Cursor and
+  Antigravity history requires the CLI to advertise ACP session listing and
+  transcript loading. ACP source chats open read-only and can seed a fresh
+  Helios chat.
 - **Reply to a linked local chat.** Open it on **This computer** and send a reply
   through the normal composer. You can choose a model from the original account
   before the first reply. The hub verifies

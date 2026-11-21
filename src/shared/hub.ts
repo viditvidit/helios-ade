@@ -2,7 +2,8 @@ import type { Change, Mode, TranscriptPart } from "./runner.js"
 
 export type SavedTurn = { steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; startedAt?: number; error?: string; stopped?: true }
 export type SavedThread = { agentMode?: string; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
-export type SavedProject = { id: string; workspaceId: string; hostId: string; directory: string; sessions: SavedThread[] }
+export type ProjectPreferences = { registration?: "added" | "suggested"; agentDefaults?: Record<string, string> }
+export type SavedProject = ProjectPreferences & { id: string; workspaceId: string; hostId: string; directory: string; sessions: SavedThread[] }
 export type HubSnapshot = { hubId: string; revision: number; projects: SavedProject[] }
 export type HubCommand = { id: string; expectedRevision: number; projects: SavedProject[] }
 
@@ -23,6 +24,10 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
   for (const input of array(value)) {
     const p = object(input); id(p.id); id(p.workspaceId); string(p.hostId); string(p.directory)
     if (p.hostId !== "local" || !String(p.directory).startsWith("/")) throw new Error("Only absolute local workspace paths are supported")
+    if (p.registration !== undefined && p.registration !== "added" && p.registration !== "suggested") throw new Error("Invalid project registration")
+    if (p.agentDefaults !== undefined) for (const [computer, model] of Object.entries(object(p.agentDefaults))) {
+      if (!/^[\w-]{1,120}$/.test(computer) || typeof model !== "string" || !/^[\w:-]+\/.+$/.test(model) || model.length > 8192) throw new Error("Invalid project agent default")
+    }
     const sessions = array(p.sessions).map(object)
     for (const t of sessions) {
       id(t.id); string(t.title); timestamp(t.updatedAt)

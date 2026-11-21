@@ -1,3 +1,5 @@
+import { ModelPicker } from "@/components/ModelPicker"
+import { accountDevice } from "@/shared/devices"
 import { PreviewTunnels } from './PreviewTunnels'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -8,7 +10,7 @@ import { Spinner } from '@/components/ui/spinner'
 import type { WorkspaceComputer } from '@/shared/hosts'
 import type { HubClient } from './client'
 
-export function ProjectSettings({ client, directory, hostId }: { client: HubClient; directory: string; hostId?: string }) {
+export function ProjectSettings({ client, directory, hostId, defaults, chooseDefault }: { client: HubClient; directory: string; hostId?: string; defaults?: Record<string, string>; chooseDefault: (id: string, model?: string) => void }) {
   const [rows, setRows] = useState<WorkspaceComputer[]>([])
   const [host, setHost] = useState(hostId ?? '')
   const [destination, setDestination] = useState('')
@@ -30,7 +32,19 @@ export function ProjectSettings({ client, directory, hostId }: { client: HubClie
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
-  return <><section className="settings-card space-y-4 p-4">
+  const [defaultComputer, setDefaultComputer] = useState(hostId ?? "local")
+  const computer = rows.find(row => row.id === defaultComputer && row.directory) ?? rows.find(row => row.id === "local")
+  const computerId = computer?.id ?? "local"
+  const models = client.models.filter(model => accountDevice(model.id.split("/")[0])?.hostId === (computer?.kind === "device" ? computerId : undefined) &&
+    (computer?.kind !== "executor" || !model.providerKind || model.providerKind === "codex"))
+  return <><section className="settings-card space-y-3 p-4">
+    <h3 className="font-medium">Default agent and model</h3>
+    <Select value={computerId} onValueChange={setDefaultComputer}>
+      <SelectTrigger aria-label="Computer for agent default"><SelectValue /></SelectTrigger>
+      <SelectContent>{rows.filter(row => row.directory).map(row => <SelectItem key={row.id} value={row.id}>{row.name}</SelectItem>)}</SelectContent>
+    </Select>
+    <ModelPicker models={models} model={defaults?.[computerId]} disabled={busy} label={defaults?.[computerId] ? "Default unavailable" : "Inherit app default"} choose={model => chooseDefault(computerId, model)} />
+  </section><section className="settings-card space-y-4 p-4">
     <h3 className="font-medium">Project folders</h3>
     {rows.filter(row => row.directory).map(row => <div key={row.id}><p>{row.name}</p><p className="break-all text-xs text-muted-foreground">{row.directory}</p></div>)}
     {target ? <form className="space-y-3 border-t pt-3" onSubmit={event => { event.preventDefault(); void add() }}>

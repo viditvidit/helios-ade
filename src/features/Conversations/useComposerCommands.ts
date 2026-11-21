@@ -1,3 +1,4 @@
+import { useToast } from "@/components/ui/toast"
 import { useState } from "react"
 import type { Model, SendPrompt } from "@/shared/runner"
 import type { Session } from "@/features/Sessions"
@@ -27,14 +28,15 @@ export function useComposerCommands({ session, model, hasModels, canRun, nativeC
   createSideChat?: (prompt: string) => void
 }) {
   const [picker, setPicker] = useState<"model" | "reasoning">()
-  const [notice, setNotice] = useState<{ text: string; error?: true }>()
+  const toast = useToast()
+  const setNotice = ({ text, error }: { text: string; error?: boolean }) => toast(text, error)
   const match = /^\s*\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(session.draft)
   const command = commands.find(entry => entry.name === match?.[1].toLowerCase())
 
   function unavailable(name: CommandName) {
     if (name === "side") return createSideChat ? undefined : "Open a primary chat to start a side chat."
     if (running) return "Finish or stop the current turn first."
-    if (name === "model" && !hasModels) return "Connect a Codex account to choose a model."
+    if (name === "model" && !hasModels) return "Connect an agent in Settings to choose a model."
     if (name === "reasoning" && !model?.reasoningEfforts?.length) return "Choose a model with adjustable reasoning effort."
     if (name === "fast" && !model?.supportsFast) return "This model does not offer Fast mode."
     if (name === "goal" || name === "compact" || name === "review") {
@@ -45,7 +47,6 @@ export function useComposerCommands({ session, model, hasModels, canRun, nativeC
   }
 
   function execute(name: CommandName, args = "") {
-    setNotice(undefined)
     const reason = unavailable(name)
     if (reason) { setNotice({ text: reason, error: true }); return }
     if ((name === "model" || name === "reasoning" || name === "compact") && args) {
@@ -103,9 +104,8 @@ export function useComposerCommands({ session, model, hasModels, canRun, nativeC
   }
 
   return {
-    picker, closePicker: () => setPicker(undefined), notice,
+    picker, closePicker: () => setPicker(undefined),
     items: commands.map(({ name, description }) => ({ name, description: unavailable(name) ?? description, select: () => execute(name) })),
     submit: command ? () => execute(command.name, match?.[2]?.trim()) : undefined,
-    clearNotice: () => setNotice(undefined),
   }
 }

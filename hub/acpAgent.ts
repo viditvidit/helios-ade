@@ -57,6 +57,7 @@ export class AcpAgent {
   private session: Record<string, unknown> = {}
   private config: Record<string, unknown>[] = []
   private handling = false
+  private replay?: (message: AcpMessage) => void
   private authInProgress = false
   private stopping?: ReturnType<typeof setTimeout>
   sessionId?: string
@@ -75,7 +76,8 @@ export class AcpAgent {
         }
         if (update.sessionUpdate === "config_option_update") this.config = records(update.configOptions)
       }
-      if (this.handling) receive(message)
+      if (this.replay && message.id === undefined) this.replay(message)
+      else if (this.handling) receive(message)
       else if (message.id !== undefined) this.rpc.reject(message.id)
     }, line => {
       if (!this.authInProgress || !line.startsWith("Open the following link to authenticate the ACP server: ")) return false
@@ -84,7 +86,7 @@ export class AcpAgent {
     })
   }
 
-  async open(cwd: string, mcpServers: object[], nativeId?: string, authMethod?: string) {
+  async initialize(authMethod?: string) {
     this.init = record(await this.rpc.request("initialize", {
       protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "helios", title: "Helios", version: "0.1.0" },
     }))
@@ -99,6 +101,25 @@ export class AcpAgent {
       catch { throw new Error("Check this account’s credentials in Settings → Agents") }
       finally { this.authInProgress = false }
     }
+  }
+
+  get canLoadHistory() { return record(this.init.agentCapabilities).loadSession === true }
+
+  async historyPage(cwd?: string, cursor?: string) {
+    const capabilities = record(record(this.init.agentCapabilities).sessionCapabilities)
+    if (!capabilities.list || !this.canLoadHistory) throw new Error("This CLI does not advertise session listing and transcript loading")
+    return record(await this.rpc.request("session/list", { cwd, cursor }))
+  }
+
+  async replayHistory(cwd: string, sessionId: string, receive: (message: AcpMessage) => void) {
+    if (!this.canLoadHistory) throw new Error("This CLI does not advertise transcript loading")
+    this.replay = receive
+    try { await this.rpc.request("session/load", { cwd, sessionId, mcpServers: [] }, 20_000) }
+    finally { this.replay = undefined }
+  }
+
+  async open(cwd: string, mcpServers: object[], nativeId?: string, authMethod?: string) {
+    await this.initialize(authMethod)
     const params = { cwd, mcpServers }
     if (nativeId && this.account.providerKind === "cursor" && record(this.init.agentCapabilities).loadSession !== true) {
       throw new Error("The installed Cursor CLI does not support session loading")

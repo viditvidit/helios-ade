@@ -54,3 +54,8 @@ agent picker when there are multiple choices for the next message. Use **Team**
 to assign work and review results. [Sessions](../Sessions/README.md) owns
 saved chat state. The [hub](../../../hub/README.md) owns managed runs, approvals,
 and native agent sessions.
+
+The model picker groups connected accounts by provider. Selecting a model from
+another account either selects its participant or binds one on the next turn.
+Prior native sessions remain attached to their participants. Composer command
+feedback uses toasts, and pending approvals remain beside the conversation.

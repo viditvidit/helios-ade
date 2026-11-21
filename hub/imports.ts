@@ -171,7 +171,7 @@ export class Imports {
         if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=? AND archive<>''").get(id)) continue
         if (this.store.runtimeTurns().some(run => run.threadId === id)) throw new Error("This chat has managed work; reimport cannot overwrite it")
         let project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
-        if (!project) { project = { id: randomUUID() }; this.store.db.prepare("INSERT INTO projects VALUES (?,?,?,?)").run(project.id, randomUUID(), "local", directory) }
+        if (!project) { project = { id: randomUUID() }; this.store.db.prepare("INSERT INTO projects(id,workspace_id,host_id,directory) VALUES (?,?,?,?)").run(project.id, randomUUID(), "local", directory) }
         const thread = { id, title: history.title, mode: "plan", turns: [], files: [], updatedAt: history.updatedAt }
         this.store.db.prepare("INSERT INTO threads VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,data=excluded.data").run(id, project.id, JSON.stringify(thread))
         this.store.db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET archive=excluded.archive,gaps=excluded.gaps,parent_native_id=excluded.parent_native_id").run(id, "codex", "local", home, history.nativeId, "", "[]", history.parentNativeId ?? null)

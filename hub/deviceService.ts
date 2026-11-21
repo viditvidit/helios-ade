@@ -52,7 +52,7 @@ export class DeviceService {
       if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
       const project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
       const projectId = project ? String(project.id) : randomUUID()
-      if (!project) this.store.db.prepare('INSERT INTO projects VALUES (?,?,?,?)').run(projectId, randomUUID(), 'local', directory)
+      if (!project) this.store.db.prepare('INSERT INTO projects(id,workspace_id,host_id,directory) VALUES (?,?,?,?)').run(projectId, randomUUID(), 'local', directory)
       if (!existing) this.store.db.prepare('INSERT INTO threads VALUES (?,?,?)').run(threadId, projectId, JSON.stringify({ id: threadId, title: input.participantName, mode: input.request.mode, turns: [], files: [] }))
       if (!member) {
         this.runtime.participants.add({ id: input.request.participantId!, threadId, name: input.participantName, modelId: input.request.modelId })
