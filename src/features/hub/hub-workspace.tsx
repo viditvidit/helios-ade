@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
-import { loadDesktop } from "../sessions/workspace-state"
+import { desktopForStorage, loadDesktop } from "../sessions/workspace-state"
 import type { DesktopState } from "../sessions/workspace-state"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { ImportSettings } from "./import-settings"
@@ -14,7 +14,7 @@ import { HubClient } from "./client"
 import { RuntimeRequests, RuntimeSettings, useRuntimeControls } from "./runtime-controls"
 
 async function connectHub(token: string, state: DesktopState) {
-  if (!localStorage.getItem("helios.workspace.pre-hub")) localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(state))
+  if (!localStorage.getItem("helios.workspace.pre-hub")) localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(desktopForStorage(state)))
   const client = new HubClient(token)
   return { client, state: await client.connect(state) }
 }

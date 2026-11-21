@@ -11,7 +11,7 @@ import { ModelPicker } from "@/components/model-picker"
 import { usePreferences } from "@/shared/preferences"
 import type { Mode, WorkspaceRunner } from "@/shared/runner"
 import { ConversationTimeline } from "./timeline"
-import { projectName, SessionStatus, sessionStatus } from "@/features/sessions"
+import { projectName, sessionStatus } from "@/features/sessions"
 import type { Session } from "@/features/sessions"
 
 type Props = {
@@ -36,12 +36,10 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
   const canSend = !!runner && !running && !updatingFiles && !!session.draft.trim()
 
   const identity = <header className="thread-heading">
-    {empty && <HeliosMark cubesOnly size={88} />}
-    <h1 title={empty ? undefined : session.title}>{empty ? "Start a session" : session.title}</h1>
+    <HeliosMark cubesOnly size={88} />
+    <h1>Start a session</h1>
     <div className="session-metadata">
-      {empty
-        ? <span title={directory}><Icon icon={Folder01Icon} size={15} />{projectName(directory)}</span>
-        : <SessionStatus session={session} running={running} />}
+      <span title={directory}><Icon icon={Folder01Icon} size={15} />{projectName(directory)}</span>
       {branch && <WorkspaceBranch branch={branch} />}
       <span><Icon icon={ComputerTerminal01Icon} size={14} />Local</span>
     </div>
@@ -94,9 +92,8 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
   const ready = sessionStatus(session, running).tone === "success"
   return <div className="assistant-thread">
     <div className="conversation-viewport">
-    <div className="conversation-scroll" role="region" aria-label="Session conversation" tabIndex={0} ref={scroller} {...events}>
+    <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
-        {identity}
         <ConversationTimeline turns={session.turns} running={running} />
         {ready && changeCount > 0 && <div className="review-summary">
           <Icon icon={GitPullRequestIcon} />

@@ -1,5 +1,6 @@
-import { Add01Icon, Cancel01Icon, Folder01Icon, GitPullRequestIcon, Globe02Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, Cancel01Icon, Folder01Icon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
 import { useLayoutEffect, useRef, useState } from "react"
+import type { ReactNode } from "react"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BrowserPane, discardBrowser } from "./browser-pane"
@@ -13,9 +14,12 @@ import { usePreferences } from "@/shared/preferences"
 import { ProjectFile, ProjectFiles } from "./project-files"
 import { activeWorkbenchTab, uid, workbenchTabs } from "@/features/sessions"
 import type { Session, SessionEdit, WorkbenchTab } from "@/features/sessions"
+import { PlanPane, planTitle } from "@/features/conversation/plan-view"
 
-function tabTitle(tab: WorkbenchTab) {
+function tabTitle(tab: WorkbenchTab, sideChats: Session[]) {
   if (tab.kind === "file") return fileName(tab.path)
+  if (tab.kind === "side-chat") return sideChats.find(chat => chat.id === tab.chatId)?.title ?? "Side chat"
+  if (tab.kind === "plan") return planTitle(tab.markdown)
   if (!tab.url) return "Preview"
   try {
     return new URL(tab.url).host || "Browser"
@@ -24,18 +28,20 @@ function tabTitle(tab: WorkbenchTab) {
   }
 }
 
-export function Workbench({ directory, session, edit, workingTree }: {
+export function Workbench({ directory, session, edit, workingTree, sideChats, renderSideChat }: {
   directory: string
   session: Session
   edit: (update: SessionEdit) => void
   workingTree: WorkingTree
+  sideChats: Session[]
+  renderSideChat: (chat: Session) => ReactNode
 }) {
   const { preferences } = usePreferences()
   const tabs = workbenchTabs(session)
   const hasChanges = workingTreeChangeCount(workingTree.data, session.files) > 0
   const active = activeWorkbenchTab(session, tabs, hasChanges)
   const heading = useRef<HTMLElement>(null)
-  const previous = useRef(active)
+  const previous = useRef<string>(undefined)
   const focusTab = useRef(false)
   const [closeError, setCloseError] = useState("")
   const [browserAddresses, setBrowserAddresses] = useState<Record<string, string>>({})
@@ -111,18 +117,19 @@ export function Workbench({ directory, session, edit, workingTree }: {
     return report && { stage: "unstaged", reportedPatch: report.patch }
   }
 
-  return <Tabs value={active} onValueChange={select} activationMode="manual" className="workbench">
+  return <Tabs value={active} onValueChange={select} activationMode="manual" className="workbench"
+    data-side-chat={tabs.some(tab => tab.id === active && tab.kind === "side-chat") || undefined}>
     <header ref={heading} className="workbench-heading">
       <TabsList aria-label="Workspace tabs" className="workbench-tabs">
         {hasChanges && <TabsTrigger value="changes"><Icon icon={GitPullRequestIcon} size={15} />Changes</TabsTrigger>}
         <TabsTrigger value="files"><Icon icon={Folder01Icon} size={15} />Files</TabsTrigger>
         {tabs.map((tab) => {
           const url = tab.kind === "browser" ? browserAddresses[tab.id] ?? (preferences.browserRemember ? tab.url : undefined) : undefined
-          const title = tab.kind === "browser" && tab.id === session.id ? "Preview" : tabTitle(tab.kind === "browser" ? { ...tab, url } : tab)
+          const title = tab.kind === "browser" && tab.id === session.id ? "Preview" : tabTitle(tab.kind === "browser" ? { ...tab, url } : tab, sideChats)
           return <div className="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
-            <TabsTrigger value={tab.id} aria-description={tab.kind === "file" ? tab.path : url} aria-keyshortcuts="Delete"
+            <TabsTrigger value={tab.id} title={title} aria-description={tab.kind === "file" ? tab.path : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
-              {tab.kind === "file" ? <FileTypeIcon path={tab.path} /> : <Icon icon={Globe02Icon} size={14} />}
+              {tab.kind === "file" ? <FileTypeIcon path={tab.path} /> : <Icon icon={tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" ? Note01Icon : Globe02Icon} size={14} />}
               <span className="truncate">{title}</span>
             </TabsTrigger>
             <IconButton className="workbench-tab-close" label={`Close ${title}`} tooltip={false} size="icon-xs" tabIndex={-1}
@@ -139,14 +146,18 @@ export function Workbench({ directory, session, edit, workingTree }: {
     <TabsContent value="files" className="workbench-view" forceMount>
       <ProjectFiles key={workingTree.filesRevision} directory={directory} openFile={openFile} onRefresh={workingTree.refresh} />
     </TabsContent>
-    {tabs.map((tab) => tab.kind === "file"
-      ? <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount>
+    {tabs.map(tab => {
+      if (tab.kind === "file") return <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount>
           <ProjectFile key={String(tab.staged)} directory={directory} path={tab.path} staged={tab.staged}
             revision={fileRevision(tab.path, tab.staged)} refreshKey={workingTree.revision} />
         </TabsContent>
-      : <TabsContent key={tab.id} value={tab.id} className="workbench-view">
-          {active === tab.id && <BrowserPane tabId={tab.id} url={tab.url} onUrl={(url) => saveUrl(tab.id, url)} />}
-        </TabsContent>
-    )}
+      if (active !== tab.id) return null
+      const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
+      return <TabsContent key={tab.id} value={tab.id} className="workbench-view">
+        {tab.kind === "browser" && <BrowserPane tabId={tab.id} url={tab.url} onUrl={(url) => saveUrl(tab.id, url)} />}
+        {tab.kind === "plan" && <PlanPane markdown={tab.markdown} />}
+        {tab.kind === "side-chat" && (chat ? renderSideChat(chat) : <p className="p-4 text-muted-foreground">This side chat is no longer available.</p>)}
+      </TabsContent>
+    })}
   </Tabs>
 }

@@ -8,7 +8,7 @@ import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Icon } from "@/components/ui/icon"
 import { Message, MessageContent } from "@/components/ui/message"
-import { HeliosMark } from "@/components/helios-mark"
+import { AgentIcon } from "@/components/agent-icon"
 import { SessionTime } from "@/features/sessions"
 import type { TranscriptPart } from "@/shared/runner"
 import type { Turn } from "@/features/sessions"
@@ -61,7 +61,7 @@ export function ConversationTimeline({ turns, running }: { turns: Turn[]; runnin
           </Message>
           {hasResponse && <Message>
             <MessageContent>
-              <div className="agent-identity"><HeliosMark size={22} /><span>Helios</span><SessionTime timestamp={turn.startedAt} trailing /></div>
+              <div className="agent-identity"><AgentIcon agent="codex" compact /><span>Codex</span><SessionTime timestamp={turn.startedAt} trailing /></div>
               <ResponseParts parts={turn.parts} />
               {active && <span className="text-xs text-muted-foreground" role="status">Working…</span>}
               {turn.stopped && <span className="text-xs text-muted-foreground">Stopped</span>}

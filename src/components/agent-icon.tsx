@@ -13,10 +13,11 @@ const icons = {
   opencode: [opencode, opencodeDark],
 } as const
 
-export function AgentIcon({ agent }: { agent: keyof typeof icons }) {
+export function AgentIcon({ agent, compact = false }: { agent: keyof typeof icons; compact?: boolean }) {
   const [light, dark] = icons[agent]
-  return <span className="flex size-9 shrink-0 items-center justify-center" aria-hidden="true">
-    <img src={light} alt="" width={24} height={24} className="size-6 object-contain dark:hidden" />
-    <img src={dark} alt="" width={24} height={24} className="hidden size-6 object-contain dark:block" />
+  const size = compact ? 20 : 24
+  return <span className={`flex shrink-0 items-center justify-center ${compact ? "size-5" : "size-9"}`} aria-hidden="true">
+    <img src={light} alt="" width={size} height={size} draggable={false} className="object-contain dark:hidden" />
+    <img src={dark} alt="" width={size} height={size} draggable={false} className="hidden object-contain dark:block" />
   </span>
 }
