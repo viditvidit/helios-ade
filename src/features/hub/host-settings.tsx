@@ -45,14 +45,15 @@ export function HostSettings({client,changed}:{client:HubClient;changed:()=>void
       const address = parseSshAddress(target, sshPort)
       await client.api('/hosts/save',{id,name,...address,node,codex,executorPort:Number(port),...(tokenFile?{tokenFile}:{})})
       await client.api(password?'/hosts/password':'/hosts/probe',password?{id,password}:{id})
+      await client.api("/devices/connect", { hostId: id }, AbortSignal.timeout(120_000))
       setCatalog(await client.refreshHosts());changed();resetHostForm()
     } catch(e) {setError(e instanceof Error?e.message:String(e));try{setCatalog(await client.refreshHosts())}catch{ /* Keep the original connection error. */ }}
     finally {setBusy(false)}
   }
   return <section className="flex min-w-0 flex-col gap-4">
-    <section className="min-w-0" aria-label="Execution hosts">
-    <h3 className="font-medium">Execution hosts</h3><p className="mt-1 text-sm text-muted-foreground">Connect an existing Linux computer using your SSH configuration. Sessions stay in the hub.</p>
-    <div className="settings-card mt-4 flex flex-col divide-y">{catalog.hosts.map(host=><HostDeviceRow key={host.id} host={host} busy={busy} pending={pending} action={action} edit={()=>{setEditing(host.id);setName(host.name);setTarget(host.target);setNode(host.node);setCodex(host.codex);setSshPort(String(host.sshPort??22));setPort(String(host.executorPort));setTokenFile(host.tokenFile??'');setNewPassword('');setFormOpen(true)}} />)}</div>
+    <section className="min-w-0" aria-label="Connected devices">
+    <h3 className="font-medium">Connected devices</h3><p className="mt-1 text-sm text-muted-foreground">Connect a Linux computer over SSH to use its own coding agents and accounts. Each device keeps its sessions; Helios brings their work into one chat.</p>
+    <div className="settings-card mt-4 flex flex-col divide-y">{catalog.hosts.map(host=><HostDeviceRow client={client} changed={changed} key={host.id} host={host} busy={busy} pending={pending} action={action} edit={()=>{setEditing(host.id);setName(host.name);setTarget(host.target);setNode(host.node);setCodex(host.codex);setSshPort(String(host.sshPort??22));setPort(String(host.executorPort));setTokenFile(host.tokenFile??'');setNewPassword('');setFormOpen(true)}} />)}</div>
     </section>
     <DeviceSettingsSection title={editing?'Edit SSH host':'Add SSH host'} icon={Add01Icon} open={formOpen} onOpenChange={setFormOpen}><form className="flex flex-col gap-4" onSubmit={e=>{e.preventDefault();void saveHost()}}>
       <FieldGroup className="gap-4">
@@ -70,7 +71,7 @@ export function HostSettings({client,changed}:{client:HubClient;changed:()=>void
           <FieldGroup className="gap-4">
             {[['Node executable',node,setNode],['Codex executable',codex,setCodex],['Codex executor port',port,setPort],['Executor token file (optional)',tokenFile,setTokenFile]].map(([label,value,set],i)=><Field key={String(label)}><FieldLabel htmlFor={`ssh-advanced-${i}`}>{String(label)}</FieldLabel><Input id={`ssh-advanced-${i}`} value={String(value)} disabled={busy} placeholder={i<2?'Auto-detect':undefined} onChange={e=>(set as (s:string)=>void)(e.target.value)} /></Field>)}
           </FieldGroup>
-          <p className="mt-3 text-xs text-muted-foreground">Node and Codex are detected automatically. The remote executor uses port 4222 by default. Start it with codex exec-server --listen ws://127.0.0.1:4222. SSH host keys must already be trusted.</p>
+          <p className="mt-3 text-xs text-muted-foreground">Device agents need Node 24+ and compatible Codex; both are detected automatically. For compute-only work using a hub account, start codex exec-server --listen ws://127.0.0.1:4222. SSH host keys must already be trusted.</p>
         </CollapsibleContent>
       </Collapsible>
       <Button size="sm" disabled={busy}>{busy&&<Spinner />}{editing?'Save and connect':'Connect host'}</Button>

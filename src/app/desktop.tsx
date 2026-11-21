@@ -1,3 +1,4 @@
+import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/hub/workspace-access"
 import { open } from "@tauri-apps/plugin-dialog"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Alert02Icon } from "@hugeicons/core-free-icons"
@@ -103,7 +104,9 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
   const terminal = activeId ? terminalDocks.has(activeId) : false
-  const workingTree = useWorkingTree(directory)
+  const inheritedWorkspace = useWorkspaceAccess()
+  const workspace = runner?.workspaceFor?.(session?.id ?? "", session?.participantId ?? session?.turns.at(-1)?.participantId, session?.modelId) ?? inheritedWorkspace
+  const workingTree = useWorkingTree(directory, workspace)
   const hasChanges = workingTreeChangeCount(workingTree.data, session?.files ?? []) > 0
   const gitError = workingTree.actionError ?? (isTauri() ? workingTree.error : undefined)
   const { refresh: refreshWorkingTree } = workingTree
@@ -392,7 +395,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   }
 
   return (
-    <div className="desktop">
+    <WorkspaceAccessContext.Provider value={workspace}><div className="desktop">
       {!settingsOpen && <Titlebar project={project} session={session} sidebar={showSidebar} sidePane={sidePane}
         workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
         loading={connecting || opening || source.loading}
@@ -503,6 +506,6 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
           </form>
         </DialogContent>
       </Dialog>
-    </div>
+    </div></WorkspaceAccessContext.Provider>
   )
 }

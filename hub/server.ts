@@ -1,4 +1,5 @@
-import { writeFileSync } from "node:fs"
+import { writeFileSync, renameSync } from "node:fs"
+import { DeviceWorkbench } from "./device-workbench.ts"
 import { DeviceService } from "./device-service.ts"
 import { DeviceRuns } from "./device-runs.ts"
 import { Devices } from "./devices.ts"
@@ -30,6 +31,8 @@ const hosts = new Hosts(store)
 const devices = new Devices(store, hosts)
 const runtime = new Runtime(store, directory, hosts, devices)
 const terminals = new HostTerminals(store, hosts)
+const deviceTerminals = new HostTerminals(store, hosts, true)
+const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
 const team = new Team(store, runtime, directory)
 const deviceService = new DeviceService(store, runtime, directory)
 const deviceRuns = new DeviceRuns(devices, runtime)
@@ -67,7 +70,7 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", "http://localhost")
     let result: unknown
-    if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: deviceService.busy() || runtime.view().runs.some(r => activeRun(r.state)) }
+    if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: deviceTerminals.active() || deviceService.busy() || runtime.view().runs.some(r => activeRun(r.state)) }
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
     else if (request.method === "GET" && url.pathname === "/devices") result = devices.catalog()
     else if (request.method === "GET" && url.pathname === "/runtime") {
@@ -90,7 +93,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/device/runs", "/device/control", "/device/reply", "/devices/connect", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/control", "/device/reply", "/devices/connect", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -105,12 +108,20 @@ const server = createServer(async (request, response) => {
         switch (url.pathname) {
           case "/devices/connect": result = await devices.connect(input.hostId); break
           case "/devices/bind": result = await devices.bind(input.projectId, input.hostId, input.directory); break
+          case "/devices/workspace": result = await deviceWorkbench.operation(input); break
+          case "/devices/preview": result = await deviceWorkbench.preview(input); break
+          case "/devices/terminal/attach": result = await deviceWorkbench.attach(input); break
+          case "/devices/terminal/read": result = await deviceWorkbench.terminal("read", input); break
+          case "/devices/terminal/control": result = await deviceWorkbench.terminal("control", input); break
+          case "/device/terminal/attach": result = await deviceTerminals.attach(input); break
+          case "/device/terminal/read": result = deviceTerminals.read(input.sessionId, input.owner, input.after); break
+          case "/device/terminal/control": result = deviceTerminals.control(input) ?? {}; break
           case "/device/runs": result = await deviceService.admit(input); break
           case "/device/control": result = await deviceService.control(input); break
           case "/device/reply": result = deviceService.reply(input); break
           case "/device/workspace": result = await deviceService.workspace(input); break
           case "/device/shutdown":
-            if (process.env.HELIOS_DEVICE !== "1" || deviceService.busy() || runtime.view().runs.some(r => activeRun(r.state))) throw new Error("Resolve active device work before updating")
+            if (process.env.HELIOS_DEVICE !== "1" || deviceTerminals.active() || deviceService.busy() || runtime.view().runs.some(r => activeRun(r.state))) throw new Error("Resolve active device work before updating")
             result = {}; setTimeout(() => void shutdown(), 200); break
           case "/imports/remote/image": result = await remoteImports.image(input.id, input.path); break
           case "/imports/remote/discover": result = await remoteImports.discover(input); break
@@ -173,7 +184,11 @@ server.requestTimeout = 30_000
 server.listen(port, "127.0.0.1", () => {
   const actualPort = (server.address() as { port: number }).port
   process.env.HELIOS_HUB_PORT = String(actualPort)
-  if (process.env.HELIOS_DEVICE_CONNECTION) writeFileSync(process.env.HELIOS_DEVICE_CONNECTION, JSON.stringify({ token, port: actualPort }), { mode: 0o600 })
+  if (process.env.HELIOS_DEVICE_CONNECTION) {
+    const path = process.env.HELIOS_DEVICE_CONNECTION
+    writeFileSync(path + ".next", JSON.stringify({ token, port: actualPort }), { mode: 0o600 })
+    renameSync(path + ".next", path)
+  }
   process.stdout.write(`Helios hub listening on 127.0.0.1:${actualPort}\n`)
   if (process.connected) process.send?.("ready")
 })
@@ -186,6 +201,7 @@ async function shutdown() {
   deviceRuns.close()
   team.close()
   terminals.close()
+  deviceTerminals.close()
   hosts.close()
   await runtime.close()
   await stopped

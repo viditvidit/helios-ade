@@ -80,9 +80,12 @@ export class Hosts {
   async operation(input: {id?:string;directory:string;command:string;[key:string]:unknown}) {
     const location=this.locations().find(l=>l.localDirectory===input.directory)
     if(!location)throw new Error("Remote workspace mapping unavailable")
+    return this.at(location, input)
+  }
+  async at(location: {hostId: string; directory: string}, input: {id?:string;directory:string;command:string;[key:string]:unknown}) {
     if(!["project_file","project_files","project_search","project_changes","project_branches","project_diff","project_git_action","chat_image"].includes(input.command))throw new Error("Unsupported workspace operation")
     const write=input.command==='project_git_action'
-    const digest=createHash('sha256').update(JSON.stringify(input)).digest('hex')
+    const digest=createHash('sha256').update(JSON.stringify({location,input})).digest('hex')
     if(write){
       if(typeof input.id!=='string'||!/^[-\w]{1,120}$/.test(input.id))throw new Error("Missing operation identity")
       const old=this.store.db.prepare("SELECT * FROM host_commands WHERE id=?").get(input.id)
