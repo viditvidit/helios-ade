@@ -12,12 +12,13 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Icon } from "@/components/ui/icon"
 import { Message, MessageContent } from "@/components/ui/message"
 import { AgentIcon } from "@/components/AgentIcon"
+import { HeliosMark } from "@/components/HeliosMark"
 import { SessionTime } from "@/features/Sessions"
 import type { TranscriptPart } from "@/shared/runner"
 import type { Turn } from "@/features/Sessions"
 
 function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "tool" }>) {
-  const trailing = status && <span className="text-xs">{status}</span>
+  const trailing = status && <span className="text-xs">{status === "inProgress" ? "Running" : status}</span>
 
   return output ? <Collapsible>
       <CollapsibleTrigger asChild><ActivityRow label={name} title={name} trailing={trailing} /></CollapsibleTrigger>
@@ -29,6 +30,20 @@ function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "too
       <span className="flex-1 truncate" title={name}>{name}</span>
       {trailing}
     </div>
+}
+
+function turnActivity({ contextStatus, parts }: Turn) {
+  if (contextStatus === "preparing") return "Preparing shared context…"
+  if (contextStatus === "ready") return "Connecting participant…"
+  const tool = parts.slice().reverse().find(part => part.type === "tool" && part.status === "inProgress")
+  if (tool?.type === "tool") return tool.activity ?? `Running ${tool.name}…`
+  const last = parts.at(-1)
+  if (last?.type === "text" && last.phase === "reasoning") {
+    const summary = last.text.trim().split("\n", 1)[0]
+    const heading = /^(?:\*\*(.+?)\*\*|#{1,6}\s+(.+))/.exec(summary)
+    return heading?.[1] ?? heading?.[2] ?? "Thinking…"
+  }
+  return parts.some(part => part.type === "text" && !part.phase && part.text.trim()) ? "Writing response…" : "Thinking…"
 }
 
 type PlanAction = (markdown: string) => ReactNode
@@ -83,7 +98,10 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision,
             <MessageContent>
               <div className="agent-identity">{agent && <AgentIcon agent={agent} compact />}<span>{turn.participantName ?? "Codex"}</span><SessionTime timestamp={turn.startedAt} trailing /></div>
               <ResponseParts parts={turn.parts} planDecision={index === turns.length - 1 ? planDecision : undefined} />
-              {active && <span className="text-xs text-muted-foreground" role="status">{turn.contextStatus === "preparing" ? "Preparing shared context…" : turn.contextStatus === "ready" ? "Connecting participant…" : "Working…"}</span>}
+              {active && <div className="flex min-w-0 items-start gap-1 text-sm text-muted-foreground" role="status">
+                <span className="shrink-0"><HeliosMark cubesOnly size={22} decorative loading /></span>
+                <span className="wrap-anywhere">{turnActivity(turn)}</span>
+              </div>}
               {turn.stopped && <span className="text-xs text-muted-foreground">Stopped</span>}
               {turn.error && <Alert variant="destructive">
                 <Icon icon={AlertCircleIcon} />

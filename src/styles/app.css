@@ -352,7 +352,7 @@ body { -webkit-user-select: none; user-select: none; }
 .review-summary p { color: var(--muted-foreground); font-size: 12px; }
 .latest-action { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); pointer-events: auto; }
 .latest-action button { box-shadow: 0 3px 12px rgb(0 0 0 / .18); }
-.latest-action button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+:is(.latest-action button, .composer-action):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .latest-action[data-at-latest] { opacity: 0; pointer-events: none; }
 .latest-action[data-at-latest]:has(:focus-visible) { opacity: 1; pointer-events: auto; }
 
