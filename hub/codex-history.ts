@@ -21,6 +21,7 @@ export async function readCodexHistory(root: string, path: string) {
   let files: string[] | undefined
   let boundary: Boundary | undefined, expectedId: string | undefined
   let attached = false, updatedAt = 0
+  let inheritedOrdinal = 0
   async function candidates(directory: string): Promise<string[]> {
     const paths: string[] = []
     for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -59,7 +60,10 @@ export async function readCodexHistory(root: string, path: string) {
     }
     if (!meta) throw new Error("Transcript has no session metadata")
     if (expectedId && meta.id !== expectedId) {
-      if (attached) break
+      if (attached && boundary) {
+        inheritedOrdinal = boundary.end_ordinal_exclusive
+        break
+      }
       throw new Error("Transcript history belongs to a different conversation")
     }
     segments.push({ path: actual, length, boundary })
@@ -76,8 +80,9 @@ export async function readCodexHistory(root: string, path: string) {
     path = matches[0]; boundary = base; expectedId = meta.id; attached = meta.attached_thread === true
   }
   async function* lines() {
+    // Saved ordinals count earlier records, including parent history omitted from side chats.
+    let count = inheritedOrdinal
     for (const segment of segments.reverse()) {
-      let count = 0
       for await (const line of readCodexLines(segment.path, segment.length)) { count++; yield line }
       if (segment.boundary && count !== segment.boundary.end_ordinal_exclusive)
         throw new Error("Transcript history boundary does not match its saved segment")

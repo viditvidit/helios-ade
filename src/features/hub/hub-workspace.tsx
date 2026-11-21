@@ -75,7 +75,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
       </div>
       </>,
       agent: client ? <RuntimeSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage coding agents.</p>,
-      devices: client ? <HostSettings client={client} state={state} changed={() => hostChanged(v=>v+1)} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage remote devices.</p>,
+      devices: client ? <HostSettings client={client} changed={() => hostChanged(v=>v+1)} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage remote devices.</p>,
       imports: client ? <>
         <ImportSettings client={client} accounts={controls.catalog.accounts} state={state} restore={restore} lock={setBusy} />
         <RemoteImportSettings client={client} state={state} restore={restore} lock={setBusy} />

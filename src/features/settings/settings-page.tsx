@@ -23,7 +23,7 @@ const sections = [
   { id: "general", title: "General", description: "Set up your workspace and composer." },
   { id: "appearance", title: "Appearance", description: "Adjust the theme and interface spacing." },
   { id: "agent", title: "Agents", description: "Manage coding agents and choose session defaults." },
-  { id: "devices", title: "Devices", description: "Connect remote computers and choose project workspace locations." },
+  { id: "devices", title: "Devices", description: "Connect and manage remote computers." },
   { id: "connections", title: "Connections", description: "Manage your connection to the Helios hub." },
   { id: "imports", title: "Imports", description: "Bring existing coding-agent conversations into your workspace." },
   { id: "terminal", title: "Terminal", description: "Customize the project shell display." },
