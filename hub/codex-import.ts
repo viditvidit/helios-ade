@@ -94,7 +94,7 @@ export class CodexImporter implements ProviderImporter {
       if (original && /<image\b|^Image attachment: true$/m.test(original.text)) message.text = original.text
     }
     const nativePrompts = new Set(nativeMessages.filter(message => message.role === "user").map(message => normalized(message.text)))
-    if (nativePrompts.size && messages.filter(message => message.role === "user").every(message => nativePrompts.has(normalized(message.text)))
+    if (nativePrompts.size && [...sourcePrompts.values()].every(remaining => remaining.length === 0)
       && nativeMessages.some(message => message.role === "assistant" && message.text && !message.phase)) messages = nativeMessages
     else if (nativePrompts.size) {
       // Older segments may lack native items for one turn. Keep that turn's
