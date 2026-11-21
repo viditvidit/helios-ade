@@ -144,7 +144,7 @@ export function Workbench({ directory, session, edit, workingTree, sideChats, re
       if (active !== tab.id) return null
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       return <TabsContent key={tab.id} value={tab.id} className="workbench-view">
-        {tab.kind === "browser" && <BrowserPane tabId={tab.id} url={tab.url} onUrl={(url) => saveUrl(tab.id, url)} />}
+        {tab.kind === "browser" && <BrowserPane directory={directory} tabId={tab.id} url={tab.url} onUrl={(url) => saveUrl(tab.id, url)} />}
         {tab.kind === "plan" && <PlanPane markdown={tab.markdown} />}
         {tab.kind === "side-chat" && (chat ? renderSideChat(chat) : <p className="p-4 text-muted-foreground">This side chat is no longer available.</p>)}
       </TabsContent>

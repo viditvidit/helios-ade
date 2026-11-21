@@ -1,4 +1,5 @@
-import { invoke, isTauri } from "@tauri-apps/api/core"
+import { isTauri } from "@tauri-apps/api/core"
+import { useWorkspaceAccess } from "@/features/hub/workspace-access"
 import { useEffect, useState } from "react"
 import { isRasterImageData } from "@/shared/chat-images"
 
@@ -7,6 +8,7 @@ export const isImagePath = (path: string) => /\.(?:png|jpe?g|gif|webp)$/i.test(p
 export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false }: {
   directory?: string; source: string; alt: string; clipboard?: boolean; thumbnail?: boolean
 }) {
+  const { invoke } = useWorkspaceAccess()
   const embedded = isRasterImageData(source)
   const local = !embedded && Boolean(directory) && isTauri()
   const [preview, setPreview] = useState<{ source: string; directory?: string; url?: string }>()
@@ -26,7 +28,7 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
       if (!disposed) setPreview({ source, directory })
     })
     return () => { disposed = true; if (url) URL.revokeObjectURL(url) }
-  }, [directory, source, clipboard, local])
+  }, [directory, source, clipboard, local, invoke])
   const current = preview?.source === source && preview.directory === directory ? preview : undefined
   const url = embedded ? source : current?.url
   if (url && broken !== url) return <img src={url} alt={alt} decoding="async"

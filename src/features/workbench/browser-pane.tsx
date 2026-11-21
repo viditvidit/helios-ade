@@ -1,3 +1,4 @@
+import { useWorkspaceAccess } from "@/features/hub/workspace-access"
 import { resolveBrowserAddress } from "./browser-address"
 import { usePreferences } from "@/shared/preferences"
 import { invoke } from "@tauri-apps/api/core"
@@ -55,11 +56,12 @@ function paneBounds(element: HTMLElement): Bounds | null {
   return width > 0 && height > 0 ? { left, top, width, height } : null
 }
 
-export function BrowserPane({ tabId, url, onUrl }: { tabId: string; url?: string; onUrl: (url: string) => void }) {
+export function BrowserPane({ tabId, url, directory, onUrl }: { tabId: string; url?: string; directory: string; onUrl: (url: string) => void }) {
+  const workspace = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const host = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const initial = useRef(liveAddresses.get(tabId) || (preferences.browserRemember && url) || preferences.browserHome)
+  const initial = useRef(workspace.remote(directory) ? "" : liveAddresses.get(tabId) || (preferences.browserRemember && url) || preferences.browserHome)
   const [address, setAddress] = useState(initial.current)
   const [error, setError] = useState("")
   const [ready, setReady] = useState(false)
@@ -180,11 +182,12 @@ export function BrowserPane({ tabId, url, onUrl }: { tabId: string; url?: string
     }
   }, [tabId])
 
-  function navigate(event: FormEvent<HTMLFormElement>) {
+  async function navigate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError("")
     try {
-      const url = resolveBrowserAddress(address, preferences.browserSearch)
+      const resolved = resolveBrowserAddress(address, preferences.browserSearch)
+      const url = await workspace.preview(resolved, directory)
       setAddress(url)
       setRequested(true)
       input.current?.blur()

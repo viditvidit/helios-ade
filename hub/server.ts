@@ -4,6 +4,8 @@ import { resolve } from "node:path"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { Store, Conflict } from "./store.ts"
 import { Imports } from "./imports.ts"
+import { HostTerminals } from "./host-terminals.ts"
+import { Hosts } from "./hosts.ts"
 import { Team } from "./team.ts"
 import { Runtime } from "./runtime.ts"
 
@@ -17,7 +19,9 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invali
 const hash = (value: string) => createHash("sha256").update(value).digest()
 const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
 const store = new Store(directory)
-const runtime = new Runtime(store, directory)
+const hosts = new Hosts(store)
+const runtime = new Runtime(store, directory, hosts)
+const terminals = new HostTerminals(store, hosts)
 const team = new Team(store, runtime, directory)
 const imports = new Imports(store, runtime)
 store.runtimeTurns = () => runtime.view().runs
@@ -44,6 +48,8 @@ const server = createServer(async (request, response) => {
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
       result = runtime.view(after)
     }
+    else if (request.method === "GET" && url.pathname === "/hosts/terminal/read") result = terminals.read(url.searchParams.get("id") ?? "", Number(url.searchParams.get("owner")), Number(url.searchParams.get("after")))
+    else if (request.method === "GET" && url.pathname === "/hosts") result = hosts.catalog()
     else if (request.method === "GET" && url.pathname === "/team") result = team.list(url.searchParams.get("threadId") ?? "")
     else if (request.method === "GET" && url.pathname === "/participants") result = runtime.participants.list(url.searchParams.get("threadId") ?? "")
     else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
@@ -56,7 +62,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -69,6 +75,24 @@ const server = createServer(async (request, response) => {
         const input = JSON.parse(body.toString("utf8"))
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
+          case "/hosts/terminal/attach": result = await terminals.attach(input); break
+          case "/hosts/terminal/control": result = terminals.control(input) ?? {}; break
+          case "/hosts/reconcile": if (input.reviewed !== true) throw new Error("Inspect remote changes before reconciling"); result = hosts.reconcile(input.id); break
+          case "/hosts/save": result = hosts.save(input); break
+          case "/hosts/probe": result = await hosts.probe(input.id); break
+          case "/hosts/bind": result = await hosts.bind(input.projectId, input.hostId, input.directory); break
+          case "/hosts/remove": result = hosts.remove(input.id); break
+          case "/hosts/workspace": {
+            const location = hosts.locations().find(l => l.localDirectory === input.directory)
+            if (!location) throw new Error("Remote workspace mapping unavailable")
+            if (input.command === "project_git_action" && (runtime.workspaceActive(input.directory) || runtime.workspaceLocked(input.directory))) throw new Error("Stop or reconcile active workspace work first")
+            result = await hosts.operation(input); break
+          }
+          case "/hosts/preview": {
+            const location = hosts.locations().find(l => l.localDirectory === input.directory)
+            if (!location) throw new Error("Remote preview host unavailable")
+            result = await hosts.preview(location.hostId, input.url); break
+          }
           case "/team/message": result = team.message(input); break
           case "/team/assign": result = team.assign(input); break
           case "/team/action": result = await team.action(input.id, input.action); break
@@ -115,6 +139,8 @@ async function shutdown() {
   const stopped = new Promise<void>(resolve => server.close(() => resolve()))
   server.closeIdleConnections()
   team.close()
+  terminals.close()
+  hosts.close()
   await runtime.close()
   await stopped
   store.db.close(); process.exit(0)

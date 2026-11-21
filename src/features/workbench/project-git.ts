@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
+import { useWorkspaceAccess } from "@/features/hub/workspace-access"
 import { useEffect, useRef, useState } from "react"
 import type { Change } from "@/shared/runner"
 import { useProjectRead } from "./project-read"
@@ -21,6 +21,7 @@ export function workingTreeChangeCount(data: GitChanges | undefined, reported: C
 }
 
 export function useWorkingTree(directory: string | undefined) {
+  const { invoke } = useWorkspaceAccess()
   const result = useProjectRead<GitChanges>("project_changes", directory)
   const { refresh } = result
   const actionInProgress = useRef(false)

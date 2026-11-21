@@ -218,3 +218,32 @@ receipts/results and the shared context reader exposes the attributed replies.
 The timeline labels peer senders. Cancellation targets the individual run, and hub
 recovery never redispatches uncertain work. No automatic broadcast or reply loop is
 introduced. Compilation/static checks only; no live multi-agent runs or tests.
+
+## SSH execution hosts (Phase 7)
+
+In Settings → Agent → Execution hosts, add an existing Linux SSH alias or
+`user@host`, the absolute Node/Codex executables, and the executor's loopback port.
+The hub uses your existing SSH configuration with batch authentication and strict
+host-key checking. The remote machine needs Node 24+, Python 3 and Codex 0.171.0.
+Start `codex exec-server --listen ws://127.0.0.1:4222` on that machine first. If
+using capability-token authentication, enter its remote token-file path; the token
+is read into memory for the executor connection and is not persisted by Helios.
+“SSH verified” checks the machine and CLI; executor readiness is checked before a
+turn is dispatched.
+
+Map a project to its remote directory before executing any of its agents. The
+local project directory remains its desktop identity; file reads, search, changes,
+Git actions, terminals and loopback previews use the remote workspace. The native
+Codex session remains on the hub and each turn explicitly selects the verified
+remote environment. Remote contributor worktrees are not yet supported; use
+sequential participants or read-only peers on SSH workspaces. Moving existing
+sessions or copying workspace contents is outside this phase.
+
+SSH loss never starts local execution. Interrupted Git operations remain pending
+until you inspect the remote outcome and acknowledge it in Settings. They are not
+repeated automatically. After a hub restart, interrupted terminals require an
+explicit Restart after inspecting remote processes; shell commands are not
+replayed. Preview URLs must be loopback HTTP(S) URLs and use SSH forwarding.
+
+Validation used TypeScript, the renderer production build, Node syntax checks,
+and Python AST parsing. No tests or live SSH execution were run.

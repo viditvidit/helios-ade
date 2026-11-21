@@ -1,5 +1,5 @@
 import { ArrowDownDoubleIcon, ArrowUpDoubleIcon } from "@hugeicons/core-free-icons"
-import { invoke } from "@tauri-apps/api/core"
+import { useWorkspaceAccess } from "@/features/hub/workspace-access"
 import { useReducedMotion } from "motion/react"
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -107,6 +107,7 @@ function ProjectBranch({ directory, folder = "", level = 0, openFile, listings }
 }
 
 export function ProjectFiles({ directory, openFile, onRefresh }: { directory: string; openFile: (path: string) => void; onRefresh: () => void }) {
+  const { invoke } = useWorkspaceAccess()
   const [revision, setRevision] = useState(0)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [animateFolders, setAnimateFolders] = useState(true)

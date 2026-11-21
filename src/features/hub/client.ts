@@ -1,3 +1,5 @@
+import { invoke as nativeInvoke } from "@tauri-apps/api/core"
+import type { HostCatalog, WorkspaceAccess } from "@/shared/hosts"
 import type { Catalog, RunView, RuntimeView } from "@/shared/runtime"
 import { activeRun, CATALOG_VERSION } from "@/shared/runtime"
 import type { Model, WorkspaceRunner } from "@/shared/runner"
@@ -7,6 +9,48 @@ import { validateProjects } from "@/shared/hub"
 
 export class HubClient implements WorkspaceRunner {
   models: Model[] = []
+  hosts: HostCatalog = { hosts: [], locations: [] }
+  workspace: WorkspaceAccess = this.workspaceAccess()
+  private remoteTerminals = new Set<string>()
+  private terminalPolls = new Map<string, { owner: number; timer: ReturnType<typeof setInterval> }>()
+  private async workspaceInvoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
+    const sessionId = String(args.sessionId ?? "")
+    const remote = this.hosts.locations.some(l=>l.localDirectory===args.directory)
+    if (command === "terminal_attach" && remote) {
+      this.remoteTerminals.add(sessionId)
+      const previous = this.terminalPolls.get(sessionId); if(previous)clearInterval(previous.timer)
+      await this.api("/hosts/terminal/attach", { ...args, output: undefined })
+      let after=0, polling=false
+      const output=args.output as {onmessage:(event:unknown)=>void},owner=Number(args.owner)
+      const refresh=async()=>{
+        if(polling)return;polling=true
+        try {
+          const response=await this.api<{events:{sequence:number;type:string}[];gap:boolean}>(`/hosts/terminal/read?id=${encodeURIComponent(sessionId)}&owner=${owner}&after=${after}`)
+          if(this.terminalPolls.get(sessionId)?.owner!==owner)return
+          if(response.gap)output.onmessage({type:"data",bytes:Array.from(new TextEncoder().encode("\r\n[Earlier remote terminal output is unavailable]\r\n")),replay:true})
+          for(const event of response.events){output.onmessage(event);after=event.sequence}
+        } catch {if(this.terminalPolls.get(sessionId)?.owner===owner){clearInterval(this.terminalPolls.get(sessionId)!.timer);output.onmessage({type:"exit",code:null})}}
+        finally{polling=false}
+      }
+      this.terminalPolls.set(sessionId,{owner,timer:setInterval(()=>void refresh(),250)});void refresh();return undefined as T
+    }
+    if(command==="terminal_control"&&this.remoteTerminals.has(sessionId)){
+      const action=args.action as {kind:string},poll=this.terminalPolls.get(sessionId)!
+      if(poll && ["detach","close"].includes(action.kind))clearInterval(poll.timer)
+      return this.api<T>("/hosts/terminal/control",{...args,id:crypto.randomUUID()})
+    }
+    if(remote)return this.api<T>("/hosts/workspace",{...args,command,...(command==="project_git_action"?{id:crypto.randomUUID()}: {})})
+    return nativeInvoke<T>(command,args)
+  }
+  private workspaceAccess(): WorkspaceAccess {
+    return {
+      remote: directory => this.hosts.locations.some(l=>l.localDirectory===directory),
+      label: directory => { const location = this.hosts.locations.find(l=>l.localDirectory===directory); return location ? this.hosts.hosts.find(h=>h.id===location.hostId)?.name ?? "SSH unavailable" : "Local" },
+      invoke: <T,>(command: string, args: Record<string, unknown>) => this.workspaceInvoke<T>(command,args),
+      preview: (url, directory) => this.hosts.locations.some(l=>l.localDirectory===directory) ? this.api("/hosts/preview",{url,directory}) : Promise.resolve(url),
+    }
+  }
+  async refreshHosts() { this.hosts = await this.api<HostCatalog>("/hosts"); this.workspace = this.workspaceAccess(); return this.hosts }
   team: import("@/shared/team").TeamAccess = {
     list: async threadId => { await this.queue; return this.api(`/team?threadId=${encodeURIComponent(threadId)}`) },
     message: async input => { await this.queue; return this.api("/team/message", input) },
@@ -145,6 +189,7 @@ export class HubClient implements WorkspaceRunner {
       snapshot = await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
       this.revision = snapshot.revision
     }
+    await this.refreshHosts()
     this.runtime = await this.api<RuntimeView>("/runtime")
     localStorage.setItem(importKey, "complete")
     return this.restore(snapshot, local)

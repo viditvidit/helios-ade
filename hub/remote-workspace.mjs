@@ -1,0 +1,84 @@
+// Executed over SSH using the selected remote Node. Only a fixed operation vocabulary is accepted.
+import { realpath, readdir, readFile, stat, open } from 'node:fs/promises'
+import { resolve, relative, isAbsolute, sep } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+const execute = promisify(execFile)
+const input = JSON.parse(Buffer.from(process.argv[1], 'base64').toString('utf8'))
+const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,maxBuffer:8*1024*1024,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}})).stdout
+const git = (args) => run('git',['-c','core.hooksPath=/dev/null',...args],input.directory)
+async function main() {
+  if(input.command==='probe') {
+    if(process.platform!=='linux'||Number(process.versions.node.split('.')[0])<24) throw Error('Linux with Node.js 24 or newer is required')
+    const version=(await run(input.codex,['--version'])).trim()
+    return {version, token:input.tokenFile?(await readFile(input.tokenFile,'utf8')).trim():undefined}
+  }
+  const root=await realpath(input.directory)
+  const safe=async(path='',missing=false)=>{
+    if(typeof path!=='string'||path.includes('\0')) throw Error('Invalid workspace path')
+    const file=resolve(root,path)
+    const canonical=await realpath(file).catch(e=>{if(missing&&e.code==='ENOENT')return file;throw e})
+    const rel=relative(root,canonical)
+    if(rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel))throw Error('Path is outside the selected workspace')
+    return canonical
+  }
+  const text=async path=>{const file=await safe(path);if(!(await stat(file)).isFile())throw Error('Choose a regular file');const handle=await open(file,'r');try{const buffer=Buffer.alloc(131073),{bytesRead}=await handle.read(buffer,0,buffer.length,0),b=buffer.subarray(0,bytesRead);return {text:b.includes(0)?null:b.subarray(0,131072).toString('utf8'),truncated:bytesRead>131072}}finally{await handle.close()}}
+  if(input.command==='verify')return {directory:root}
+  if(input.command==='context')return {directory:root,head:(await git(['rev-parse','HEAD'])).trim(),status:(await git(['status','--porcelain'])).slice(0,5000),diff:(await git(['diff','--stat'])).slice(0,3000)}
+  if(input.command==='project_files') {const entries=await readdir(await safe(input.path),{withFileTypes:true});return {entries:entries.filter(e=>e.name!=='.git').slice(0,500).map(e=>({name:e.name,directory:e.isDirectory(),ignored:['node_modules','target','.venv','dist'].includes(e.name)})),truncated:entries.length>500}}
+  if(input.command==='project_file') {
+    await safe(input.path,true)
+    if(input.staged){const t=await git(['show',':'+input.path]);return {text:t.includes('\0')?null:t.slice(0,131072),truncated:t.length>131072}}
+    return text(input.path)
+  }
+  if(input.command==='chat_image'){const path=await safe(input.path),info=await stat(path);if(!info.isFile()||info.size>8*1024*1024)throw Error('Image is unavailable or exceeds 8 MB');const b=await readFile(path);if(b.length>8*1024*1024)throw Error('Image exceeds 8 MB');return [...b]}
+  if(input.command==='project_diff') {
+    await safe(input.path,true);if(input.previousPath)await safe(input.previousPath,true)
+    if(input.untracked)return {patch:'',preview:await text(input.path),truncated:false}
+    const patch=await git(['diff','--no-ext-diff','--no-textconv','--no-color','--relative',...(input.staged?['--cached']:[]),...(input.fullContext?['--unified=10000']:[]),'--',input.path,...(input.previousPath?[input.previousPath]:[])])
+    return {patch:patch.slice(0,131072),preview:null,truncated:patch.length>131072}
+  }
+  if(input.command==='project_changes') {
+    const status=await git(['status','--porcelain=v1','-z','--untracked-files=all'])
+    const records=status.split('\0').filter(Boolean),entries=[]
+    for(let i=0;i<records.length;i++){const r=records[i],index=r[0],worktree=r[1],path=r.slice(3),previous_path=index==='R'||index==='C'?records[++i]:null;entries.push({path,previous_path,index,worktree,deleted:index==='D'||worktree==='D',staged_counts:null,unstaged_counts:null})}
+    const branch=await git(['symbolic-ref','--quiet','--short','HEAD']).catch(()=>null)
+    return {repository:true,branch:branch?.trim()??(await git(['rev-parse','--short','HEAD'])).trim(),detached:!branch,has_staged:entries.some(e=>![' ','?'].includes(e.index)),entries:entries.slice(0,2000),total_files:entries.length,truncated:entries.length>2000,totals:null}
+  }
+  if(input.command==='project_branches')return {local:(await git(['for-each-ref','--format=%(refname:short)','refs/heads'])).trim().split('\n').filter(Boolean),remote:(await git(['for-each-ref','--format=%(refname:short)','refs/remotes'])).trim().split('\n').filter(Boolean),protected_branches:['main','master'],has_remote:!!(await git(['remote'])).trim()}
+  if(input.command==='project_search') {
+    const candidates=input.paths??(await git(['ls-files','-co','--exclude-standard','-z'])).split('\0').filter(Boolean)
+    if(typeof input.query!=='string'||input.query.length>1000)throw Error('Invalid search')
+    const entries=[],query=input.query.toLowerCase();let scanned=0
+    for(const path of candidates.slice(0,5000)) {
+      scanned++;if(entries.length>=200)break
+      if(!input.contents){if(path.toLowerCase().includes(query))entries.push({path,line:null,excerpt:null});continue}
+      try {const preview=await text(path);if(!preview.text)continue;const lines=preview.text.split('\n'),line=lines.findIndex(l=>l.toLowerCase().includes(query));if(line>=0)entries.push({path,line:line+1,excerpt:lines[line].slice(0,300)})}catch{}
+    }
+    return {entries,limited:scanned<candidates.length||entries.length>=200}
+  }
+  if(input.command==='project_git_action') {
+    const a=input.action;let args
+    if(a.kind==='stage'||a.kind==='unstage'){await safe(a.path,true);if(a.previousPath)await safe(a.previousPath,true);args=[...(a.kind==='stage'?['add','-A']:(await git(['rev-parse','--verify','HEAD']).then(()=>true,()=>false)?['restore','--staged']:['rm','--cached','-f'])),'--',a.path,...(a.previousPath?[a.previousPath]:[])]}
+    else if(a.kind==='commit'){if(typeof a.message!=='string'||!a.message.trim())throw Error('Enter a commit message');args=['commit','-m',a.message]}
+    else if(a.kind==='fetch'||a.kind==='pull')args=a.kind==='pull'?['pull','--ff-only']:['fetch']
+    else if(a.kind==='push'){
+      const branch=(await git(['symbolic-ref','--quiet','HEAD'])).trim(),name=branch.replace(/^refs\/heads\//,''),remotes=(await git(['remote'])).trim().split('\n').filter(Boolean)
+      const configured=(await git(['config','--get',`branch.${name}.remote`]).catch(()=>'' )).trim(),remote=remotes.includes(configured)?configured:remotes.includes('origin')?'origin':remotes.length===1?remotes[0]:null
+      if(!remote)throw Error('Configure a Git remote before pushing')
+      const merge=(await git(['config','--get',`branch.${name}.merge`]).catch(()=>'' )).trim(),destination=remote===configured&&merge.startsWith('refs/heads/')?merge:branch
+      await git(['check-ref-format',destination]);args=['-c',`remote.${remote}.mirror=false`,'push','--no-force','--no-follow-tags','--no-recurse-submodules','--set-upstream','--',remote,`${branch}:${destination}`]
+    }
+    else if(['switchBranch','createBranch','renameBranch','deleteBranch'].includes(a.kind)){
+      const name=a.name;if(typeof name!=='string'||name.startsWith('-'))throw Error('Enter a valid branch name')
+      const ref=`refs/${a.remote?'remotes':'heads'}/${name}`;await git(['check-ref-format',ref])
+      if(a.kind==='switchBranch'){await git(['show-ref','--verify','--',ref]);args=['switch','--no-overwrite-ignore','--no-recurse-submodules',a.remote?'--track':'--no-guess',a.remote?ref:name]}
+      else if(a.kind==='createBranch')args=['switch','--no-overwrite-ignore','--no-recurse-submodules','-c',name]
+      else {if(['main','master'].includes(name.toLowerCase()))throw Error('Protected branches cannot be renamed or deleted');if(a.kind==='deleteBranch')args=['branch','-d','--',name];else {if(typeof a.newName!=='string'||a.newName.startsWith('-'))throw Error('Enter a valid branch name');await git(['check-ref-format',`refs/heads/${a.newName}`]);args=['branch','-m','--',name,a.newName]}}
+    }
+    else throw Error('Unsupported Git action')
+    await git(args);return null
+  }
+  throw Error('Unsupported remote workspace operation')
+}
+try {console.log(JSON.stringify({result:await main()}))}catch(error){console.log(JSON.stringify({error:error.message}));process.exitCode=1}
