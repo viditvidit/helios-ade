@@ -109,8 +109,14 @@ const server = createServer(async (request, response) => {
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
           case "/devices/connect": result = await devices.connect(input.hostId); break
-          case "/devices/setup-project": result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory); break
-          case "/devices/bind": result = await devices.bind(input.projectId, input.hostId, input.directory); break
+          case "/devices/setup-project":
+            result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory)
+            if (input.useDeviceAccount === true) hosts.accountSource(input.hostId, "device")
+            break
+          case "/devices/bind":
+            result = await devices.bind(input.projectId, input.hostId, input.directory)
+            hosts.accountSource(input.hostId, "device")
+            break
           case "/devices/workspace": result = await deviceWorkbench.operation(input); break
           case "/devices/preview": result = await deviceWorkbench.preview(input); break
           case "/devices/terminal/attach": result = await deviceWorkbench.attach(input); break
@@ -143,13 +149,13 @@ const server = createServer(async (request, response) => {
             if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before removing it")
             result = hosts.remove(input.id); break
           case "/hosts/workspace": {
-            const location = hosts.locations().find(l => l.localDirectory === input.directory)
+            const location = hosts.workspace(input.directory, input.hostId)
             if (!location) throw new Error("Remote workspace mapping unavailable")
             if (input.command === "project_git_action" && (runtime.workspaceActive(input.directory) || runtime.workspaceLocked(input.directory))) throw new Error("Stop or reconcile active workspace work first")
             result = await hosts.operation(input); break
           }
           case "/hosts/preview": {
-            const location = hosts.locations().find(l => l.localDirectory === input.directory)
+            const location = hosts.workspace(input.directory, input.hostId)
             if (!location) throw new Error("Remote preview host unavailable")
             result = await hosts.preview(location.hostId, input.url); break
           }

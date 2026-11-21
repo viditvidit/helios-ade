@@ -16,7 +16,7 @@ export class Devices {
   private connecting = new Map<string, Promise<DeviceCatalog>>()
   constructor(store: Store, hosts: Hosts) {
     this.store = store; this.hosts = hosts
-    store.db.exec('CREATE TABLE IF NOT EXISTS devices(host_id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS device_workspaces(project_id TEXT NOT NULL,host_id TEXT NOT NULL,directory TEXT NOT NULL,PRIMARY KEY(project_id,host_id))')
+    store.db.exec('CREATE TABLE IF NOT EXISTS devices(host_id TEXT PRIMARY KEY,data TEXT NOT NULL)')
   }
   private connections(): DeviceConnection[] { return this.store.db.prepare('SELECT data FROM devices').all().map(r => JSON.parse(String(r.data))) }
   private save(device: DeviceConnection) { this.store.db.prepare('INSERT INTO devices VALUES (?,?) ON CONFLICT(host_id) DO UPDATE SET data=excluded.data').run(device.hostId, JSON.stringify(device)) }
@@ -98,11 +98,8 @@ export class Devices {
   async bind(projectId: string, hostId: string, directory: string) {
     this.connection(hostId)
     if (typeof directory !== 'string' || !directory.startsWith('/') || !this.store.db.prepare('SELECT 1 FROM projects WHERE id=?').get(projectId)) throw new Error('Select a project and an absolute path on the device')
-    const used = () => this.store.db.prepare('SELECT account_id FROM participants p JOIN threads t ON t.id=p.thread_id WHERE t.project_id=?').all(projectId).some(p => accountDevice(String(p.account_id))?.hostId === hostId)
-    if (used()) throw new Error('This device already has participants in the project. Keep their original workspace.')
     const checked = await this.call<{ directory: string }>(hostId, '/device/workspace', { command: 'verify', directory })
-    if (used()) throw new Error('A participant was added while checking this workspace; the mapping was not changed')
-    this.store.db.prepare('INSERT INTO device_workspaces VALUES (?,?,?) ON CONFLICT(project_id,host_id) DO UPDATE SET directory=excluded.directory').run(projectId, hostId, checked.directory)
+    this.hosts.linkWorkspace(projectId, hostId, checked.directory)
     return this.catalog()
   }
 }

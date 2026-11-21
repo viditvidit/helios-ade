@@ -1,11 +1,11 @@
 // Executed over SSH using the selected remote Node. Only a fixed operation vocabulary is accepted.
 import { realpath, readdir, readFile, stat, open } from 'node:fs/promises'
-import { resolve, relative, isAbsolute, sep } from 'node:path'
+import { resolve, relative, dirname, isAbsolute, sep } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 const execute = promisify(execFile)
 const input = JSON.parse(Buffer.from(process.argv[1], 'base64').toString('utf8'))
-const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,maxBuffer:8*1024*1024,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}})).stdout
+const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,maxBuffer:8*1024*1024,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',LC_ALL:'C'}})).stdout
 const git = (args) => run('git',['-c','core.hooksPath=/dev/null',...args],input.directory)
 async function main() {
   if(input.command==='probe') {
@@ -14,6 +14,10 @@ async function main() {
     return {version, token:input.tokenFile?(await readFile(input.tokenFile,'utf8')).trim():undefined}
   }
   const root=await realpath(input.directory)
+  // Keep Git discovery inside a copied project even if its parent is a repository.
+  if (await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {
+    process.env.GIT_CEILING_DIRECTORIES = dirname(root)
+  }
   const safe=async(path='',missing=false)=>{
     if(typeof path!=='string'||path.includes('\0')) throw Error('Invalid workspace path')
     const file=resolve(root,path)
@@ -24,6 +28,16 @@ async function main() {
   }
   const text=async path=>{const file=await safe(path);if(!(await stat(file)).isFile())throw Error('Choose a regular file');const handle=await open(file,'r');try{const buffer=Buffer.alloc(131073),{bytesRead}=await handle.read(buffer,0,buffer.length,0),b=buffer.subarray(0,bytesRead);return {text:b.includes(0)?null:b.subarray(0,131072).toString('utf8'),truncated:bytesRead>131072}}finally{await handle.close()}}
   if(input.command==='verify')return {directory:root}
+  if (input.command === 'context' || input.command === 'project_changes') {
+    const repository = await git(['rev-parse', '--is-inside-work-tree']).catch(error => {
+      if (error.code === 'ENOENT' || error.stderr?.includes('not a git repository')) return ''
+      throw error
+    })
+    if (repository.trim() !== 'true') {
+      if (input.command === 'context') return { directory: root, repository: false }
+      return { repository: false, branch: null, detached: false, has_staged: false, entries: [], total_files: 0, truncated: false, totals: null }
+    }
+  }
   if(input.command==='context')return {directory:root,head:(await git(['rev-parse','HEAD'])).trim(),status:(await git(['status','--porcelain'])).slice(0,5000),diff:(await git(['diff','--stat'])).slice(0,3000)}
   if(input.command==='project_files') {const entries=await readdir(await safe(input.path),{withFileTypes:true});return {entries:entries.filter(e=>e.name!=='.git').slice(0,500).map(e=>({name:e.name,directory:e.isDirectory(),ignored:['node_modules','target','.venv','dist'].includes(e.name)})),truncated:entries.length>500}}
   if(input.command==='project_file') {

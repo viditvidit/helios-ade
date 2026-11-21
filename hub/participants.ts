@@ -37,12 +37,15 @@ export class Participants {
     this.store.db.prepare("INSERT INTO participants(id,thread_id,name,account_id,model_id) VALUES (?,?,?,?,?)").run(input.id, input.threadId, input.name.trim(), accountId, input.modelId)
     return this.list(input.threadId)
   }
-  resolve(threadId: string, id: string | undefined, modelId: string) {
+  resolve(threadId: string, id: string | undefined, modelId: string, matchAccount = false) {
     const members = this.list(threadId)
-    const member = id ? members.find(p => p.id === id) : members[0]
+    const member = id ? members.find(p => p.id === id) : matchAccount ? members.find(p => p.accountId === modelId.split("/")[0]) : members[0]
     if (id && !member) throw new Error("Participant is unavailable. Reload the chat and select a participant.")
     if (member && member.accountId !== modelId.split("/")[0]) throw new Error("This participant uses another account. Add or select a participant for that account.")
-    return member ?? this.add({ id: randomUUID(), threadId, name: "Codex", modelId })[0]
+    if (member) return member
+    let name = "Codex"
+    for (let index = 2; members.some(p => p.name.toLowerCase() === name.toLowerCase()); index++) name = `Codex ${index}`
+    return this.add({ id: randomUUID(), threadId, name, modelId }).at(-1)!
   }
   bind(id: string, nativeId: string) {
     const row = this.store.db.prepare("SELECT native_id FROM participants WHERE id=?").get(id)

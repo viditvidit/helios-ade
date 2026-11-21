@@ -242,14 +242,23 @@ export class Runtime {
     if (!thread || (!assignment && realpathSync(String(thread.directory)) !== realpathSync(input.directory))) throw new Error("Save this thread in its project before running")
     const accountId = input.modelId.split("/")[0]
     const device = accountDevice(accountId)
-    const execution = device ? this.devices!.location(input.threadId, device.hostId) : this.executionHosts?.location(input.threadId)
+    let execution: { hostId: string; directory: string } | undefined
+    if (input.computerId === undefined) {
+      execution = device ? this.devices!.location(input.threadId, device.hostId) : this.executionHosts?.location(input.threadId)
+    } else {
+      const host = input.computerId === "local" ? undefined : this.executionHosts?.host(input.computerId)
+      if (input.computerId !== "local" && !host) throw new Error("Selected computer unavailable")
+      const accountHost = host?.accountSource === "device" ? host.id : undefined
+      if (device?.hostId !== accountHost) throw new Error("The selected account does not match this computer’s configuration. Refresh Devices and select its account.")
+      if (host) execution = this.devices!.location(input.threadId, host.id)
+    }
     const physicalDirectory = device && assignment?.workspace ? assignment.workspace : execution?.directory ?? input.directory
     if ((!assignment && this.workspaceLocked(input.directory)) || [...this.runs.values()].some(r => activeRun(r.state) && ((!assignment && !r.assignmentId && r.threadId === input.threadId) || (input.participantId && r.participantId === input.participantId) || (!((assignment?.senderId || injectedContext) && input.mode === "plan" && r.request.mode === "plan") && (r.hostId ?? "local") === (execution?.hostId ?? "local") && (r.executionDirectory ?? realpathSync(r.request.directory)) === physicalDirectory)))) throw new Error("This workspace has active or uncertain work; resolve it first")
     if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("This imported chat is history-only. Native source ownership has not been established; no new session was started.")
     if (![...this.accounts(), ...(this.devices?.accounts() ?? [])].some(a => a.id === accountId) || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
     if (execution && !device && assignment && !assignment.senderId) throw new Error("Remote contributor worktrees are not supported yet; use sequential participants on this host")
-    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId)
+    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined)
     if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
@@ -270,7 +279,7 @@ export class Runtime {
     if (run.runtimeHostId) {
       const device = accountDevice(run.accountId)!
       const input: DeviceRun = { coordinatorId: this.store.hubId, participantName: member.name, nativeId: member.nativeId, context: run.context.text,
-        request: { ...run.request, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
+        request: { ...run.request, computerId: "local", participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)
       const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/runs", input)
       this.acceptDevice(run.runtimeHostId, result)
