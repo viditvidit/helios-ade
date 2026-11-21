@@ -2,6 +2,7 @@ import type { Store } from './store.ts'
 import type { Runtime } from './runtime.ts'
 import type { Devices } from './devices.ts'
 import type { Hosts } from './hosts.ts'
+import { activeRun } from '../src/shared/runtime.ts'
 import { accountDevice } from '../src/shared/devices.ts'
 
 type Scope = { threadId: string; participantId?: string; modelId?: string; hostId?: string }
@@ -20,15 +21,16 @@ export class DeviceWorkbench {
     const member = input.participantId ? members.find(m => m.id === input.participantId) : members[0]
     if (input.participantId && !member) throw new Error('Selected participant unavailable')
     const device = accountDevice(member?.accountId ?? input.modelId?.split('/')[0] ?? '')
-    if (!device) throw new Error('Select a participant owned by a connected device')
-    const location = this.devices.location(input.threadId, device.hostId)
-    const runs = this.runtime.view().runs.filter(r => r.participantId === member?.id && r.runtimeHostId === device.hostId)
-    const directory = runs.at(-1)?.executionDirectory ?? location.directory
-    return { hostId: device.hostId, directory }
+    const runs = this.runtime.view().runs.filter(r => r.threadId === input.threadId && r.participantId === member?.id)
+    const run = runs.findLast(r => activeRun(r.state)) ?? runs.at(-1)
+    const hostId = device?.hostId ?? run?.hostId
+    if (!hostId) throw new Error('The participant has no remote workspace')
+    const location = this.devices.location(input.threadId, hostId)
+    return { hostId, directory: run?.hostId === hostId ? run.executionDirectory ?? location.directory : location.directory }
   }
   async operation(input: Scope & { id?: string; directory: string; command: string; [key: string]: unknown }) {
     const location = this.target(input)
-    if (input.command === 'project_git_action' && (this.runtime.workspaceActive(input.directory) || this.runtime.workspaceLocked(input.directory))) throw new Error('Stop or reconcile active workspace work before changing Git state')
+    if (input.command === 'project_git_action' && (this.runtime.workspaceActive(input.directory) || this.runtime.workspaceLocked(input.directory) || this.runtime.view().runs.some(run => activeRun(run.state) && run.hostId === location.hostId && run.executionDirectory === location.directory))) throw new Error('Stop or reconcile active workspace work before changing Git state')
     return this.hosts.at(location, input)
   }
   preview(input: Scope & { url: string }) { return this.hosts.preview(this.target(input).hostId, input.url) }

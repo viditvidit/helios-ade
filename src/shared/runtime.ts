@@ -1,26 +1,49 @@
 import type { DeviceKind } from "./devices.js"
-import type { Mode, Model, TranscriptPart } from "./runner.js"
+import type { ChatOperation, Mode, Model, TranscriptPart } from "./runner.js"
 import type { SavedTurn } from "./hub.js"
 
-export type RunRequest = { id: string; threadId: string; computerId?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string }
+export type RunRequest = { id: string; threadId: string; computerId?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; serviceTier?: "priority" | "default"; operation?: ChatOperation }
 export type RunState = "starting" | "running" | "completed" | "interrupted" | "failed" | "uncertain"
-export type RunView = { runtimeHostId?: string; hostId?: string; executionDirectory?: string; assignmentId?: string; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; state: RunState; turn: SavedTurn; sequence: number }
+export type RunView = { runtimeHostId?: string; hostId?: string; executionDirectory?: string; assignmentId?: string; sideChat?: true; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; state: RunState; turn: SavedTurn; sequence: number }
 export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; questions?: { id: string; question: string; isSecret?: boolean; options?: { label: string; description: string }[] | null }[] }
 export type RuntimeView = { runs: RunView[]; approvals: Approval[] }
 export type AccountView = { hostId?: string; hostName?: string; id: string; name: string; home: string; source: "detected" | "managed"; identity?: string; plan?: string; error?: string }
-export const CATALOG_VERSION = 2
+export const CATALOG_VERSION = 5
 export type Catalog = { deviceKind?: DeviceKind; version?: number; removedAccounts?: AccountView[]; accounts: AccountView[]; models: Model[]; detection?: { binary: string; error?: string; homeFound: boolean } }
 export const activeRun = (state: RunState) => state === "starting" || state === "running" || state === "uncertain"
-export type NativeItem = { id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; aggregatedOutput?: string; tool?: string; result?: unknown; changes?: unknown }
+export type NativeItem = { id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; aggregatedOutput?: string; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; query?: string | null }[] }
 export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
 
+function activityTitle(item: NativeItem): string {
+  if (item.type === "commandExecution") {
+    const action = item.commandActions?.find(action => action.type !== "unknown")
+    if (action?.type === "read") return action.name ? `Reading ${action.name}` : "Reading files…"
+    if (action?.type === "listFiles") return "Listing files…"
+    if (action?.type === "search") return action.query ? `Searching for “${action.query}”` : "Searching files…"
+    return "Running a command…"
+  }
+  if (item.type === "fileChange") return "Applying file changes…"
+  if (item.type === "webSearch") return item.query ? `Searching the web for “${item.query}”` : "Searching the web…"
+  if (item.arguments && typeof item.arguments === "object") {
+    const args = item.arguments as Record<string, unknown>
+    const title = [args.title, args.description].find(value => typeof value === "string" && value.trim())
+    if (typeof title === "string") return title.trim().split("\n", 1)[0]
+  }
+  return item.tool ? `Running ${item.tool.replaceAll("_", " ")}…` : "Calling a tool…"
+}
+
 function itemPart(item: NativeItem): TranscriptPart | undefined {
+  if (item.type === "exitedReviewMode" && item.status === "completed" && item.review) return { type: "text", text: item.review }
+  if (item.type === "contextCompaction") return item.status === "inProgress"
+    ? { type: "tool", name: "Context compaction", status: item.status, output: "", activity: "Compacting context…" }
+    : { type: "text", text: "Context compacted." }
   if (item.type === "agentMessage") return { type: "text", text: item.text ?? "", ...(item.phase === "commentary" ? { phase: "commentary" } : {}) }
   if (item.type === "plan" && typeof item.text === "string" && item.text.trim()) return { type: "text", text: proposedPlanText(item.text) }
   if (item.type === "reasoning" && Array.isArray(item.summary)) return { type: "text", text: item.summary.filter(s => typeof s === "string").join("\n\n"), phase: "reasoning" }
   if (["commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"].includes(item.type)) return {
     type: "tool", name: item.command ?? item.tool ?? item.type, status: item.status ?? "completed",
     output: item.aggregatedOutput ?? (item.result !== undefined ? JSON.stringify(item.result) : item.changes !== undefined ? JSON.stringify(item.changes) : ""),
+    ...(item.status === "inProgress" ? { activity: activityTitle(item) } : {}),
   }
 }
 

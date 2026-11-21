@@ -5,7 +5,18 @@ loopback hub. The client implements the shared workspace runner and supplies
 snapshots, runs, source chats, and device operations. The desktop can still open
 projects and save drafts before connecting.
 
+Resuming a linked local Codex chat binds its native session through the hub. The
+source reader supplies the original transcript and the runner supplies new turns.
+
 This feature supplies the connection, agent, import, device, and project panels
 to Settings. It routes workbench requests to the selected local or remote workspace
 and shows runtime approval and recovery controls. The [hub service](../../../hub/README.md)
 owns persisted accounts, sessions, receipts, and device connections.
+Agent questions display answer choices and their descriptions in a vertical list,
+with a separate entry for a custom answer.
+
+The runtime client looks up enabled Codex skills for the composer and sends
+native goal, compaction, and review requests through the ordinary run queue.
+Fast uses the selected model’s advertised service tier.
+
+The project settings panel can watch app ports and show the receiving address for a preview on a linked computer. [Preview tunnel usage](../../../features.md#preview-tunnels-for-cross-device-testing)
