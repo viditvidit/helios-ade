@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
+import { Add01Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
+import { Icon } from "@/components/ui/icon"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -37,10 +39,11 @@ export function ParticipantPicker({ access, threadId, members, selected, models,
   const [error, setError] = useState("")
   const [commandId, setCommandId] = useState(() => crypto.randomUUID())
   const model = modelId ?? models[0]?.id
-  return <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+  return <div className="participant-controls">
     <label htmlFor={`participant-${threadId}`} className="text-muted-foreground">Participant</label>
     <select id={`participant-${threadId}`} value={selected ?? ""} disabled={disabled || !members.length}
-      className="min-w-0 max-w-56 rounded-md border bg-card px-2 py-1 text-sm focus-visible:bg-accent" onChange={event => {
+      title={members.find(member => member.id === selected)?.name}
+      className="participant-select" onChange={event => {
         const member = members.find(member => member.id === event.target.value)
         if (member) choose(member)
       }}>
@@ -48,7 +51,7 @@ export function ParticipantPicker({ access, threadId, members, selected, models,
       {members.map(member => <option key={member.id} value={member.id}>{member.name}{member.runtimeHostId ? ` · ${models.find(m => m.id === member.modelId)?.provider?.split(" · ")[0] ?? "Remote device"}` : ""}</option>)}
     </select>
     <Dialog open={open} onOpenChange={next => { if (saving) return; setOpen(next); if (next) { setName(""); setError(""); setModelId(undefined); setCommandId(crypto.randomUUID()) } }}>
-      <DialogTrigger asChild><Button type="button" size="xs" variant="ghost" disabled={disabled || !models.length}>Add participant</Button></DialogTrigger>
+      <DialogTrigger asChild><Button type="button" size="icon-xs" variant="ghost" title="Add participant" aria-label="Add participant" disabled={disabled || !models.length}><Icon icon={Add01Icon} /></Button></DialogTrigger>
       <DialogContent showCloseButton={!saving} className="motion-reduce:animate-none" overlayClassName="motion-reduce:animate-none">
         <DialogHeader><DialogTitle>Add participant</DialogTitle><DialogDescription>Choose an account on this computer or a connected device. Each participant keeps its own session and receives the shared context.</DialogDescription></DialogHeader>
         <form className="flex flex-col gap-3" onSubmit={async event => {

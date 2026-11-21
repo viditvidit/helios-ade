@@ -58,17 +58,19 @@ export function ProjectFile({ directory, path, revision, staged, refreshKey }: {
         if (showDiff) diffSource.refresh()
       }}>Refresh</Button>
     </div>
-    {showDiff ? <div className="file-full-diff"><DiffSource {...diffSource} wrap={wrap} match={match} /></div>
-      : image ? <div className="p-4"><ChatImage key={`${refreshKey}:${previewRevision}`} directory={directory} source={path} alt={path} /></div>
-      : error ? <p role="alert" className="inspector-note">{error}</p>
-      : !data ? loading
-      : data.text === null ? <p className="inspector-note">Text preview is unavailable for this file.</p>
-      : !data.text ? <p className="inspector-note">Empty file.</p>
-      : <Suspense fallback={loading}>{showPreview
-          ? <FileMarkdown text={data.text} />
-          : <FileSource text={data.text} grammar={type.grammar} wrap={wrap} match={match} />}
-        </Suspense>}
-    {!showDiff && data?.truncated && <p className="inspector-note">Showing the first 128 KB.</p>}
+    <div className="file-viewer">
+      {showDiff ? <DiffSource {...diffSource} wrap={wrap} match={match} />
+        : image ? <div className="overflow-auto p-4"><ChatImage key={`${refreshKey}:${previewRevision}`} directory={directory} source={path} alt={path} /></div>
+        : error ? <p role="alert" className="inspector-note">{error}</p>
+        : !data ? loading
+        : data.text === null ? <p className="inspector-note">Text preview is unavailable for this file.</p>
+        : !data.text ? <p className="inspector-note">Empty file.</p>
+        : <Suspense fallback={loading}>{showPreview
+            ? <FileMarkdown text={data.text} />
+            : <FileSource text={data.text} grammar={type.grammar} wrap={wrap} match={match} />}
+          </Suspense>}
+      {!showDiff && data?.truncated && <p className="inspector-note">Showing the first 128 KB.</p>}
+    </div>
   </>
 }
 

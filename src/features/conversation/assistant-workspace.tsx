@@ -1,11 +1,12 @@
 import { accountDevice } from "@/shared/devices"
-import { AlertCircleIcon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowUp02Icon, ArrowUpRight01Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./use-chat-scroll"
 import { useContext, useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { useWorkspaceAccess } from "@/features/hub/workspace-access"
 import { MessageFiles } from "./message-text"
 import { SourceImageContext } from "./chat-image"
+import { PromptMentions } from "./prompt-mentions"
 import { TeamPanel } from "./team-panel"
 import { ParticipantPicker, useParticipants } from "./participant-picker"
 import type { ReactNode } from "react"
@@ -18,7 +19,7 @@ import { Message, MessageContent } from "@/components/ui/message"
 import { Spinner } from "@/components/ui/spinner"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/workspace-branch"
-import { InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
+import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ModelPicker } from "@/components/model-picker"
 import { usePreferences } from "@/shared/preferences"
@@ -88,26 +89,50 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
     </div>
   </header>
 
-  const composer = session.importInfo ? <p className="composer-meta">{session.importInfo.sourceName || "Codex"} chat · {sourceError && remoteSource ? "Source unavailable" : "History only"}{remoteSource && " · Native ownership unverified"}</p> : <div className="composer-position">
+  const openInCodex = !empty && nativeId && !remoteSource ? <Button asChild variant="ghost" size="xs">
+    <a className="open-in-codex" aria-label="Open in Codex" title="Open in Codex" href={`codex://threads/${encodeURIComponent(nativeId)}`} onClick={event => {
+      if (!isTauri()) return
+      event.preventDefault()
+      setOpenError("")
+      void invoke("open_codex_thread", { id: nativeId }).catch(() => setOpenError("Could not open Codex. Check that the desktop app is installed and try again."))
+    }}><Icon icon={ArrowUpRight01Icon} />Open in Codex</a>
+  </Button> : null
+  const openNotice = openError && <p role="alert" className="wrap-anywhere text-xs text-destructive">{openError}</p>
+  const actions = (runner?.team || openInCodex) && <div className="chat-control-actions">
+    {runner?.team && <TeamPanel access={runner.team} threadId={session.id} members={participants.members} />}
+    {openInCodex}
+  </div>
+  const controls = (runner?.participants || actions) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
     {runner?.participants && <ParticipantPicker access={runner.participants} threadId={session.id} members={members} selected={selectedId} models={accountModels}
       disabled={running || updatingFiles || participants.loading || Boolean(participants.error)} added={participants.setMembers}
       choose={member => edit({ participantId: member.id, modelId: member.modelId })} />}
+    {actions}
+  </div>
+
+  const composer = session.importInfo ? <div className="composer-position">
+    {openNotice}
+    <div className="chat-controls justify-end">
+      <p className="composer-meta">{session.importInfo.sourceName || "Codex"} chat · {sourceError && remoteSource ? "Source unavailable" : "History only"}{remoteSource && " · Native ownership unverified"}</p>
+      {openInCodex}
+    </div>
+  </div> : <div className="composer-position">
     {participants.loading && <p role="status" className="mb-2 text-xs text-muted-foreground">Loading participants…</p>}
     {participants.error && <p role="alert" className="mb-2 text-sm text-destructive">
       {participants.error}<Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry</Button>
     </p>}
     {runner?.participants && !participants.loading && !models.length && <p className="mb-2 text-xs text-muted-foreground">No models available for the selected account. Check its connection in Settings → Agents.</p>}
-    {runner?.team && <div className="mb-2"><TeamPanel access={runner.team} threadId={session.id} members={participants.members} /></div>}
+    {openNotice}
     {runtimeRequests}
-    <form aria-label="Prompt composer" onSubmit={(event) => {
-      event.preventDefault()
-      if (canSend) void send(session.draft)
-    }}>
-      <div className="chat-composer">
-        <InputGroupTextarea rows={2} aria-label="Prompt"
+    {controls}
+    <div className="chat-composer">
+      <form aria-label="Prompt composer" onSubmit={(event) => {
+        event.preventDefault()
+        if (canSend) void send(session.draft)
+      }}>
+        <PromptMentions directory={directory} computers={runner?.computers} rows={2} aria-label="Prompt"
           placeholder={empty ? "Describe a change, ask a question, or paste an issue…" : "Send a follow-up…"}
           className="composer-input" value={session.draft}
-          onChange={(event) => edit({ draft: event.currentTarget.value })}
+          change={(draft) => edit({ draft })}
           onKeyDown={(event) => {
             const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
             if (event.key !== "Enter" || event.shiftKey || event.altKey || composing) return
@@ -132,8 +157,8 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
             : <InputGroupButton className="composer-action" size="icon-sm" variant="default" type="submit" disabled={!canSend}
                 title={runner ? "Send prompt" : "Runner disconnected"} aria-label="Send prompt"><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
         </InputGroupAddon>
-      </div>
-    </form>
+      </form>
+    </div>
     {!runner && <p className="composer-meta">Runner disconnected</p>}
   </div>
 
@@ -186,15 +211,6 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
       <Button size="xs" variant="outline" tabIndex={atLatest ? -1 : 0} onClick={latest}>Latest</Button>
     </div>
     </div>
-    {nativeId && !remoteSource && <div className="flex items-center justify-end gap-2 px-4">
-      {openError && <span role="alert" className="text-xs text-destructive">{openError}</span>}
-      <Button asChild variant="ghost" size="xs"><a href={`codex://threads/${encodeURIComponent(nativeId)}`} onClick={event => {
-        if (!isTauri()) return
-        event.preventDefault()
-        setOpenError("")
-        void invoke("open_codex_thread", { id: nativeId }).catch(() => setOpenError("Could not open the Codex desktop app."))
-      }}>Open in Codex</a></Button>
-    </div>}
     {composer}
   </div>
 }

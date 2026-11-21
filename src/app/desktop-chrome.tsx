@@ -63,7 +63,7 @@ export function Titlebar({ workspaceKey, computerSelector, project, session, wor
     <div className="titlebar-actions">
       {computerSelector}
       {project && workingTree.data?.repository && <GitMenu key={`${project.directory}:${workspaceKey ?? "default"}`} directory={project.directory} workingTree={workingTree} running={running} />}
-      {sideChats.length > 0 && <DropdownMenu.Root>
+      {sideChats.length > 0 && <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild><IconButton label="Side chats" tooltip={false}><Icon icon={MessageMultiple01Icon} /></IconButton></DropdownMenu.Trigger>
         <MenuContent>
           <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Side chats</DropdownMenu.Label>
@@ -126,7 +126,7 @@ export function Sidebar({ projects, project, opening, running, connected, remote
       </div>
     </header>
     <div className="project-navigation no-scrollbar">
-      {projects.length > 0 && <DropdownMenu.Root>
+      {projects.length > 0 && <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild>
           <Button variant="outline" className="project-picker" aria-label={project ? "Switch project, " + projectName(project.directory) : "Choose project"}>
             <Icon icon={Folder01Icon} />

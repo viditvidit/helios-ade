@@ -28,7 +28,7 @@ export function ComputerSelector({ directory, label, selected, list, onSelect, o
       if (id === request.current) { setComputers([]); setError(error instanceof Error ? error.message : "Could not load computers") }
     } finally { if (id === request.current) setPending(false) }
   }
-  return <DropdownMenu.Root onOpenChange={open => void refresh(open)}>
+  return <DropdownMenu.Root modal={false} onOpenChange={open => void refresh(open)}>
     <DropdownMenu.Trigger asChild>
       <Button variant="ghost" size="sm" className="titlebar-computer" aria-label={`Computer: ${selected?.name ?? label}`}>
         <Icon icon={ComputerIcon} /><span className="truncate">{selected?.name ?? label}</span><Icon icon={ArrowDown01Icon} size={14} />
