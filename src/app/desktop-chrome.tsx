@@ -82,7 +82,7 @@ type SidebarProps = {
 
 export function Sidebar({ projects, project, opening, running, connected, browse, selectProject, selectSession, addSession, search, onChatAction, openSettings }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
-  const sessions = recentSessions(project?.sessions ?? [])
+  const sessions = recentSessions(project?.sessions ?? []).filter(session => !session.importInfo?.parentNativeId || !project?.sessions.some(parent => parent.id !== session.id && parent.importInfo?.nativeId === session.importInfo!.parentNativeId))
   const current = sessions.find((session) => session.id === project?.active)
   const active = sessions.filter((session) => {
     const { tone } = sessionStatus(session, running.has(session.id))

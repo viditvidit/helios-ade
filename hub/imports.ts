@@ -23,15 +23,40 @@ export class Imports {
     try { return { ...await this.provider.discover(this.account(id).home), capabilities: this.provider.capabilities } }
     catch (error) { throw new Error(`Source unavailable. Check the account location and try again. ${error instanceof Error ? error.message : ""}`) }
   }
-  async import(input: { accountId: unknown; expectedRevision: number; selections: ImportSelection[] }) {
-    if (!Number.isSafeInteger(input.expectedRevision) || !Array.isArray(input.selections) || !input.selections.length || input.selections.length > 20) throw new Error("Select 1–20 conversations")
+  async read(id: unknown) {
+    if (typeof id !== "string") throw new Error("Invalid chat identity")
+    const source = this.store.db.prepare("SELECT i.* FROM imports i JOIN threads t ON t.id=i.thread_id WHERE i.thread_id=? AND i.provider='codex'").get(id)
+    const homes = await Promise.all(this.runtime.accounts().map(account => realpath(account.home).catch(() => undefined)))
+    if (!source || !homes.includes(String(source.home))) throw new Error("Connect this chat’s Codex account to read it")
+    const found = await this.provider.discover(String(source.home))
+    const candidate = found.conversations.find(chat => chat.nativeId === source.native_id)
+    if (!candidate) throw new Error("This chat is no longer available in Codex. Refresh chats in Settings.")
+    const history = await this.provider.read(String(source.home), candidate.key)
+    if (history.nativeId !== source.native_id) throw new Error("The source chat identity changed. Refresh chats in Settings.")
+    return { turns: history.turns }
+  }
+  async import(input: { accountId: unknown; expectedRevision: number; selections: ImportSelection[]; automatic?: boolean; reconcile?: boolean }) {
+    if (!Number.isSafeInteger(input.expectedRevision) || !Array.isArray(input.selections) || (!input.selections.length && !input.automatic) || input.selections.length > 20) throw new Error("Select up to 20 conversations")
     const home = await realpath(this.account(input.accountId).home)
+    const found = await this.provider.discover(home)
     const histories = []
+    const warnings: string[] = []
     for (const selection of input.selections) {
-      if (!selection || typeof selection.key !== "string" || !/^[a-f0-9]{64}$/.test(selection.key) || typeof selection.directory !== "string" || !isAbsolute(selection.directory)) throw new Error("Choose an absolute project directory for each chat")
-      const directory = await realpath(selection.directory)
-      if (!(await stat(directory)).isDirectory()) throw new Error("Project location must be a directory")
-      histories.push({ history: await this.provider.read(home, selection.key), directory })
+      if (!selection || typeof selection.key !== "string" || !/^[a-f0-9]{64}$/.test(selection.key)) throw new Error("Invalid source chat")
+      try {
+        const history = found.conversations.find(chat => chat.key === selection.key)
+        if (!history) throw new Error("Source chat is no longer available")
+        // Automatic imports retain any project mapping already chosen in Helios.
+        const mapped = input.automatic && this.store.db.prepare("SELECT p.directory FROM imports i JOIN threads t ON t.id=i.thread_id JOIN projects p ON p.id=t.project_id WHERE i.provider='codex' AND i.host='local' AND i.home=? AND i.native_id=?").get(home, history.nativeId)
+        const sourceDirectory = input.automatic ? (mapped ? String(mapped.directory) : history.directory) : selection.directory
+        if (typeof sourceDirectory !== "string" || !isAbsolute(sourceDirectory)) throw new Error("No absolute project directory recorded")
+        const directory = await realpath(sourceDirectory)
+        if (!(await stat(directory)).isDirectory()) throw new Error("Project location must be a directory")
+        histories.push({ history, directory })
+      } catch (error) {
+        if (!input.automatic) throw error
+        warnings.push(`Skipped a chat from ${selection.directory || "an unknown project"}: ${error instanceof Error ? error.message : "source unavailable"}. Restore the source or project folder and retry.`)
+      }
     }
     this.store.db.exec("BEGIN IMMEDIATE")
     try {
@@ -39,20 +64,27 @@ export class Imports {
       for (const { history, directory } of histories) {
         const id = `codex-${createHash("sha256").update(`local\0${home}\0${history.nativeId}`).digest("hex")}`
         if (this.store.runtimeTurns().some(run => run.threadId === id)) throw new Error("This chat has managed work; reimport cannot overwrite it")
-        const existing = this.store.db.prepare("SELECT data FROM threads WHERE id=?").get(id)
         let project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
         if (!project) { project = { id: randomUUID() }; this.store.db.prepare("INSERT INTO projects VALUES (?,?,?,?)").run(project.id, randomUUID(), "local", directory) }
-        const thread = { id, title: existing ? JSON.parse(String(existing.data)).title : history.title, mode: "plan", turns: history.turns, files: [], updatedAt: history.updatedAt }
+        const thread = { id, title: history.title, mode: "plan", turns: [], files: [], updatedAt: history.updatedAt }
         this.store.db.prepare("INSERT INTO threads VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,data=excluded.data").run(id, project.id, JSON.stringify(thread))
-        const archive = this.store.putArtifact(history.archive)
-        this.store.db.prepare("INSERT INTO imports VALUES (?,?,?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET archive=excluded.archive,gaps=excluded.gaps").run(id, "codex", "local", home, history.nativeId, archive, JSON.stringify(history.gaps))
+        this.store.db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET archive=excluded.archive,gaps=excluded.gaps,parent_native_id=excluded.parent_native_id").run(id, "codex", "local", home, history.nativeId, "", "[]", history.parentNativeId ?? null)
+      }
+      // Remove stale Helios links only after a complete, successful source listing.
+      if (input.automatic && input.reconcile && found.complete) {
+        const visible = new Set(found.conversations.map(chat => chat.nativeId))
+        for (const row of this.store.db.prepare("SELECT thread_id,native_id FROM imports WHERE provider='codex' AND host='local' AND home=?").all(home)) {
+          if (visible.has(String(row.native_id)) || this.store.runtimeTurns().some(run => run.threadId === row.thread_id)) continue
+          this.store.db.prepare("DELETE FROM threads WHERE id=?").run(row.thread_id)
+          this.store.db.prepare("DELETE FROM imports WHERE thread_id=?").run(row.thread_id)
+        }
       }
       const snapshot = this.store.snapshot()
       validateProjects(snapshot.projects)
       if (Buffer.byteLength(JSON.stringify(snapshot)) > 24 * 1024 * 1024) throw new Error("Imported workspace is too large. Select fewer or smaller chats.")
-      this.store.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "codex.imported", JSON.stringify(snapshot.projects), Date.now())
+      this.store.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "codex.linked", JSON.stringify(snapshot.projects), Date.now())
       this.store.db.exec("COMMIT")
-      return this.store.snapshot()
+      return { ...this.store.snapshot(), warnings }
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
   }
 }
