@@ -1,3 +1,4 @@
+import { setupProject } from './project-setup.ts'
 import { writeFileSync, renameSync } from "node:fs"
 import { DeviceWorkbench } from "./device-workbench.ts"
 import { DeviceService } from "./device-service.ts"
@@ -94,7 +95,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/control", "/device/reply", "/devices/connect", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -108,6 +109,7 @@ const server = createServer(async (request, response) => {
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
           case "/devices/connect": result = await devices.connect(input.hostId); break
+          case "/devices/setup-project": result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory); break
           case "/devices/bind": result = await devices.bind(input.projectId, input.hostId, input.directory); break
           case "/devices/workspace": result = await deviceWorkbench.operation(input); break
           case "/devices/preview": result = await deviceWorkbench.preview(input); break

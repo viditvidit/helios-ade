@@ -29,7 +29,7 @@ export function DeviceAgentSettings({ client, hostId, changed, catalog, onCatalo
   async function action(path: string, body: unknown) {
     setBusy(true); setError('')
     try {
-      await client.api(path, body, AbortSignal.timeout(120_000))
+      await client.api(path, body, AbortSignal.timeout(190_000))
       onCatalogChange(await client.api<DeviceCatalog>('/devices')); await client.refreshHosts(); changed()
     }
     catch (error) { setError(error instanceof Error ? error.message : String(error)) }
@@ -49,12 +49,13 @@ export function DeviceAgentSettings({ client, hostId, changed, catalog, onCatalo
       <div className="space-y-1">{catalog.workspaces.filter(w => w.hostId === hostId).map(w => <p key={w.projectId} className="wrap-anywhere text-xs text-muted-foreground">{projects.find(p => p.id === w.projectId)?.directory.split('/').at(-1) ?? 'Project'} → {w.directory}</p>)}</div>
     </>}
     {!checking && discoveryError && <p role="alert" className="wrap-anywhere text-xs text-destructive">{discoveryError}</p>}
-      <form className="space-y-3" onSubmit={event => { event.preventDefault(); void action(mode === 'device' ? '/devices/bind' : '/hosts/bind', { hostId, projectId, directory }) }}>
+      <form className="space-y-3" onSubmit={event => { event.preventDefault(); void action(mode === 'device' ? '/devices/setup-project' : '/hosts/bind', { hostId, projectId, directory }) }}>
         <Field><FieldLabel htmlFor={`device-mode-${hostId}`}>Agent account</FieldLabel><Select value={mode} disabled={busy} onValueChange={setMode}><SelectTrigger id={`device-mode-${hostId}`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="device">Use this device’s account</SelectItem><SelectItem value="compute">Use a hub account</SelectItem></SelectContent></Select></Field>
         <Field><FieldLabel htmlFor={`device-project-${hostId}`}>Project on this device</FieldLabel><Select value={projectId} disabled={busy || !projects.length} onValueChange={value => { setProjectId(value); setDirectory(catalog.workspaces.find(w => w.hostId === hostId && w.projectId === value)?.directory ?? '') }}><SelectTrigger id={`device-project-${hostId}`}><SelectValue placeholder="Choose a Helios project" /></SelectTrigger><SelectContent>{projects.map(project => <SelectItem key={project.id} value={project.id}>{project.directory.split('/').at(-1)}</SelectItem>)}</SelectContent></Select></Field>
-        <Field><FieldLabel htmlFor={`device-directory-${hostId}`}>Workspace folder</FieldLabel><Input id={`device-directory-${hostId}`} value={directory} disabled={busy} required placeholder="/home/user/projects/my-app" onChange={event => setDirectory(event.target.value)} /></Field>
-        <p className="text-xs text-muted-foreground">{mode === 'device' ? 'Choose an existing checkout on this computer. Add a participant using this device’s account to work here.' : 'A hub account keeps the native session and uses this computer for execution. A compatible Codex executor must be running.'}</p>
-        <Button size="sm" variant="outline" disabled={busy || checking || (mode === 'device' && !device) || !projectId || !directory.startsWith('/')}>Save workspace</Button>
+        <Field><FieldLabel htmlFor={`device-directory-${hostId}`}>Workspace folder</FieldLabel><Input id={`device-directory-${hostId}`} value={directory} disabled={busy} required={mode === "compute"} placeholder={mode === "compute" ? "/home/user/projects/my-app" : "~/Projects/" + (projects.find(p => p.id === projectId)?.directory.split("/").pop() ?? "my-app")} onChange={event => setDirectory(event.target.value)} /></Field>
+        <p className="text-xs text-muted-foreground">{mode === 'device' ? 'Reuse a matching checkout or clone the default branch. Leave the folder blank to use the suggested path.' : 'A hub account keeps the native session and uses this computer for execution. A compatible Codex executor must be running.'}</p>
+        <Button size="sm" variant="outline" disabled={busy || !projectId || ((mode === 'compute' || !!directory) && !directory.startsWith('/'))}>{busy && <Spinner />}{mode === 'device' ? 'Add project' : 'Save workspace'}</Button>
+        {mode === 'device' && device && directory.startsWith('/') && <Button type="button" variant="ghost" size="sm" disabled={busy || !projectId} onClick={() => void action('/devices/bind', { hostId, projectId, directory })}>Link existing folder</Button>}
       </form>
     {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p>}
   </section>
