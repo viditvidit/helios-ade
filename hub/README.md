@@ -79,6 +79,8 @@ See [Work on a project across computers](../docs/device-workspaces.md) for setup
 - **Routing.** A project mapping selects a checkout on each computer. Choosing a computer in the title bar selects the workbench target and the execution location for the next turn. For a device-owned account, Helios uses a participant tied to that device. Earlier runs keep their recorded locations. An unavailable device surfaces an error.
 - **Reconnection.** The device service keeps running after SSH disconnects. After a device reboot, use **Check connection** on the host or **Retry check** for its agent runtime. Helios reuses the device's state under `~/.helios/devices/<coordinator-hub-id>/data`. Updates install a content-addressed release after active and uncertain work has been resolved. The coordinator reconnects to recorded run receipts on restart. Inspect interrupted Git and terminal operations before reconciling or restarting them. The hub stores saved SSH passwords in macOS Keychain or Linux Secret Service.
 
+For Codex prompts, the hub sends the resolved checkout and its execution environment on every turn. A turn that runs on the hub or a device-owned hub selects that process's `local` environment. **Use local account** on a device selects the registered SSH executor.
+
 ## Project preview tunnels
 
 The coordinator owns session-scoped port watches for mapped devices. A project watch connects a selected development port to a loopback port on the other computer over SSH. Local-to-device watches use remote stream-local forwarding and a device-side Node listener. Closing the settings panel leaves watches running. Stopping a watch or stopping the hub releases its SSH process. [Usage and examples](../features.md#preview-tunnels-for-cross-device-testing)

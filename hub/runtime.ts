@@ -500,12 +500,14 @@ export class Runtime {
     if (run.state !== "starting") return
     run.runtimePid = rpc.pid; this.persist(run)
     const model = run.request.modelId.slice(run.accountId.length + 1)
-    let environments: {environmentId: string; cwd: string; runtimeWorkspaceRoots: string[]}[] = []
+    const directory = run.hostId ? run.executionDirectory! : run.request.directory
+    let environmentId = "local"
     if (run.hostId) {
       const hosts = this.executionHosts!, host = hosts.host(run.hostId)
       const credentials = await hosts.credentials(host.id)
       if (credentials.version !== `codex-cli ${CODEX_VERSION}`) throw new Error(`Remote executor requires Codex ${CODEX_VERSION}`)
-      const port = await hosts.tunnel(host.id, host.executorPort), environmentId = `helios-${host.id}`
+      const port = await hosts.tunnel(host.id, host.executorPort)
+      environmentId = `helios-${host.id}`
       const key = `${run.accountId}:${environmentId}:${port}`
       if (!this.environments.has(key)) {
         await rpc.request("environment/add", { environmentId, execServerUrl: `ws://127.0.0.1:${port}`, authBearerToken: credentials.token, connectTimeoutMs: 8000 })
@@ -514,7 +516,6 @@ export class Runtime {
       }
       const health = await rpc.request<{status: string}>("environment/status", { environmentId })
       if (health.status !== "ready") throw new Error("Remote executor unavailable; no local fallback was started")
-      environments = [{ environmentId, cwd: run.executionDirectory!, runtimeWorkspaceRoots: [run.executionDirectory!] }]
     }
     if (run.state !== "starting") return
     // Loaded native sessions retain their MCP process across turns. Keep its scoped token stable.
@@ -548,10 +549,11 @@ export class Runtime {
     }
     run.state = "running"; run.dispatched = true; this.persist(run)
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
-      environments, threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...skillInputs], model,
+      environments: [{ environmentId, cwd: directory, runtimeWorkspaceRoots: [directory] }],
+      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...skillInputs], model,
       serviceTierForTurn: run.request.serviceTier,
       approvalPolicy, approvalsReviewer: "user",
-      sandboxPolicy: run.request.mode === "plan" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", writableRoots: [run.executionDirectory ?? run.request.directory], networkAccess: false },
+      sandboxPolicy: run.request.mode === "plan" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", writableRoots: [directory], networkAccess: false },
       collaborationMode: { mode: run.request.mode === "plan" ? "plan" : "default", settings: { model, reasoning_effort: run.request.reasoningEffort, developer_instructions: null } },
     })
     run.nativeTurnId = turn.turn.id
