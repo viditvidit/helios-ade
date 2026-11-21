@@ -11,4 +11,9 @@ export interface ProviderImporter {
   capabilities: { provider: string; nativeContinuation: boolean }
 }
 
-export type ImportInfo = { nativeId: string; parentNativeId?: string; continuation: "history-only" }
+export type ImportInfo = { sourceName?: string; sourceHost?: string; sourceHome?: string; nativeId: string; parentNativeId?: string; continuation: "history-only" }
+
+export type SourceChat = { turns: import("./hub.js").SavedTurn[]; gaps: string[]; readImage?: (path: string) => Promise<string> }
+export type ReadSourceChat = (id: string, signal?: AbortSignal) => Promise<SourceChat>
+export type RemoteSource = { id: string; hostId: string; home: string }
+export type RemoteDiscovery = { source: RemoteSource; conversations: ImportCandidate[]; warnings: string[]; complete: boolean; capabilities: { provider: string; nativeContinuation: boolean }; reason: string }

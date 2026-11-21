@@ -68,7 +68,7 @@ export class Imports {
     if (!candidate) throw new Error("This chat is no longer available in Codex. Refresh chats in Settings.")
     const history = await this.provider.read(String(source.home), candidate.key)
     if (history.nativeId !== source.native_id) throw new Error("The source chat identity changed. Refresh chats in Settings.")
-    return { turns: history.turns }
+    return { turns: history.turns, gaps: history.gaps }
   }
   async import(input: { accountId: unknown; expectedRevision: number; selections: ImportSelection[]; automatic?: boolean; reconcile?: boolean }) {
     if (!Number.isSafeInteger(input.expectedRevision) || !Array.isArray(input.selections) || (!input.selections.length && !input.automatic) || input.selections.length > 20) throw new Error("Select up to 20 conversations")

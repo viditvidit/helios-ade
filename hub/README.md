@@ -247,3 +247,31 @@ replayed. Preview URLs must be loopback HTTP(S) URLs and use SSH forwarding.
 
 Validation used TypeScript, the renderer production build, Node syntax checks,
 and Python AST parsing. No tests or live SSH execution were run.
+
+## Codex sources on SSH computers (Phase 8)
+
+Settings → Agent → Codex chats on another computer discovers an account home on
+an existing SSH host. Leave the path blank to resolve that computer's CODEX_HOME
+or ~/.codex. Discovery does not start Codex. Select up to 20 chats and map them to
+an existing Helios project; add a project from the sidebar first if needed. This
+mapping does not move code or change the project's execution host.
+
+Links use provider, host identity, canonical account home and native chat ID.
+Linking again refreshes the same chat. Selected transcripts are checked before
+links are committed. The hub stores provenance and metadata, then reads messages
+from the source when you open a chat. The same Codex parser runs remotely in a
+temporary directory containing adapter code only; it removes that code afterward.
+It never copies native account stores or credentials. Embedded images and raster
+images within the original project can be read; unavailable attachments and parser
+gaps are disclosed. Remote file mentions do not open similarly named local files.
+
+Remote source chats are **history only**: this adapter cannot establish exclusive
+ownership against other Codex clients. It therefore exposes no native resume or
+local “Open in Codex” action. A missing or disconnected source is shown as source
+unavailable, retains its original identity, and never becomes a replacement local
+conversation. Source and project computers can be different. Parent/side-chat
+relationships are scoped to the same source host and account home.
+
+Validation used targeted hub/renderer TypeScript, a production build and Node
+syntax checks. No tests, live SSH source reads or native adoption were run. Native
+attachment needs a source-side ownership protocol before it can be enabled.
