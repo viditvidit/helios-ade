@@ -30,6 +30,7 @@ export class Devices {
       if (response.headers.get('X-Helios-Device') !== device.deviceId) throw new Error('Device identity changed; restore its original data before continuing')
       const data = await response.json() as T & { error?: string }
       if (!response.ok) throw new Error(data.error ?? 'Device request failed')
+      if (device.status !== "connected") this.save({ ...this.connection(hostId), status: "connected", error: undefined })
       return data
     } catch (error) { this.save({ ...this.connection(hostId), status: 'unavailable', error: error instanceof Error ? error.message : String(error) }); throw error }
   }

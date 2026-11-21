@@ -1,3 +1,4 @@
+import { accountDevice } from "../src/shared/devices.ts"
 import { randomUUID } from "node:crypto"
 import type { Store } from "./store.ts"
 import type { Participant, ParticipantInput } from "../src/shared/participants.ts"
@@ -20,7 +21,7 @@ export class Participants {
   }
   list(threadId: string): Participant[] {
     return this.store.db.prepare("SELECT * FROM participants WHERE thread_id=? ORDER BY rowid").all(threadId).map(row => ({
-      id: String(row.id), threadId, name: String(row.name), accountId: String(row.account_id), modelId: String(row.model_id),
+      runtimeHostId: accountDevice(String(row.account_id))?.hostId, id: String(row.id), threadId, name: String(row.name), accountId: String(row.account_id), modelId: String(row.model_id),
       ...(row.native_id ? { nativeId: String(row.native_id) } : {}),
     }))
   }

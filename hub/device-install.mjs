@@ -22,7 +22,7 @@ try {
   }
   let health
   if (config) { try { health = await request('/device/health') } catch {} }
-  if (health && health.release !== input.release) {
+  if (health && (health.release !== input.release || health.codex !== (input.codex || ""))) {
     if (health.active) throw new Error('Device has active or uncertain work. Reconcile it before updating its Helios runtime.')
     await request('/device/shutdown', {})
     for (let n = 0; n < 100; n++) {

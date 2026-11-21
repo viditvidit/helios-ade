@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs"
-import { realpath } from "node:fs/promises"
+import { DeviceService } from "./device-service.ts"
+import { DeviceRuns } from "./device-runs.ts"
 import { Devices } from "./devices.ts"
 import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
 import { activeRun } from "../src/shared/runtime.ts"
@@ -27,9 +28,22 @@ const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https:/
 const store = new Store(directory)
 const hosts = new Hosts(store)
 const devices = new Devices(store, hosts)
-const runtime = new Runtime(store, directory, hosts)
+const runtime = new Runtime(store, directory, hosts, devices)
 const terminals = new HostTerminals(store, hosts)
 const team = new Team(store, runtime, directory)
+const deviceService = new DeviceService(store, runtime, directory)
+const deviceRuns = new DeviceRuns(devices, runtime)
+async function teamTool(caller: { threadId: string; participantId?: string; id: string }, input: { tool: string; args?: Record<string, unknown> }) {
+  if (input.tool === "helios_team_status") return { participants: runtime.participants.list(caller.threadId), assignments: team.list(caller.threadId) }
+  if (input.tool === "helios_assign_task") return team.assign({ ...input.args, threadId: caller.threadId, leadId: caller.participantId } as Parameters<typeof team.assign>[0])
+  if (input.tool === "helios_message_peer") return team.message({ ...input.args, threadId: caller.threadId } as Parameters<typeof team.message>[0], { id: caller.participantId!, runId: caller.id })
+  throw new Error("Unknown team tool")
+}
+deviceRuns.handle = async (hostId, runId, path, input) => {
+  const caller = runtime.view().runs.find(r => r.id === runId && r.runtimeHostId === hostId && activeRun(r.state))
+  if (!caller) throw new Error("Shared context access expired")
+  return path === "read" ? runtime.context.read(caller.threadId, input) : teamTool(caller, input as Parameters<typeof teamTool>[1])
+}
 const imports = new Imports(store, runtime)
 const remoteImports = new RemoteImports(store, hosts)
 const readImport = (id: string) => store.db.prepare("SELECT 1 FROM imports WHERE thread_id=? AND host<>'local'").get(id) ? remoteImports.read(id) : imports.read(id)
@@ -53,7 +67,8 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", "http://localhost")
     let result: unknown
-    if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, active: runtime.view().runs.some(r => activeRun(r.state)) }
+    if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: deviceService.busy() || runtime.view().runs.some(r => activeRun(r.state)) }
+    else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
     else if (request.method === "GET" && url.pathname === "/devices") result = devices.catalog()
     else if (request.method === "GET" && url.pathname === "/runtime") {
       const after = Number(url.searchParams.get("after") ?? 0)
@@ -75,7 +90,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/devices/connect", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/device/runs", "/device/control", "/device/reply", "/devices/connect", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -90,11 +105,12 @@ const server = createServer(async (request, response) => {
         switch (url.pathname) {
           case "/devices/connect": result = await devices.connect(input.hostId); break
           case "/devices/bind": result = await devices.bind(input.projectId, input.hostId, input.directory); break
-          case "/device/workspace":
-            if (input.command !== "verify" || typeof input.directory !== "string" || !input.directory.startsWith("/")) throw new Error("Invalid workspace request")
-            result = { directory: await realpath(input.directory) }; break
+          case "/device/runs": result = await deviceService.admit(input); break
+          case "/device/control": result = await deviceService.control(input); break
+          case "/device/reply": result = deviceService.reply(input); break
+          case "/device/workspace": result = await deviceService.workspace(input); break
           case "/device/shutdown":
-            if (process.env.HELIOS_DEVICE !== "1" || runtime.view().runs.some(r => activeRun(r.state))) throw new Error("Resolve active device work before updating")
+            if (process.env.HELIOS_DEVICE !== "1" || deviceService.busy() || runtime.view().runs.some(r => activeRun(r.state))) throw new Error("Resolve active device work before updating")
             result = {}; setTimeout(() => void shutdown(), 200); break
           case "/imports/remote/image": result = await remoteImports.image(input.id, input.path); break
           case "/imports/remote/discover": result = await remoteImports.discover(input); break
@@ -124,21 +140,21 @@ const server = createServer(async (request, response) => {
           case "/team/action": result = await team.action(input.id, input.action); break
           case "/context/team": {
             const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
-            if (input.tool === "helios_team_status") result = { participants: runtime.participants.list(caller.threadId), assignments: team.list(caller.threadId) }
-            else if (input.tool === "helios_assign_task") result = team.assign({ ...input.args, threadId: caller.threadId, leadId: caller.participantId })
-            else if (input.tool === "helios_message_peer") result = team.message({ ...input.args, threadId: caller.threadId }, { id: caller.participantId!, runId: caller.id })
-            else throw new Error("Unknown team tool")
+            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "team", input) : await teamTool(caller, input)
             break
           }
-          case "/context/read": result = await runtime.readContext((request.headers.authorization ?? "").replace(/^Bearer /, ""), input); break
+          case "/context/read": {
+            const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
+            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "read", input) : await runtime.context.read(caller.threadId, input); break
+          }
           case "/participants": result = runtime.addParticipant(input); break
           case "/workspace": result = store.save(input); break
           case "/accounts": result = runtime.addAccount(input.name); break
           case "/imports/discover": result = await imports.discover(input.accountId); break
           case "/imports/codex": result = await imports.import(input); break
-          case "/accounts/rename": result = runtime.renameAccount(input.id, input.name); break
+          case "/accounts/rename": result = await runtime.renameAccount(input.id, input.name); break
           case "/accounts/remove": result = await runtime.removeAccount(input.id); break;
-          case "/accounts/restore": result = runtime.restoreAccount(input.id); break;
+          case "/accounts/restore": result = await runtime.restoreAccount(input.id); break;
           case "/login": result = await runtime.login(input.id); break
           case "/runs": result = runtime.start(input); break
           case "/stop": result = await runtime.stop(input.threadId, input.runId); break
@@ -167,6 +183,7 @@ async function shutdown() {
   closing = true
   const stopped = new Promise<void>(resolve => server.close(() => resolve()))
   server.closeIdleConnections()
+  deviceRuns.close()
   team.close()
   terminals.close()
   hosts.close()
