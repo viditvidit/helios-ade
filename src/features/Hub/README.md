@@ -12,5 +12,7 @@ This feature supplies the connection, agent, import, device, and project panels
 to Settings. It routes workbench requests to the selected local or remote workspace
 and shows runtime approval and recovery controls. The [hub service](../../../hub/README.md)
 owns persisted accounts, sessions, receipts, and device connections.
+Agent questions display answer choices and their descriptions in a vertical list,
+with a separate entry for a custom answer.
 
 The project settings panel can watch app ports and show the receiving address for a preview on a linked computer. [Preview tunnel usage](../../../features.md#preview-tunnels-for-cross-device-testing)
