@@ -268,7 +268,9 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
           return selectWorkbenchTab(current, order[(index + offset + order.length) % order.length], hasChanges)
         })
         requestAnimationFrame(() => mainRef.current?.querySelector<HTMLButtonElement>('.workbench [role="tab"][data-state="active"]')?.focus({ preventScroll: true }))
-      } else if (!event.shiftKey && event.ctrlKey && !event.metaKey && key === "`" && activeId) {
+      } else if (!event.shiftKey && activeId && (
+        (mac && command && key === "j") || (event.ctrlKey && !event.metaKey && key === "`")
+      )) {
         event.preventDefault()
         toggleTerminal()
       } else if (!event.shiftKey && key === "t") {

@@ -90,6 +90,7 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
     terminal.attachCustomKeyEventHandler((event) => {
       if (event.altKey || event.shiftKey) return true
       if (event.key === "," && (event.metaKey || event.ctrlKey)) return false
+      if (event.metaKey && !event.ctrlKey && event.key.toLowerCase() === "j") return false
       return !(event.key === "`" && event.ctrlKey && !event.metaKey)
     })
 
