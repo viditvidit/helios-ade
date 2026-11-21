@@ -1,7 +1,7 @@
 import { accountDevice } from "@/shared/devices"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./useChatScroll"
-import { useCallback, useContext, useEffect, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useState } from "react"
 import { useToast } from "@/components/ui/toast"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import type { Participant } from "@/shared/participants"
@@ -185,17 +185,15 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
     {runner?.team && <div className="chat-control-actions"><TeamPanel access={runner.team} threadId={session.id} members={participants.members} computerId={teamComputer?.available === false ? undefined : teamComputer?.id ?? (runner.computerFor ? undefined : member?.runtimeHostId ?? "local")} /></div>}
   </div>
 
-  const blocked = participants.error || (originalSelected && !originalAvailable ? "The original session is unavailable. Select another agent to reply." :
-    !historyOnlyAcp && runner?.participants && !participants.loading && !memberModel && session.modelId ? "The selected model is unavailable on this computer. Choose a model." : undefined)
-  const shown = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    if (blocked && shown.current !== blocked) toast(blocked, true)
-    shown.current = blocked
-  }, [blocked, toast])
+  const blocked = runner?.modelCatalogReady !== false && !participants.loading && !sourceLoading && !loading && (originalSelected && !originalAvailable
+    ? "The original session is unavailable. Select another agent to reply."
+    : !historyOnlyAcp && runner?.participants && !memberModel && session.modelId
+      ? "The selected model is unavailable on this computer. Choose a model." : undefined)
   const composer = historyOnlyAcp ? <div className="composer-position">
     <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
   </div> : <div className="composer-position">
     {runtimeRequests}
+    {blocked && <p role="status" className="mb-2 text-xs text-muted-foreground">{blocked}</p>}
     {participants.error && <Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry agent connection</Button>}
     <Dialog open={Boolean(handoff)} onOpenChange={open => { if (!open) setHandoff(undefined) }}>
       <DialogContent><DialogHeader><DialogTitle>Choose a participant</DialogTitle></DialogHeader>
@@ -282,9 +280,9 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} />
         </SourceImageContext.Provider></MessageFiles.Provider>
-        {sourceLoading && !session.turns.length && <div role="status">
+        {sourceLoading && !session.turns.length && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />
-          <span className="sr-only">Loading conversation…</span>
+          <span>Loading linked conversation…</span>
         </div>}
         {sourceError && <Message className={session.turns.length ? "mt-5" : undefined}><MessageContent>
           <Alert variant="destructive">

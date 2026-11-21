@@ -83,6 +83,7 @@ export class Runtime {
     OrchestrationStore.runColumns(store.db)
     this.participants = new Participants(store)
     this.context = new SharedContext(store)
+    const previousByThread = new Map<string, StoredRun>()
     for (const run of store.orchestration.loadRuns()) {
       for (const steer of run.turn.steers ?? []) if (steer.state === "sending") steer.state = "uncertain"
       const member = this.participants.list(run.threadId).find(p => p.id === run.participantId) ?? this.participants.list(run.threadId)[0]
@@ -90,6 +91,11 @@ export class Runtime {
         run.participantId = member.id; run.participantName = member.name
         run.turn.participantId = member.id; run.turn.participantName = member.name
       }
+      const previous = previousByThread.get(run.threadId)
+      if (run.turn.handoffFrom && previous && previous.participantId !== run.participantId) {
+        run.turn.handoffFrom = participantLabel(run.turn.handoffFrom, previous.turn.providerKind)
+      }
+      if (run.dispatched) previousByThread.set(run.threadId, run)
       this.runs.set(run.id, run)
       if (activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = "Hub restarted during execution. Reconcile before continuing; the prompt was not replayed."; this.persist(run) }
     }
@@ -458,7 +464,7 @@ export class Runtime {
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
     const run: StoredRun = { parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, providerKind: account.providerKind, senderName: assignment?.senderName, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
-        ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: previousMember.participantName ?? "Codex" } : {}) } }
+        ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
     void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
     return this.view()

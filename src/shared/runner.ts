@@ -36,6 +36,7 @@ export interface WorkspaceRunner {
   steer?: (request: import("./runtime.js").SteerRequest) => Promise<void>
   stop?: (threadId: string) => Promise<void>
   skills?: (threadId: string, modelId: string, computerId?: string) => Promise<Skill[]>
+  modelCatalogReady?: boolean
   models?: readonly Model[]
   run(
     request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; fast?: boolean; operation?: ChatOperation },

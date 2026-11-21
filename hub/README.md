@@ -67,10 +67,9 @@ snapshot before making further shared edits.
   credentials. **Undo** restores that identity. Active or uncertain work must
   be resolved before removing an account or changing its login. Existing
   chats retain their account binding and surface an error if it is unavailable.
-- **Settings → Imports.** Helios links history from connected providers to
+- **Settings → Imports.** Choose **Import chats** to link history from connected providers to
   added projects using the canonical checkout path or an explicit device
-  mapping. Different folders discovered on the hub appear as project
-  suggestions. Codex uses its native index and session records. Cursor and
+  mapping. Codex uses its native index and session records. Cursor and
   Antigravity history requires the CLI to advertise ACP session listing and
   transcript loading. ACP source chats open read-only and can seed a fresh
   Helios chat.
@@ -162,6 +161,9 @@ outcome for an uncertain run. Reconciliation preserves the saved thread and
 releases the block when the runtime can verify the old turn is inactive.
 Pending approvals from a dead process expire. The hub does not replay uncertain
 runs or workspace mutations.
+
+Handoff labels use the previous dispatched turn’s recorded provider and participant.
+The hub also corrects legacy provider labels when loading saved turns.
 
 Add a participant from the composer to bind a separate account and native session
 to the chat. A handoff carries up to 24,000 characters of attributed context
