@@ -1,78 +1,57 @@
 # Helios
 
-Helios is a Tauri 2 desktop workspace with React, TanStack Router, and Vite. Open a local project folder to create session tabs and draft prompts. Projects, tabs, and drafts are saved on the device.
+Helios is a desktop workspace for working with coding agents. Open a project, keep
+its chats and drafts together, and inspect files, changes, terminals, and previews
+alongside the conversation. Connect the Helios hub to run Codex with an existing or
+separate account and continue a chat across turns.
 
-## Run locally
+## What Helios can do
 
-Install Node.js 24 or newer, Rust via rustup, and the native Tauri prerequisites for your platform. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+- Organize projects and chats, switch between Plan and Build, and respond to
+  approvals and questions as work runs.
+- Open existing Codex chats from your computer or a connected SSH computer.
+  Linked chats show the original history.
+- Give a shared chat several agent participants. Assign work in isolated
+  worktrees and review the resulting patches before integrating them.
+- Link a project to checkouts on other computers and choose where an agent
+  works. Each device can use its own Codex account.
+
+## How the project is organized
+
+| Directory | What it owns |
+| --- | --- |
+| [`src`](src/README.md) | React renderer, workspace shell, and user-facing features. |
+| [`src-tauri`](src-tauri/README.md) | Native desktop window, local files and Git, terminals, and preview webviews. |
+| [`hub`](hub/README.md) | Loopback service for persistent chat state, Codex accounts and runs, and connected devices. |
+
+The renderer uses Tauri commands for local workbench operations. For managed chats,
+it sends turns to the hub, which runs Codex and returns messages, activity, and
+approval requests. Drafts and layout preferences stay in the renderer's storage.
+
+## Run Helios locally
+
+Install Node.js 24 or newer, Rust via rustup, and the [native Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```sh
 npm ci
 npm run tauri dev
 ```
 
-Tauri dev starts and connects to the local hub automatically. Stop any manually
-started hub before launching Tauri dev so it can use port 1421.
+Tauri development mode starts and connects to the local hub on port 1421. Stop any
+manually started hub on that port before launching it. The desktop can keep drafts
+even if an agent account is unavailable. See the [hub guide](hub/README.md) for the
+required Codex version, account setup, and standalone hub instructions.
 
-Build a native package with `npm run tauri build`.
+Build the renderer with `npm run build` or a native desktop package with
+`npm run tauri build`.
 
-## Terminal and browser
+## Read more
 
-Open the terminal from the titlebar or with `` Ctrl+` ``. It runs your local shell in the project folder. The shell stays active when the dock is hidden or you switch sessions. Drag the top edge to resize the dock.
+- [Work on a project across computers](docs/device-workspaces.md)
+- [Helios terminology](GLOSSARY.md)
+- [Third-party asset notices](public/third-party-notices.txt)
 
-Select **Preview** in the side pane. Enter an HTTP or HTTPS address, a local dev server such as `localhost:3000`, or a search. Each session restores its last address. The preview runs in an isolated Tauri webview.
-
-## Settings
-
-Open Settings from the titlebar or with Cmd+, on macOS and Ctrl+, elsewhere. Helios saves the theme, workspace layout, composer shortcuts, agent defaults, terminal appearance, and browser preferences on the device.
-
-## Connect a runner
-
-### Persistent hub storage
-
-For a standalone hub outside Tauri dev, run the following from the project directory:
-
-```sh
-export HELIOS_HUB_TOKEN="$(openssl rand -hex 32)"
-echo "$HELIOS_HUB_TOKEN"
-npm run hub
-```
-
-Copy the printed token into the desktop connection screen and keep the terminal
-running. Each time you run these commands, use the newly printed token. The token
-stays in memory in the desktop client.
-The server listens only on `127.0.0.1:1421`; it is not a public network service.
-
-Use `npm run hub -- --data-dir /absolute/path` to override `~/.helios/hub`.
-That directory holds `state.sqlite` and content-addressed files in `artifacts/`.
-Projects reference directories; repository contents are not copied into SQLite.
-Stop the hub before backing up the entire directory, including SQLite sidecars.
-
-On the first connection to a hub, existing device conversations are imported by
-identity. Existing hub threads take precedence. The original device state is kept
-under `helios.workspace.pre-hub` in webview storage. Drafts and layout stay local.
-Subsequent connections load the hub without reimporting stale device history.
-Device-storage mode remains available, but offline changes after that initial
-import are not automatically synchronized.
-
-Concurrent stale writes are rejected, preserving the hub and local recovery copy.
-After a save failure, reload before making further shared edits. Automatic live
-cross-client refresh and agent execution are not yet connected to this storage API.
-
-`npm run check:hub` checks the service types; the usual build checks the renderer.
-
-Implement the `WorkspaceRunner` interface defined in [src/shared/runner.ts](src/shared/runner.ts) and pass the adapter to `createDesktopRouter(runner)` at the mount in [src/main.tsx](src/main.tsx). The adapter receives the project directory, session ID, prompt, mode, and optional model ID. It can expose a model catalog and stream text, tool results, or diffs. Honor its abort signal to support Stop. Device-storage mode starts with the runner disconnected. Connecting to the hub enables the Codex runner; see [Codex runtime setup](hub/README.md) for account sign-in, version requirements, and recovery behavior.
-
-## Source layout
-
-- `src/app` composes the desktop shell, titlebar, and workspace panes.
-- `src/features` owns conversations, sessions, settings, the terminal, and the workbench. The workbench owns file viewing, changes, and the browser preview.
-- `src/components` contains reusable Helios controls and shared UI primitives. `src/shared` contains preferences and the runner interface. `src/styles` holds global styles and theme tokens.
-- `src-tauri/src` implements native project, browser, and terminal operations.
-
-## UI source
-
-Helios uses shadcn/ui for desktop controls.
+The desktop controls use shadcn/ui.
 
 ## Third-party notices
 
