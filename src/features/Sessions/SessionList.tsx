@@ -4,7 +4,7 @@ import { Icon } from "@/components/ui/icon"
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
 import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import { projectName, recentSessions, sessionStatus } from "./workspaceState"
+import { projectName, recentSessions, sessionStatus, sideChatParent } from "./workspaceState"
 import type { Project, Session } from "./workspaceState"
 
 export function SessionTime({ timestamp, trailing = false, tooltip = true }: { timestamp?: number; trailing?: boolean; tooltip?: boolean }) {
@@ -30,7 +30,7 @@ export function RecentSessions({ project, running, select, search }: {
   select: (id: string) => void
   search: () => void
 }) {
-  const recent = recentSessions(project.sessions).filter((session) => session.id !== project.active || session.turns.length > 0).slice(0, 5)
+  const recent = recentSessions(project.sessions).filter(session => !sideChatParent(project, session) && (session.id !== project.active || session.turns.length > 0)).slice(0, 5)
   if (!recent.length) return null
   return <section className="recent-sessions" aria-label="Recent sessions">
     <header>

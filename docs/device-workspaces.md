@@ -31,6 +31,10 @@ The computer selector appears immediately before the branch control. It lists al
 
 The selection changes files, diffs, branch operations, terminals, and preview routing. A named computer also sets the execution target for the next turn, using its account setting in Devices. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist.
 
+Side chats follow their parent chat's selected computer for new turns. A running
+side chat keeps the computer and folder recorded when it started. Reconnect a
+device in **Settings → Devices** when Helios asks to update its service.
+
 ## Manual verification
 
 Use a disposable repository or branch for the editing checks.

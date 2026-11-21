@@ -11,7 +11,7 @@ const blocks = [
   { x: 77, y: 71, height: 23, order: 2 },
 ]
 
-export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trigger = 0, decorative = false }: { size?: number; cubesOnly?: boolean; loading?: boolean; trigger?: number; decorative?: boolean }) {
+export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trigger = 0, decorative = false, monochrome = false }: { size?: number; cubesOnly?: boolean; loading?: boolean; trigger?: number; decorative?: boolean; monochrome?: boolean }) {
   const id = useId()
   const reduceMotion = useReducedMotion()
   const [press, setPress] = useState(0)
@@ -26,10 +26,10 @@ export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trig
   const fill = (name: string) => `url(#${id}-${name})`
 
   const artwork = <svg key={`${mode}-${press}`} width={size} height={size}
-    style={decorative ? { width: size, height: size } : undefined} viewBox="0 0 128 128" aria-hidden="true" focusable="false">
+    style={{ ...(decorative ? { width: size, height: size } : {}), ...(monochrome ? { filter: "grayscale(1)", opacity: 0.65 } : {}) }} viewBox="0 0 128 128" aria-hidden="true" focusable="false">
       <defs>
         <linearGradient id={`${id}-mark`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2=".16" y2="1" gradientTransform="translate(33 34) scale(62 60)">
-          <stop offset="0" stopColor="#759FE4" /><stop offset=".52" stopColor="#4F7BC8" /><stop offset="1" stopColor="#3C65AD" />
+          <stop offset="0" stopColor="var(--helios-mark-start)" /><stop offset=".52" stopColor="var(--helios-mark-middle)" /><stop offset="1" stopColor="var(--helios-mark-end)" />
         </linearGradient>
         <linearGradient id={`${id}-rim`} gradientUnits="userSpaceOnUse" x1="33" y1="34" x2="33" y2="94">
           <stop offset="0" stopColor="#A6C8FF" stopOpacity=".34" /><stop offset=".5" stopColor="#83AAED" stopOpacity=".14" /><stop offset="1" stopColor="#3C65AD" stopOpacity=".5" />
