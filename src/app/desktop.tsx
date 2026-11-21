@@ -5,7 +5,6 @@ import { useDefaultLayout } from "react-resizable-panels"
 import { Icon } from "@/components/ui/icon"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
 import { useSourceChat } from "@/features/hub/use-source-chat"
 import { SideChatPane } from "@/features/hub/side-chats"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -414,12 +413,6 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
             <div className="desktop-main">
               <main ref={mainRef} tabIndex={-1} className="main">
                 {!settingsOpen && runtimeRequests}
-                {!settingsOpen && source.loading && !session?.turns.length && <p role="status" className="flex items-center gap-2 px-6 py-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Reading Codex chat…</p>}
-                {!settingsOpen && source.error && <Alert variant="destructive" className="desktop-alert">
-                  <AlertTitle>Couldn’t read this Codex chat</AlertTitle>
-                  <AlertDescription>{source.error}</AlertDescription>
-                  <Button size="sm" variant="outline" onClick={source.retry}>Retry</Button>
-                </Alert>}
                 {(folderError || storageError) && <Alert variant="destructive" className="desktop-alert">
                   <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>
                   <AlertDescription>{folderError || storageError}</AlertDescription>
@@ -438,6 +431,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
                 </Alert>}
                 {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} agentSettings={agentSettings?.(desktop, setDesktop)} /> : session && directory
                   ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
+                      sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       loading={connecting || opening || source.loading}
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}
                       sideChats={relatedChats}
