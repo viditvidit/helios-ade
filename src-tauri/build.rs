@@ -3,6 +3,7 @@ fn main() {
 
     let commands = &[
         "browser_control",
+        "dev_hub_token",
         "project_files",
         "project_file",
         "project_search",

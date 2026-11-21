@@ -1,46 +1,70 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Desktop } from "@/app/desktop"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Spinner } from "@/components/ui/spinner"
+import { loadDesktop } from "../sessions/workspace-state"
 import type { DesktopState } from "../sessions/workspace-state"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { ImportSettings } from "./import-settings"
 import { HubClient } from "./client"
 import { RuntimeRequests, RuntimeSettings, useRuntimeControls } from "./runtime-controls"
 
+async function connectHub(token: string, state: DesktopState) {
+  if (!localStorage.getItem("helios.workspace.pre-hub")) localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(state))
+  const client = new HubClient(token)
+  return { client, state: await client.connect(state) }
+}
+
 export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
+  const autoConnect = import.meta.env.DEV && import.meta.env.MODE === "tauri" && isTauri() && !runner
   const [client, setClient] = useState<HubClient>()
+  const [initialState, setInitialState] = useState<DesktopState>()
+  const [starting, setStarting] = useState(autoConnect)
   const [token, setToken] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const controls = useRuntimeControls(client)
 
+  useEffect(() => {
+    if (!autoConnect) return
+    let cancelled = false
+    void invoke<string>("dev_hub_token").then(token => connectHub(token, loadDesktop())).then(({ client, state }) => {
+      if (cancelled) return
+      setInitialState(state); setClient(client); setToken("")
+    }).catch(error => {
+      if (!cancelled) setError(error instanceof Error ? error.message : String(error))
+    }).finally(() => { if (!cancelled) setStarting(false) })
+    return () => { cancelled = true }
+  }, [autoConnect])
+
   async function connect(state: DesktopState, restore: (state: DesktopState) => void) {
     setBusy(true); setError("")
     try {
-      if (!localStorage.getItem("helios.workspace.pre-hub")) localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(state))
-      const next = new HubClient(token)
-      const restored = await next.connect(state)
-      restore(restored); setClient(next); setToken("")
+      const next = await connectHub(autoConnect ? await invoke<string>("dev_hub_token") : token, state)
+      restore(next.state); setClient(next.client); setToken("")
     } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
   }
 
-  return <Desktop runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
+  if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
+
+  return <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client && <RuntimeRequests client={client} controls={controls} />}
     agentSettings={(state, restore) => <>
       <div className="settings-card min-w-0 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Helios hub</h3><Badge variant={client ? "success" : "neutral"}>{client ? "Connected" : "Device storage"}</Badge></div>
         <p className="mt-1 text-sm text-muted-foreground">{client ? "Projects and conversations are saved in the hub on this computer." : "Connect to detect coding agents and save conversations in your hub. Your local conversations will be imported, with a recovery copy kept on this device."}</p>
         {!client && <form className="mt-4 flex flex-col gap-3" onSubmit={event => { event.preventDefault(); void connect(state, restore) }}>
-          <Label htmlFor="hub-token">Hub access token</Label>
+          {!autoConnect && <Label htmlFor="hub-token">Hub access token</Label>}
           <div className="flex flex-wrap gap-2">
-            <Input className="min-w-0 flex-1 basis-48" id="hub-token" type="password" autoComplete="off" required minLength={32} disabled={busy} value={token} onChange={event => setToken(event.target.value)} />
+            {!autoConnect && <Input className="min-w-0 flex-1 basis-48" id="hub-token" type="password" autoComplete="off" required minLength={32} disabled={busy} value={token} onChange={event => setToken(event.target.value)} />}
             <Button type="submit" size="sm" disabled={busy}>{busy ? "Connecting…" : "Connect"}</Button>
           </div>
-          <p className="text-xs text-muted-foreground">Start your hub, then enter its access token. You can keep drafting without connecting.</p>
+          <p className="text-xs text-muted-foreground">{autoConnect ? "Retry the connection, or restart Tauri dev if the hub stopped." : "Start your hub, then enter its access token. You can keep drafting without connecting."}</p>
           {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p>}
         </form>}
       </div>

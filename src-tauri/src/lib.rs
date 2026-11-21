@@ -4,6 +4,16 @@ mod terminal;
 
 use tauri::Manager;
 
+#[tauri::command]
+fn dev_hub_token(app: tauri::AppHandle) -> Result<String, String> {
+    if !tauri::is_dev() {
+        return Err("Automatic hub connection requires Tauri dev.".into());
+    }
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    std::fs::read_to_string(home.join(".helios/hub/.env.helios-dev"))
+        .map_err(|_| "Could not read the local hub token. Restart Tauri dev.".into())
+}
+
 fn session_key(id: &str) -> Result<&str, String> {
     if id.is_empty()
         || id.len() > 80
@@ -22,6 +32,7 @@ pub fn run() {
         .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             browser::browser_control,
+            dev_hub_token,
             project::project_files,
             project::project_file,
             project::project_search,
