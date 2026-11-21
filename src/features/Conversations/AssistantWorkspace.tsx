@@ -15,7 +15,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ActivityRow } from "@/components/ui/activity-row"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Message, MessageContent } from "@/components/ui/message"
-import { Spinner } from "@/components/ui/spinner"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group"
@@ -58,35 +57,35 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
-  const resumed = session.importInfo?.continuation === "resumed"
   const sourceOnly = session.importInfo?.continuation === "history-only"
-  const wrongComputer = Boolean(computer && computer.kind !== "local")
   const remoteSource = Boolean(session.importInfo?.sourceHost && session.importInfo.sourceHost !== "local")
   const lastTurn = session.turns.at(-1)
   const replyIndex = lastTurn?.parts.reduce((last, part, index) =>
     part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? index : last, -1) ?? -1
   const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
   const { scroller, transcript, footer, atLatest, atTop, unread, latest, events } = useChatScroll(session.id, empty, reply)
-  const participants = useParticipants(sourceOnly || remoteSource ? undefined : runner?.participants, session.id, running)
+  const participants = useParticipants(runner?.participants, session.id, running)
   const accountHost = computer?.kind === "device" ? computer.id : undefined
   const accountModels = (runner?.models ?? []).filter(model => !computer || accountDevice(model.id.split("/")[0])?.hostId === accountHost)
   const members = participants.members.filter(member => !computer || member.runtimeHostId === accountHost)
-  const member = members.find(member => member.id === session.participantId) ?? members[0]
+  const originalSelected = sourceOnly && !session.participantId
+  const member = members.find(member => member.id === session.participantId) ?? (session.importInfo ? undefined : members[0])
   const selectedId = member?.id
-  const modelAccount = sourceOnly ? sourceAccountId : member?.accountId
+  const modelAccount = originalSelected ? sourceAccountId : member?.accountId
   const models = modelAccount ? accountModels.filter(model => model.id.startsWith(`${modelAccount}/`)) : session.importInfo ? [] : accountModels
-  const selectedModel = models.find(model => model.id === session.modelId) ?? (sourceOnly ? undefined : models.find(model => model.id === member?.modelId) ?? models[0])
+  const selectedModel = models.find(model => model.id === session.modelId) ?? (originalSelected ? undefined : models.find(model => model.id === member?.modelId) ?? models[0])
   const memberModel = selectedModel?.id
   const efforts = selectedModel?.reasoningEfforts
   const reasoning = session.reasoningEffort && efforts?.includes(session.reasoningEffort) ? session.reasoningEffort : selectedModel?.defaultReasoningEffort
   useEffect(() => {
-    if (sourceOnly || running || participants.loading || participants.error || !runner?.participants || !memberModel) return
+    if (originalSelected || running || participants.loading || participants.error || !runner?.participants || !memberModel) return
     if (session.participantId !== selectedId || session.modelId !== memberModel) edit({ participantId: selectedId, modelId: memberModel, reasoningEffort: undefined })
-  }, [sourceOnly, running, participants.loading, participants.error, runner, selectedId, memberModel, session.participantId, session.modelId, edit])
-  const executionHost = runner?.remoteExecutionHost?.(directory, session.id, selectedId, memberModel, computer) ?? "This computer"
-  const participantReady = sourceOnly ? Boolean(runner?.resumeSource) :
-    (!resumed || Boolean(member?.nativeId)) && (!runner?.participants || (!participants.loading && !participants.error && !!memberModel && session.modelId === memberModel && session.participantId === selectedId))
-  const canSend = !!runner && !remoteSource && (!session.importInfo || !wrongComputer) && participantReady && !running && !updatingFiles && !!session.draft.trim()
+  }, [originalSelected, running, participants.loading, participants.error, runner, selectedId, memberModel, session.participantId, session.modelId, edit])
+  const executionHost = runner?.remoteExecutionHost?.(directory, session.id, selectedId, memberModel ?? (originalSelected ? models[0]?.id : undefined), computer) ?? "This computer"
+  const originalAvailable = Boolean(sourceAccountId && accountModels.some(model => model.id.startsWith(`${sourceAccountId}/`)) && runner?.resumeSource)
+  const participantReady = originalSelected ? originalAvailable :
+    (!session.importInfo || Boolean(member)) && (!runner?.participants || (!participants.loading && !participants.error && !!memberModel && session.modelId === memberModel && session.participantId === selectedId))
+  const canSend = !!runner && participantReady && !running && !updatingFiles && !!session.draft.trim()
 
   const identity = <header className="thread-heading">
     <HeliosMark cubesOnly size={88} loading={loading || running} />
@@ -98,21 +97,20 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
     </div>
   </header>
 
-  const controls = !session.importInfo && (runner?.participants || runner?.team) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
+  const controls = (runner?.participants || runner?.team) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
     {runner?.participants && <ParticipantPicker access={runner.participants} threadId={session.id} members={members} selected={selectedId} models={accountModels}
       disabled={running || updatingFiles || participants.loading || Boolean(participants.error)} added={participants.setMembers}
+      chooseOriginal={sourceOnly ? () => edit({ participantId: undefined, modelId: undefined, reasoningEffort: undefined }) : undefined}
       choose={member => edit({ participantId: member.id, modelId: member.modelId, reasoningEffort: undefined })} />}
-    {runner?.team && <div className="chat-control-actions"><TeamPanel access={runner.team} threadId={session.id} members={participants.members} /></div>}
+    {runner?.team && <div className="chat-control-actions"><TeamPanel access={runner.team} threadId={session.id} members={participants.members} computerId={computer?.id ?? member?.runtimeHostId ?? "local"} /></div>}
   </div>
 
-  const composer = remoteSource ? <div className="composer-position">
-    <p className="composer-meta">{session.importInfo?.sourceName || "Codex"} chat · {sourceError ? "Source unavailable" : "History only"}</p>
-  </div> : <div className="composer-position">
+  const composer = <div className="composer-position">
     {participants.loading && <p role="status" className="mb-2 text-xs text-muted-foreground">Loading participants…</p>}
     {participants.error && <p role="alert" className="mb-2 text-sm text-destructive">
       {participants.error}<Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry</Button>
     </p>}
-    {session.importInfo && wrongComputer ? <p className="mb-2 text-xs text-muted-foreground">Select This computer to reply.</p> : !sourceOnly && runner?.participants && !participants.loading && !models.length && <p className="mb-2 text-xs text-muted-foreground">No models available for the selected account. Check its connection in Settings → Agents.</p>}
+    {originalSelected && !originalAvailable ? <p className="mb-2 text-xs text-muted-foreground">The original session is unavailable for this computer and account. Choose another participant to reply.</p> : !originalSelected && runner?.participants && !participants.loading && !models.length && <p className="mb-2 text-xs text-muted-foreground">No models available for the selected account. Check its connection in Settings → Agents.</p>}
     {runtimeRequests}
     {controls}
     <div className="chat-composer">
@@ -138,7 +136,7 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
             <SelectTrigger size="sm" className="composer-select" aria-label="Agent mode"><SelectValue /></SelectTrigger>
             <SelectContent position="popper"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>
-          <ModelPicker inline models={models} model={memberModel} disabled={running || Boolean(session.importInfo && wrongComputer)}
+          <ModelPicker inline models={models} model={memberModel} disabled={running}
             label="Select model" choose={(modelId) => {
               if (modelId !== session.modelId) edit({ modelId, reasoningEffort: undefined })
             }} />
@@ -155,7 +153,7 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
             <Icon icon={ComputerTerminal01Icon} size={14} /><span className="truncate">{running ? "Running on" : "Runs on"} {executionHost}</span>
           </span>
           {running
-            ? <InputGroupButton className="composer-action" size="icon-sm" variant="secondary" aria-label="Stop turn" title="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>
+            ? <InputGroupButton className="composer-action" size="icon-sm" variant="default" aria-label="Stop turn" title="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>
             : <InputGroupButton className="composer-action" size="icon-sm" variant="default" type="submit" disabled={!canSend}
                 title={runner ? "Send prompt" : "Runner disconnected"} aria-label="Send prompt"><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
         </InputGroupAddon>
@@ -172,7 +170,7 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
     </div>
   </div>
 
-  const canDecide = runner && !remoteSource && !sourceOnly && !running && lastTurn && !(resumed && lastTurn.id.startsWith("import-")) && !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
+  const canDecide = runner && participantReady && !running && lastTurn && !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
   const ready = sessionStatus(session, running).tone === "success"
   return <div className="assistant-thread">
     <div className="conversation-viewport" data-fade-top={!atTop || undefined}>
@@ -185,7 +183,10 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} />
         </SourceImageContext.Provider></MessageFiles.Provider>
-        {sourceLoading && !session.turns.length && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Loading conversation…</p>}
+        {sourceLoading && !session.turns.length && <div role="status">
+          <HeliosMark cubesOnly size={36} decorative loading />
+          <span className="sr-only">Loading conversation…</span>
+        </div>}
         {sourceError && <Message className={session.turns.length ? "mt-5" : undefined}><MessageContent>
           <Alert variant="destructive">
             <Icon icon={AlertCircleIcon} />
@@ -210,10 +211,10 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
     </div>
     <div className="conversation-footer" ref={footer}>
     <div className="latest-action" data-at-latest={atLatest || undefined}>
-      <Button type="button" size={unread || running ? "sm" : "icon-sm"} variant="outline" tabIndex={atLatest ? -1 : 0} onClick={latest}
-        aria-label={`${unread ? "New message. " : ""}${running ? "Agent is working. " : ""}Scroll to latest message`}>
+      <Button type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
+        aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
         <Icon icon={ArrowDown02Icon} />{unread && <span>New message</span>}
-        {running && !atLatest && <HeliosMark size={23} decorative loading />}
+        {running && !atLatest && <HeliosMark cubesOnly size={30} decorative loading />}
       </Button>
     </div>
     {composer}

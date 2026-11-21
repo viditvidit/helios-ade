@@ -39,12 +39,13 @@ type TitlebarProps = {
   terminal: boolean
   sideChats: Session[]
   openSideChat: (id: string) => void
+  onSideChatAction: ChatAction
   toggleSidebar: () => void
   toggleSidePane: () => void
   toggleTerminal: () => void
 }
 
-export function Titlebar({ workspaceKey, computerSelector, project, session, workingTree, running, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
+export function Titlebar({ workspaceKey, computerSelector, project, session, workingTree, running, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, onSideChatAction, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
   const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
   const title = chat?.title ?? (project ? "Sessions" : "Workspace")
   const titleClip = useRef<HTMLSpanElement>(null)
@@ -82,9 +83,9 @@ export function Titlebar({ workspaceKey, computerSelector, project, session, wor
         <DropdownMenu.Trigger asChild><IconButton label="Side chats" tooltip={false}><Icon icon={MessageMultiple01Icon} /></IconButton></DropdownMenu.Trigger>
         <MenuContent>
           <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Side chats</DropdownMenu.Label>
-          {sideChats.map(chat => <DropdownMenu.Item key={chat.id} onSelect={() => openSideChat(chat.id)}>
+          {sideChats.map(chat => <ThreadMenu key={chat.id} closeable={false} onAction={(action, trigger) => onSideChatAction(chat.id, action, trigger)}><DropdownMenu.Item onSelect={() => openSideChat(chat.id)}>
             <span className="wrap-anywhere">{chat.title}</span>
-          </DropdownMenu.Item>)}
+          </DropdownMenu.Item></ThreadMenu>)}
         </MenuContent>
       </DropdownMenu.Root>}
       <IconButton label="Toggle terminal" tooltip={false} aria-pressed={terminal} disabled={!session} onClick={toggleTerminal}><Icon icon={ComputerTerminal01Icon} /></IconButton>

@@ -4,6 +4,7 @@ import { useDefaultLayout } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { AssistantWorkspace } from "@/features/Conversations"
+import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { Workbench, workingTreeChangeCount } from "@/features/Workbench"
 import type { WorkingTree } from "@/features/Workbench"
 import type { Mode, WorkspaceRunner } from "@/shared/runner"
@@ -36,6 +37,7 @@ type WorkspaceProps = {
   showWorkbench: () => void
   terminal: boolean
   workingTree: WorkingTree
+  workbenchReview?: { files: Session["files"]; workspace: ReturnType<typeof useWorkspaceAccess>; workingTree: WorkingTree }
   edit: (update: SessionEdit) => void
   send: (prompt: string, mode?: Mode) => Promise<void>
   stop: () => void
@@ -43,7 +45,8 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ computer, directory, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, directory, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+  const workspaceAccess = useWorkspaceAccess()
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
     const id = uid()
@@ -76,7 +79,9 @@ export function Workspace({ computer, directory, session, runner, running, loadi
             <ResizeHandle aria-label="Resize workbench" />
             <ResizablePanel id="context" defaultSize="494px" minSize="168px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
               <aside className="side-pane" aria-label="Workbench">
-                <Workbench directory={directory} session={session} edit={edit} workingTree={workingTree} sideChats={sideChats} renderSideChat={renderSideChat} />
+                <WorkspaceAccessContext.Provider value={workbenchReview?.workspace ?? workspaceAccess}>
+                  <Workbench directory={directory} session={workbenchReview ? { ...session, files: workbenchReview.files } : session} edit={edit} workingTree={workbenchReview?.workingTree ?? workingTree} sideChats={sideChats} renderSideChat={renderSideChat} />
+                </WorkspaceAccessContext.Provider>
               </aside>
             </ResizablePanel>
           </>}

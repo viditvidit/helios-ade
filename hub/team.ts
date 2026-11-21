@@ -36,24 +36,24 @@ export class Team {
     if (!input || !/^[\w-]{1,100}$/.test(input.id) || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000 || !["plan", "build"].includes(input.mode)) throw new Error("Enter a bounded assignment")
     const previous = this.list().find(a => a.id === input.id)
     if (previous) {
-      for (const key of ["threadId", "leadId", "workerId", "prompt", "mode"] as const) if (previous[key] !== input[key]) throw new Error("Assignment identity reused")
+      for (const key of ["threadId", "leadId", "workerId", "prompt", "mode", "computerId"] as const) if (previous[key] !== input[key]) throw new Error("Assignment identity reused")
       return this.list(input.threadId)
     }
-    if (!accountDevice(this.runtime.participants.list(input.threadId).find(p => p.id === input.workerId)?.accountId ?? "") && this.store.db.prepare("SELECT 1 FROM workspace_locations l JOIN threads t ON t.project_id=l.project_id WHERE t.id=?").get(input.threadId)) throw new Error("Remote contributors are not available; use sequential participants or read-only peers")
     const members = this.runtime.participants.list(input.threadId)
     if (!members.length || members[0].id !== input.leadId) throw new Error("The first participant leads this chat")
     if (input.workerId === input.leadId || !members.some(p => p.id === input.workerId)) throw new Error("Choose another participant as worker")
     if (this.list().some(a => a.workerId === input.workerId && open(a))) throw new Error("Review or resolve this worker's previous assignment first")
     if (members.find(p => p.id === input.workerId)?.nativeId && !this.list().some(a => a.workerId === input.workerId && !a.senderId)) throw new Error("Add a new participant for isolated work; existing sessions keep their workspace")
-    if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("Linked chats are read only")
     const project = this.store.db.prepare("SELECT p.directory FROM projects p JOIN threads t ON t.project_id=p.id WHERE t.id=?").get(input.threadId)
     if (!project) throw new Error("Save the chat before assigning work")
     const workerHost = accountDevice(members.find(p => p.id === input.workerId)!.accountId)?.hostId
     const leadHost = accountDevice(members[0].accountId)?.hostId
-    const workerLocation = workerHost ? this.runtime.devices!.location(input.threadId, workerHost) : undefined
-    const leadLocation = leadHost ? this.runtime.devices!.location(input.threadId, leadHost) : undefined
-    if (!leadHost && this.store.db.prepare("SELECT 1 FROM workspace_locations l JOIN threads t ON t.project_id=l.project_id WHERE t.id=?").get(input.threadId)) throw new Error("Use a device-owned lead for remote integration; compute-only integration is not supported")
-    this.save({ ...input, runtimeHostId: workerHost, deviceDirectory: workerLocation?.directory, integrationHostId: leadHost, integrationDirectory: leadLocation?.directory, directory: realpathSync(String(project.directory)), state: "queued", createdAt: Date.now() })
+    const integrationHost = input.computerId === "local" ? undefined : input.computerId ?? leadHost
+    const computeHost = integrationHost && this.runtime.executionHosts?.host(integrationHost).accountSource === "local" ? integrationHost : undefined
+    const executionHost = workerHost ?? computeHost
+    const workerLocation = executionHost ? this.runtime.devices!.location(input.threadId, executionHost) : undefined
+    const leadLocation = integrationHost ? this.runtime.devices!.location(input.threadId, integrationHost) : undefined
+    this.save({ ...input, runtimeHostId: workerHost, executionHostId: executionHost, deviceDirectory: workerLocation?.directory, integrationHostId: integrationHost, integrationDirectory: leadLocation?.directory, directory: realpathSync(String(project.directory)), state: "queued", createdAt: Date.now() })
     void this.tick(); return this.list(input.threadId)
   }
   message(input: { id: string; threadId: string; recipientId: string; prompt: string }, sender?: { id: string; runId: string }) {
@@ -71,7 +71,6 @@ export class Team {
     const depth = sender ? (parent?.depth ?? 0) + 1 : 0
     const rootId = parent?.rootId ?? sender?.runId ?? input.id
     if (depth > 3 || this.list().filter(a => a.rootId === rootId).length >= 12) throw new Error("Peer follow-up budget reached. Ask the user to start a new exchange.")
-    if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("Linked chats are read only")
     const project = this.store.db.prepare("SELECT p.directory FROM projects p JOIN threads t ON t.project_id=p.id WHERE t.id=?").get(input.threadId)
     if (!project) throw new Error("Save this chat before messaging peers")
     const runtimeHostId = accountDevice(recipient.accountId)?.hostId
@@ -112,9 +111,9 @@ export class Team {
           if (a.senderId && !a.runtimeHostId && this.runtime.workspaceActive(a.workspace!, true)) { a.state = "queued"; this.save(a); continue }
           this.save(a)
           const worker = this.runtime.participants.list(a.threadId).find(p => p.id === a.workerId)!
-          this.runtime.start({ id: a.id, threadId: a.threadId, participantId: worker.id, directory: a.runtimeHostId ? a.directory : a.workspace!, prompt: a.prompt, mode: a.mode, modelId: worker.modelId }, a)
+          this.runtime.start({ id: a.id, threadId: a.threadId, participantId: worker.id, directory: a.executionHostId || a.runtimeHostId ? a.directory : a.workspace!, computerId: !a.senderId ? a.executionHostId ?? a.runtimeHostId ?? "local" : undefined, prompt: a.prompt, mode: a.mode, modelId: worker.modelId }, a)
           a.state = "running"; this.save(a)
-        } catch (error) { a.state = a.runtimeHostId && !a.senderId ? "uncertain" : "failed"; a.error = String(error); this.save(a) }
+        } catch (error) { a.state = (a.executionHostId || a.runtimeHostId) && !a.senderId ? "uncertain" : "failed"; a.error = String(error); this.save(a) }
         finally { this.locks.delete(a.directory) }
       }
     } finally { this.busy = false }
@@ -134,6 +133,9 @@ export class Team {
       if (a.state === "integrated") return { assignments: this.list(a.threadId) }
       if (a.state !== "review" || !a.patch || !a.base) throw new Error("Review a completed result before integrating")
       if (this.locks.has(a.directory) || this.runtime.view().runs.some(r => r.threadId === a.threadId && activeRun(r.state) && !r.assignmentId)) throw new Error("Wait for project work to finish before integrating")
+      const destination = a.integrationDirectory ?? a.directory
+      if (this.runtime.view().runs.some(run => activeRun(run.state) && run.hostId === a.integrationHostId && run.executionDirectory === destination)) throw new Error("Wait for work on the integration checkout to finish")
+      if (!a.integrationHostId && this.runtime.workspaceActive(destination)) throw new Error("Wait for work on the integration checkout to finish")
       this.locks.add(a.directory)
       try {
         await this.workspaces.checkIntegration(a)

@@ -71,8 +71,10 @@ snapshot before making further shared edits.
 - **SSH source chats.** Select a connected host, optionally specify its Codex home,
   and link up to 20 chats at a time to an existing Helios project. The source host
   and project execution host can differ. Helios stores provenance and reads the
-  original transcript on demand. SSH-linked chats are history-only. A disconnected
-  source retains its identity and reports unavailable history.
+  original transcript on demand. An SSH-linked chat can continue on the owning
+  device after its account, native session, and mapped checkout are verified.
+  If the source is unavailable, an explicitly selected participant can use
+  its own session and the last available source transcript.
 
 ## Runs, participants, and recovery
 
@@ -82,6 +84,8 @@ it. Plan mode uses a read-only sandbox and Build mode uses workspace-write.
 The desktop shows requests for command or file approval and answers to agent
 questions. Run projections carry sequence numbers so reconnecting can catch up
 from the last observed revision.
+In-progress tool items carry an activity title derived from the native command
+actions, search query, or tool description when available.
 
 Sending the same run ID with the same request returns the existing receipt.
 Dispatch is recorded before execution. A process failure after dispatch can mark

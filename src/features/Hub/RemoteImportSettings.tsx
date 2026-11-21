@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -34,7 +33,7 @@ export function RemoteImportSettings({client,state,restore,lock}:{client:HubClie
       {!sourceId&&<><Label htmlFor="remote-host">Source computer</Label><Select disabled={busy} value={hostId} onValueChange={setHostId}><SelectTrigger id="remote-host"><SelectValue placeholder="Choose a host" /></SelectTrigger><SelectContent>{client.hosts.hosts.map(h=><SelectItem key={h.id} value={h.id}>{h.name}</SelectItem>)}</SelectContent></Select><Label htmlFor="remote-home">Codex home</Label><Input id="remote-home" disabled={busy} value={home} onChange={e=>setHome(e.target.value)} placeholder="Detect the default account home" /><p className="text-xs text-muted-foreground">Leave blank to detect CODEX_HOME or ~/.codex on the source computer.</p></>}
       <Button type="submit" size="sm" variant="outline" disabled={busy||(!sourceId&&!hostId)}>{busy&&<Spinner className="motion-reduce:animate-none" />}Discover chats</Button>
     </form>}
-    {found&&<div className="mt-4 space-y-3"><div className="flex items-center gap-2"><Badge variant="neutral">History only</Badge><p className="text-xs text-muted-foreground">Native continuation requires verified exclusive ownership.</p></div>
+    {found&&<div className="mt-4 space-y-3"><p className="text-xs text-muted-foreground">Connect the original device account and checkout to resume its Codex session.</p>
       <p className="break-all text-xs text-muted-foreground">{client.hosts.hosts.find(h=>h.id===found.source.hostId)?.name} · {found.source.home}</p>
       <Label htmlFor="remote-search">Find a chat</Label><Input id="remote-search" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Title or project directory" />
       <div className="max-h-72 overflow-y-auto rounded-lg border">{visible.slice(0,100).map(c=><div key={c.key} className="flex items-start gap-3 border-b p-3 last:border-b-0"><Button size="xs" variant={keys.includes(c.key)?'secondary':'outline'} aria-pressed={keys.includes(c.key)} disabled={busy||(!keys.includes(c.key)&&keys.length>=20)} onClick={()=>setKeys(current=>current.includes(c.key)?current.filter(k=>k!==c.key):[...current,c.key])}>{keys.includes(c.key)?'Selected':'Select'}</Button><div className="min-w-0 flex-1"><p className="break-words text-sm">{c.title}</p><p className="break-all text-xs text-muted-foreground">{c.directory}</p><p className="text-xs text-muted-foreground">{new Date(c.updatedAt).toLocaleString()}</p>{c.gaps.map(gap=><p key={gap} className="text-xs text-muted-foreground">{gap}</p>)}</div></div>)}{!visible.length&&<p className="p-3 text-sm text-muted-foreground">No matching chats.</p>}</div>

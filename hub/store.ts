@@ -75,8 +75,8 @@ export class Store {
         if (activeRun(run.state) && !nextProject) throw new Conflict("Stop or reconcile active work before deleting its thread")
         if (nextProject && currentProject && nextProject.directory !== currentProject.directory) throw new Conflict("Native workspace relocation is not supported yet")
       }
-      const linked = new Map(this.db.prepare("SELECT thread_id,archive FROM imports").all().map(row => [row.thread_id, Boolean(row.archive)]))
-      const projects = command.projects.map(project => ({ ...project, sessions: project.sessions.map(thread => linked.has(thread.id) ? { ...thread, turns: [], files: linked.get(thread.id) ? thread.files : [] } : thread) }))
+      const linked = new Set(this.db.prepare("SELECT thread_id FROM imports").all().map(row => row.thread_id))
+      const projects = command.projects.map(project => ({ ...project, sessions: project.sessions.map(thread => linked.has(thread.id) ? { ...thread, turns: [] } : thread) }))
       this.db.exec("DELETE FROM threads; DELETE FROM projects;")
       const project = this.db.prepare("INSERT INTO projects VALUES (?,?,?,?)")
       const thread = this.db.prepare("INSERT INTO threads VALUES (?,?,?)")

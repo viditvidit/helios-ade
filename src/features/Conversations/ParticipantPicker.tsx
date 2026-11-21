@@ -28,9 +28,9 @@ export function useParticipants(access: ParticipantAccess | undefined, threadId:
   return { members, setMembers, loading, error, retry }
 }
 
-export function ParticipantPicker({ access, threadId, members, selected, models, disabled, choose, added }: {
+export function ParticipantPicker({ access, threadId, members, selected, models, disabled, choose, added, chooseOriginal }: {
   access: ParticipantAccess; threadId: string; members: Participant[]; selected?: string; models: readonly Model[]; disabled: boolean
-  choose: (member: Participant) => void; added: (members: Participant[]) => void
+  chooseOriginal?: () => void; choose: (member: Participant) => void; added: (members: Participant[]) => void
 }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
@@ -40,20 +40,20 @@ export function ParticipantPicker({ access, threadId, members, selected, models,
   const [commandId, setCommandId] = useState(() => crypto.randomUUID())
   const model = modelId ?? models[0]?.id
   return <div className="participant-controls">
-    <label htmlFor={`participant-${threadId}`} className="text-muted-foreground">Participant</label>
-    <select id={`participant-${threadId}`} value={selected ?? ""} disabled={disabled || !members.length}
+    {members.length + Number(Boolean(chooseOriginal)) > 1 && <select aria-label="Agent for the next message" value={selected ?? ""} disabled={disabled}
       title={members.find(member => member.id === selected)?.name}
       className="participant-select" onChange={event => {
         const member = members.find(member => member.id === event.target.value)
         if (member) choose(member)
+        else chooseOriginal?.()
       }}>
-      {!members.length && <option value="">Codex</option>}
+      {chooseOriginal && <option value="">Original agent</option>}
       {members.map(member => <option key={member.id} value={member.id}>{member.name}{member.runtimeHostId ? ` · ${models.find(m => m.id === member.modelId)?.provider?.split(" · ")[0] ?? "Remote device"}` : ""}</option>)}
-    </select>
+    </select>}
     <Dialog open={open} onOpenChange={next => { if (saving) return; setOpen(next); if (next) { setName(""); setError(""); setModelId(undefined); setCommandId(crypto.randomUUID()) } }}>
-      <DialogTrigger asChild><Button type="button" size="icon-xs" variant="ghost" title="Add participant" aria-label="Add participant" disabled={disabled || !models.length}><Icon icon={Add01Icon} /></Button></DialogTrigger>
+      <DialogTrigger asChild><Button type="button" size="xs" variant="ghost" disabled={disabled || !models.length}><Icon icon={Add01Icon} />Add another agent</Button></DialogTrigger>
       <DialogContent showCloseButton={!saving} className="motion-reduce:animate-none" overlayClassName="motion-reduce:animate-none">
-        <DialogHeader><DialogTitle>Add participant</DialogTitle><DialogDescription>Choose an account on this computer or a connected device. Each participant keeps its own session and receives the shared context.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Add another agent</DialogTitle><DialogDescription>Choose an account on this computer or a connected device. Each agent keeps its own session and receives shared context from this chat.</DialogDescription></DialogHeader>
         <form className="flex flex-col gap-3" onSubmit={async event => {
           event.preventDefault()
           if (!model || !name.trim()) return
@@ -61,7 +61,7 @@ export function ParticipantPicker({ access, threadId, members, selected, models,
           try {
             const next = await access.add({ id: commandId, threadId, name: name.trim(), modelId: model })
             added(next); choose(next.find(member => member.id === commandId)!); setOpen(false)
-          } catch (error) { setError(`${error instanceof Error ? error.message : String(error)} Retry adding this participant.`) }
+          } catch (error) { setError(`${error instanceof Error ? error.message : String(error)} Retry adding this agent.`) }
           finally { setSaving(false) }
         }}>
           <Label htmlFor={`participant-name-${threadId}`}>Name</Label>
@@ -72,7 +72,7 @@ export function ParticipantPicker({ access, threadId, members, selected, models,
           {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={saving || !model || !name.trim()}>{saving && <Spinner className="motion-reduce:animate-none" />}Add participant</Button>
+            <Button type="submit" disabled={saving || !model || !name.trim()}>{saving && <Spinner className="motion-reduce:animate-none" />}Add agent</Button>
           </div>
         </form>
       </DialogContent>

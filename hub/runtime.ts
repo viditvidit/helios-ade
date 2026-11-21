@@ -27,7 +27,7 @@ export class Runtime {
   participantWorkspace: (id: string) => string | undefined = () => undefined
   readonly participants: Participants
   readonly context: SharedContext
-  private executionHosts?: Hosts
+  readonly executionHosts?: Hosts
   readonly devices?: Devices
   private environments = new Set<string>()
   private contextTokens = new Map<string, string>()
@@ -76,7 +76,7 @@ export class Runtime {
   }
   addParticipant(input: ParticipantInput) {
     const thread = this.store.db.prepare("SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
-    if (!thread || this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("Save a managed chat before adding participants")
+    if (!thread) throw new Error("Save a managed chat before adding participants")
     if ([...this.runs.values()].some(run => activeRun(run.state) && (run.threadId === input.threadId || realpathSync(run.request.directory) === realpathSync(String(thread.directory))))) throw new Error("Finish, stop or reconcile active work before adding a participant")
     if (typeof input.modelId !== "string" || ![...this.accounts(), ...(this.devices?.accounts() ?? [])].some(account => input.modelId.startsWith(`${account.id}/`) && input.modelId.length > account.id.length + 1)) throw new Error("Choose a connected account and model")
     const device = accountDevice(input.modelId.split("/")[0])
@@ -244,6 +244,11 @@ export class Runtime {
     if (thread.canAcceptDirectInput === false) throw new Error("This Codex thread cannot accept new prompts")
     return thread
   }
+  async sourceModel(home: string, nativeId: string, directory: string, modelId?: string) {
+    const account = this.accounts().find(account => realpathSync(account.home) === home)
+    if (!account) throw new Error("Connect the original Codex account on this device")
+    return this.importedModel(account, nativeId, directory, modelId)
+  }
   async importedModel(account: AccountView, nativeId: string, directory: string, selectedModelId?: string) {
     const models = await this.accountModels(account)
     if (account.error || !models.length) throw new Error(account.error || "The original Codex account has no available models")
@@ -267,9 +272,8 @@ export class Runtime {
     if ([...this.runs.values()].filter(r => activeRun(r.state)).length >= 3) throw new Error("Three runs are already active or awaiting reconciliation")
     const thread = this.store.db.prepare("SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || (!assignment && realpathSync(String(thread.directory)) !== realpathSync(input.directory))) throw new Error("Save this thread in its project before running")
-    const source = this.store.db.prepare("SELECT archive,native_id FROM imports WHERE thread_id=?").get(input.threadId)
-    if (source && !source.archive) throw new Error("The original Codex session is unavailable for this reply")
-    if (source && (assignment || input.computerId !== "local")) throw new Error("Select This computer to resume this chat using its original Codex session")
+    const source = this.store.db.prepare("SELECT archive,native_id,host,home FROM imports WHERE thread_id=?").get(input.threadId)
+    if (source && !input.participantId) throw new Error("Select a participant before replying to this chat")
     const accountId = input.modelId.split("/")[0]
     const device = accountDevice(accountId)
     let execution: { hostId: string; directory: string } | undefined
@@ -282,14 +286,13 @@ export class Runtime {
       if (device?.hostId !== accountHost) throw new Error("The selected account does not match this computer’s configuration. Refresh Devices and select its account.")
       if (host) execution = this.devices!.location(input.threadId, host.id)
     }
-    const physicalDirectory = device && assignment?.workspace ? assignment.workspace : execution?.directory ?? input.directory
+    const physicalDirectory = execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? input.directory
     if ((!assignment && this.workspaceLocked(input.directory)) || [...this.runs.values()].some(r => activeRun(r.state) && ((!assignment && !r.assignmentId && r.threadId === input.threadId) || (input.participantId && r.participantId === input.participantId) || (!((assignment?.senderId || injectedContext) && input.mode === "plan" && r.request.mode === "plan") && (r.hostId ?? "local") === (execution?.hostId ?? "local") && (r.executionDirectory ?? realpathSync(r.request.directory)) === physicalDirectory)))) throw new Error("This workspace has active or uncertain work; resolve it first")
     if (![...this.accounts(), ...(this.devices?.accounts() ?? [])].some(a => a.id === accountId) || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
-    if (execution && !device && assignment && !assignment.senderId) throw new Error("Remote contributor worktrees are not supported yet; use sequential participants on this host")
-    const member = source
-      ? this.participants.list(input.threadId).find(participant => participant.nativeId === source.native_id && participant.accountId === accountId && (!input.participantId || participant.id === input.participantId))
-      : this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined)
+    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined)
+    const originalNativeId = source?.archive && member.nativeId === source.native_id ? member.nativeId : undefined
+    if (originalNativeId && (device?.hostId ?? "local") !== source?.host) throw new Error("Select the original session’s computer and account")
     if (!member) throw new Error("Reconnect the original Codex account to resume this chat")
     if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
@@ -298,10 +301,10 @@ export class Runtime {
       turn: { id: input.id, senderName: assignment?.senderName, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: previousMember.participantName ?? "Codex" } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
-    void this.launch(run, source ? String(source.native_id) : undefined).catch(error => { if (!activeRun(run.state)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
+    void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
     return this.view()
   }
-  private async launch(run: StoredRun, importedNativeId?: string) {
+  private async launch(run: StoredRun, importedNativeId?: string, sourceHome?: string) {
     const member = this.participants.list(run.threadId).find(p => p.id === run.participantId)!
     const remoteContext = run.hostId ? JSON.stringify(await this.executionHosts!.call(run.hostId, { command: "context", directory: run.executionDirectory })) : undefined
     run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.executionDirectory ?? run.request.directory, remoteContext)
@@ -310,7 +313,7 @@ export class Runtime {
     run.contextStatus = "ready"; this.persist(run)
     if (run.runtimeHostId) {
       const device = accountDevice(run.accountId)!
-      const input: DeviceRun = { coordinatorId: this.store.hubId, participantName: member.name, nativeId: member.nativeId, context: run.context.text,
+      const input: DeviceRun = { coordinatorId: this.store.hubId, participantName: member.name, nativeId: member.nativeId, sourceHome, context: run.context.text,
         request: { ...run.request, computerId: "local", participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)
       const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/runs", input)

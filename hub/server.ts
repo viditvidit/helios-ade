@@ -42,7 +42,7 @@ const deviceService = new DeviceService(store, runtime, directory)
 const deviceRuns = new DeviceRuns(devices, runtime)
 async function teamTool(caller: { threadId: string; participantId?: string; id: string }, input: { tool: string; args?: Record<string, unknown> }) {
   if (input.tool === "helios_team_status") return { participants: runtime.participants.list(caller.threadId), assignments: team.list(caller.threadId) }
-  if (input.tool === "helios_assign_task") return team.assign({ ...input.args, threadId: caller.threadId, leadId: caller.participantId } as Parameters<typeof team.assign>[0])
+  if (input.tool === "helios_assign_task") return team.assign({ ...input.args, threadId: caller.threadId, leadId: caller.participantId, computerId: runtime.view().runs.find(run => run.id === caller.id)?.hostId ?? "local" } as Parameters<typeof team.assign>[0])
   if (input.tool === "helios_message_peer") return team.message({ ...input.args, threadId: caller.threadId } as Parameters<typeof team.message>[0], { id: caller.participantId!, runId: caller.id })
   throw new Error("Unknown team tool")
 }
@@ -51,8 +51,8 @@ deviceRuns.handle = async (hostId, runId, path, input) => {
   if (!caller) throw new Error("Shared context access expired")
   return path === "read" ? runtime.context.read(caller.threadId, input) : teamTool(caller, input as Parameters<typeof teamTool>[1])
 }
-const imports = new Imports(store, runtime)
-const remoteImports = new RemoteImports(store, hosts)
+const remoteImports = new RemoteImports(store, hosts, devices)
+const imports = new Imports(store, runtime, remoteImports)
 const readImport = (id: string) => store.db.prepare("SELECT 1 FROM imports WHERE thread_id=? AND host<>'local'").get(id) ? remoteImports.read(id) : imports.read(id)
 store.runtimeTurns = () => runtime.view().runs
 await imports.reconcileManagedLinks()
@@ -98,7 +98,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -130,6 +130,7 @@ const server = createServer(async (request, response) => {
           case "/device/terminal/attach": result = await deviceTerminals.attach(input); break
           case "/device/terminal/read": result = deviceTerminals.read(input.sessionId, input.owner, input.after); break
           case "/device/terminal/control": result = deviceTerminals.control(input) ?? {}; break
+          case "/device/source-model": result = await runtime.sourceModel(input.home, input.nativeId, input.directory, input.modelId); break
           case "/device/runs": result = await deviceService.admit(input); break
           case "/device/control": result = await deviceService.control(input); break
           case "/device/reply": result = deviceService.reply(input); break
