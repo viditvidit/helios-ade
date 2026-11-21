@@ -416,7 +416,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     <WorkspaceAccessContext.Provider value={workspace}><div className="desktop">
       {!settingsOpen && <Titlebar workspaceKey={workspace.id} project={project} session={session} sidebar={showSidebar} sidePane={sidePane}
         computerSelector={<ComputerSelector directory={desktop.directory ?? ""} label={workspace.label(directory ?? "")} selected={computer} list={runner?.computers}
-          onSelect={setComputer} onSettings={() => { openSettings(); setSettingsSection("devices") }} />}
+          onSelect={setComputer} />}
         workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
         loading={connecting || opening || source.loading}
         terminal={terminal} nativeOverlay={nativeOverlay}

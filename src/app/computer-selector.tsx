@@ -5,13 +5,12 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
-export function ComputerSelector({ directory, label, selected, list, onSelect, onSettings }: {
+export function ComputerSelector({ directory, label, selected, list, onSelect }: {
   directory: string
   label: string
   selected?: WorkspaceComputer
   list?: (directory: string) => Promise<WorkspaceComputer[]>
   onSelect: (computer?: WorkspaceComputer) => void
-  onSettings: () => void
 }) {
   const [computers, setComputers] = useState<WorkspaceComputer[]>([])
   const [pending, setPending] = useState(false)
@@ -48,7 +47,6 @@ export function ComputerSelector({ directory, label, selected, list, onSelect, o
       {error && <p className="computer-menu-notice text-destructive" role="alert">{error}</p>}
       <DropdownMenu.Separator />
       <p className="computer-menu-notice">Follow active agent shows its working folder.</p>
-      <DropdownMenu.Item onSelect={onSettings}>Manage devices…</DropdownMenu.Item>
     </DropdownMenu.Content></DropdownMenu.Portal>
   </DropdownMenu.Root>
 }
