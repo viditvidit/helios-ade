@@ -1,6 +1,6 @@
 import { createMemoryHistory, createRootRouteWithContext, createRouter, RouterProvider } from "@tanstack/react-router"
 import { createRoot } from "react-dom/client"
-import { Desktop } from "./app/desktop"
+import { HubWorkspace } from "./features/hub/hub-workspace"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { PreferencesProvider } from "./shared/preferences"
 import type { WorkspaceRunner } from "./shared/runner"
@@ -12,7 +12,7 @@ const root = createRootRouteWithContext<{ runner?: WorkspaceRunner }>()({
 
 function DesktopRoute() {
   const { runner } = root.useRouteContext()
-  return <Desktop runner={runner} />
+  return <HubWorkspace runner={runner} />
 }
 
 export function createDesktopRouter(runner?: WorkspaceRunner) {

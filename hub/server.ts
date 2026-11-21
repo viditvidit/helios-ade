@@ -1,0 +1,226 @@
+import { setupProject } from './project-setup.ts'
+import { writeFileSync, renameSync } from "node:fs"
+import { DeviceWorkbench } from "./device-workbench.ts"
+import { DeviceService } from "./device-service.ts"
+import { DeviceRuns } from "./device-runs.ts"
+import { Devices } from "./devices.ts"
+import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
+import { activeRun } from "../src/shared/runtime.ts"
+import { createServer } from "node:http"
+import { homedir } from "node:os"
+import { resolve } from "node:path"
+import { createHash, timingSafeEqual } from "node:crypto"
+import { Store, Conflict } from "./store.ts"
+import { RemoteImports } from "./remote-imports.ts"
+import { Imports } from "./imports.ts"
+import { HostTerminals } from "./host-terminals.ts"
+import { Hosts } from "./hosts.ts"
+import { Team } from "./team.ts"
+import { Runtime } from "./runtime.ts"
+
+const directoryFlag = process.argv.indexOf("--data-dir")
+if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--data-dir requires a path")
+const directory = resolve(directoryFlag >= 0 ? process.argv[directoryFlag + 1] : `${homedir()}/.helios/hub`)
+const token = process.env.HELIOS_HUB_TOKEN
+if (!token || token.length < 32) throw new Error("Set HELIOS_HUB_TOKEN to a random value of at least 32 characters")
+const port = Number(process.env.HELIOS_HUB_PORT ?? 1421)
+if (!Number.isInteger(port) || port < (process.env.HELIOS_DEVICE === "1" ? 0 : 1) || port > 65535) throw new Error("Invalid hub port")
+const hash = (value: string) => createHash("sha256").update(value).digest()
+const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
+const store = new Store(directory)
+const hosts = new Hosts(store)
+const devices = new Devices(store, hosts)
+hosts.connected = id => devices.discover(id)
+const runtime = new Runtime(store, directory, hosts, devices)
+const terminals = new HostTerminals(store, hosts)
+const deviceTerminals = new HostTerminals(store, hosts, true)
+const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
+const team = new Team(store, runtime, directory)
+const deviceService = new DeviceService(store, runtime, directory)
+const deviceRuns = new DeviceRuns(devices, runtime)
+async function teamTool(caller: { threadId: string; participantId?: string; id: string }, input: { tool: string; args?: Record<string, unknown> }) {
+  if (input.tool === "helios_team_status") return { participants: runtime.participants.list(caller.threadId), assignments: team.list(caller.threadId) }
+  if (input.tool === "helios_assign_task") return team.assign({ ...input.args, threadId: caller.threadId, leadId: caller.participantId } as Parameters<typeof team.assign>[0])
+  if (input.tool === "helios_message_peer") return team.message({ ...input.args, threadId: caller.threadId } as Parameters<typeof team.message>[0], { id: caller.participantId!, runId: caller.id })
+  throw new Error("Unknown team tool")
+}
+deviceRuns.handle = async (hostId, runId, path, input) => {
+  const caller = runtime.view().runs.find(r => r.id === runId && r.runtimeHostId === hostId && activeRun(r.state))
+  if (!caller) throw new Error("Shared context access expired")
+  return path === "read" ? runtime.context.read(caller.threadId, input) : teamTool(caller, input as Parameters<typeof teamTool>[1])
+}
+const imports = new Imports(store, runtime)
+const remoteImports = new RemoteImports(store, hosts)
+const readImport = (id: string) => store.db.prepare("SELECT 1 FROM imports WHERE thread_id=? AND host<>'local'").get(id) ? remoteImports.read(id) : imports.read(id)
+store.runtimeTurns = () => runtime.view().runs
+await imports.reconcileManagedLinks()
+runtime.context.readSource = id => readImport(id)
+const server = createServer(async (request, response) => {
+  response.setHeader("Cache-Control", "no-store")
+  response.setHeader("X-Helios-Device", store.hubId)
+  response.setHeader("X-Content-Type-Options", "nosniff")
+  const origin = request.headers.origin
+  if (origin && !origins.has(origin)) { response.writeHead(403); response.end(); return }
+  if (origin) { response.setHeader("Access-Control-Allow-Origin", origin); response.setHeader("Vary", "Origin") }
+  if (request.method === "OPTIONS") {
+    response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type")
+    response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+    response.writeHead(204); response.end(); return
+  }
+  const contextRequest = request.method === "POST" && ["/context/read", "/context/team"].includes(request.url ?? "")
+  if (!contextRequest && !timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
+  try {
+    const url = new URL(request.url ?? "/", "http://localhost")
+    let result: unknown
+    if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: deviceTerminals.active() || deviceService.busy() || runtime.view().runs.some(r => activeRun(r.state)) }
+    else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
+    else if (request.method === "GET" && url.pathname === "/devices") result = devices.catalog()
+    else if (request.method === "GET" && url.pathname === "/runtime") {
+      const after = Number(url.searchParams.get("after") ?? 0)
+      if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
+      result = runtime.view(after)
+    }
+    else if (request.method === "GET" && url.pathname === "/hosts/terminal/read") result = terminals.read(url.searchParams.get("id") ?? "", Number(url.searchParams.get("owner")), Number(url.searchParams.get("after")))
+    else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
+    else if (request.method === "GET" && url.pathname === "/hosts") result = hosts.catalog()
+    else if (request.method === "GET" && url.pathname === "/team") result = team.list(url.searchParams.get("threadId") ?? "")
+    else if (request.method === "GET" && url.pathname === "/participants") result = runtime.participants.list(url.searchParams.get("threadId") ?? "")
+    else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
+    else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
+    else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
+    else if (request.method === "GET" && url.pathname === "/events") {
+      const after = Number(url.searchParams.get("after") ?? 0)
+      if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
+      result = store.events(after)
+    } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
+      const bytes = store.artifact(url.pathname.slice(11))
+      response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
+    } else if (request.method === "POST" && ["/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+      const chunks: Buffer[] = []; let size = 0
+      for await (const chunk of request) {
+        size += chunk.length
+        if (size > (contextRequest ? 16_384 : 32 * 1024 * 1024)) { response.writeHead(413); response.end(); return }
+        chunks.push(Buffer.from(chunk))
+      }
+      const body = Buffer.concat(chunks)
+      if (url.pathname === "/artifacts") result = { hash: store.putArtifact(body) }
+      else {
+        const input = JSON.parse(body.toString("utf8"))
+        if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
+        switch (url.pathname) {
+          case "/devices/connect": result = await devices.connect(input.hostId); break
+          case "/devices/setup-project":
+            result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory)
+            if (input.useDeviceAccount === true) hosts.accountSource(input.hostId, "device")
+            break
+          case "/devices/bind":
+            result = await devices.bind(input.projectId, input.hostId, input.directory)
+            hosts.accountSource(input.hostId, "device")
+            break
+          case "/devices/workspace": result = await deviceWorkbench.operation(input); break
+          case "/devices/preview": result = await deviceWorkbench.preview(input); break
+          case "/devices/terminal/attach": result = await deviceWorkbench.attach(input); break
+          case "/devices/terminal/read": result = await deviceWorkbench.terminal("read", input); break
+          case "/devices/terminal/control": result = await deviceWorkbench.terminal("control", input); break
+          case "/device/terminal/attach": result = await deviceTerminals.attach(input); break
+          case "/device/terminal/read": result = deviceTerminals.read(input.sessionId, input.owner, input.after); break
+          case "/device/terminal/control": result = deviceTerminals.control(input) ?? {}; break
+          case "/device/runs": result = await deviceService.admit(input); break
+          case "/device/control": result = await deviceService.control(input); break
+          case "/device/reply": result = deviceService.reply(input); break
+          case "/device/workspace": result = await deviceService.workspace(input); break
+          case "/device/shutdown":
+            if (process.env.HELIOS_DEVICE !== "1" || deviceTerminals.active() || deviceService.busy() || runtime.view().runs.some(r => activeRun(r.state))) throw new Error("Resolve active device work before updating")
+            result = {}; setTimeout(() => void shutdown(), 200); break
+          case "/imports/remote/image": result = await remoteImports.image(input.id, input.path); break
+          case "/imports/remote/discover": result = await remoteImports.discover(input); break
+          case "/imports/remote/link": result = await remoteImports.link(input); break
+          case "/hosts/terminal/attach": result = await terminals.attach(input); break
+          case "/hosts/terminal/control": result = terminals.control(input) ?? {}; break
+          case "/hosts/reconcile": if (input.reviewed !== true) throw new Error("Inspect remote changes before reconciling"); result = hosts.reconcile(input.id); break
+          case "/hosts/update": result = await hosts.update(input.id); break
+          case "/hosts/password": hosts.password(input.id,input.password); result = input.password ? await hosts.probe(input.id) : hosts.catalog(); break
+          case "/hosts/save":
+            if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before editing it")
+            result = hosts.save(input); break
+          case "/hosts/probe": result = await hosts.probe(input.id); break
+          case "/hosts/bind": result = await hosts.bind(input.projectId, input.hostId, input.directory); break
+          case "/hosts/remove":
+            if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before removing it")
+            result = hosts.remove(input.id); break
+          case "/hosts/workspace": {
+            const location = hosts.workspace(input.directory, input.hostId)
+            if (!location) throw new Error("Remote workspace mapping unavailable")
+            if (input.command === "project_git_action" && (runtime.workspaceActive(input.directory) || runtime.workspaceLocked(input.directory))) throw new Error("Stop or reconcile active workspace work first")
+            result = await hosts.operation(input); break
+          }
+          case "/hosts/preview": {
+            const location = hosts.workspace(input.directory, input.hostId)
+            if (!location) throw new Error("Remote preview host unavailable")
+            result = await hosts.preview(location.hostId, input.url); break
+          }
+          case "/team/message": result = team.message(input); break
+          case "/team/assign": result = team.assign(input); break
+          case "/team/action": result = await team.action(input.id, input.action); break
+          case "/context/team": {
+            const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
+            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "team", input) : await teamTool(caller, input)
+            break
+          }
+          case "/context/read": {
+            const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
+            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "read", input) : await runtime.context.read(caller.threadId, input); break
+          }
+          case "/participants": result = runtime.addParticipant(input); break
+          case "/workspace": result = store.save(input); break
+          case "/accounts": result = runtime.addAccount(input.name); break
+          case "/imports/discover": result = await imports.discover(input.accountId); break
+          case "/imports/codex": result = await imports.import(input); break
+          case "/accounts/rename": result = await runtime.renameAccount(input.id, input.name); break
+          case "/accounts/remove": result = await runtime.removeAccount(input.id); break;
+          case "/accounts/restore": result = await runtime.restoreAccount(input.id); break;
+          case "/login": result = await runtime.login(input.id); break
+          case "/runs": result = runtime.start(input); break
+          case "/stop": result = await runtime.stop(input.threadId, input.runId); break
+          case "/reconcile": result = await runtime.reconcile(input.id); break
+          case "/answer": result = await runtime.answer(input); break
+        }
+      }
+    } else { response.writeHead(404); response.end(); return }
+    response.writeHead(200, { "Content-Type": "application/json" }); response.end(JSON.stringify(result))
+  } catch (error) {
+    response.writeHead(error instanceof Conflict ? 409 : 400, { "Content-Type": "application/json" })
+    response.end(JSON.stringify({ error: error instanceof Error ? error.message : "Hub request failed" }))
+  }
+})
+server.requestTimeout = 30_000
+server.listen(port, "127.0.0.1", () => {
+  const actualPort = (server.address() as { port: number }).port
+  process.env.HELIOS_HUB_PORT = String(actualPort)
+  if (process.env.HELIOS_DEVICE_CONNECTION) {
+    const path = process.env.HELIOS_DEVICE_CONNECTION
+    writeFileSync(path + ".next", JSON.stringify({ token, port: actualPort }), { mode: 0o600 })
+    renameSync(path + ".next", path)
+  }
+  process.stdout.write(`Helios hub listening on 127.0.0.1:${actualPort}\n`)
+  if (process.connected) process.send?.("ready")
+  for (const host of hosts.hosts()) if (host.status === "connected") devices.discover(host.id)
+})
+let closing = false
+async function shutdown() {
+  if (closing) return
+  closing = true
+  const stopped = new Promise<void>(resolve => server.close(() => resolve()))
+  server.closeIdleConnections()
+  deviceRuns.close()
+  team.close()
+  terminals.close()
+  deviceTerminals.close()
+  hosts.close()
+  await runtime.close()
+  await stopped
+  store.db.close(); process.exit(0)
+}
+process.on("SIGTERM", shutdown)
+process.on("SIGINT", shutdown)
+if (process.connected) process.on("disconnect", shutdown)

@@ -1,0 +1,110 @@
+import { DatabaseSync } from "./database.ts"
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs"
+import { join } from "node:path"
+import { createHash, randomUUID } from "node:crypto"
+import { activeRun } from "../src/shared/runtime.ts"
+import type { RunView } from "../src/shared/runtime.ts"
+import { validateProjects } from "../src/shared/hub.ts"
+import type { HubCommand, HubSnapshot, SavedProject } from "../src/shared/hub.ts"
+
+export class Conflict extends Error {}
+
+export class Store {
+  runtimeTurns: () => RunView[] = () => []
+  threadBusy: (id: string) => boolean = () => false
+  readonly db: DatabaseSync
+  readonly artifacts: string
+  readonly hubId: string
+  constructor(directory: string) {
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    this.artifacts = join(directory, "artifacts")
+    mkdirSync(this.artifacts, { recursive: true, mode: 0o700 })
+    this.db = new DatabaseSync(join(directory, "state.sqlite"))
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, workspace_id TEXT UNIQUE NOT NULL, host_id TEXT NOT NULL, directory TEXT NOT NULL, UNIQUE(host_id,directory));
+      CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, digest TEXT NOT NULL, response TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS imports(thread_id TEXT PRIMARY KEY,provider TEXT NOT NULL,host TEXT NOT NULL,home TEXT NOT NULL,native_id TEXT NOT NULL,archive TEXT NOT NULL,gaps TEXT NOT NULL, UNIQUE(provider,host,home,native_id));
+      CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      PRAGMA user_version=1;`)
+    if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "parent_native_id")) this.db.exec("ALTER TABLE imports ADD COLUMN parent_native_id TEXT")
+    this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('hub_id',?)").run(randomUUID())
+    this.hubId = String(this.db.prepare("SELECT value FROM metadata WHERE key='hub_id'").get()!.value)
+  }
+  snapshot(): HubSnapshot {
+    const revision = Number((this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS revision FROM events").get()!).revision)
+    const projects = this.db.prepare("SELECT * FROM projects ORDER BY rowid").all().map(row => ({
+      id: String(row.id), workspaceId: String(row.workspace_id), hostId: String(row.host_id), directory: String(row.directory),
+      sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
+    }))
+    for (const p of projects) for (const thread of p.sessions) {
+      const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home FROM imports WHERE thread_id=?").get(thread.id)
+      if (imported) {
+        thread.importInfo = { sourceHost: String(imported.host), sourceHome: String(imported.home), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: "history-only" }
+        if (imported.host !== "local") { const host = this.db.prepare("SELECT data FROM hosts WHERE id=?").get(imported.host); thread.importInfo.sourceName = host ? JSON.parse(String(host.data)).name : "Unavailable source" }
+        thread.turns = []
+      }
+      const runs = this.runtimeTurns().filter(r => r.threadId === thread.id)
+      const ids = new Set(runs.map(r => r.id))
+      thread.turns = [...thread.turns.filter((t: { id: string }) => !ids.has(t.id)), ...runs.map(r => r.turn)]
+    }
+    return { hubId: this.hubId, revision, projects }
+  }
+  save(command: HubCommand): HubSnapshot {
+    if (!command || typeof command.id !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(command.id) || !Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) throw new Error("Invalid command")
+    validateProjects(command.projects)
+    const digest = createHash("sha256").update(JSON.stringify(command)).digest("hex")
+    this.db.exec("BEGIN IMMEDIATE")
+    try {
+      const previous = this.db.prepare("SELECT digest,response FROM receipts WHERE id=?").get(command.id)
+      if (previous) {
+        if (previous.digest !== digest) throw new Conflict("Command identity was reused with different content")
+        this.db.exec("COMMIT")
+        return JSON.parse(String(previous.response))
+      }
+      const current = this.snapshot()
+      if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
+      for (const project of current.projects) for (const thread of project.sessions) {
+        if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new Conflict("Resolve team assignments before deleting this chat")
+      }
+      for (const run of this.runtimeTurns()) {
+        const nextProject = command.projects.find(p => p.sessions.some(t => t.id === run.threadId))
+        const currentProject = current.projects.find(p => p.sessions.some(t => t.id === run.threadId))
+        if (activeRun(run.state) && !nextProject) throw new Conflict("Stop or reconcile active work before deleting its thread")
+        if (nextProject && currentProject && nextProject.directory !== currentProject.directory) throw new Conflict("Native workspace relocation is not supported yet")
+      }
+      const linked = new Set(this.db.prepare("SELECT thread_id FROM imports").all().map(row => row.thread_id))
+      const projects = command.projects.map(project => ({ ...project, sessions: project.sessions.map(thread => linked.has(thread.id) ? { ...thread, turns: [], files: [] } : thread) }))
+      this.db.exec("DELETE FROM threads; DELETE FROM projects;")
+      const project = this.db.prepare("INSERT INTO projects VALUES (?,?,?,?)")
+      const thread = this.db.prepare("INSERT INTO threads VALUES (?,?,?)")
+      for (const p of projects) {
+        project.run(p.id, p.workspaceId, p.hostId, p.directory)
+        for (const t of p.sessions) thread.run(t.id, p.id, JSON.stringify({ ...t, turns: t.turns.filter(turn => !this.runtimeTurns().some(run => run.id === turn.id)) }))
+      }
+      this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(projects), Date.now())
+      const result = this.snapshot()
+      this.db.prepare("INSERT INTO receipts VALUES (?,?,?)").run(command.id, digest, JSON.stringify(result))
+      this.db.exec("COMMIT")
+      return result
+    } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error }
+  }
+  events(after: number) {
+    return this.db.prepare("SELECT sequence,kind,payload,created_at AS createdAt FROM events WHERE sequence>? ORDER BY sequence LIMIT 100").all(after).map(e => ({ ...e, payload: JSON.parse(String(e.payload)) as SavedProject[] }))
+  }
+  putArtifact(bytes: Uint8Array) {
+    const hash = createHash("sha256").update(bytes).digest("hex")
+    const destination = join(this.artifacts, hash)
+    if (!existsSync(destination)) {
+      const temporary = join(this.artifacts, `${hash}.${randomUUID()}`)
+      writeFileSync(temporary, bytes, { mode: 0o600, flag: "wx" })
+      renameSync(temporary, destination)
+    }
+    return hash
+  }
+  artifact(hash: string) {
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Invalid artifact identity")
+    return readFileSync(join(this.artifacts, hash))
+  }
+}

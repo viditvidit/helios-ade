@@ -1,6 +1,6 @@
 import {
   Add01Icon, ArrowDown01Icon, ArrowRight01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon,
-  Search01Icon, Settings01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
+  MessageMultiple01Icon, Search01Icon, Settings01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
 import { DropdownMenu } from "radix-ui"
 import type { ReactNode } from "react"
@@ -25,21 +25,26 @@ function MenuContent({ align = "end", children }: { align?: "start" | "end"; chi
 }
 
 type TitlebarProps = {
+  workspaceKey?: string
+  computerSelector?: ReactNode
   project?: Project
   session?: Session
   workingTree: WorkingTree
   running: boolean
+  loading: boolean
   sidebar: boolean
   nativeOverlay: boolean
   sidePane: boolean
   terminal: boolean
+  sideChats: Session[]
+  openSideChat: (id: string) => void
   toggleSidebar: () => void
   toggleSidePane: () => void
   toggleTerminal: () => void
 }
 
-export function Titlebar({ project, session, workingTree, running, sidebar, nativeOverlay, sidePane, terminal, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
-  const started = Boolean(session?.turns.length)
+export function Titlebar({ workspaceKey, computerSelector, project, session, workingTree, running, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
+  const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
 
   return <header className="titlebar app-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
     <div className="titlebar-start" data-tauri-drag-region={nativeOverlay || undefined}>
@@ -51,12 +56,22 @@ export function Titlebar({ project, session, workingTree, running, sidebar, nati
           <span className="truncate" title={project.directory}>{projectName(project.directory)}</span>
           <Icon icon={ArrowRight01Icon} size={14} />
         </>}
-        <span>{project ? started ? "Session" : "Sessions" : "Workspace"}</span>
+        <span className="truncate" title={chat?.title} aria-current={chat ? "page" : undefined}>{chat?.title ?? (project ? "Sessions" : "Workspace")}</span>
       </div>
     </div>
-    <TitlebarBrand nativeOverlay={nativeOverlay} />
+    <TitlebarBrand nativeOverlay={nativeOverlay} loading={loading || running || workingTree.busy} />
     <div className="titlebar-actions">
-      {project && workingTree.data?.repository && <GitMenu key={project.directory} directory={project.directory} workingTree={workingTree} running={running} />}
+      {computerSelector}
+      {project && workingTree.data?.repository && <GitMenu key={`${project.directory}:${workspaceKey ?? "default"}`} directory={project.directory} workingTree={workingTree} running={running} />}
+      {sideChats.length > 0 && <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild><IconButton label="Side chats" tooltip={false}><Icon icon={MessageMultiple01Icon} /></IconButton></DropdownMenu.Trigger>
+        <MenuContent>
+          <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Side chats</DropdownMenu.Label>
+          {sideChats.map(chat => <DropdownMenu.Item key={chat.id} onSelect={() => openSideChat(chat.id)}>
+            <span className="wrap-anywhere">{chat.title}</span>
+          </DropdownMenu.Item>)}
+        </MenuContent>
+      </DropdownMenu.Root>}
       <IconButton label="Toggle terminal" tooltip={false} aria-pressed={terminal} disabled={!session} onClick={toggleTerminal}><Icon icon={ComputerTerminal01Icon} /></IconButton>
       {session &&
         <IconButton label="Toggle workbench" tooltip={false} aria-pressed={sidePane} onClick={toggleSidePane}><Icon icon={SidebarRightIcon} /></IconButton>
@@ -70,6 +85,7 @@ type SidebarProps = {
   project?: Project
   opening: boolean
   running: ReadonlySet<string>
+  remoteHost: (session: Session) => string | undefined
   connected: boolean
   browse: () => void
   selectProject: (directory: string) => void
@@ -80,10 +96,11 @@ type SidebarProps = {
   openSettings: () => void
 }
 
-export function Sidebar({ projects, project, opening, running, connected, browse, selectProject, selectSession, addSession, search, onChatAction, openSettings }: SidebarProps) {
+export function Sidebar({ projects, project, opening, running, connected, remoteHost, browse, selectProject, selectSession, addSession, search, onChatAction, openSettings }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
-  const sessions = recentSessions(project?.sessions ?? [])
+  const sessions = recentSessions(project?.sessions ?? []).filter(session => !session.importInfo?.parentNativeId || !project?.sessions.some(parent => parent.id !== session.id && parent.importInfo?.nativeId === session.importInfo!.parentNativeId))
   const current = sessions.find((session) => session.id === project?.active)
+  const currentHost = current && remoteHost(current)
   const active = sessions.filter((session) => {
     const { tone } = sessionStatus(session, running.has(session.id))
     return tone === "running" || tone === "success"
@@ -129,22 +146,27 @@ export function Sidebar({ projects, project, opening, running, connected, browse
       </DropdownMenu.Root>}
       {groups.filter((group) => group.sessions.length > 0).map((group) => <section key={group.label} className="sidebar-sessions" aria-label={group.label + " sessions"}>
         <h2>{group.label}</h2>
-        <ul>{group.sessions.map((session) => <li key={session.id}>
-          <ThreadMenu closeable={project?.tabs.includes(session.id) ?? false} onAction={(action, trigger) => onChatAction(session.id, action, trigger)}>
-            <Button variant="ghost" className="sidebar-chat" type="button"
-              aria-current={project?.active === session.id ? "page" : undefined} onClick={() => selectSession(session.id)}>
-              <SessionStatus session={session} running={running.has(session.id)} dotOnly />
-              <span className="sidebar-chat-name truncate">{session.title}</span>
-              <SessionTime timestamp={session.updatedAt} tooltip={false} />
-            </Button>
-          </ThreadMenu>
-        </li>)}</ul>
+        <ul>{group.sessions.map((session) => {
+          const host = remoteHost(session)
+          return <li key={session.id}>
+            <ThreadMenu closeable={project?.tabs.includes(session.id) ?? false} onAction={(action, trigger) => onChatAction(session.id, action, trigger)}>
+              <Button variant="ghost" className="sidebar-chat" type="button"
+                aria-current={project?.active === session.id ? "page" : undefined} onClick={() => selectSession(session.id)}>
+                <SessionStatus session={session} running={running.has(session.id)} dotOnly />
+                {host && <span className="inline-flex shrink-0" role="img" aria-label={`Execution on ${host}`} title={`Execution on ${host}`}><Icon icon={ComputerTerminal01Icon} size={14} /></span>}
+                <span className="sidebar-chat-name truncate">{session.title}</span>
+                <SessionTime timestamp={session.updatedAt} tooltip={false} />
+              </Button>
+            </ThreadMenu>
+          </li>
+        })}</ul>
       </section>)}
     </div>
     <footer className="workspace-sidebar-footer">
       <div className="sidebar-runner">
         <span className="session-status" data-tone={connected ? "success" : "neutral"}><span className="status-dot" aria-hidden="true" /></span>
-        <span>{connected ? "Local runner connected" : "Runner disconnected"}</span>
+        {currentHost && <Icon icon={ComputerTerminal01Icon} size={14} />}
+        <span className="truncate" title={currentHost}>{connected ? currentHost ? `Execution on ${currentHost}` : "Local runner connected" : "Runner disconnected"}</span>
       </div>
       <Button className="sidebar-command sidebar-settings" variant="ghost" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
         <Icon icon={Settings01Icon} /><span>Settings</span><Kbd aria-hidden="true">{modifier} ,</Kbd>

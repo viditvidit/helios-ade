@@ -73,6 +73,18 @@ fn destination(app: &AppHandle, value: &str) -> Result<Url, String> {
     }
 }
 
+#[tauri::command]
+pub fn open_codex_thread(id: String) -> Result<(), String> {
+    let id = uuid::Uuid::parse_str(&id).map_err(|_| "Invalid Codex thread ID")?;
+    open::that(format!("codex://threads/{id}")).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let url = destination(&app, &url)?;
+    open::that_detached(url.as_str()).map_err(|error| error.to_string())
+}
+
 fn attach(
     app: &AppHandle,
     label: String,
@@ -161,8 +173,7 @@ pub async fn browser_control(
         }
         Action::OpenExternal => {
             let url = view.url().map_err(|error| error.to_string())?;
-            let url = destination(&app, url.as_str())?;
-            open::that_detached(url.as_str()).map_err(|error| error.to_string())?;
+            open_external_url(app, url.into()).await?;
             return Ok(None);
         }
         Action::Attach { .. } => unreachable!(),

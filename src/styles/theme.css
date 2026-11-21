@@ -48,6 +48,7 @@
   --syntax-string: #00703c;
   --syntax-literal: #9c4200;
   --syntax-name: #0854b5;
+  --file-mention: #0854b5;
 }
 
 .dark {
@@ -79,6 +80,7 @@
   --syntax-string: #65e19a;
   --syntax-literal: #ffad57;
   --syntax-name: #77bbff;
+  --file-mention: #77bbff;
 }
 
 ::selection {

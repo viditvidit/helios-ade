@@ -1,5 +1,5 @@
 import { Search01Icon } from "@hugeicons/core-free-icons"
-import { invoke } from "@tauri-apps/api/core"
+import { useWorkspaceAccess } from "@/features/hub/workspace-access"
 import { useEffect, useRef, useState } from "react"
 import { Icon } from "@/components/ui/icon"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
@@ -17,6 +17,7 @@ type SearchResult = { entries: ProjectHit[]; limited: boolean }
 type Response = { key: string; data?: SearchResult; error?: string }
 
 export function useProjectSearch(directory: string, query: string, scope: SearchScope, revision: number, paths?: readonly string[]) {
+  const { invoke } = useWorkspaceAccess()
   const [response, setResponse] = useState<Response>()
   const term = query.trim()
   const key = JSON.stringify([directory, term, scope, revision, paths])
@@ -31,7 +32,7 @@ export function useProjectSearch(directory: string, query: string, scope: Search
         .catch((error: unknown) => { if (!cancelled) setResponse({ key, error: String(error) }) })
     }, 180)
     return () => { cancelled = true; window.clearTimeout(timeout) }
-  }, [directory, term, scope, paths, key])
+  }, [directory, term, scope, paths, key, invoke])
 
   return { ...current, pending: Boolean(term && paths?.length !== 0 && !current) }
 }
