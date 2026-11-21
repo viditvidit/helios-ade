@@ -5,7 +5,6 @@ import { Alert02Icon } from "@hugeicons/core-free-icons"
 import { useDefaultLayout } from "react-resizable-panels"
 import { Icon } from "@/components/ui/icon"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { useToast } from "@/components/ui/toast"
 import { Button } from "@/components/ui/button"
 import { useSourceChat } from "@/features/Hub/useSourceChat"
 import { SideChatPane } from "@/features/Hub/SideChatPane"
@@ -33,7 +32,7 @@ import {
 import type { Project, Session, ThreadAction, Turn } from "@/features/Sessions"
 import { accountDevice } from "@/shared/devices"
 import { activeRun } from "@/shared/runtime"
-import { mergeHistory, activeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab, workbenchTabOrder } from "@/features/Sessions/workspaceState"
+import { activeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab, workbenchTabOrder } from "@/features/Sessions/workspaceState"
 import type { DesktopState } from "@/features/Sessions/workspaceState"
 
 function openChat(project: Project, id: string, hasChanges: boolean): Project {
@@ -43,18 +42,15 @@ function openChat(project: Project, id: string, hasChanges: boolean): Project {
     openWorkbenchTab(session, { kind: "side-chat", id: `side-chat:${id}`, chatId: id }, hasChanges || session.files.length > 0))
 }
 
-export function Desktop({ runner, initialState, persistence, settingsPanels, runtimeRequests, readSource, historyKey, refreshHistory, connecting = false }: {
+export function Desktop({ runner, initialState, persistence, settingsPanels, runtimeRequests, readSource, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void> }
   settingsPanels?: (state: DesktopState, restore: (state: DesktopState) => void, hostId?: string) => SettingsPanels
   runtimeRequests?: (threadId: string) => ReactNode
-  historyKey?: string
-  refreshHistory?: (state: DesktopState, accountIds: string[], directory?: string) => Promise<{ projects: import("@/shared/hub").SavedProject[] }>
   readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
 }) {
-  const toast = useToast()
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
   const { preferences, update: updatePreferences } = usePreferences()
   const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel } = preferences
@@ -97,8 +93,8 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const [followRetry, setFollowRetry] = useState(0)
   const [reviewChatId, setReviewChatId] = useState<string>()
   const remote = selectedComputer && selectedComputer.kind !== "local"
-  const visibleProjects = remote ? desktop.projects.filter(p => selectedComputer.projects?.[p.directory]) : desktop.projects
-  const project = visibleProjects.find(item => item.directory === desktop.directory && item.registration !== "suggested")
+  const visibleProjects = desktop.projects.filter(p => p.registration !== "suggested" && (!remote || selectedComputer.projects?.[p.directory]))
+  const project = visibleProjects.find(item => item.directory === desktop.directory)
   const selectedHostId = selectedComputer?.id
   useEffect(() => {
     if (settingsOpen || !selectedHostId || selectedHostId === "local" || !runner?.computers) return
@@ -114,14 +110,6 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const session = source.session
   const relatedChats = session ? project?.sessions.filter(item => sideChatParent(project, item)?.id === session.id) ?? [] : []
   const directory = project?.directory
-  const historyState = useRef(desktop)
-  historyState.current = desktop
-  useEffect(() => {
-    if (!refreshHistory || !historyKey || connecting || settingsOpen) return
-    void refreshHistory(historyState.current, historyKey.split(","), directory)
-      .then(result => setDesktop(state => mergeHistory(state, result.projects)))
-      .catch(error => toast(String(error), true))
-  }, [refreshHistory, historyKey, directory, connecting, settingsOpen, toast])
   const activeId = session?.id
   const sidePane = Boolean(session && contextVisible)
   const showSidebar = sidebar && !settingsOpen

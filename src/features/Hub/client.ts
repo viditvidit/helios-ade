@@ -12,6 +12,7 @@ import { validateProjects } from "@/shared/hub"
 
 export class HubClient implements WorkspaceRunner {
   models: Model[] = []
+  modelCatalogReady = false
   hosts: HostCatalog = { hosts: [], locations: [] }
   workspace: WorkspaceAccess = this.workspaceAccess()
   private deviceWorkspaces = new Map<string, WorkspaceAccess>()
@@ -179,9 +180,11 @@ export class HubClient implements WorkspaceRunner {
     const catalog = await this.api<Catalog>("/catalog")
     if (catalog.version !== CATALOG_VERSION || !catalog.detection || !Array.isArray(catalog.accounts) || !Array.isArray(catalog.models) || !Array.isArray(catalog.removedAccounts)) {
       this.models = []
+      this.modelCatalogReady = false
       throw new Error("The hub is running an incompatible version. Restart the Helios hub, then choose Detect again.")
     }
     this.models = catalog.models
+    this.modelCatalogReady = true
     return catalog
   }
   private async refreshRuntime() {
