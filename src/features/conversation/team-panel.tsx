@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react"
+import { UserMultipleIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
+import { Icon } from "@/components/ui/icon"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
@@ -39,7 +41,9 @@ export function TeamPanel({ access, threadId, members }: { access: TeamAccess; t
     finally { setBusy(false) }
   }
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button variant="ghost" size="xs">Team</Button></DialogTrigger>
+    <DialogTrigger asChild><Button type="button" variant="ghost" size="xs" aria-label="Team" title="Team">
+      <Icon icon={UserMultipleIcon} />Team
+    </Button></DialogTrigger>
     <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader><DialogTitle>Team</DialogTitle><DialogDescription>{members[0]?.name ?? "First participant"} leads this chat. Workers use isolated workspaces. Up to three agents can run at once.</DialogDescription></DialogHeader>
       <form className="flex flex-col gap-3" onSubmit={async event => {
