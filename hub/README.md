@@ -176,3 +176,27 @@ on the new hub modules, and `git diff --check`. No live agent turns, runtime tes
 or browser interactions were run for this phase. Parallel workers, worktree isolation,
 automatic peer wakeups, native imported-session adoption and machine moves remain later
 phases.
+
+## Lead/worker assignments (Phase 5)
+
+The first participant leads the chat. Open **Team** to assign a task to another
+participant, or let the lead call `helios_assign_task`; `helios_team_status` returns
+participants and durable receipts. Workers start in dedicated detached Git worktrees.
+A participant already bound to the project cannot silently become an isolated worker;
+add a new participant. Existing contributor worktrees are retained and never reset.
+Commit or stash changes before reusing one.
+
+Assignments persist before preparation and dispatch. The scheduler permits three
+active runs, queues excess work, supports targeted cancellation, and records terminal
+results. Results include tracked, untracked and binary changes through a temporary
+Git index, leaving worker staging untouched. Ignored files are not included.
+**Review result** displays the captured patch; **Integrate reviewed changes** applies
+it to the project's index only when the project is clean and still at the recorded
+base revision. Integration is serialized. Conflicting/stale revisions need manual
+integration from the retained workspace. No automatic commit or workspace deletion
+occurs. An interrupted workspace operation requires explicit reconciliation.
+
+The scoped MCP bridge now also permits bounded lead assignments and team status.
+It cannot integrate results, execute arbitrary hub commands or assign as another
+participant. UI uses the existing dialog, select, button, badge and typography system.
+Compilation/build checks only; no live agent turns or tests were run for this phase.

@@ -4,6 +4,7 @@ import { resolve } from "node:path"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { Store, Conflict } from "./store.ts"
 import { Imports } from "./imports.ts"
+import { Team } from "./team.ts"
 import { Runtime } from "./runtime.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
@@ -17,6 +18,7 @@ const hash = (value: string) => createHash("sha256").update(value).digest()
 const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
 const store = new Store(directory)
 const runtime = new Runtime(store, directory)
+const team = new Team(store, runtime, directory)
 const imports = new Imports(store, runtime)
 store.runtimeTurns = () => runtime.view().runs
 await imports.reconcileManagedLinks()
@@ -32,7 +34,7 @@ const server = createServer(async (request, response) => {
     response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
     response.writeHead(204); response.end(); return
   }
-  const contextRequest = request.method === "POST" && request.url === "/context/read"
+  const contextRequest = request.method === "POST" && ["/context/read", "/context/team"].includes(request.url ?? "")
   if (!contextRequest && !timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
   try {
     const url = new URL(request.url ?? "/", "http://localhost")
@@ -42,6 +44,7 @@ const server = createServer(async (request, response) => {
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
       result = runtime.view(after)
     }
+    else if (request.method === "GET" && url.pathname === "/team") result = team.list(url.searchParams.get("threadId") ?? "")
     else if (request.method === "GET" && url.pathname === "/participants") result = runtime.participants.list(url.searchParams.get("threadId") ?? "")
     else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
     else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
@@ -53,7 +56,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -66,6 +69,15 @@ const server = createServer(async (request, response) => {
         const input = JSON.parse(body.toString("utf8"))
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
+          case "/team/assign": result = team.assign(input); break
+          case "/team/action": result = await team.action(input.id, input.action); break
+          case "/context/team": {
+            const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
+            if (input.tool === "helios_team_status") result = { participants: runtime.participants.list(caller.threadId), assignments: team.list(caller.threadId) }
+            else if (input.tool === "helios_assign_task") result = team.assign({ ...input.args, threadId: caller.threadId, leadId: caller.participantId })
+            else throw new Error("Unknown team tool")
+            break
+          }
           case "/context/read": result = await runtime.readContext((request.headers.authorization ?? "").replace(/^Bearer /, ""), input); break
           case "/participants": result = runtime.addParticipant(input); break
           case "/workspace": result = store.save(input); break
@@ -77,7 +89,7 @@ const server = createServer(async (request, response) => {
           case "/accounts/restore": result = runtime.restoreAccount(input.id); break;
           case "/login": result = await runtime.login(input.id); break
           case "/runs": result = runtime.start(input); break
-          case "/stop": result = await runtime.stop(input.threadId); break
+          case "/stop": result = await runtime.stop(input.threadId, input.runId); break
           case "/reconcile": result = await runtime.reconcile(input.id); break
           case "/answer": result = await runtime.answer(input); break
         }
@@ -100,6 +112,7 @@ async function shutdown() {
   closing = true
   const stopped = new Promise<void>(resolve => server.close(() => resolve()))
   server.closeIdleConnections()
+  team.close()
   await runtime.close()
   await stopped
   store.db.close(); process.exit(0)

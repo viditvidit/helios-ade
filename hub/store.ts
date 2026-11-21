@@ -11,6 +11,7 @@ export class Conflict extends Error {}
 
 export class Store {
   runtimeTurns: () => RunView[] = () => []
+  threadBusy: (id: string) => boolean = () => false
   readonly db: DatabaseSync
   readonly artifacts: string
   readonly hubId: string
@@ -63,6 +64,9 @@ export class Store {
       }
       const current = this.snapshot()
       if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
+      for (const project of current.projects) for (const thread of project.sessions) {
+        if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new Conflict("Resolve team assignments before deleting this chat")
+      }
       for (const run of this.runtimeTurns()) {
         const nextProject = command.projects.find(p => p.sessions.some(t => t.id === run.threadId))
         const currentProject = current.projects.find(p => p.sessions.some(t => t.id === run.threadId))

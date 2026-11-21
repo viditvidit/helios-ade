@@ -73,7 +73,7 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision 
   return (
     <section aria-label="Conversation" className="thread-messages">
       {turns.map((turn, index) => {
-        const active = running && index === turns.length - 1
+        const active = turn.runState ? ["starting", "running"].includes(turn.runState) : running && index === turns.length - 1
         const hasResponse = turn.parts.length > 0 || active || turn.stopped || turn.error
         return <Fragment key={turn.id}>
           {turn.handoffFrom && <p className="text-center text-xs text-muted-foreground">Handoff · {turn.handoffFrom} → {turn.participantName ?? "Codex"}</p>}
