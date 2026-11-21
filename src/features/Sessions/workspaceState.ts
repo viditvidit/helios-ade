@@ -55,7 +55,7 @@ export type SessionEdit = Partial<Session> | ((session: Session) => Partial<Sess
 export function sessionStatus(session: Session, running: boolean) {
   if (running) return { label: "Running", tone: "running" }
   const turn = session.turns.at(-1)
-  if (session.importInfo && (!turn || turn.id.startsWith("import-"))) return { label: "Codex chat", tone: "neutral" }
+  if (session.importInfo && (!turn || turn.id.startsWith("import-"))) return { label: session.importInfo.providerKind === "cursor" ? "Cursor chat" : session.importInfo.providerKind === "antigravity" ? "Antigravity chat" : "Codex chat", tone: "neutral" }
   if (!turn) return { label: "Draft", tone: "neutral" }
   if (turn.error) return { label: "Failed", tone: "error" }
   if (turn.stopped) return { label: "Stopped", tone: "neutral" }
@@ -112,7 +112,7 @@ export function activeWorkbenchTab(session: Session, tabs: WorkbenchTab[], hasCh
     : hasChanges && session.sidePanel !== "files" ? "changes" : "files"
 }
 
-export type Project = {
+export type Project = import("@/shared/hub").ProjectPreferences & {
   id?: string
   workspaceId?: string
   directory: string
@@ -172,8 +172,8 @@ export function projectName(directory: string) {
 }
 
 export function addProject(state: DesktopState, directory: string, defaults: Pick<Session, "mode" | "modelId">): DesktopState {
-  if (state.projects.some((project) => project.directory === directory)) return { ...state, directory }
-  return { ...state, directory, projects: [...state.projects, addSession({ id: uid(), workspaceId: uid(), directory, sessions: [], tabs: [] }, uid(), defaults)] }
+  if (state.projects.some((project) => project.directory === directory)) return editProject({ ...state, directory }, directory, project => ({ ...project, registration: "added" }))
+  return { ...state, directory, projects: [...state.projects, addSession({ id: uid(), workspaceId: uid(), directory, registration: "added", sessions: [], tabs: [] }, uid(), defaults)] }
 }
 
 export function editProject(state: DesktopState, directory: string, edit: (project: Project) => Project): DesktopState {
@@ -211,4 +211,18 @@ export function deleteSession(project: Project, id: string): Project {
 
 export function editSession(project: Project, id: string, edit: (session: Session) => Session): Project {
   return { ...project, sessions: project.sessions.map((session) => session.id === id ? edit(session) : session) }
+}
+
+export function mergeHistory(state: DesktopState, additions: import("@/shared/hub").SavedProject[]): DesktopState {
+  if (!additions.length) return state
+  const projects = [...state.projects]
+  for (const entry of additions) {
+    const index = projects.findIndex(project => project.directory === entry.directory)
+    const existing = projects[index]
+    const imported = entry.sessions.filter(thread => !existing?.sessions.some(session => session.id === thread.id))
+      .map(thread => ({ ...thread, draft: "" }))
+    if (existing) projects[index] = { ...existing, sessions: [...existing.sessions, ...imported] }
+    else projects.push({ ...entry, sessions: imported, tabs: [] })
+  }
+  return { ...state, projects }
 }

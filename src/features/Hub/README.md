@@ -25,3 +25,7 @@ native goal, compaction, and review requests through the ordinary run queue.
 Fast uses the selected model’s advertised service tier.
 
 The project settings panel can watch app ports and show the receiving address for a preview on a linked computer. [Preview tunnel usage](../../../features.md#preview-tunnels-for-cross-device-testing)
+
+Project Settings stores an account-qualified default model per computer in the
+hub snapshot. Source refresh adds linked sessions without changing existing chat
+selection or drafts. The provider stays responsible for its source history.

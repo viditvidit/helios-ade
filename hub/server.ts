@@ -12,6 +12,7 @@ import { resolve } from "node:path"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { Store, Conflict } from "./store.ts"
 import { RemoteImports } from "./remoteImports.ts"
+import { ProviderHistory } from "./providerHistory.ts"
 import { Imports } from "./imports.ts"
 import { HostTerminals } from "./hostTerminals.ts"
 import { PreviewShares } from "./previewShares.ts"
@@ -55,7 +56,11 @@ deviceRuns.handle = async (hostId, runId, path, input) => {
 }
 const remoteImports = new RemoteImports(store, hosts, devices)
 const imports = new Imports(store, runtime, remoteImports)
-const readImport = (id: string) => store.db.prepare("SELECT 1 FROM imports WHERE thread_id=? AND host<>'local'").get(id) ? remoteImports.read(id) : imports.read(id)
+const history = new ProviderHistory(store, runtime)
+const readImport = (id: string) => {
+  const source = store.db.prepare("SELECT host,provider FROM imports WHERE thread_id=?").get(id)
+  return source && source.provider !== "codex" ? history.read(id) : source && source.host !== "local" ? remoteImports.read(id) : imports.read(id)
+}
 store.runtimeTurns = () => runtime.view().runs
 await imports.reconcileManagedLinks()
 runtime.context.readSource = id => readImport(id)
@@ -100,7 +105,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -188,6 +193,9 @@ const server = createServer(async (request, response) => {
           case "/participants": result = runtime.addParticipant(input); break
           case "/workspace": result = store.save(input); break
           case "/accounts": result = await runtime.addAccount(input.name, input.kind, input.hostId, input.key); break
+          case "/imports/sync": result = await history.sync(input); break
+          case "/device/imports/discover": result = await history.discover(input.accountId, input.cwd); break
+          case "/device/imports/read": result = await history.replay(input.accountId, input.cwd, input.nativeId); break
           case "/imports/discover": result = await imports.discover(input.accountId); break
           case "/imports/codex": result = await imports.import(input); break
           case "/accounts/configure": result = await runtime.configureAgent(input.id, input.settings); break
