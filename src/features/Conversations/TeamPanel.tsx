@@ -15,6 +15,7 @@ export function TeamPanel({ access, threadId, members, computerId }: { access: T
   const [open, setOpen] = useState(false)
   const [assignments, setAssignments] = useState<Assignment[]>([])
   const [kind, setKind] = useState("task")
+  const targetUnavailable = kind === "task" && !computerId
   const [worker, setWorker] = useState("")
   const [prompt, setPrompt] = useState("")
   const [commandId, setCommandId] = useState(() => crypto.randomUUID())
@@ -47,7 +48,7 @@ export function TeamPanel({ access, threadId, members, computerId }: { access: T
     <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader><DialogTitle>Team</DialogTitle><DialogDescription>{members[0]?.name ?? "First participant"} leads this chat. Workers use isolated workspaces. Up to three agents can run at once.</DialogDescription></DialogHeader>
       <form className="flex flex-col gap-3" onSubmit={async event => {
-        event.preventDefault(); if (!members[0] || !worker || !prompt.trim()) return
+        event.preventDefault(); if (!members[0] || !worker || !prompt.trim() || targetUnavailable) return
         setBusy(true); setError("")
         try { setAssignments(kind === "peer" ? await access.message({ id: commandId, threadId, recipientId: worker, prompt: prompt.trim() }) : await access.assign({ id: commandId, threadId, leadId: members[0].id, workerId: worker, prompt: prompt.trim(), mode: "build", computerId })); setPrompt(""); setCommandId(crypto.randomUUID()) }
         catch (error) { setError(error instanceof Error ? error.message : String(error)) }
@@ -58,6 +59,7 @@ export function TeamPanel({ access, threadId, members, computerId }: { access: T
           <SelectTrigger id="team-kind"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="task">Assign task</SelectItem><SelectItem value="peer">Message peer</SelectItem></SelectContent>
         </Select>
         {kind === "peer" && <p className="text-xs text-muted-foreground">Address a participant explicitly. Peer replies are read-only; use assignments for code changes.</p>}
+        {targetUnavailable && <p className="text-xs text-muted-foreground">Select an available computer to assign work.</p>}
         <Label htmlFor="team-worker">{kind === "peer" ? "Recipient" : "Worker"}</Label>
         <Select value={worker} disabled={busy} onValueChange={value => { setWorker(value); setCommandId(crypto.randomUUID()) }}>
           <SelectTrigger id="team-worker" className="w-full"><SelectValue placeholder="Select a participant" /></SelectTrigger>
@@ -66,7 +68,7 @@ export function TeamPanel({ access, threadId, members, computerId }: { access: T
         {members.length < 2 && <p className="text-xs text-muted-foreground">Add a participant from the composer to assign work.</p>}
         <Label htmlFor="team-objective">Assignment</Label>
         <Textarea id="team-objective" value={prompt} maxLength={100000} disabled={busy} placeholder="Describe the task, constraints and expected result…" onChange={event => { setPrompt(event.target.value); setCommandId(crypto.randomUUID()) }} />
-        <div className="flex justify-end"><Button size="sm" disabled={busy || !worker || !prompt.trim()}>{busy && <Spinner />}{kind === "peer" ? "Send message" : "Assign task"}</Button></div>
+        <div className="flex justify-end"><Button size="sm" disabled={busy || !worker || !prompt.trim() || targetUnavailable}>{busy && <Spinner />}{kind === "peer" ? "Send message" : "Assign task"}</Button></div>
       </form>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-col divide-y" aria-label="Assignments">

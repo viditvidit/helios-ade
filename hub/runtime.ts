@@ -262,7 +262,9 @@ export class Runtime {
     }
     return (models.find(model => model.id === `${account.id}/${thread.model}`) ?? models[0]).id
   }
-  workspaceActive(directory: string, readOnly = false) {
+  workspaceActive(directory: string, readOnly = false, hostId?: string) {
+    if (hostId) return [...this.runs.values()].some(run => activeRun(run.state) && run.hostId === hostId &&
+      run.executionDirectory === directory && (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
     return [...this.runs.values()].some(run => activeRun(run.state) && realpathSync(run.request.directory) === realpathSync(directory) && (!readOnly || run.request.mode !== "plan"))
   }
   async skillCatalog(accountId: string, directory: string, forceReload = false) {

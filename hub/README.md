@@ -124,6 +124,7 @@ alongside the current request. Existing managed sessions retain their native
 identity when the hub creates their default participant.
 
 Use **Team** to assign work to a worker or send an addressed read-only peer message.
+Peer messages to existing workers use their recorded execution computer and worktree.
 The scheduler permits up to three active runs and protects workspaces against
 concurrent writers. Worker assignments use isolated worktrees where supported.
 **Review result** shows the captured patch, including untracked and binary files.
