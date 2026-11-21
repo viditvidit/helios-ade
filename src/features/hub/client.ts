@@ -9,6 +9,7 @@ export class HubClient implements WorkspaceRunner {
   models: Model[] = []
   team: import("@/shared/team").TeamAccess = {
     list: async threadId => { await this.queue; return this.api(`/team?threadId=${encodeURIComponent(threadId)}`) },
+    message: async input => { await this.queue; return this.api("/team/message", input) },
     assign: async input => { await this.queue; return this.api("/team/assign", input) },
     action: (id, action) => this.api("/team/action", { id, action }),
   }

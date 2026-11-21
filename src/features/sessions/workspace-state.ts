@@ -1,7 +1,7 @@
 import type { Change, Mode, TranscriptPart } from "@/shared/runner"
 
 export type Turn = {
-  runState?: import("@/shared/runtime").RunState
+  senderName?: string; runState?: import("@/shared/runtime").RunState
   participantId?: string
   participantName?: string
   contextStatus?: "preparing" | "ready" | "delivered"

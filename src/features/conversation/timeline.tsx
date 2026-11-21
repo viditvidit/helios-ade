@@ -77,6 +77,7 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision 
         const hasResponse = turn.parts.length > 0 || active || turn.stopped || turn.error
         return <Fragment key={turn.id}>
           {turn.handoffFrom && <p className="text-center text-xs text-muted-foreground">Handoff · {turn.handoffFrom} → {turn.participantName ?? "Codex"}</p>}
+          {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {turn.participantName ?? "Codex"} · Peer message</p>}
           <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat} />
           {hasResponse && <Message>
             <MessageContent>

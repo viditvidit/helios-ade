@@ -23,7 +23,7 @@ export class Team {
     }
     store.threadBusy = id => this.list(id).some(open)
     runtime.workspaceLocked = directory => this.locks.has(realpathSync(directory)) || this.list().some(a => a.directory === realpathSync(directory) && ["preparing", "integrating", "uncertain"].includes(a.state))
-    runtime.participantWorkspace = id => this.list().find(a => a.workerId === id && a.workspace)?.workspace
+    runtime.participantWorkspace = id => this.list().find(a => a.workerId === id && a.workspace && !a.senderId)?.workspace
     this.timer = setInterval(() => void this.tick(), 1000)
     this.timer.unref()
   }
@@ -42,11 +42,32 @@ export class Team {
     if (!members.length || members[0].id !== input.leadId) throw new Error("The first participant leads this chat")
     if (input.workerId === input.leadId || !members.some(p => p.id === input.workerId)) throw new Error("Choose another participant as worker")
     if (this.list().some(a => a.workerId === input.workerId && open(a))) throw new Error("Review or resolve this worker's previous assignment first")
-    if (members.find(p => p.id === input.workerId)?.nativeId && !this.list().some(a => a.workerId === input.workerId)) throw new Error("Add a new participant for isolated work; existing sessions keep their workspace")
+    if (members.find(p => p.id === input.workerId)?.nativeId && !this.list().some(a => a.workerId === input.workerId && !a.senderId)) throw new Error("Add a new participant for isolated work; existing sessions keep their workspace")
     if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("Linked chats are read only")
     const project = this.store.db.prepare("SELECT p.directory FROM projects p JOIN threads t ON t.project_id=p.id WHERE t.id=?").get(input.threadId)
     if (!project) throw new Error("Save the chat before assigning work")
     this.save({ ...input, directory: realpathSync(String(project.directory)), state: "queued", createdAt: Date.now() })
+    void this.tick(); return this.list(input.threadId)
+  }
+  message(input: { id: string; threadId: string; recipientId: string; prompt: string }, sender?: { id: string; runId: string }) {
+    if (!input || !/^[\w-]{1,100}$/.test(input.id) || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000) throw new Error("Enter a bounded peer message")
+    const members = this.runtime.participants.list(input.threadId)
+    const recipient = members.find(p => p.id === input.recipientId)
+    const author = sender ? members.find(p => p.id === sender.id) : undefined
+    if (!recipient || (sender && !author) || recipient.id === sender?.id) throw new Error("Choose another participant in this chat")
+    const previous = this.list().find(a => a.id === input.id)
+    if (previous) {
+      if (previous.threadId !== input.threadId || previous.workerId !== input.recipientId || previous.prompt !== input.prompt || previous.senderId !== (sender?.id ?? "user")) throw new Error("Message identity reused")
+      return this.list(input.threadId)
+    }
+    const parent = sender && this.list().find(a => a.id === sender.runId)
+    const depth = sender ? (parent?.depth ?? 0) + 1 : 0
+    const rootId = parent?.rootId ?? sender?.runId ?? input.id
+    if (depth > 3 || this.list().filter(a => a.rootId === rootId).length >= 12) throw new Error("Peer follow-up budget reached. Ask the user to start a new exchange.")
+    if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("Linked chats are read only")
+    const project = this.store.db.prepare("SELECT p.directory FROM projects p JOIN threads t ON t.project_id=p.id WHERE t.id=?").get(input.threadId)
+    if (!project) throw new Error("Save this chat before messaging peers")
+    this.save({ id: input.id, threadId: input.threadId, leadId: members[0].id, workerId: recipient.id, prompt: input.prompt, mode: "plan", senderId: sender?.id ?? "user", senderName: author?.name ?? "You", depth, rootId, directory: realpathSync(String(project.directory)), state: "queued", createdAt: Date.now() })
     void this.tick(); return this.list(input.threadId)
   }
   private async tick() {
@@ -60,6 +81,7 @@ export class Team {
           if (run.state === "uncertain") { a.state = "uncertain"; a.error = run.turn.error; this.save(a) }
           else if (!activeRun(run.state)) {
             if (a.state === "cancelling" || run.state !== "completed") { a.state = a.state === "cancelling" ? "cancelled" : "failed"; a.error = run.turn.error; this.save(a) }
+            else if (a.senderId) { a.state = "integrated"; a.summary = "Peer reply delivered to the shared chat"; this.save(a) }
             else {
               try {
                 const result = await captureWorkspace(a.workspace!, a.base!)
@@ -73,15 +95,17 @@ export class Team {
         if (active.length >= 3 || active.some(r => r.participantId === a.workerId) || this.locks.has(a.directory)) continue
         this.locks.add(a.directory); a.state = "preparing"; this.save(a)
         try {
-          if (active.some(r => r.threadId === a.threadId && !r.assignmentId)) { a.state = "queued"; this.save(a); continue }
-          const old = this.list().find(v => v.id !== a.id && v.workerId === a.workerId && v.workspace)
-          if (old) {
+          if (!a.senderId && active.some(r => r.threadId === a.threadId && !r.assignmentId)) { a.state = "queued"; this.save(a); continue }
+          const old = this.list().find(v => v.id !== a.id && v.workerId === a.workerId && v.workspace && !v.senderId)
+          if (a.senderId) { a.workspace = old?.workspace ?? a.directory }
+          else if (old) {
             // A worker's native session stays attached to its original worktree. Never reset retained changes.
             await clean(old.workspace!); await clean(a.directory)
             const head = (await git(a.directory, ["rev-parse", "HEAD"])).trim()
             await git(old.workspace!, ["merge", "--ff-only", head])
             a.workspace = old.workspace; a.base = head
           } else Object.assign(a, await prepareWorkspace(a.directory, this.root, a.workerId))
+          if (a.senderId && this.runtime.workspaceActive(a.workspace!, true)) { a.state = "queued"; this.save(a); continue }
           this.save(a)
           const worker = this.runtime.participants.list(a.threadId).find(p => p.id === a.workerId)!
           this.runtime.start({ id: a.id, threadId: a.threadId, participantId: worker.id, directory: a.workspace!, prompt: a.prompt, mode: a.mode, modelId: worker.modelId }, a)

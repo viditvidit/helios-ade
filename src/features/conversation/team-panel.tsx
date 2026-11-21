@@ -12,6 +12,7 @@ import type { Participant } from "@/shared/participants"
 export function TeamPanel({ access, threadId, members }: { access: TeamAccess; threadId: string; members: Participant[] }) {
   const [open, setOpen] = useState(false)
   const [assignments, setAssignments] = useState<Assignment[]>([])
+  const [kind, setKind] = useState("task")
   const [worker, setWorker] = useState("")
   const [prompt, setPrompt] = useState("")
   const [commandId, setCommandId] = useState(() => crypto.randomUUID())
@@ -44,24 +45,30 @@ export function TeamPanel({ access, threadId, members }: { access: TeamAccess; t
       <form className="flex flex-col gap-3" onSubmit={async event => {
         event.preventDefault(); if (!members[0] || !worker || !prompt.trim()) return
         setBusy(true); setError("")
-        try { setAssignments(await access.assign({ id: commandId, threadId, leadId: members[0].id, workerId: worker, prompt: prompt.trim(), mode: "build" })); setPrompt(""); setCommandId(crypto.randomUUID()) }
+        try { setAssignments(kind === "peer" ? await access.message({ id: commandId, threadId, recipientId: worker, prompt: prompt.trim() }) : await access.assign({ id: commandId, threadId, leadId: members[0].id, workerId: worker, prompt: prompt.trim(), mode: "build" })); setPrompt(""); setCommandId(crypto.randomUUID()) }
         catch (error) { setError(error instanceof Error ? error.message : String(error)) }
         finally { setBusy(false) }
       }}>
-        <Label htmlFor="team-worker">Worker</Label>
+        <Label htmlFor="team-kind">Action</Label>
+        <Select value={kind} disabled={busy} onValueChange={value => { setKind(value); setWorker(""); setCommandId(crypto.randomUUID()) }}>
+          <SelectTrigger id="team-kind"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="task">Assign task</SelectItem><SelectItem value="peer">Message peer</SelectItem></SelectContent>
+        </Select>
+        {kind === "peer" && <p className="text-xs text-muted-foreground">Address a participant explicitly. Peer replies are read-only; use assignments for code changes.</p>}
+        <Label htmlFor="team-worker">{kind === "peer" ? "Recipient" : "Worker"}</Label>
         <Select value={worker} disabled={busy} onValueChange={value => { setWorker(value); setCommandId(crypto.randomUUID()) }}>
           <SelectTrigger id="team-worker" className="w-full"><SelectValue placeholder="Select a participant" /></SelectTrigger>
-          <SelectContent>{members.slice(1).map(member => <SelectItem key={member.id} value={member.id}>{member.name}</SelectItem>)}</SelectContent>
+          <SelectContent>{(kind === "peer" ? members : members.slice(1)).map(member => <SelectItem key={member.id} value={member.id}>{member.name}</SelectItem>)}</SelectContent>
         </Select>
         {members.length < 2 && <p className="text-xs text-muted-foreground">Add a participant from the composer to assign work.</p>}
         <Label htmlFor="team-objective">Assignment</Label>
         <Textarea id="team-objective" value={prompt} maxLength={100000} disabled={busy} placeholder="Describe the task, constraints and expected result…" onChange={event => { setPrompt(event.target.value); setCommandId(crypto.randomUUID()) }} />
-        <div className="flex justify-end"><Button size="sm" disabled={busy || !worker || !prompt.trim()}>{busy && <Spinner />}Assign task</Button></div>
+        <div className="flex justify-end"><Button size="sm" disabled={busy || !worker || !prompt.trim()}>{busy && <Spinner />}{kind === "peer" ? "Send message" : "Assign task"}</Button></div>
       </form>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-col divide-y" aria-label="Assignments">
         {assignments.map(a => <section key={a.id} className="flex flex-col gap-2 py-3">
-          <div className="flex items-center justify-between gap-3"><strong className="text-sm font-medium">{members.find(p => p.id === a.workerId)?.name ?? "Worker"}</strong><Badge variant={a.state === "integrated" ? "success" : "neutral"}>{a.state}</Badge></div>
+          <div className="flex items-center justify-between gap-3"><strong className="text-sm font-medium">{members.find(p => p.id === a.workerId)?.name ?? "Worker"}</strong><Badge variant={a.state === "integrated" ? "success" : "neutral"}>{a.senderId && a.state === "integrated" ? "replied" : a.state}</Badge></div>
+          {a.senderName && <p className="text-xs text-muted-foreground">From {a.senderName} · Peer message</p>}
           <p className="whitespace-pre-wrap text-sm">{a.prompt}</p>
           {a.summary && <pre className="tool-output text-xs">{a.summary}</pre>}
           {a.error && <p className="text-xs text-destructive">{a.error}</p>}

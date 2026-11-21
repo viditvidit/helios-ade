@@ -49,7 +49,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
   const empty = session.turns.length === 0 && !session.importInfo
   const { scroller, transcript, atLatest, latest, events } = useChatScroll(session.id, empty)
   const participants = useParticipants(session.importInfo ? undefined : runner?.participants, session.id, running)
-  const selectedId = session.participantId ?? session.turns.at(-1)?.participantId ?? participants.members[0]?.id
+  const selectedId = session.participantId ?? participants.members[0]?.id
   const member = participants.members.find(member => member.id === selectedId)
   const nativeId = session.importInfo?.nativeId ?? member?.nativeId
   const [openError, setOpenError] = useState("")
