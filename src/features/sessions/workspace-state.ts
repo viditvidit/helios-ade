@@ -32,6 +32,7 @@ export type Session = {
   draft: string
   mode: Mode
   modelId?: string
+  reasoningEffort?: string
   turns: Turn[]
   files: Change[]
   updatedAt?: number

@@ -184,7 +184,10 @@ export class HubClient implements WorkspaceRunner {
     const previous = this.runtime.runs.filter(run => run.threadId === request.sessionId && (!request.participantId || run.participantId === request.participantId)).at(-1)
     const modelId = request.modelId ?? this.models.find(model => !previous || model.id.startsWith(`${previous.accountId}/`))?.id
     if (!modelId || !request.turnId) throw new Error("Connect a coding agent in Settings → Agent, or select an authenticated account and model")
-    const input = { id: request.turnId, computerId: request.computerId, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId }
+    const model = this.models.find(model => model.id === modelId)
+    const override = request.reasoningEffort
+    const reasoningEffort = override && model?.reasoningEfforts?.includes(override) ? override : model?.defaultReasoningEffort
+    const input = { id: request.turnId, computerId: request.computerId, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort }
     const view = await this.api<RuntimeView>("/runs", input)
     this.runtime = view
     return new Promise<void>((resolve, reject) => {
@@ -235,7 +238,7 @@ export class HubClient implements WorkspaceRunner {
         this.identities.set(p.directory, identity)
       }
       return { ...identity, hostId: "local", directory: p.directory, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, participantId: t.participantId, mode: t.mode, modelId: t.modelId, turns: t.importInfo ? [] : t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
+        id: t.id, title: t.title, participantId: t.participantId, mode: t.mode, modelId: t.modelId, reasoningEffort: t.reasoningEffort, turns: t.importInfo ? [] : t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
   }
@@ -268,7 +271,7 @@ export class HubClient implements WorkspaceRunner {
     const restored: DesktopState = { directory: local.directory ?? snapshot.projects[0]?.directory, projects: snapshot.projects.map(p => {
       const view = local.projects.find(v => v.directory === p.directory)
       return { ...p, tabs: view?.tabs.filter(id => p.sessions.some(t => t.id === id)) ?? [], active: view?.active,
-        sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
+        sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, reasoningEffort: t.reasoningEffort, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
     }) }
     this.previous = JSON.stringify(this.projectData(restored))
     return restored

@@ -74,10 +74,13 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
   const nativeId = session.importInfo?.nativeId ?? member?.nativeId
   const [openError, setOpenError] = useState("")
   const models = member ? accountModels.filter(model => model.id.startsWith(`${member.accountId}/`)) : accountModels
-  const memberModel = models.find(model => model.id === session.modelId)?.id ?? models.find(model => model.id === member?.modelId)?.id ?? models[0]?.id
+  const selectedModel = models.find(model => model.id === session.modelId) ?? models.find(model => model.id === member?.modelId) ?? models[0]
+  const memberModel = selectedModel?.id
+  const efforts = selectedModel?.reasoningEfforts
+  const reasoning = session.reasoningEffort && efforts?.includes(session.reasoningEffort) ? session.reasoningEffort : selectedModel?.defaultReasoningEffort
   useEffect(() => {
     if (running || participants.loading || participants.error || !runner?.participants || !memberModel) return
-    if (session.participantId !== selectedId || session.modelId !== memberModel) edit({ participantId: selectedId, modelId: memberModel })
+    if (session.participantId !== selectedId || session.modelId !== memberModel) edit({ participantId: selectedId, modelId: memberModel, reasoningEffort: undefined })
   }, [running, participants.loading, participants.error, runner, selectedId, memberModel, session.participantId, session.modelId, edit])
   const executionHost = runner?.remoteExecutionHost?.(directory, session.id, selectedId, memberModel, computer) ?? "This computer"
   const participantReady = !runner?.participants || (!participants.loading && !participants.error && !!memberModel && session.modelId === memberModel && session.participantId === selectedId)
@@ -109,7 +112,7 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
   const controls = (runner?.participants || actions) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
     {runner?.participants && <ParticipantPicker access={runner.participants} threadId={session.id} members={members} selected={selectedId} models={accountModels}
       disabled={running || updatingFiles || participants.loading || Boolean(participants.error)} added={participants.setMembers}
-      choose={member => edit({ participantId: member.id, modelId: member.modelId })} />}
+      choose={member => edit({ participantId: member.id, modelId: member.modelId, reasoningEffort: undefined })} />}
     {actions}
   </div>
 
@@ -152,7 +155,18 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
             <SelectContent position="popper"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>
           <ModelPicker inline models={models} model={memberModel} disabled={running}
-            label="Select model" choose={(modelId) => edit({ modelId })} />
+            label="Select model" choose={(modelId) => {
+              if (modelId !== session.modelId) edit({ modelId, reasoningEffort: undefined })
+            }} />
+          {!!efforts?.length && <Select value={reasoning ?? ""} disabled={running}
+            onValueChange={(reasoningEffort) => edit({ reasoningEffort })}>
+            <SelectTrigger size="sm" className="composer-select composer-reasoning" aria-label={reasoning ? `Reasoning effort: ${reasoning}` : "Reasoning effort"}>
+              <SelectValue placeholder="Reasoning" />
+            </SelectTrigger>
+            <SelectContent side="top" position="popper">
+              <SelectGroup>{efforts.map(effort => <SelectItem key={effort} value={effort} className="capitalize">{effort}</SelectItem>)}</SelectGroup>
+            </SelectContent>
+          </Select>}
           <span className="composer-execution" title={`Execution on ${executionHost}`}>
             <Icon icon={ComputerTerminal01Icon} size={14} /><span className="truncate">{running ? "Running on" : "Runs on"} {executionHost}</span>
           </span>
