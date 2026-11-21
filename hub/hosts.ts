@@ -1,3 +1,4 @@
+import { SshPasswords } from "./ssh-passwords.ts"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
@@ -17,14 +18,17 @@ const script = readFileSync(new URL("./remote-workspace.mjs", import.meta.url), 
 const updateScript = readFileSync(new URL("./remote-update.mjs", import.meta.url), "utf8")
 export class Hosts {
   private updating = new Set<string>()
+  private savedPasswords: SshPasswords
   private passwords = new Map<string,string>()
   private askpassDirectory?: string
   private store: Store
   private connecting = new Map<string, Promise<number>>()
   private tunnels = new Map<string, { port: number; process: ChildProcess }>()
+  connected: (hostId: string) => void = () => {}
   lost: (hostId: string) => void = () => {}
   constructor(store: Store) {
     this.store = store
+    this.savedPasswords = new SshPasswords(store.hubId)
     store.db.exec("CREATE TABLE IF NOT EXISTS hosts(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS workspace_locations(project_id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL); CREATE TABLE IF NOT EXISTS host_commands(id TEXT PRIMARY KEY,directory TEXT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,result TEXT)")
   }
   catalog() { return { hosts: this.hosts(), locations: this.locations(), pending: this.pending() } }
@@ -35,12 +39,18 @@ export class Hosts {
   password(id: string, password: string) {
     const host=this.host(id)
     if(typeof password!=="string"||password.length>4096||/[\r\n\0]/.test(password))throw new Error("Invalid SSH password")
-    if(password)this.passwords.set(id,password);else this.passwords.delete(id)
-    this.persist({...host,status:"unchecked",error:undefined})
+    if(password) { this.savedPasswords.save(id,password); this.passwords.set(id,password) }
+    else { if(host.passwordSaved)this.savedPasswords.remove(id); this.passwords.delete(id) }
+    this.persist({...host,passwordSaved:Boolean(password),status:"unchecked",error:undefined})
     return {configured:Boolean(password)}
   }
   ssh(host: Host) {
-    const password=this.passwords.get(host.id)
+    let password=this.passwords.get(host.id)
+    if(!password && host.passwordSaved) {
+      password=this.savedPasswords.read(host.id)
+      if(!password)throw new Error("The saved SSH password is unavailable. Replace it in Devices settings.")
+      this.passwords.set(host.id,password)
+    }
     const args=sshArgs(host.target)
     if(host.sshPort)args.unshift("-p",String(host.sshPort))
     if(!password)return {args,env:process.env}
@@ -59,13 +69,13 @@ export class Hosts {
     if(old && (old.target!==input.target || (old.sshPort??22)!==(input.sshPort??22))) throw new Error("Create a separate host to change its SSH address")
     if(old && (old.executorPort!==input.executorPort || old.tokenFile!==input.tokenFile) && this.locations().some(l=>l.hostId===old.id)) throw new Error("Cannot change the executor while this host owns workspaces")
     if(!old && this.hosts().some(h=>h.target===input.target&&(h.sshPort??22)===(input.sshPort??22))) throw new Error("This SSH address is already saved. Edit its existing connection.")
-    this.persist({id:input.id,name:input.name,target:input.target,node:input.node,codex:input.codex,executorPort:input.executorPort,tokenFile:input.tokenFile,sshPort:input.sshPort,status:"unchecked"}); return this.catalog()
+    this.persist({passwordSaved:old?.passwordSaved,id:input.id,name:input.name,target:input.target,node:input.node,codex:input.codex,executorPort:input.executorPort,tokenFile:input.tokenFile,sshPort:input.sshPort,status:"unchecked"}); return this.catalog()
   }
   private persist(host: Host) { this.store.db.prepare("INSERT INTO hosts VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(host.id,JSON.stringify(host)) }
   async call<T>(hostId: string, input: Record<string,unknown>): Promise<T> {
     const host=this.host(hostId)
     try {
-      const command=remoteRuntime(host.node,18,["--input-type=module","-e",input.command==="update"?updateScript:script,Buffer.from(JSON.stringify(input)).toString("base64")])
+      const command=remoteRuntime(host.node,["--input-type=module","-e",input.command==="update"?updateScript:script,Buffer.from(JSON.stringify(input)).toString("base64")])
       const ssh=this.ssh(host)
       const {stdout}=await execute("ssh",[...ssh.args,command],{env:ssh.env,timeout:input.command==="update"?180_000:30_000,maxBuffer:32*1024*1024})
       const result=JSON.parse(stdout); if(result.error)throw new Error(result.error); return result.result as T
@@ -103,7 +113,9 @@ export class Hosts {
     host.updateRequired=false
     try { const result=await this.credentials(id); host.codexVersion=result.version.replace(/^codex-cli /,"");host.requiredCodexVersion=CODEX_VERSION;host.updateRequired=result.version!==`codex-cli ${CODEX_VERSION}`; if(result.version!==`codex-cli ${CODEX_VERSION}`)throw new Error(`SSH connected, but the agent adapter requires Codex ${CODEX_VERSION}; found ${result.version}`);host.status="connected";host.error=undefined }
     catch(error){host.status="unavailable";host.error=String(error)}
-    this.persist(host);return this.catalog()
+    this.persist(host)
+    if (host.status === "connected") this.connected(id)
+    return this.catalog()
   }
   credentials(id: string) {if(this.updating.has(id))throw new Error("Codex is updating on this device; wait before starting work");const h=this.host(id);return this.call<{version:string;token?:string}>(id,{command:"probe",codex:h.codex||"codex",tokenFile:h.tokenFile})}
   async update(id: string) {
@@ -154,6 +166,6 @@ export class Hosts {
     const port=await this.tunnel(hostId,Number(url.port|| (url.protocol==="https:"?443:80)))
     url.hostname="127.0.0.1";url.port=String(port);return url.href
   }
-  remove(id: string) {if(this.store.db.prepare("SELECT 1 FROM devices WHERE host_id=?").get(id))throw new Error("This device owns agent connections; keep its SSH address to preserve session access");if(this.updating.has(id))throw new Error("Wait for this device to finish updating");if(this.store.db.prepare("SELECT 1 FROM imports i JOIN threads t ON t.id=i.thread_id WHERE i.host=? LIMIT 1").get(id))throw new Error("This host owns linked source chats. Remove those links before removing the host.");if(this.locations().some(l=>l.hostId===id))throw new Error("This host owns project workspaces");this.store.db.prepare("DELETE FROM hosts WHERE id=?").run(id);this.passwords.delete(id);return this.catalog()}
+  remove(id: string) {if(this.store.db.prepare("SELECT 1 FROM devices WHERE host_id=?").get(id))throw new Error("This device owns agent connections; keep its SSH address to preserve session access");if(this.updating.has(id))throw new Error("Wait for this device to finish updating");if(this.store.db.prepare("SELECT 1 FROM imports i JOIN threads t ON t.id=i.thread_id WHERE i.host=? LIMIT 1").get(id))throw new Error("This host owns linked source chats. Remove those links before removing the host.");if(this.locations().some(l=>l.hostId===id))throw new Error("This host owns project workspaces");if(this.host(id).passwordSaved)this.savedPasswords.remove(id);this.store.db.prepare("DELETE FROM hosts WHERE id=?").run(id);this.passwords.delete(id);return this.catalog()}
   close() {this.passwords.clear();if(this.askpassDirectory)rmSync(this.askpassDirectory,{recursive:true,force:true});for(const tunnel of this.tunnels.values())tunnel.process.kill();this.tunnels.clear()}
 }

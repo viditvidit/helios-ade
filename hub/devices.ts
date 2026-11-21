@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import type { Store } from './store.ts'
 import type { Hosts } from './hosts.ts'
+import { remoteFiles } from './remote-package.ts'
 import { remoteRuntime } from './remote-runtime.ts'
 import { DEVICE_PROTOCOL, accountDevice, deviceAccount } from '../src/shared/devices.ts'
 import type { DeviceCatalog, DeviceConnection } from '../src/shared/devices.ts'
@@ -11,6 +12,7 @@ import type { Catalog } from '../src/shared/runtime.ts'
 export class Devices {
   private store: Store
   private hosts: Hosts
+  private failures = new Map<string, string>()
   private connecting = new Map<string, Promise<DeviceCatalog>>()
   constructor(store: Store, hosts: Hosts) {
     this.store = store; this.hosts = hosts
@@ -19,7 +21,7 @@ export class Devices {
   private connections(): DeviceConnection[] { return this.store.db.prepare('SELECT data FROM devices').all().map(r => JSON.parse(String(r.data))) }
   private save(device: DeviceConnection) { this.store.db.prepare('INSERT INTO devices VALUES (?,?) ON CONFLICT(host_id) DO UPDATE SET data=excluded.data').run(device.hostId, JSON.stringify(device)) }
   catalog(): DeviceCatalog {
-    return { devices: this.connections().map(({ token: _token, port: _port, catalog: _catalog, ...device }) => device), workspaces: this.store.db.prepare('SELECT project_id AS projectId,host_id AS hostId,directory FROM device_workspaces').all() as DeviceCatalog['workspaces'] }
+    return { checks: this.hosts.hosts().flatMap<NonNullable<DeviceCatalog['checks']>[number]>(host => this.connecting.has(host.id) ? [{ hostId: host.id, state: 'checking' as const }] : this.failures.has(host.id) ? [{ hostId: host.id, state: 'failed' as const, error: this.failures.get(host.id) }] : []), devices: this.connections().map(({ token: _token, port: _port, catalog: _catalog, ...device }) => device), workspaces: this.store.db.prepare('SELECT project_id AS projectId,host_id AS hostId,directory FROM device_workspaces').all() as DeviceCatalog['workspaces'] }
   }
   connection(id: string) { const device = this.connections().find(d => d.hostId === id); if (!device) throw new Error('Connect this device’s agents in Settings → Devices'); return device }
   async call<T>(hostId: string, path: string, input?: unknown): Promise<T> {
@@ -34,21 +36,28 @@ export class Devices {
       return data
     } catch (error) { this.save({ ...this.connection(hostId), status: 'unavailable', error: error instanceof Error ? error.message : String(error) }); throw error }
   }
+  discover(hostId: string) {
+    void this.connect(hostId).catch(() => { /* The catalog exposes the failure for retry. */ })
+  }
   async connect(hostId: string): Promise<DeviceCatalog> {
     const old = this.connecting.get(hostId); if (old) return old
-    const pending = this.install(hostId); this.connecting.set(hostId, pending)
+    this.failures.delete(hostId)
+    const pending = this.install(hostId).catch(error => {
+      this.failures.set(hostId, error instanceof Error ? error.message : String(error)); throw error
+    }); this.connecting.set(hostId, pending)
     try { return await pending } finally { this.connecting.delete(hostId) }
   }
   private async install(hostId: string) {
-    const host = this.hosts.host(hostId), files: Record<string, string> = { 'package.json': '{"type":"module"}' }
-    // ponytail: deploy the existing dependency-free hub; no second agent server or package manager.
+    const host = this.hosts.host(hostId), paths: string[] = []
+    // Reuse the service, compiling on the hub so remote Node need not understand TypeScript.
     for (const folder of ['hub', 'src/shared']) for (const name of readdirSync(new URL(`../${folder}/`, import.meta.url)).sort()) {
-      if (!/\.(ts|mjs|py)$/.test(name)) continue
-      files[`${folder}/${name}`] = readFileSync(new URL(`../${folder}/${name}`, import.meta.url), 'utf8')
+      if (!/\.(ts|js|mjs|py)$/.test(name)) continue
+      paths.push(`${folder}/${name}`)
     }
+    const files = { 'package.json': '{"type":"module"}', ...remoteFiles(paths) }
     const release = createHash('sha256').update(JSON.stringify(files)).digest('hex')
     const ssh = this.hosts.ssh(host)
-    const command = remoteRuntime(host.node, 24, ['--input-type=module', '-e', readFileSync(new URL('./device-install.mjs', import.meta.url), 'utf8')])
+    const command = remoteRuntime(host.node, ['--input-type=module', '-e', readFileSync(new URL('./device-install.mjs', import.meta.url), 'utf8')])
     const output = await new Promise<string>((resolve, reject) => {
       const child = spawn('ssh', [...ssh.args, command], { env: ssh.env, stdio: ['pipe', 'pipe', 'pipe'] })
       let stdout = '', stderr = ''
@@ -73,12 +82,12 @@ export class Devices {
     const host = this.hosts.host(hostId)
     const qualify = (a: Catalog['accounts'][number]) => ({ ...a, id: deviceAccount(hostId, a.id), hostId, hostName: host.name })
     const qualified = { ...catalog, accounts: catalog.accounts.map(qualify), removedAccounts: catalog.removedAccounts?.map(qualify), models: catalog.models.map(m => ({ ...m, id: deviceAccount(hostId, m.id.split('/')[0]) + m.id.slice(m.id.indexOf('/')), provider: `${host.name} · ${m.provider}` })) }
-    this.save({ ...this.connection(hostId), status: 'connected', error: undefined, accounts: qualified.accounts, catalog: qualified })
+    this.save({ ...this.connection(hostId), status: 'connected', error: undefined, kind: catalog.deviceKind, accounts: qualified.accounts, catalog: qualified })
     return qualified
   }
   accounts() { return this.connections().flatMap(d => d.accounts.map(a => ({ ...a, ...(d.status === 'unavailable' ? { error: `${this.hosts.host(d.hostId).name} unavailable` } : {}) }))) }
   async catalogs() {
-    await Promise.allSettled(this.connections().map(d => this.refresh(d.hostId)))
+    await Promise.allSettled(this.connections().filter(d => !this.connecting.has(d.hostId)).map(d => this.refresh(d.hostId)))
     return this.connections().map(d => ({ accounts: this.accounts().filter(a => accountDevice(a.id)?.hostId === d.hostId), models: d.status === 'connected' ? d.catalog?.models ?? [] : [], removedAccounts: d.catalog?.removedAccounts ?? [] }))
   }
   location(threadId: string, hostId: string) {

@@ -5,17 +5,17 @@ import { join, dirname, resolve, relative, isAbsolute, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 let directory
 try {
-  if(process.platform!=='linux'||Number(process.versions.node.split('.')[0])<24)throw Error('Linux with Node 24+ is required')
+  if(process.platform!=='linux')throw Error('This adapter supports Linux devices')
   const chunks=[];for await(const chunk of process.stdin)chunks.push(chunk)
   const {modules,input}=JSON.parse(Buffer.concat(chunks).toString('utf8'))
   directory=await mkdtemp(join(tmpdir(),'helios-source-'))
   await writeFile(join(directory,'package.json'),'{"type":"module"}',{mode:0o600})
   for(const [path,source] of Object.entries(modules)){
-    if(!/^(hub|src\/shared)\/[\w-]+\.ts$/.test(path))throw Error('Invalid adapter module')
+    if(!/^(hub|src\/shared)\/[\w-]+\.(js|py)$/.test(path))throw Error('Invalid adapter module')
     const destination=join(directory,path);await mkdir(dirname(destination),{recursive:true});await writeFile(destination,source,{mode:0o600})
   }
   const home=await realpath(input.home||process.env.CODEX_HOME||join(homedir(),'.codex'))
-  const {CodexImporter}=await import(pathToFileURL(join(directory,'hub/codex-import.ts')).href)
+  const {CodexImporter}=await import(pathToFileURL(join(directory,'hub/codex-import.js')).href)
   const provider=new CodexImporter(),found=await provider.discover(home)
   let result
   if(input.command==='discover')result={home,...found,capabilities:provider.capabilities,reason:'Exclusive source ownership cannot be verified; chats are history only.'}
