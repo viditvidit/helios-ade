@@ -62,6 +62,7 @@ Completed worker changes are captured for **Review result**. **Integrate reviewe
 Codex owns its native sessions and provider execution. The hub owns managed chat state, run admission, durable receipts, and remote coordination. The renderer owns drafts and layout preferences. Tauri owns local native workspace operations.
 
 - **Identity.** Reuse the bound native session on continuation. Keep the selected account, model, computer, and project folder explicit. An unavailable device surfaces an error. A handoff between accounts keeps each native session on its owning computer.
+- **Codex routing.** Set the turn's execution environment and workspace root from the resolved checkout, including when resuming a native session.
 - **Recovery.** Persist intent before dispatch and preserve run IDs on reconnect. Keep approvals, cancellation, and workspace operation receipts tied to the original run. Inspect uncertain outcomes before reconciliation. Never replay an uncertain turn or Git operation automatically.
 - **Data ownership.** Keep provider credentials and source histories in their original stores. The hub persists managed chat state and keeps large results in its artifact store. Shared context carries bounded, attributed excerpts and keeps the current request distinct from quoted history.
 - **Integration.** Keep worker edits in their worktree until review. Integrate the approved patch only into a clean destination at the recorded base. Preserve the worker checkout when changes need manual integration.
