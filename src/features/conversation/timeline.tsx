@@ -1,6 +1,7 @@
 import { Fragment, memo, useContext, useMemo } from "react"
 import { AlertCircleIcon, CommandLineIcon } from "@hugeicons/core-free-icons"
-import { PlanMessage } from "./plan-view"
+import type { ReactNode } from "react"
+import { PlanMessage, proposedPlans } from "./plan-view"
 import { MessageFiles, MessageText, messageAttachments } from "./message-text"
 import { SourcePrompt } from "./source-prompt"
 import { ChatImage } from "./chat-image"
@@ -30,10 +31,15 @@ function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "too
     </div>
 }
 
-function ResponseParts({ parts }: { parts: TranscriptPart[] }) {
+type PlanAction = (markdown: string) => ReactNode
+
+function ResponseParts({ parts, planDecision }: { parts: TranscriptPart[]; planDecision?: PlanAction }) {
+  const decisionPart = planDecision && [...parts].reverse().find(part =>
+    part.type === "text" && !part.phase && proposedPlans(part.text).length > 0)
   const groups: { trace: boolean; parts: TranscriptPart[] }[] = []
   for (const part of parts) {
-    const trace = part.type === "tool" || Boolean(part.phase)
+    if (part.type === "text" && !part.text.trim()) continue
+    const trace = part.type === "tool" || part.phase === "reasoning"
     const last = groups.at(-1)
     if (last?.trace === trace) last.parts.push(part)
     else groups.push({ trace, parts: [part] })
@@ -43,7 +49,7 @@ function ResponseParts({ parts }: { parts: TranscriptPart[] }) {
     <CollapsibleContent className="flex flex-col gap-3 border-l pl-4">
       {group.parts.map((part, i) => part.type === "tool" ? <ToolCall key={i} {...part} /> : <div key={i} className="text-xs text-muted-foreground"><MessageText text={part.text} /></div>)}
     </CollapsibleContent>
-  </Collapsible> : <Fragment key={index}>{group.parts.map((part, i) => part.type === "text" && <PlanMessage key={i} text={part.text} />)}</Fragment>)
+  </Collapsible> : <Fragment key={index}>{group.parts.map((part, i) => part.type === "text" && <PlanMessage key={i} text={part.text} decision={part === decisionPart ? planDecision : undefined} />)}</Fragment>)
 }
 
 const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceChat }: { turn: Turn; previousParts?: TranscriptPart[]; sourceChat: boolean }) {
@@ -57,13 +63,13 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
         </li>)}
       </ul>}
       {body.trim() && <Bubble align="end" variant="muted"><BubbleContent>
-        {sourceChat ? <SourcePrompt text={body} previousParts={previousParts} /> : <MessageText text={body} />}
+        {sourceChat || body.startsWith("PLEASE IMPLEMENT THIS PLAN:") ? <SourcePrompt text={body} previousParts={previousParts} /> : <MessageText text={body} />}
       </BubbleContent></Bubble>}
     </MessageContent>
   </Message>
 })
 
-export function ConversationTimeline({ turns, running, sourceChat }: { turns: Turn[]; running: boolean; sourceChat: boolean }) {
+export function ConversationTimeline({ turns, running, sourceChat, planDecision }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction }) {
   return (
     <section aria-label="Conversation" className="thread-messages">
       {turns.map((turn, index) => {
@@ -75,7 +81,7 @@ export function ConversationTimeline({ turns, running, sourceChat }: { turns: Tu
           {hasResponse && <Message>
             <MessageContent>
               <div className="agent-identity"><AgentIcon agent="codex" compact /><span>{turn.participantName ?? "Codex"}</span><SessionTime timestamp={turn.startedAt} trailing /></div>
-              <ResponseParts parts={turn.parts} />
+              <ResponseParts parts={turn.parts} planDecision={index === turns.length - 1 ? planDecision : undefined} />
               {active && <span className="text-xs text-muted-foreground" role="status">{turn.contextStatus === "preparing" ? "Preparing shared context…" : turn.contextStatus === "ready" ? "Connecting participant…" : "Working…"}</span>}
               {turn.stopped && <span className="text-xs text-muted-foreground">Stopped</span>}
               {turn.error && <Alert variant="destructive">

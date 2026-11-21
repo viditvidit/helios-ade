@@ -18,7 +18,7 @@ export function SessionTime({ timestamp, trailing = false, tooltip = true }: { t
 
 export function SessionStatus({ session, running, dotOnly = false }: { session: Session; running: boolean; dotOnly?: boolean }) {
   const { label, tone } = sessionStatus(session, running)
-  return <span className="session-status" data-tone={tone}>
+  return <span className="session-status" data-tone={tone} title={label}>
     {!dotOnly && label === "Complete" ? <Icon icon={CheckmarkCircle02Icon} size={15} /> : <span className="status-dot" aria-hidden="true" />}
     <span className={dotOnly ? "sr-only" : undefined}>{label}</span>
   </span>

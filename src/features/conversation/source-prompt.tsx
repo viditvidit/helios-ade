@@ -3,7 +3,8 @@ import { useContext, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { MessageText } from "./message-text"
-import { OpenPlan, proposedPlans } from "./plan-view"
+import { OpenPlan } from "./plan-context"
+import { proposedPlans } from "./plan-view"
 import type { TranscriptPart } from "@/shared/runner"
 
 type QuestionReply = { question: string; answer: string }

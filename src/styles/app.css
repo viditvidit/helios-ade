@@ -157,6 +157,7 @@ body { -webkit-user-select: none; user-select: none; }
 .session-status[data-tone="success"] { color: var(--success); }
 .session-status[data-tone="running"] { color: var(--running); }
 .session-status[data-tone="error"] { color: var(--destructive); }
+.session-status[data-tone="running"] .status-dot { background: #eab308; }
 .status-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
 .session-status[data-tone="neutral"] .status-dot { opacity: .65; }
 .workspace-sidebar-footer { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; }
