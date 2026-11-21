@@ -175,18 +175,19 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 
   useEffect(() => {
     function save() {
-      function saveDevice(hubConnected: boolean) {
+      function saveDevice(hubConnected: boolean, hubError = "") {
         try {
           saveDesktop(desktop, hubConnected)
-          setStorageError("")
+          setStorageError(hubError)
         } catch (error) {
-          setStorageError(error instanceof DOMException && error.name === "QuotaExceededError"
+          const deviceError = error instanceof DOMException && error.name === "QuotaExceededError"
             ? hubConnected ? "Chats are saved in the hub, but device storage is full. Reduce unsent drafts to save local drafts and layout." : "Device storage is full. Connect to the hub to save chats outside device storage."
-            : `Couldn’t save the device workspace: ${String(error)}`)
+            : `Couldn’t save the device workspace: ${String(error)}`
+          setStorageError([hubError, deviceError].filter(Boolean).join(" "))
         }
       }
       // Compact the device copy only after the hub accepts the complete transcript.
-      if (persistence) void persistence.save(desktop).then(() => saveDevice(true), error => setStorageError(String(error)))
+      if (persistence) void persistence.save(desktop).then(() => saveDevice(true), error => saveDevice(false, String(error)))
       else saveDevice(false)
     }
     if (!running.size) return save()
