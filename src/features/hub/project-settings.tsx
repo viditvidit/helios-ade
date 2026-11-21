@@ -35,11 +35,11 @@ export function ProjectSettings({ client, directory, hostId }: { client: HubClie
     {target ? <form className="space-y-3 border-t pt-3" onSubmit={event => { event.preventDefault(); void add() }}>
       <Label htmlFor="project-device">Add device</Label>
       <Select value={target.id} onValueChange={setHost} disabled={busy}><SelectTrigger id="project-device"><SelectValue /></SelectTrigger><SelectContent>{candidates.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent></Select>
-      <Label htmlFor="project-destination">Checkout folder</Label>
+      <Label htmlFor="project-destination">Project folder on device</Label>
       <Input id="project-destination" placeholder={'~/Projects/' + directory.split('/').pop()} value={destination} disabled={busy} onChange={e => setDestination(e.target.value)} />
-      <p className="text-xs text-muted-foreground">Reuse a matching checkout or clone the repository’s default branch. Leave blank to use the suggested folder.</p>
+      <p className="text-xs text-muted-foreground">Helios reuses a matching checkout or clones the default branch. Projects without an origin are copied once over SSH.</p>
       <Button size="sm" disabled={busy || (!!destination && !destination.startsWith('/'))}>{busy && <Spinner />}{busy ? 'Setting up project…' : 'Add device'}</Button>
-    </form> : <p className="text-sm text-muted-foreground">Connect another computer in Devices to add a checkout.</p>}
+    </form> : <p className="text-sm text-muted-foreground">Connect another computer in Devices to add a project folder.</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </section>
 }

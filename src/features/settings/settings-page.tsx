@@ -26,7 +26,7 @@ const allSections = [
   { id: "connections", title: "Connections", description: "Manage your connection to the Helios hub." },
   { id: "imports", title: "Imports", description: "Bring existing coding-agent conversations into your workspace." },
   { id: "browser", title: "Browser", description: "Set preferences for the embedded preview." },
-  { id: "project", title: "Project", description: "Manage this project’s checkouts across devices." },
+  { id: "project", title: "Project", description: "Manage this project’s folders across devices." },
 ] as const
 
 type Section = typeof allSections[number]["id"]

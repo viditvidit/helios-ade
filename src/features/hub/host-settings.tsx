@@ -19,7 +19,7 @@ function DeviceSettingsSection({ title, icon, open, onOpenChange, children }: {
   children: ReactNode
 }) {
   return <Collapsible className="settings-card min-w-0" open={open} onOpenChange={onOpenChange}>
-    <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-4 text-start hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-4 text-start hover:bg-muted/50 focus-visible:outline-none">
       <Icon icon={icon} className="size-5 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1 text-sm font-medium">{title}</span>
       <Icon icon={ArrowDown01Icon} className="shrink-0 group-data-[state=open]:rotate-180" />
@@ -75,7 +75,7 @@ export function HostSettings({client,changed,devices,onDevicesChange}:{client:Hu
           <FieldGroup className="gap-4">
             {[['Node executable',node,setNode],['Codex executable',codex,setCodex],['Codex executor port',port,setPort],['Executor token file (optional)',tokenFile,setTokenFile]].map(([label,value,set],i)=><Field key={String(label)}><FieldLabel htmlFor={`ssh-advanced-${i}`}>{String(label)}</FieldLabel><Input id={`ssh-advanced-${i}`} value={String(value)} disabled={busy} placeholder={i<2?'Auto-detect':undefined} onChange={e=>(set as (s:string)=>void)(e.target.value)} /></Field>)}
           </FieldGroup>
-          <p className="mt-3 text-xs text-muted-foreground">Helios uses the device’s existing Node and Codex installations. Their Node version does not need to match this computer. For compute-only work using a hub account, start codex exec-server --listen ws://127.0.0.1:4222. SSH host keys must already be trusted.</p>
+          <p className="mt-3 text-xs text-muted-foreground">Helios uses the device’s existing Node and Codex installations. Their Node version does not need to match this computer. For compute-only work using a local account, start codex exec-server --listen ws://127.0.0.1:4222. SSH host keys must already be trusted.</p>
         </CollapsibleContent>
       </Collapsible>
       <Button size="sm" disabled={busy}>{busy&&<Spinner />}{editing?'Save and connect':'Connect host'}</Button>

@@ -17,6 +17,7 @@ import { MessageFiles } from "@/features/conversation/message-text"
 const TerminalPane = lazy(() => import("@/features/terminal/terminal-pane"))
 
 type WorkspaceProps = {
+  computer?: import("@/shared/hosts").WorkspaceComputer
   directory: string
   session: Session
   runner?: WorkspaceRunner
@@ -42,7 +43,7 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ directory, session, runner, running, loading, sourceGaps, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, directory, session, runner, running, loading, sourceGaps, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
     const id = uid()
@@ -64,7 +65,7 @@ export function Workspace({ directory, session, runner, running, loading, source
         <ResizableGroup orientation="horizontal" defaultLayout={contextLayout.defaultLayout} onLayoutChanged={contextLayout.onLayoutChanged} className="workspace-page">
           <ResizablePanel id="chat" minSize={sidePane ? "38%" : 0}>
             <div className="chat-pane">
-              <AssistantWorkspace directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
+              <AssistantWorkspace computer={computer} directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
                 sourceGaps={sourceGaps} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}

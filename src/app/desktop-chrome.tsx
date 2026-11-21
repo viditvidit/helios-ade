@@ -85,6 +85,7 @@ type SidebarProps = {
   project?: Project
   opening: boolean
   running: ReadonlySet<string>
+  remoteHost: (session: Session) => string | undefined
   connected: boolean
   browse: () => void
   selectProject: (directory: string) => void
@@ -95,10 +96,11 @@ type SidebarProps = {
   openSettings: () => void
 }
 
-export function Sidebar({ projects, project, opening, running, connected, browse, selectProject, selectSession, addSession, search, onChatAction, openSettings }: SidebarProps) {
+export function Sidebar({ projects, project, opening, running, connected, remoteHost, browse, selectProject, selectSession, addSession, search, onChatAction, openSettings }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const sessions = recentSessions(project?.sessions ?? []).filter(session => !session.importInfo?.parentNativeId || !project?.sessions.some(parent => parent.id !== session.id && parent.importInfo?.nativeId === session.importInfo!.parentNativeId))
   const current = sessions.find((session) => session.id === project?.active)
+  const currentHost = current && remoteHost(current)
   const active = sessions.filter((session) => {
     const { tone } = sessionStatus(session, running.has(session.id))
     return tone === "running" || tone === "success"
@@ -144,22 +146,27 @@ export function Sidebar({ projects, project, opening, running, connected, browse
       </DropdownMenu.Root>}
       {groups.filter((group) => group.sessions.length > 0).map((group) => <section key={group.label} className="sidebar-sessions" aria-label={group.label + " sessions"}>
         <h2>{group.label}</h2>
-        <ul>{group.sessions.map((session) => <li key={session.id}>
-          <ThreadMenu closeable={project?.tabs.includes(session.id) ?? false} onAction={(action, trigger) => onChatAction(session.id, action, trigger)}>
-            <Button variant="ghost" className="sidebar-chat" type="button"
-              aria-current={project?.active === session.id ? "page" : undefined} onClick={() => selectSession(session.id)}>
-              <SessionStatus session={session} running={running.has(session.id)} dotOnly />
-              <span className="sidebar-chat-name truncate">{session.title}</span>
-              <SessionTime timestamp={session.updatedAt} tooltip={false} />
-            </Button>
-          </ThreadMenu>
-        </li>)}</ul>
+        <ul>{group.sessions.map((session) => {
+          const host = remoteHost(session)
+          return <li key={session.id}>
+            <ThreadMenu closeable={project?.tabs.includes(session.id) ?? false} onAction={(action, trigger) => onChatAction(session.id, action, trigger)}>
+              <Button variant="ghost" className="sidebar-chat" type="button"
+                aria-current={project?.active === session.id ? "page" : undefined} onClick={() => selectSession(session.id)}>
+                <SessionStatus session={session} running={running.has(session.id)} dotOnly />
+                {host && <span className="inline-flex shrink-0" role="img" aria-label={`Execution on ${host}`} title={`Execution on ${host}`}><Icon icon={ComputerTerminal01Icon} size={14} /></span>}
+                <span className="sidebar-chat-name truncate">{session.title}</span>
+                <SessionTime timestamp={session.updatedAt} tooltip={false} />
+              </Button>
+            </ThreadMenu>
+          </li>
+        })}</ul>
       </section>)}
     </div>
     <footer className="workspace-sidebar-footer">
       <div className="sidebar-runner">
         <span className="session-status" data-tone={connected ? "success" : "neutral"}><span className="status-dot" aria-hidden="true" /></span>
-        <span>{connected ? "Local runner connected" : "Runner disconnected"}</span>
+        {currentHost && <Icon icon={ComputerTerminal01Icon} size={14} />}
+        <span className="truncate" title={currentHost}>{connected ? currentHost ? `Execution on ${currentHost}` : "Local runner connected" : "Runner disconnected"}</span>
       </div>
       <Button className="sidebar-command sidebar-settings" variant="ghost" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
         <Icon icon={Settings01Icon} /><span>Settings</span><Kbd aria-hidden="true">{modifier} ,</Kbd>
