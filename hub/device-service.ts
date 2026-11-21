@@ -13,7 +13,8 @@ export class DeviceService {
   private locks = new Set<string>()
   constructor(store: Store, runtime: Runtime, directory: string) {
     this.store = store; this.runtime = runtime; this.directory = directory
-    store.db.exec(`CREATE TABLE IF NOT EXISTS device_admissions(id TEXT PRIMARY KEY,digest TEXT NOT NULL,input TEXT NOT NULL);
+    store.db.exec(`CREATE TABLE IF NOT EXISTS device_rejected(id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS device_admissions(id TEXT PRIMARY KEY,digest TEXT NOT NULL,input TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS device_context(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,path TEXT NOT NULL,input TEXT NOT NULL,expires INTEGER NOT NULL,response TEXT);
       CREATE TABLE IF NOT EXISTS device_operations(id TEXT PRIMARY KEY,directory TEXT NOT NULL,digest TEXT NOT NULL,result TEXT);`)
     const locked = runtime.workspaceLocked
@@ -23,6 +24,7 @@ export class DeviceService {
   owns(runId: string) { return Boolean(this.store.db.prepare('SELECT 1 FROM device_admissions WHERE id=?').get(runId)) }
   async admit(input: DeviceRun) {
     if (!input || typeof input.context !== 'string' || input.context.length > 2_000_000 || typeof input.coordinatorId !== 'string' || !/^[\w-]{1,120}$/.test(input.request?.id) || !/^[\w-]{1,120}$/.test(input.request?.participantId ?? '') || typeof input.participantName !== 'string' || !input.participantName.trim() || input.participantName.length > 80) throw new Error('Invalid device run')
+    if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')
     const old = this.store.db.prepare('SELECT digest FROM device_admissions WHERE id=?').get(input.request.id)
     if (old) {
@@ -32,6 +34,7 @@ export class DeviceService {
     }
     const directory = await realpath(input.request.directory)
     if (directory !== input.request.directory) throw new Error('Device workspace moved; choose its canonical location')
+    if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
     const threadId = createHash('sha256').update(input.coordinatorId + ':' + input.request.participantId).digest('hex')
     const existing = this.store.db.prepare('SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?').get(threadId)
     if (existing && existing.directory !== directory) throw new Error('Native participant belongs to another workspace; hand off to a new participant')
@@ -52,7 +55,7 @@ export class DeviceService {
   }
   poll(after: number): DevicePoll {
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid device cursor')
-    return { runtime: this.runtime.view(after), requests: this.store.db.prepare('SELECT id,run_id AS runId,path,input FROM device_context WHERE response IS NULL AND expires>? LIMIT 32').all(Date.now()).map(r => ({ id: String(r.id), runId: String(r.runId), path: r.path as 'read' | 'team', input: JSON.parse(String(r.input)) })) }
+    return { runtime: this.runtime.view(after), requests: this.store.db.prepare('SELECT id,run_id AS runId,path,input,expires FROM device_context WHERE response IS NULL AND expires>? LIMIT 32').all(Date.now()).map(r => ({ id: String(r.id), runId: String(r.runId), remainingMs: Math.max(0, Number(r.expires) - Date.now()), path: r.path as 'read' | 'team', input: JSON.parse(String(r.input)) })) }
   }
   async context(runId: string, path: 'read' | 'team', input: unknown) {
     const id = randomUUID(), expires = Date.now() + 25_000
@@ -74,7 +77,12 @@ export class DeviceService {
     return {}
   }
   async control(input: { id: string; action: string; approval?: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> } }) {
-    if (!this.owns(input.id)) throw new Error('Unknown delegated run')
+    if (!/^[\w-]{1,120}$/.test(input.id) || !['stop', 'reconcile', 'answer'].includes(input.action)) throw new Error('Invalid device action')
+    if (!this.owns(input.id)) {
+      if (input.action === 'answer') throw new Error('Unknown delegated run')
+      this.store.db.prepare('INSERT OR IGNORE INTO device_rejected VALUES (?)').run(input.id)
+      return { missing: true, runtime: this.runtime.view() }
+    }
     const run = this.runtime.view().runs.find(r => r.id === input.id)
     if (!run) return { missing: true, runtime: this.runtime.view() }
     if (input.action === 'stop') return this.runtime.stop(run.threadId, run.id)

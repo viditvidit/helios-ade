@@ -25,7 +25,7 @@ export function ConnectionCard({ account, busy, active, signingIn, rename, signI
         </div>
         <p className="mt-1 wrap-anywhere text-sm text-muted-foreground">{account.identity ?? account.error}</p>
         {account.identity && account.error && <p role="alert" className="mt-1 wrap-anywhere text-sm text-destructive">{account.error}</p>}
-        <p className="mt-1 text-xs text-muted-foreground">{account.source === "detected" ? "Uses your existing Codex login." : "Separate Codex account."}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{account.hostName ? `${account.hostName} · ` : "This computer · "}{account.source === "detected" ? "Uses your existing Codex login." : "Separate Codex account."}</p>
       </div>
       <div className="flex flex-wrap gap-2">
         {!account.identity && <Button size="sm" variant="outline" disabled={busy || signingIn} onClick={signIn}>Sign in</Button>}

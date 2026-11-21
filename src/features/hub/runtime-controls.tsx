@@ -50,7 +50,7 @@ export function useRuntimeControls(client?: HubClient) {
   async function renameAccount(id: string, name: string) {
     if (!client) throw new Error("Reconnect to the hub before renaming.")
     const result = await client.api<{ name: string }>("/accounts/rename", { id, name })
-    client.models = client.models.map(model => model.id.startsWith(`${id}/`) ? { ...model, provider: result.name } : model)
+    client.models = client.models.map(model => model.id.startsWith(`${id}/`) ? { ...model, provider: catalog.accounts.find(a => a.id === id)?.hostName ? `${catalog.accounts.find(a => a.id === id)!.hostName} · ${result.name}` : result.name } : model)
     setCatalog(current => ({ ...current, models: client.models, accounts: current.accounts.map(account => account.id === id ? { ...account, name: result.name } : account) }))
   }
   async function action(fn: () => Promise<unknown>) {
@@ -76,7 +76,7 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
     <div className="flex flex-wrap items-center justify-between gap-3 p-4">
       <div className="min-w-0 flex-1">
         <h3 className="font-medium">Coding agents</h3>
-        <p className="mt-1 text-sm text-muted-foreground">Helios detects Codex and its existing login on the hub computer.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Codex connections on this computer and your connected devices. Each account keeps its own login and subscription.</p>
       </div>
       <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => void action(refresh)}>{checking && <Spinner aria-label="Checking coding agents" className="motion-reduce:animate-none" />}{checking ? "Checking…" : "Detect again"}</Button>
     </div>
@@ -110,7 +110,7 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
       <details className="text-sm">
         <summary className="cursor-pointer font-medium focus-visible:bg-accent focus-visible:text-foreground">Add a separate account</summary>
         <form className="mt-3 flex flex-col gap-3" onSubmit={event => { event.preventDefault(); void action(async () => { await client.api("/accounts", { name }); setName(""); await refresh() }) }}>
-          <p className="text-muted-foreground">Use this for another personal or work account.</p>
+          <p className="text-muted-foreground">Add another personal or work account on this computer. Connect remote accounts in Devices.</p>
           <Label htmlFor="codex-account-name">Account name</Label>
           <div className="flex flex-wrap gap-2">
             <Input className="min-w-0 flex-1 basis-48" id="codex-account-name" required maxLength={80} value={name} onChange={event => setName(event.target.value)} placeholder="Personal or work" />

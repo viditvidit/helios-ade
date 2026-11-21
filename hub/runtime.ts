@@ -242,7 +242,7 @@ export class Runtime {
     const device = accountDevice(accountId)
     const execution = device ? this.devices!.location(input.threadId, device.hostId) : this.executionHosts?.location(input.threadId)
     const physicalDirectory = device && assignment?.workspace ? assignment.workspace : execution?.directory ?? input.directory
-    if ((!assignment && this.workspaceLocked(input.directory)) || [...this.runs.values()].some(r => activeRun(r.state) && ((!assignment && !r.assignmentId && r.threadId === input.threadId) || (input.participantId && r.participantId === input.participantId) || (!(assignment?.senderId && input.mode === "plan" && r.request.mode === "plan") && (r.hostId ?? "local") === (execution?.hostId ?? "local") && (r.executionDirectory ?? realpathSync(r.request.directory)) === physicalDirectory)))) throw new Error("This workspace has active or uncertain work; resolve it first")
+    if ((!assignment && this.workspaceLocked(input.directory)) || [...this.runs.values()].some(r => activeRun(r.state) && ((!assignment && !r.assignmentId && r.threadId === input.threadId) || (input.participantId && r.participantId === input.participantId) || (!((assignment?.senderId || injectedContext) && input.mode === "plan" && r.request.mode === "plan") && (r.hostId ?? "local") === (execution?.hostId ?? "local") && (r.executionDirectory ?? realpathSync(r.request.directory)) === physicalDirectory)))) throw new Error("This workspace has active or uncertain work; resolve it first")
     if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("This imported chat is history-only. Native source ownership has not been established; no new session was started.")
     if (![...this.accounts(), ...(this.devices?.accounts() ?? [])].some(a => a.id === accountId) || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
@@ -385,7 +385,13 @@ export class Runtime {
   async stop(threadId: string, runId?: string) {
     const run = [...this.runs.values()].find(r => r.threadId === threadId && (!runId || r.id === runId) && activeRun(r.state))
     if (!run) return this.view()
-    if (run.runtimeHostId) { this.acceptDevice(run.runtimeHostId, await this.devices!.call(run.runtimeHostId, "/device/control", { id: run.id, action: "stop" })); return this.view() }
+    if (run.runtimeHostId) {
+      if (!run.dispatched) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run); return this.view() }
+      const result = await this.devices!.call<RuntimeView & { missing?: boolean }>(run.runtimeHostId, "/device/control", { id: run.id, action: "stop" })
+      if (result.missing) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run) }
+      else this.acceptDevice(run.runtimeHostId, result)
+      return this.view()
+    }
     if (run.state === "uncertain") throw new Error("Reconcile this run first")
     if (!run.dispatched) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run); return this.view() }
     if (!run.nativeTurnId) throw new Error("Turn is still starting; retry Stop shortly")
@@ -413,8 +419,9 @@ export class Runtime {
     run.turn.error = "Native session is inactive. Earlier output may be incomplete; inspect workspace changes before continuing. The original session will be resumed."
     this.persist(run); return this.view()
   }
+  deviceHosts() { return new Set([...this.runs.values()].filter(r => r.runtimeHostId && r.dispatched && activeRun(r.state)).map(r => r.runtimeHostId!)) }
   deviceUnavailable(hostId: string, error: unknown) {
-    for (const run of this.runs.values()) if (run.runtimeHostId === hostId && activeRun(run.state)) {
+    for (const run of this.runs.values()) if (run.runtimeHostId === hostId && run.dispatched && activeRun(run.state)) {
       const message = `Device unavailable; its agent may still be working. Reconnect to recover its original session. ${error instanceof Error ? error.message : String(error)}`
       if (run.state === "uncertain" && run.turn.error === message) continue
       run.state = "uncertain"; run.turn.error = message; this.persist(run)

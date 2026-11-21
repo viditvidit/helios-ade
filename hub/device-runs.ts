@@ -1,7 +1,6 @@
 import type { Devices } from './devices.ts'
 import type { Runtime } from './runtime.ts'
 import type { DevicePoll } from '../src/shared/devices.ts'
-import { activeRun } from '../src/shared/runtime.ts'
 
 // One reconnect loop per coordinator, with bounded backoff. Only reads are retried.
 export class DeviceRuns {
@@ -18,10 +17,12 @@ export class DeviceRuns {
     this.timer = setInterval(() => void this.tick(), 1000); this.timer.unref()
   }
   async sync(hostId: string) {
+    const started = Date.now()
     const result = await this.devices.call<DevicePoll>(hostId, `/device/poll?after=${this.cursors.get(hostId) ?? 0}`)
     this.runtime.acceptDevice(hostId, result.runtime)
     this.cursors.set(hostId, Math.max(this.cursors.get(hostId) ?? 0, ...result.runtime.runs.map(r => r.sequence)))
     for (const request of result.requests) {
+      if (!Number.isFinite(request.remainingMs) || Date.now() - started >= request.remainingMs) continue
       let reply = this.replies.get(`${hostId}:${request.id}`)
       if (!reply) {
         try { reply = { id: request.id, result: await this.handle(hostId, request.runId, request.path, request.input) } }
@@ -38,7 +39,7 @@ export class DeviceRuns {
     if (this.busy) return
     this.busy = true
     try {
-      const hosts = new Set(this.runtime.view().runs.filter(r => r.runtimeHostId && activeRun(r.state)).map(r => r.runtimeHostId!))
+      const hosts = this.runtime.deviceHosts()
       await Promise.allSettled([...hosts].map(async hostId => {
         if ((this.retry.get(hostId)?.at ?? 0) > Date.now()) return
         try { await this.sync(hostId) }

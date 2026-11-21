@@ -5,7 +5,7 @@ export type Device = { hostId: string; deviceId: string; status: 'connected' | '
 export type DeviceWorkspace = { projectId: string; hostId: string; directory: string }
 export type DeviceCatalog = { devices: Device[]; workspaces: DeviceWorkspace[] }
 export type DeviceRun = { coordinatorId: string; request: RunRequest; participantName: string; context: string; nativeId?: string }
-export type DevicePoll = { runtime: RuntimeView; requests: { id: string; runId: string; path: 'read' | 'team'; input: unknown }[] }
+export type DevicePoll = { runtime: RuntimeView; requests: { id: string; runId: string; remainingMs: number; path: 'read' | 'team'; input: unknown }[] }
 export type DeviceConnection = Device & { port: number; token: string; catalog?: Catalog }
 // Account IDs carry the runtime owner; selecting a model can never silently select another device.
 export const deviceAccount = (hostId: string, accountId: string) => `device:${hostId}:${accountId}`

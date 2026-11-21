@@ -45,12 +45,12 @@ export function ParticipantPicker({ access, threadId, members, selected, models,
         if (member) choose(member)
       }}>
       {!members.length && <option value="">Codex</option>}
-      {members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+      {members.map(member => <option key={member.id} value={member.id}>{member.name}{member.runtimeHostId ? ` · ${models.find(m => m.id === member.modelId)?.provider?.split(" · ")[0] ?? "Remote device"}` : ""}</option>)}
     </select>
     <Dialog open={open} onOpenChange={next => { if (saving) return; setOpen(next); if (next) { setName(""); setError(""); setModelId(undefined); setCommandId(crypto.randomUUID()) } }}>
       <DialogTrigger asChild><Button type="button" size="xs" variant="ghost" disabled={disabled || !models.length}>Add participant</Button></DialogTrigger>
       <DialogContent showCloseButton={!saving} className="motion-reduce:animate-none" overlayClassName="motion-reduce:animate-none">
-        <DialogHeader><DialogTitle>Add participant</DialogTitle><DialogDescription>Give this agent its own Codex session. Context is shared automatically when you send it a message.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Add participant</DialogTitle><DialogDescription>Choose an account on this computer or a connected device. Each participant keeps its own session and receives the shared context.</DialogDescription></DialogHeader>
         <form className="flex flex-col gap-3" onSubmit={async event => {
           event.preventDefault()
           if (!model || !name.trim()) return

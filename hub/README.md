@@ -272,3 +272,57 @@ relationships are scoped to the same source host and account home.
 Validation used targeted hub/renderer TypeScript, a production build and Node
 syntax checks. No tests, live SSH source reads or native adoption were run. Native
 attachment needs a source-side ownership protocol before it can be enabled.
+
+## Device-owned accounts and sessions
+
+Settings → Devices now connects a persistent Helios runtime on an existing SSH
+computer. New connections deploy the dependency-free hub under
+`~/.helios/devices/<coordinator-hub-id>/releases/<content-hash>` and keep its SQLite
+state in `data/`. Node 24+, Git, and compatible Codex (currently 0.171.0) must be
+available there; Python 3 is needed for its terminal. SSH host keys must already
+be trusted. Setup reuses the existing service, validates its identity, and only
+updates it after active runs, terminals, and uncertain workspace operations have
+been resolved. The service survives an SSH/client disconnect. After a device
+reboot, Reconnect agents restarts it; automatic OS startup is not installed.
+
+The device detects its own Codex home. Provider credentials are neither copied
+from the hub nor returned in the catalog. A separate pairing token authenticates
+Helios over an SSH-forwarded loopback HTTP connection. Device accounts and models
+include a stable host-qualified identity; they can be renamed, signed in, removed,
+and selected alongside accounts on the hub. Removing an account keeps its native
+state. A device with native connections cannot be removed accidentally.
+
+Map a project’s existing checkout, then add a chat participant using that device’s
+account. The account selector labels its owner. A participant keeps its native
+session on that device; selecting another device/account creates an explicit
+participant handoff with shared context. Files, Git operations, terminal sessions,
+and loopback previews follow the selected participant, including worker worktrees.
+There is no fallback to another machine or account when a device is unavailable.
+
+The Agent account field also retains **Use a hub account**: this binds the project
+to a remote execution workspace while its native session and subscription remain
+on the hub. This mode requires a compatible `codex exec-server` on the configured
+port. It is separate from the device-owned account mappings.
+
+Delegated commands are persisted before dispatch on both ends. The device retains
+run/approval state and native IDs; the coordinator polls revisions with bounded
+reconnect backoff. Only status reads are retried. A cancellation or reconciliation
+of a request not yet received creates a durable rejection record, preventing a
+late request from launching. An interrupted admission or workspace operation is
+never silently repeated. Device restart requires native-run reconciliation; hub
+restart reconnects to the device’s existing run receipts.
+
+Shared-context reads and bounded lead/worker/peer commands travel through a scoped
+device outbox. They expire when the coordinator is unavailable; current native
+work can continue. Device workers get isolated worktrees. Completed binary patches
+are retained in the hub’s artifact store and require explicit review/integration.
+Integration requires a clean destination at exactly the captured base commit;
+different checkout revisions are never force-reset. Local and device-owned leads
+can receive results. Uncertain remote integration requires manual inspection and
+Reconcile, which releases its retained operation receipt without replaying it.
+
+This implements Codex runtimes on existing Linux devices. Other provider adapters,
+VM provisioning, live process migration, and relocating an existing native session
+remain outside this change. No provider credentials or native stores are migrated.
+Validation: targeted hub/frontend compilation, production build, installer syntax,
+and diff checks. No tests or live SSH/agent-turn checks were run.

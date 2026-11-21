@@ -1,3 +1,4 @@
+import type { WorkspaceAccess } from "@/shared/hosts"
 import { useWorkspaceAccess } from "@/features/hub/workspace-access"
 import { useEffect, useRef, useState } from "react"
 import type { Change } from "@/shared/runner"
@@ -20,9 +21,10 @@ export function workingTreeChangeCount(data: GitChanges | undefined, reported: C
   return data?.repository ? data.total_files : reported.length
 }
 
-export function useWorkingTree(directory: string | undefined) {
-  const { invoke } = useWorkspaceAccess()
-  const result = useProjectRead<GitChanges>("project_changes", directory)
+export function useWorkingTree(directory: string | undefined, access?: WorkspaceAccess) {
+  const inherited = useWorkspaceAccess()
+  const { invoke } = access ?? inherited
+  const result = useProjectRead<GitChanges>("project_changes", directory, "", undefined, undefined, access)
   const { refresh } = result
   const actionInProgress = useRef(false)
   const [pending, setPending] = useState<{ directory: string; updatesFiles: boolean }>()

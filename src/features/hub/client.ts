@@ -1,3 +1,5 @@
+import { accountDevice } from "@/shared/devices"
+import { deviceWorkspace } from "./device-workspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
 import type { HostCatalog, WorkspaceAccess } from "@/shared/hosts"
 import type { Catalog, RunView, RuntimeView } from "@/shared/runtime"
@@ -11,6 +13,15 @@ export class HubClient implements WorkspaceRunner {
   models: Model[] = []
   hosts: HostCatalog = { hosts: [], locations: [] }
   workspace: WorkspaceAccess = this.workspaceAccess()
+  private deviceWorkspaces = new Map<string, WorkspaceAccess>()
+  workspaceFor = (threadId: string, participantId?: string, modelId?: string) => {
+    const previous = this.runtime.runs.filter(r => r.threadId === threadId && (!participantId || r.participantId === participantId)).at(-1)
+    const hostId = accountDevice(modelId?.split("/")[0] ?? previous?.accountId ?? "")?.hostId
+    if (!hostId) return this.workspace
+    const key = `${threadId}:${participantId ?? ""}:${hostId}:${previous?.executionDirectory ?? "project"}`
+    if (!this.deviceWorkspaces.has(key)) this.deviceWorkspaces.set(key, deviceWorkspace(this, { threadId, participantId, modelId }, hostId, key))
+    return this.deviceWorkspaces.get(key)!
+  }
   private remoteTerminals = new Set<string>()
   private terminalPolls = new Map<string, { owner: number; timer: ReturnType<typeof setInterval> }>()
   private async workspaceInvoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
