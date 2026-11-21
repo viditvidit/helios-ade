@@ -1,0 +1,6 @@
+export { Workbench } from "./Workbench"
+export { GitMenu } from "./GitMenu"
+export { resolveBrowserAddress } from "./browserAddress"
+export { closeBrowser, discardBrowser } from "./BrowserPane"
+export { useWorkingTree, workingTreeChangeCount } from "./projectGit"
+export type { WorkingTree } from "./projectGit"

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { DatabaseSync as NativeDatabase, SQLInputValue } from 'node:sqlite'
 
-const bridge = fileURLToPath(new URL('./sqlite-bridge.py', import.meta.url))
+const bridge = fileURLToPath(new URL('./sqlite_bridge.py', import.meta.url))
 const pause = new Int32Array(new SharedArrayBuffer(4))
 
 // Only the synchronous API used by Helios is bridged. SQLite still owns durability and locking.
