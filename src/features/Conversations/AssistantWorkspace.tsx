@@ -32,6 +32,7 @@ const unavailableSourceImage = async (): Promise<string> => { throw new Error("S
 
 type Props = {
   computer?: import("@/shared/hosts").WorkspaceComputer
+  teamComputer?: Props["computer"]
   directory: string
   branch?: string
   session: Session
@@ -55,7 +56,7 @@ type Props = {
   isSideChat?: boolean
 }
 
-export function AssistantWorkspace({ computer, directory, branch, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, stop, reviewChanges, createSideChat, isSideChat }: Props) {
+export function AssistantWorkspace({ computer, teamComputer = computer, directory, branch, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
@@ -112,7 +113,7 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
       disabled={running || updatingFiles || participants.loading || Boolean(participants.error)} added={participants.setMembers}
       chooseOriginal={sourceOnly ? () => edit({ participantId: undefined, modelId: undefined }) : undefined}
       choose={member => edit({ participantId: member.id, modelId: member.modelId })} />}
-    {runner?.team && <div className="chat-control-actions"><TeamPanel access={runner.team} threadId={session.id} members={participants.members} computerId={computer?.id ?? member?.runtimeHostId ?? "local"} /></div>}
+    {runner?.team && <div className="chat-control-actions"><TeamPanel access={runner.team} threadId={session.id} members={participants.members} computerId={teamComputer?.available === false ? undefined : teamComputer?.id ?? (runner.computerFor ? undefined : member?.runtimeHostId ?? "local")} /></div>}
   </div>
 
   const composer = <div className="composer-position">

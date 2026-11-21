@@ -19,6 +19,7 @@ const TerminalPane = lazy(() => import("@/features/Terminal/TerminalPane"))
 
 type WorkspaceProps = {
   computer?: import("@/shared/hosts").WorkspaceComputer
+  teamComputer?: WorkspaceProps["computer"]
   directory: string
   session: Session
   runner?: WorkspaceRunner
@@ -46,7 +47,7 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ computer, directory, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, teamComputer, directory, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
@@ -69,7 +70,7 @@ export function Workspace({ computer, directory, session, runner, running, loadi
         <ResizableGroup orientation="horizontal" defaultLayout={contextLayout.defaultLayout} onLayoutChanged={contextLayout.onLayoutChanged} className="workspace-page">
           <ResizablePanel id="chat" minSize={sidePane ? "38%" : 0}>
             <div className="chat-pane">
-              <AssistantWorkspace computer={computer} directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
+              <AssistantWorkspace computer={computer} teamComputer={teamComputer} directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
                 sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}

@@ -506,7 +506,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                   </Button>
                 </Alert>}
                 {settingsOpen ? <SettingsPage projectName={desktop.directory?.split("/").pop()} initialSection={settingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, selectedHostId)} /> : session && directory
-                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} directory={directory} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
+                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} teamComputer={sideComputer} directory={directory} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={runtimeRequests?.(session.id)}
                       loading={connecting || opening || source.loading}

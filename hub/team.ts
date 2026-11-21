@@ -106,12 +106,16 @@ export class Team {
         try {
           if (!a.senderId && active.some(r => r.threadId === a.threadId && !r.assignmentId)) { a.state = "queued"; this.save(a); continue }
           const old = this.list().find(v => v.id !== a.id && v.workerId === a.workerId && v.workspace && !v.senderId)
-          if (a.senderId) a.workspace = old?.workspace ?? a.deviceDirectory ?? a.directory
+          if (a.senderId) {
+            a.workspace = old?.workspace ?? a.deviceDirectory ?? a.directory
+            a.executionHostId = old?.executionHostId ?? a.runtimeHostId
+          }
           else Object.assign(a, await this.workspaces.prepare(a, old))
-          if (a.senderId && !a.runtimeHostId && this.runtime.workspaceActive(a.workspace!, true)) { a.state = "queued"; this.save(a); continue }
+          const host = a.executionHostId ?? a.runtimeHostId
+          if (a.senderId && this.runtime.workspaceActive(a.workspace!, true, host)) { a.state = "queued"; this.save(a); continue }
           this.save(a)
           const worker = this.runtime.participants.list(a.threadId).find(p => p.id === a.workerId)!
-          this.runtime.start({ id: a.id, threadId: a.threadId, participantId: worker.id, directory: a.executionHostId || a.runtimeHostId ? a.directory : a.workspace!, computerId: !a.senderId ? a.executionHostId ?? a.runtimeHostId ?? "local" : undefined, prompt: a.prompt, mode: a.mode, modelId: worker.modelId }, a)
+          this.runtime.start({ id: a.id, threadId: a.threadId, participantId: worker.id, directory: host ? a.directory : a.workspace!, computerId: host ?? (!a.senderId || old ? "local" : undefined), prompt: a.prompt, mode: a.mode, modelId: worker.modelId }, a)
           a.state = "running"; this.save(a)
         } catch (error) { a.state = (a.executionHostId || a.runtimeHostId) && !a.senderId ? "uncertain" : "failed"; a.error = String(error); this.save(a) }
         finally { this.locks.delete(a.directory) }
