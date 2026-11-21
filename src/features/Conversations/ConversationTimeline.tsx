@@ -7,6 +7,7 @@ import { SourcePrompt } from "./SourcePrompt"
 import { ChatImage } from "./ChatImage"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ActivityRow } from "@/components/ui/activity-row"
+import { Button } from "@/components/ui/button"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Icon } from "@/components/ui/icon"
@@ -69,7 +70,7 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   </Message>
 })
 
-export function ConversationTimeline({ turns, running, sourceChat, planDecision, agent = "codex" }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction; agent?: ComponentProps<typeof AgentIcon>["agent"] | null }) {
+export function ConversationTimeline({ turns, running, sourceChat, planDecision, editFrom, agent = "codex" }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string) => void; agent?: ComponentProps<typeof AgentIcon>["agent"] | null }) {
   return (
     <section aria-label="Conversation" className="thread-messages">
       {turns.map((turn, index) => {
@@ -79,11 +80,15 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision,
           {turn.handoffFrom && <p className="text-center text-xs text-muted-foreground">Handoff · {turn.handoffFrom} → {turn.participantName ?? "Codex"}</p>}
           {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {turn.participantName ?? "Codex"} · Peer message</p>}
           <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat} />
+          {editFrom && <div className="flex justify-end"><Button size="xs" variant="ghost" onClick={() => editFrom(turn.id)}>Edit from here</Button></div>}
           {hasResponse && <Message>
             <MessageContent>
-              <div className="agent-identity">{agent && <AgentIcon agent={agent} compact />}<span>{turn.participantName ?? "Codex"}</span><SessionTime timestamp={turn.startedAt} trailing /></div>
+              <div className="agent-identity">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span>{turn.participantName ?? "Codex"}</span><SessionTime timestamp={turn.startedAt} trailing /></div>
+              {!!turn.steers?.length && <ul className="space-y-1 rounded-md border p-2 text-xs">
+                {turn.steers.map(steer => <li key={steer.id}><span className="font-medium">{steer.state === "accepted" ? "Live follow-up" : steer.state === "sending" ? "Sending follow-up" : "Follow-up delivery uncertain"}</span><p className="whitespace-pre-wrap wrap-anywhere">{steer.prompt}</p></li>)}
+              </ul>}
               <ResponseParts parts={turn.parts} planDecision={index === turns.length - 1 ? planDecision : undefined} />
-              {active && <span className="text-xs text-muted-foreground" role="status">{turn.contextStatus === "preparing" ? "Preparing shared context…" : turn.contextStatus === "ready" ? "Connecting participant…" : "Working…"}</span>}
+              {active && <span className="text-xs text-muted-foreground" role="status">{turn.contextStatus === "preparing" ? "Preparing shared context…" : turn.contextStatus === "ready" && turn.runState !== "running" ? "Connecting participant…" : "Working…"}</span>}
               {turn.stopped && <span className="text-xs text-muted-foreground">Stopped</span>}
               {turn.error && <Alert variant="destructive">
                 <Icon icon={AlertCircleIcon} />

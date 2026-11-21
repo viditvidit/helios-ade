@@ -1,18 +1,19 @@
 # Helios hub
 
 The hub is Helios's authenticated loopback service. It persists shared project and
-chat state, manages Codex accounts and native runs, and coordinates work on
+chat state, manages coding agent accounts and native runs, and coordinates work on
 connected computers.
 
 ```text
 Desktop → Hub → Codex app-server
+              → Cursor or Antigravity ACP
               → SSH executor or device-owned hub
 ```
 
 ## Run the hub
 
 Use Node.js 24 or newer on the hub. Helios requires **Codex CLI 0.171.0** for
-managed runs. The hub searches the shell path, common Node installation paths,
+managed Codex runs. The hub searches the shell path, common Node installation paths,
 and macOS Codex and ChatGPT app bundles. Set `HELIOS_CODEX_BIN` to an absolute
 executable path to use a specific installation. Helios checks that binary before
 launch and reports a mismatch.
@@ -68,11 +69,38 @@ snapshot before making further shared edits.
   establish exclusive native ownership. A disconnected source retains its
   identity and reports unavailable history. Remote links cannot open in local Codex.
 
+## Cursor and Antigravity
+
+In **Settings → Agents**, choose the computer that owns the checkout. Helios
+detects an installed Cursor CLI and can use one existing CLI login per computer.
+Add a separate Cursor account with an API key to use another identity. Use
+**Agent setup** to override the binary or set an absolute path using
+`HELIOS_CURSOR_BIN` on the execution host.
+
+Add an Antigravity account and choose **Install or update Antigravity**, or
+select an existing Antigravity CLI 1.5.12 or later. A checksum-verified release
+is activated after version and ACP validation. An explicit binary path or
+`HELIOS_ANTIGRAVITY_BIN` takes precedence over the managed runtime. Antigravity
+uses a private profile per account. Google account sign-in accepts the code
+from the browser. Enterprise and Agent Platform settings use the selected
+Google Cloud project and location. API keys are stored in Keychain or Linux
+Secret Service. Agent Platform can also use the host's Application Default
+Credentials.
+
+Device-owned SSH hosts run the same adapters locally. Reconnect older hosts
+in **Settings → Devices** to update their device hub before adding agents.
+The local-account SSH executor uses the Codex protocol.
+
 ## Runs, participants, and recovery
 
-[Runtime](runtime.ts) supervises one Codex app-server per account. The first
-turn saves the participant's native thread ID before dispatch. Later turns resume
-it. Plan mode uses a read-only sandbox and Build mode uses workspace-write.
+[Runtime](runtime.ts) supervises one Codex app-server per account and runs ACP
+turns in a supervised local CLI process. [The ACP client](acp.ts) owns stdio
+framing and requests, and [the ACP agent](acpAgent.ts) handles sessions, models,
+and capabilities. The first turn saves the participant's native thread ID before dispatch. Later turns resume
+it. Codex Plan uses a read-only sandbox and Codex Build uses workspace-write.
+ACP modes use the selected provider's permissions and hold the workspace
+write lock, including Cursor Plan, Cursor Ask, and Antigravity `/plan`. Native
+ACP questions and permissions are bound to their original run.
 The desktop shows requests for command or file approval and answers to agent
 questions. Run projections carry sequence numbers so reconnecting can catch up
 from the last observed revision.

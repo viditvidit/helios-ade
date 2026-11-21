@@ -6,12 +6,13 @@ import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import type { DeviceCatalog } from "@/shared/devices"
+import { AgentSetupFields } from "./AgentSetupFields"
 import { ApprovalCard } from "./ApprovalCard"
 import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
 import { Badge } from "@/components/ui/badge"
-import type { AccountView, Catalog, RuntimeView } from "@/shared/runtime"
+import type { AccountView, Catalog, ProviderKind, RuntimeView } from "@/shared/runtime"
 import type { HubClient } from "./client"
 
 export function useRuntimeControls(client?: HubClient) {
@@ -23,7 +24,7 @@ export function useRuntimeControls(client?: HubClient) {
   const [view, setView] = useState<RuntimeView>({ runs: [], approvals: [] })
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
-  const [login, setLogin] = useState<{ accountId: string; verificationUrl: string; userCode: string }>()
+  const [login, setLogin] = useState<{ accountId: string; verificationUrl: string; userCode?: string; needsCode?: boolean; loopback?: boolean }>()
   async function refresh() {
     if (!client) return
     setChecking(true); setCheckError("")
@@ -100,6 +101,9 @@ export function useRuntimeControls(client?: HubClient) {
 type Controls = ReturnType<typeof useRuntimeControls>
 
 export function RuntimeSettings({ client, controls }: { client: HubClient; controls: Controls }) {
+  const [kind, setKind] = useState<ProviderKind>("codex")
+  const [key, setKey] = useState("")
+  const [loginCode, setLoginCode] = useState("")
   const [name, setName] = useState("")
   const [selected, setSelected] = useState("local")
   const { catalog, devices, view, error, busy, checking, checkError, login, setLogin, refresh, action, changeAccount, renameAccount, removed, setRemoved } = controls
@@ -119,7 +123,7 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
     <div className="flex flex-wrap items-center justify-between gap-3 p-4">
       <div className="min-w-0 flex-1">
         <h3 className="font-medium">Coding agents</h3>
-        <p className="mt-1 text-sm text-muted-foreground">Codex connections on this computer and your connected devices. Each account keeps its own login and subscription.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Codex, Cursor, and Antigravity connections on this computer and your connected devices. Each account keeps its own login and subscription.</p>
       </div>
       <Button size="sm" type="button" variant="outline" disabled={busy || checking} onClick={() => void action(refresh)}>{checking && <Spinner aria-label="Checking coding agents" className="motion-reduce:animate-none" />}{checking ? "Checking…" : "Detect again"}</Button>
     </div>
@@ -147,29 +151,40 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
         </div>
         {detection?.error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{detection.error}</p>}
         {detection && !detection.error && !detection.homeFound && <p className="text-sm text-muted-foreground">No existing Codex account home found. Add an account below to sign in.</p>}
-        {!local && !checking && !deviceChecking && !accounts.length && !device?.accounts.length && <p className="text-sm text-muted-foreground">{!device ? "Agents are checked automatically when this device connects." : device.status === "unavailable" ? "This device is unavailable. Reconnect to check its accounts." : "No Codex accounts found. Sign in to Codex on this device, then detect again."}</p>}
+        {!local && !checking && !deviceChecking && !accounts.length && !device?.accounts.length && <p className="text-sm text-muted-foreground">{!device ? "Agents are checked automatically when this device connects." : device.status === "unavailable" ? "This device is unavailable. Reconnect to check its accounts." : "Add an account to use an agent on this device."}</p>}
         {!local && !deviceChecking && deviceError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{deviceError}</p>}
         {accounts.map(account => <ConnectionCard key={account.id} account={account} busy={busy}
           active={view.runs.some(run => run.accountId === account.id && activeRun(run.state))} signingIn={Boolean(login)}
+          setup={account.providerKind && account.providerKind !== "codex" ? <AgentSetupFields account={account} client={client}
+            disabled={busy || view.runs.some(run => run.accountId === account.id && activeRun(run.state))} refresh={refresh} /> : undefined}
           rename={name => renameAccount(account.id, name)} remove={() => void action(() => changeAccount(account.id, true))}
           signIn={() => void action(async () => {
-            const result = await client.api<{ verificationUrl: string; userCode: string }>("/login", { id: account.id })
-            setLogin({ ...result, accountId: account.id })
+            const result = await client.api<{ verificationUrl?: string; userCode?: string; needsCode?: boolean; loopback?: boolean }>("/login", { id: account.id })
+            setLoginCode("")
+            if (result.verificationUrl) setLogin({ ...result, verificationUrl: result.verificationUrl, accountId: account.id })
+            else await refresh()
           })} />)}
         {login && accounts.some(account => account.id === login.accountId) && <div className="flex min-w-0 flex-col gap-3 rounded-lg border p-3 text-sm">
           <strong>Finish signing in</strong>
-          <p className="text-muted-foreground">Open this address in your browser and enter the code.</p>
+          <p className="text-muted-foreground">{login.loopback && !local ? "Open the sign-in address. Paste the final callback address here if the browser cannot connect." : login.needsCode ? "Open the address and paste the code from the Antigravity page below." : login.userCode ? "Open the address and enter the code shown here." : "Open the address to finish signing in."}</p>
           <Input aria-label="Sign-in address" readOnly value={login.verificationUrl} />
-          <code className="w-fit rounded bg-muted px-3 py-2 text-base tracking-widest">{login.userCode}</code>
+          {login.userCode && <code className="w-fit rounded bg-muted px-3 py-2 text-base tracking-widest">{login.userCode}</code>}
+          {(login.needsCode || login.loopback && !local) && <Input aria-label={login.loopback ? "Google callback address" : "Antigravity sign-in code"} type="password" autoComplete="off" value={loginCode} onChange={event => setLoginCode(event.target.value)} />}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" type="button" disabled={busy} onClick={() => void action(refresh)}>Check sign-in</Button>
+            {(login.needsCode || login.loopback && !local) ? <Button size="sm" type="button" disabled={busy || !loginCode.trim()} onClick={() => void action(async () => {
+              await client.api("/login", { id: login.accountId, code: loginCode }); setLoginCode(""); await refresh()
+            })}>Submit code</Button> : <Button size="sm" type="button" disabled={busy} onClick={() => void action(refresh)}>Check sign-in</Button>}
             <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => setLogin(undefined)}>Dismiss</Button>
           </div>
         </div>}
-        {local && <details className="text-sm">
+        {(local || device?.status === "connected") && <details className="text-sm">
           <summary className="cursor-pointer font-medium focus-visible:bg-accent focus-visible:text-foreground">Add a separate account</summary>
-          <form className="mt-3 flex flex-col gap-3" onSubmit={event => { event.preventDefault(); void action(async () => { await client.api("/accounts", { name }); setName(""); await refresh() }) }}>
-            <p className="text-muted-foreground">Add another personal or work account on this computer. Connect remote accounts in Devices.</p>
+          <form className="mt-3 flex flex-col gap-3" onSubmit={event => { event.preventDefault(); void action(async () => { await client.api("/accounts", { name, kind, hostId, key: kind === "cursor" && key ? key : undefined }); setName(""); setKey(""); await refresh() }) }}>
+            <Label htmlFor="agent-kind">Coding agent</Label>
+            <select id="agent-kind" className="rounded-md border bg-background p-2" value={kind} onChange={event => { setKind(event.target.value as ProviderKind); setKey("") }}>
+              <option value="codex">Codex</option><option value="cursor">Cursor</option><option value="antigravity">Antigravity</option>
+            </select>
+            {kind === "cursor" && <Input aria-label="Cursor API key" type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder="API key (optional with CLI sign-in)" />}
             <Label htmlFor="codex-account-name">Account name</Label>
             <div className="flex flex-wrap gap-2">
               <Input className="min-w-0 flex-1 basis-48" id="codex-account-name" required maxLength={80} value={name} onChange={event => setName(event.target.value)} placeholder="Personal or work" />
@@ -187,7 +202,7 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
       </TabsContent>
     </Tabs>
     <div className="grid gap-3 p-4 sm:grid-cols-3">
-      {([['cursor', 'Cursor'], ['antigravity', 'Antigravity'], ['opencode', 'OpenCode']] as const).map(([agent, name]) => <div key={agent} className="flex min-w-0 items-center gap-2">
+      {([['opencode', 'OpenCode']] as const).map(([agent, name]) => <div key={agent} className="flex min-w-0 items-center gap-2">
         <AgentIcon agent={agent} />
         <div className="min-w-0"><p className="text-sm font-medium">{name}</p><p className="text-xs text-muted-foreground">Not available yet</p></div>
       </div>)}

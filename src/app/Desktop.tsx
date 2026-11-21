@@ -352,11 +352,25 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     setDesktop((state) => editProject(state, directory, (project) => editSession(project, id, update)))
   }
 
-  async function run(input: string, requestedMode?: Mode) {
+  function editFrom(turnId: string) {
+    if (!directory || !session || session.importInfo || running.has(session.id)) return
+    const index = session.turns.findIndex(turn => turn.id === turnId)
+    if (index < 0) return
+    const id = uid()
+    const turns = session.turns.slice(0, index).map(turn => ({ ...turn, id: uid(), participantId: undefined }))
+    setDesktop(state => editProject(state, directory, project => editSession(addSession(project, id, { mode: session.mode, modelId: session.modelId }), id,
+      draft => ({ ...draft, title: session.title, agentMode: session.agentMode, reasoningEffort: session.reasoningEffort, turns, draft: session.turns[index].prompt }))))
+  }
+
+  async function run(input: string, requestedMode?: Mode, keepDraft = false) {
     if (!directory || !session || session.importInfo || !runner || workingTree.updatingFiles || inflight.current.has(session.id) || running.has(session.id)) return
     const prompt = input.trim()
     if (!prompt) return
 
+    const selected = runner.models?.find(model => model.id === session.modelId)
+    const isAcp = selected?.providerKind === "cursor" || selected?.providerKind === "antigravity"
+    const mode = isAcp ? "build" : requestedMode ?? session.mode
+    const agentMode = isAcp && !requestedMode && selected.capabilities?.modes.some(mode => mode.id === session.agentMode) ? session.agentMode : undefined
     const id = session.id
     const projectDirectory = directory
     const turn: Turn = { id: uid(), prompt, parts: [], startedAt: Date.now() }
@@ -366,8 +380,8 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     setRunning(new Set(inflight.current.keys()))
     updateSession(directory, id, (session) => ({
       ...session,
-      draft: requestedMode ? session.draft : "",
-      mode: requestedMode ?? session.mode,
+      draft: requestedMode || keepDraft ? session.draft : "",
+      mode,
       updatedAt: turn.startedAt,
       title: session.title === "New session" ? prompt.split(/\s+/).join(" ").slice(0, 80) : session.title,
       turns: [...session.turns, turn],
@@ -400,7 +414,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 
     try {
       await persistence?.save(desktop)
-      await runner.run({ directory, computerId: computer?.id, sessionId: id, participantId: session.participantId ?? (computer ? undefined : session.turns.at(-1)?.participantId), turnId: turn.id, prompt, mode: requestedMode ?? session.mode, modelId: session.modelId, reasoningEffort: session.reasoningEffort }, { signal: controller.signal, onUpdate })
+      await runner.run({ directory, computerId: computer?.id, sessionId: id, participantId: session.participantId ?? (computer ? undefined : session.turns.at(-1)?.participantId), turnId: turn.id, prompt, mode, modelId: session.modelId, reasoningEffort: session.reasoningEffort, agentMode }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, error: error instanceof Error ? error.message : String(error) }))
     } finally {
@@ -468,7 +482,8 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                       edit={(update) => updateSession(directory, session.id, (session) => (
                         { ...session, ...(typeof update === "function" ? update(session) : update) }
                       ))}
-                      send={run} stop={() => {
+                      send={run} editFrom={editFrom} stop={() => {
+                        if (session.queued) updateSession(directory, session.id, current => ({ ...current, queued: current.queued && { ...current.queued, held: true } }))
                         if (runner?.stop) void runner.stop(session.id).catch(error => setStorageError(String(error)))
                         else inflight.current.get(session.id)?.abort()
                       }}

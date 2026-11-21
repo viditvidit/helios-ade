@@ -178,6 +178,7 @@ export class HubClient implements WorkspaceRunner {
     if (!this.poll) { void this.refreshRuntime(); this.poll = setInterval(() => void this.refreshRuntime(), 1000) }
     return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearInterval(this.poll); this.poll = undefined } }
   }
+  steer: NonNullable<WorkspaceRunner["steer"]> = async input => { await this.api("/steer", input); await this.refreshRuntime() }
   async stop(threadId: string) { await this.api("/stop", { threadId }); await this.refreshRuntime() }
   run: WorkspaceRunner["run"] = async (request, options) => {
     await this.queue
@@ -187,7 +188,7 @@ export class HubClient implements WorkspaceRunner {
     const model = this.models.find(model => model.id === modelId)
     const override = request.reasoningEffort
     const reasoningEffort = override && model?.reasoningEfforts?.includes(override) ? override : model?.defaultReasoningEffort
-    const input = { id: request.turnId, computerId: request.computerId, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort }
+    const input = { id: request.turnId, computerId: request.computerId, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, agentMode: request.agentMode }
     const view = await this.api<RuntimeView>("/runs", input)
     this.runtime = view
     return new Promise<void>((resolve, reject) => {
@@ -238,7 +239,7 @@ export class HubClient implements WorkspaceRunner {
         this.identities.set(p.directory, identity)
       }
       return { ...identity, hostId: "local", directory: p.directory, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, participantId: t.participantId, mode: t.mode, modelId: t.modelId, reasoningEffort: t.reasoningEffort, turns: t.importInfo ? [] : t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
+        id: t.id, title: t.title, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, reasoningEffort: t.reasoningEffort, turns: t.importInfo ? [] : t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
   }

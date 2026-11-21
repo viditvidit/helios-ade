@@ -43,6 +43,7 @@ export class Team {
     const members = this.runtime.participants.list(input.threadId)
     if (!members.length || members[0].id !== input.leadId) throw new Error("The first participant leads this chat")
     if (input.workerId === input.leadId || !members.some(p => p.id === input.workerId)) throw new Error("Choose another participant as worker")
+    if (input.mode === "plan" && !this.runtime.supportsReadOnly(members.find(member => member.id === input.workerId)!.accountId)) throw new Error("Choose Build or a participant that supports read-only Plan")
     if (this.list().some(a => a.workerId === input.workerId && open(a))) throw new Error("Review or resolve this worker's previous assignment first")
     if (members.find(p => p.id === input.workerId)?.nativeId && !this.list().some(a => a.workerId === input.workerId && !a.senderId)) throw new Error("Add a new participant for isolated work; existing sessions keep their workspace")
     if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("Linked chats are read only")
@@ -67,6 +68,7 @@ export class Team {
       if (previous.threadId !== input.threadId || previous.workerId !== input.recipientId || previous.prompt !== input.prompt || previous.senderId !== (sender?.id ?? "user")) throw new Error("Message identity reused")
       return this.list(input.threadId)
     }
+    if (!this.runtime.supportsReadOnly(recipient.accountId)) throw new Error("This recipient cannot enforce read-only peer turns. Send a direct chat turn instead.")
     const parent = sender && this.list().find(a => a.id === sender.runId)
     const depth = sender ? (parent?.depth ?? 0) + 1 : 0
     const rootId = parent?.rootId ?? sender?.runId ?? input.id

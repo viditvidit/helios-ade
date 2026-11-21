@@ -37,13 +37,14 @@ type WorkspaceProps = {
   terminal: boolean
   workingTree: WorkingTree
   edit: (update: SessionEdit) => void
-  send: (prompt: string, mode?: Mode) => Promise<void>
+  send: (prompt: string, mode?: Mode, keepDraft?: boolean) => Promise<void>
+  editFrom: (turnId: string) => void
   stop: () => void
   closeTerminal: () => void
   showChanges: () => void
 }
 
-export function Workspace({ computer, directory, session, runner, running, loading, sourceGaps, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, directory, session, runner, running, loading, sourceGaps, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
     const id = uid()
@@ -69,7 +70,7 @@ export function Workspace({ computer, directory, session, runner, running, loadi
                 sourceGaps={sourceGaps} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}
-                runtimeRequests={runtimeRequests} recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} />
+                runtimeRequests={runtimeRequests} recent={recent} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} />
             </div>
           </ResizablePanel>
           {sidePane && <>

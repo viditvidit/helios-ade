@@ -42,7 +42,7 @@ export class SharedContext {
     }))
   }
   private text(item: Item) {
-    return JSON.stringify({ itemId: item.id, position: item.sequence, user: item.turn.prompt, images: item.turn.images,
+    return JSON.stringify({ itemId: item.id, position: item.sequence, user: item.turn.prompt, followUps: item.turn.steers, images: item.turn.images,
       participant: item.turn.participantName ?? "Codex", response: item.turn.parts, error: item.turn.error, stopped: item.turn.stopped })
   }
   async prepare(threadId: string, participant: Participant, cursor: number, directory: string, remoteSnapshot?: string): Promise<ContextPacket> {

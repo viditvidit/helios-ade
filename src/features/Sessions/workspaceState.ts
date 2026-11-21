@@ -1,6 +1,9 @@
 import type { Change, Mode, TranscriptPart } from "@/shared/runner"
 
 export type Turn = {
+  providerKind?: import("@/shared/runtime").ProviderKind
+  commands?: import("@/shared/runtime").AgentCommand[]
+  steers?: import("@/shared/runtime").RunSteer[]
   senderName?: string; runState?: import("@/shared/runtime").RunState
   participantId?: string
   participantName?: string
@@ -33,6 +36,8 @@ export type Session = {
   mode: Mode
   modelId?: string
   reasoningEffort?: string
+  agentMode?: string
+  queued?: { prompt: string; afterTurn: string; modelId: string; computerId?: string; participantId?: string; agentMode?: string; held?: boolean }
   turns: Turn[]
   files: Change[]
   updatedAt?: number

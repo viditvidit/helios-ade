@@ -15,23 +15,23 @@ function requestFields(details: string): Record<string, unknown> {
 }
 
 export function ApprovalCard({ approval, answer }: { approval: Approval; answer: (body: unknown) => Promise<void> }) {
-  const [values, setValues] = useState<Record<string, string>>({})
+  const [values, setValues] = useState<Record<string, string[]>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const fields = requestFields(approval.details)
   const command = typeof fields.command === "string" ? fields.command : undefined
   const reason = typeof fields.reason === "string" ? fields.reason : undefined
   const location = typeof fields.cwd === "string" ? fields.cwd : typeof fields.grantRoot === "string" ? fields.grantRoot : undefined
-  const title = approval.questions ? "Your input is needed" : approval.method === "item/commandExecution/requestApproval" ? "Run this command?" : approval.method === "item/fileChange/requestApproval" ? "Allow file changes?" : "Allow this action?"
+  const title = approval.method === "cursor/create_plan" ? "Review Cursor’s plan" : approval.questions ? "Your input is needed" : approval.method === "item/commandExecution/requestApproval" ? "Run this command?" : approval.method === "item/fileChange/requestApproval" ? "Allow file changes?" : "Allow this action?"
   async function submit(decision?: string) {
     if (busy) return
     setBusy(true); setError("")
-    try { await answer({ id: approval.id, decision, answers: approval.questions ? Object.fromEntries(approval.questions.map(q => [q.id, { answers: [values[q.id] ?? ""] }])) : undefined }) }
+    try { await answer({ id: approval.id, decision, answers: approval.questions && !decision ? Object.fromEntries(approval.questions.map(q => [q.id, { answers: values[q.id] ?? [] }])) : undefined }) }
     catch (error) { setError(error instanceof Error ? error.message : String(error)); setBusy(false) }
   }
   return <form aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-sm" onSubmit={event => { event.preventDefault(); if (approval.questions) void submit() }}>
     <div className="flex flex-wrap items-center gap-2">
-      <AgentIcon agent="codex" compact />
+      <AgentIcon agent={approval.providerKind ?? "codex"} compact />
       <span className="min-w-0 flex-1 truncate font-medium">{approval.participantName ?? "Codex"}</span>
       <Badge variant="waiting">{approval.questions ? "Input needed" : "Approval needed"}</Badge>
     </div>
@@ -48,15 +48,20 @@ export function ApprovalCard({ approval, answer }: { approval: Approval; answer:
         <pre tabIndex={0} aria-label="Full request details" className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere select-text">{approval.details}</pre>
       </div>
     </details>
-    {approval.questions?.map(q => <div key={q.id} className="flex flex-col gap-2">
-      <Label htmlFor={`${approval.id}-${q.id}`}>{q.question}</Label>
-      {q.options && <div className="flex flex-wrap gap-2">{q.options.map(option => <Button key={option.label} type="button" size="sm" variant={values[q.id] === option.label ? "secondary" : "outline"} aria-pressed={values[q.id] === option.label} title={option.description} disabled={busy} onClick={() => setValues(v => ({ ...v, [q.id]: option.label }))}>{option.label}</Button>)}</div>}
-      <Input id={`${approval.id}-${q.id}`} type={q.isSecret ? "password" : "text"} required disabled={busy} value={values[q.id] ?? ""} onChange={event => setValues(v => ({ ...v, [q.id]: event.target.value }))} />
+    {approval.questions?.map(q => <div key={q.id} className="flex flex-col gap-2" role="group" aria-labelledby={`question-${approval.id}-${q.id}`}>
+      <Label id={`question-${approval.id}-${q.id}`} htmlFor={q.options?.some(option => option.id !== undefined) ? undefined : `${approval.id}-${q.id}`}>{q.question}</Label>
+      {q.options && <div className="flex flex-wrap gap-2">{q.options.map(option => {
+        const key = option.id ?? option.label
+        const selected = values[q.id]?.includes(key) ?? false
+        return <Button key={key} type="button" size="sm" variant={selected ? "secondary" : "outline"} aria-pressed={selected} title={option.description} disabled={busy}
+          onClick={() => setValues(current => ({ ...current, [q.id]: q.multiple ? selected ? (current[q.id] ?? []).filter(value => value !== key) : [...(current[q.id] ?? []), key] : [key] }))}>{option.label}</Button>
+      })}</div>}
+      {!q.options?.some(option => option.id !== undefined) && <Input id={`${approval.id}-${q.id}`} type={q.isSecret ? "password" : "text"} required disabled={busy} value={values[q.id]?.[0] ?? ""} onChange={event => setValues(v => ({ ...v, [q.id]: [event.target.value] }))} />}
     </div>)}
     <div className="flex flex-wrap items-center gap-2 border-t pt-3">
       {busy && <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Sending response…</span>}
-      {!approval.questions && <Button type="button" disabled={busy} size="sm" variant="ghost" onClick={() => void submit("cancel")}>Cancel turn</Button>}
-      <div className="ml-auto flex gap-2">{approval.questions ? <Button disabled={busy} size="sm">Send answers</Button> : <>
+      {(!approval.questions || approval.providerKind) && <Button type="button" disabled={busy} size="sm" variant="ghost" onClick={() => void submit("cancel")}>{approval.providerKind ? "Cancel request" : "Cancel turn"}</Button>}
+      <div className="ml-auto flex gap-2">{approval.questions ? <Button disabled={busy || approval.questions.some(q => !values[q.id]?.length)} size="sm">Send answers</Button> : approval.options ? approval.options.map(option => <Button key={option.id} type="button" disabled={busy} size="sm" variant="outline" onClick={() => void submit(option.id)}>{option.label}</Button>) : <>
         <Button type="button" disabled={busy} size="sm" variant="outline" onClick={() => void submit("decline")}>Decline</Button>
         <Button type="button" disabled={busy} size="sm" onClick={() => void submit("accept")}>Allow once</Button>
       </>}</div>
