@@ -1,0 +1,137 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { realpath } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { Store } from './store.ts'
+import type { Runtime } from './runtime.ts'
+import type { DeviceRun, DevicePoll } from '../src/shared/devices.ts'
+import { captureWorkspace, clean, git, integrateWorkspace, prepareWorkspace } from './teamWorkspace.ts'
+
+export class DeviceService {
+  private store: Store
+  private runtime: Runtime
+  private directory: string
+  private locks = new Set<string>()
+  constructor(store: Store, runtime: Runtime, directory: string) {
+    this.store = store; this.runtime = runtime; this.directory = directory
+    store.db.exec(`CREATE TABLE IF NOT EXISTS device_rejected(id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS device_admissions(id TEXT PRIMARY KEY,digest TEXT NOT NULL,input TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS device_context(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,path TEXT NOT NULL,input TEXT NOT NULL,expires INTEGER NOT NULL,response TEXT);
+      CREATE TABLE IF NOT EXISTS device_operations(id TEXT PRIMARY KEY,directory TEXT NOT NULL,digest TEXT NOT NULL,result TEXT);`)
+    const locked = runtime.workspaceLocked
+    runtime.workspaceLocked = directory => locked(directory) || this.locks.has(directory) || Boolean(store.db.prepare('SELECT 1 FROM device_operations WHERE directory=? AND result IS NULL').get(directory))
+  }
+  busy() { return this.locks.size > 0 || Boolean(this.store.db.prepare("SELECT 1 FROM device_operations WHERE result IS NULL").get()) }
+  owns(runId: string) { return Boolean(this.store.db.prepare('SELECT 1 FROM device_admissions WHERE id=?').get(runId)) }
+  async admit(input: DeviceRun) {
+    if (!input || typeof input.context !== 'string' || input.context.length > 2_000_000 || typeof input.coordinatorId !== 'string' || !/^[\w-]{1,120}$/.test(input.request?.id) || !/^[\w-]{1,120}$/.test(input.request?.participantId ?? '') || typeof input.participantName !== 'string' || !input.participantName.trim() || input.participantName.length > 80) throw new Error('Invalid device run')
+    if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
+    const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')
+    const old = this.store.db.prepare('SELECT digest FROM device_admissions WHERE id=?').get(input.request.id)
+    if (old) {
+      if (old.digest !== digest) throw new Error('Device command identity reused')
+      if (!this.runtime.view().runs.some(r => r.id === input.request.id)) throw new Error('Admission interrupted before dispatch. No prompt was replayed; reconcile this receipt.')
+      return this.runtime.view()
+    }
+    const directory = await realpath(input.request.directory)
+    if (directory !== input.request.directory) throw new Error('Device workspace moved; choose its canonical location')
+    if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
+    const threadId = createHash('sha256').update(input.coordinatorId + ':' + input.request.participantId).digest('hex')
+    const existing = this.store.db.prepare('SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?').get(threadId)
+    if (existing && existing.directory !== directory) throw new Error('Native participant belongs to another workspace; hand off to a new participant')
+    const member = this.runtime.participants.list(threadId)[0]
+    if (input.nativeId && member?.nativeId !== input.nativeId) throw new Error('Original native session is unavailable on this device; no replacement was started')
+    this.store.db.exec('BEGIN IMMEDIATE')
+    try {
+      const project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
+      const projectId = project ? String(project.id) : randomUUID()
+      if (!project) this.store.db.prepare('INSERT INTO projects VALUES (?,?,?,?)').run(projectId, randomUUID(), 'local', directory)
+      if (!existing) this.store.db.prepare('INSERT INTO threads VALUES (?,?,?)').run(threadId, projectId, JSON.stringify({ id: threadId, title: input.participantName, mode: input.request.mode, turns: [], files: [] }))
+      if (!member) this.runtime.participants.add({ id: input.request.participantId!, threadId, name: input.participantName, modelId: input.request.modelId })
+      this.store.db.prepare('INSERT INTO device_admissions VALUES (?,?,?)').run(input.request.id, digest, JSON.stringify(input))
+      this.store.db.exec('COMMIT')
+    } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
+    // The admission is durable before Runtime can launch anything. An interrupted admission is never retried automatically.
+    return this.runtime.start({ ...input.request, threadId }, undefined, input.context)
+  }
+  poll(after: number): DevicePoll {
+    if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid device cursor')
+    return { runtime: this.runtime.view(after), requests: this.store.db.prepare('SELECT id,run_id AS runId,path,input,expires FROM device_context WHERE response IS NULL AND expires>? LIMIT 32').all(Date.now()).map(r => ({ id: String(r.id), runId: String(r.runId), remainingMs: Math.max(0, Number(r.expires) - Date.now()), path: r.path as 'read' | 'team', input: JSON.parse(String(r.input)) })) }
+  }
+  async context(runId: string, path: 'read' | 'team', input: unknown) {
+    const id = randomUUID(), expires = Date.now() + 25_000
+    this.store.db.prepare('INSERT INTO device_context VALUES (?,?,?,?,?,NULL)').run(id, runId, path, JSON.stringify(input), expires)
+    while (Date.now() < expires) {
+      const row = this.store.db.prepare('SELECT response FROM device_context WHERE id=?').get(id)
+      if (row?.response) {
+        const response = JSON.parse(String(row.response))
+        if (response.error) throw new Error(response.error)
+        return response.result
+      }
+      await new Promise(resolve => setTimeout(resolve, 200))
+    }
+    // Expired commands are not picked up later; a disconnected coordinator cannot silently schedule future work.
+    throw new Error('Shared hub unavailable. This device can continue its current task; shared context and team actions need reconnection.')
+  }
+  reply(input: { id: string; result?: unknown; error?: string }) {
+    this.store.db.prepare('UPDATE device_context SET response=? WHERE id=? AND response IS NULL').run(JSON.stringify(input), input.id)
+    return {}
+  }
+  async control(input: { id: string; action: string; approval?: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> } }) {
+    if (!/^[\w-]{1,120}$/.test(input.id) || !['stop', 'reconcile', 'answer'].includes(input.action)) throw new Error('Invalid device action')
+    if (!this.owns(input.id)) {
+      if (input.action === 'answer') throw new Error('Unknown delegated run')
+      this.store.db.prepare('INSERT OR IGNORE INTO device_rejected VALUES (?)').run(input.id)
+      return { missing: true, runtime: this.runtime.view() }
+    }
+    const run = this.runtime.view().runs.find(r => r.id === input.id)
+    if (!run) return { missing: true, runtime: this.runtime.view() }
+    if (input.action === 'stop') return this.runtime.stop(run.threadId, run.id)
+    if (input.action === 'reconcile') return run.state === 'uncertain' ? this.runtime.reconcile(run.id) : this.runtime.view()
+    if (input.action === 'answer' && input.approval && this.runtime.view().approvals.some(a => a.id === input.approval!.id && a.runId === run.id)) return this.runtime.answer(input.approval)
+    throw new Error('Invalid device action')
+  }
+  async workspace(input: { id?: string; command: string; directory: string; workerId?: string; workspace?: string; base?: string; patch?: string }) {
+    if (typeof input.directory !== 'string' || !input.directory.startsWith('/')) throw new Error('Use an absolute device workspace path')
+    const directory = await realpath(input.directory)
+    if (input.command === 'verify') return { directory }
+    if (this.locks.has(directory)) throw new Error('Device workspace operation in progress')
+    this.locks.add(directory)
+    try { return await this.operate(input, directory) } finally { this.locks.delete(directory) }
+  }
+  private async operate(input: { id?: string; command: string; directory: string; workerId?: string; workspace?: string; base?: string; patch?: string }, directory: string): Promise<unknown> {
+    if (input.command === 'reconcile' && typeof input.id === 'string') {
+      if (this.runtime.workspaceActive(directory)) throw new Error('Resolve active device work first')
+      this.store.db.prepare("UPDATE device_operations SET result=? WHERE id=? AND directory=? AND result IS NULL").run(JSON.stringify({ inspected: true }), input.id, directory)
+      return { inspected: true }
+    }
+    if (input.command === 'context') return { directory, head: (await git(directory, ['rev-parse', 'HEAD'])).trim(), status: await git(directory, ['status', '--short']) }
+    if (input.command === 'capture' && /^[a-f0-9]{40,64}$/.test(input.base ?? '')) {
+      if (this.runtime.workspaceActive(directory)) throw new Error('Device workspace is still active')
+      return captureWorkspace(directory, input.base!)
+    }
+    if (!['prepare', 'integrate'].includes(input.command) || !/^[\w-]{1,120}$/.test(input.id ?? '')) throw new Error('Invalid device workspace command')
+    const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')
+    const old = this.store.db.prepare('SELECT digest,result FROM device_operations WHERE id=?').get(input.id!)
+    if (old) {
+      if (old.digest !== digest) throw new Error('Workspace command identity reused')
+      if (!old.result) throw new Error('Workspace outcome uncertain. Inspect the retained workspace; the operation was not repeated.')
+      return JSON.parse(String(old.result))
+    }
+    if (this.runtime.workspaceActive(directory) || this.store.db.prepare('SELECT 1 FROM device_operations WHERE directory=? AND result IS NULL').get(directory)) throw new Error('Resolve active or uncertain device workspace work before continuing')
+    await clean(directory)
+    const base = (await git(directory, ['rev-parse', 'HEAD'])).trim()
+    if (input.command === 'prepare' && !/^[\w-]{1,120}$/.test(input.workerId ?? '')) throw new Error('Invalid worker')
+    if (input.command === 'integrate' && (base !== input.base || typeof input.patch !== 'string')) throw new Error('Device project revision changed; review the retained result manually')
+    this.store.db.prepare('INSERT INTO device_operations VALUES (?,?,?,NULL)').run(input.id!, directory, digest)
+    let result: unknown
+    if (input.command === 'prepare') {
+      const workspace = join(this.directory, 'contributors', input.workerId!)
+      if (input.workspace) {
+        if (input.workspace !== workspace) throw new Error('Worker workspace identity changed')
+        await clean(workspace); await git(workspace, ['merge', '--ff-only', base]); result = { workspace, base }
+      } else result = await prepareWorkspace(directory, join(this.directory, 'contributors'), input.workerId!)
+    } else { await integrateWorkspace(directory, input.patch!); result = { integrated: true } }
+    this.store.db.prepare('UPDATE device_operations SET result=? WHERE id=?').run(JSON.stringify(result), input.id!)
+    return result
+  }
+}

@@ -1,8 +1,8 @@
 import { createMemoryHistory, createRootRouteWithContext, createRouter, RouterProvider } from "@tanstack/react-router"
 import { createRoot } from "react-dom/client"
-import { HubWorkspace } from "./features/hub/hub-workspace"
+import { HubWorkspace } from "./features/Hub/HubWorkspace"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { PreferencesProvider } from "./shared/preferences"
+import { PreferencesProvider } from "./shared/PreferencesProvider"
 import type { WorkspaceRunner } from "./shared/runner"
 import "./styles/app.css"
 

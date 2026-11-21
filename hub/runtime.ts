@@ -1,4 +1,4 @@
-import { deviceKind } from "./device-kind.ts"
+import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice } from "../src/shared/devices.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
@@ -317,7 +317,7 @@ export class Runtime {
     // Loaded native sessions retain their MCP process across turns. Keep its scoped token stable.
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
-    const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./context-mcp.ts", import.meta.url))],
+    const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
       env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tools: { helios_context_read: { approval_mode: "approve" }, helios_assign_task: { approval_mode: "approve" }, helios_team_status: { approval_mode: "approve" }, helios_message_peer: { approval_mode: "approve" } } }
     const settings = { config: { "mcp_servers.helios_context": contextServer }, cwd: run.request.directory, model, approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: run.request.mode === "plan" ? "read-only" : "workspace-write" }
     const result = run.nativeThreadId

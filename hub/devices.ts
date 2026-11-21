@@ -3,8 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import type { Store } from './store.ts'
 import type { Hosts } from './hosts.ts'
-import { remoteFiles } from './remote-package.ts'
-import { remoteRuntime } from './remote-runtime.ts'
+import { remoteFiles } from './remotePackage.ts'
+import { remoteRuntime } from './remoteRuntime.ts'
 import { DEVICE_PROTOCOL, accountDevice, deviceAccount } from '../src/shared/devices.ts'
 import type { DeviceCatalog, DeviceConnection } from '../src/shared/devices.ts'
 import type { Catalog } from '../src/shared/runtime.ts'
@@ -57,7 +57,7 @@ export class Devices {
     const files = { 'package.json': '{"type":"module"}', ...remoteFiles(paths) }
     const release = createHash('sha256').update(JSON.stringify(files)).digest('hex')
     const ssh = this.hosts.ssh(host)
-    const command = remoteRuntime(host.node, ['--input-type=module', '-e', readFileSync(new URL('./device-install.mjs', import.meta.url), 'utf8')])
+    const command = remoteRuntime(host.node, ['--input-type=module', '-e', readFileSync(new URL('./deviceInstall.mjs', import.meta.url), 'utf8')])
     const output = await new Promise<string>((resolve, reject) => {
       const child = spawn('ssh', [...ssh.args, command], { env: ssh.env, stdio: ['pipe', 'pipe', 'pipe'] })
       let stdout = '', stderr = ''
