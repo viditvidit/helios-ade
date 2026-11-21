@@ -70,12 +70,13 @@ export function ConversationTimeline({ turns, running, sourceChat }: { turns: Tu
         const active = running && index === turns.length - 1
         const hasResponse = turn.parts.length > 0 || active || turn.stopped || turn.error
         return <Fragment key={turn.id}>
+          {turn.handoffFrom && <p className="text-center text-xs text-muted-foreground">Handoff · {turn.handoffFrom} → {turn.participantName ?? "Codex"}</p>}
           <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat} />
           {hasResponse && <Message>
             <MessageContent>
-              <div className="agent-identity"><AgentIcon agent="codex" compact /><span>Codex</span><SessionTime timestamp={turn.startedAt} trailing /></div>
+              <div className="agent-identity"><AgentIcon agent="codex" compact /><span>{turn.participantName ?? "Codex"}</span><SessionTime timestamp={turn.startedAt} trailing /></div>
               <ResponseParts parts={turn.parts} />
-              {active && <span className="text-xs text-muted-foreground" role="status">Working…</span>}
+              {active && <span className="text-xs text-muted-foreground" role="status">{turn.contextStatus === "preparing" ? "Preparing shared context…" : turn.contextStatus === "ready" ? "Connecting participant…" : "Working…"}</span>}
               {turn.stopped && <span className="text-xs text-muted-foreground">Stopped</span>}
               {turn.error && <Alert variant="destructive">
                 <Icon icon={AlertCircleIcon} />

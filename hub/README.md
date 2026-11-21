@@ -76,8 +76,8 @@ ownership lock is automatically released by the OS after a crash. Graceful hub
 shutdown terminates its managed process groups and marks affected runs for
 reconciliation. This does not promise exactly-once external side effects.
 
-Phase 2 covers local execution. Remote hosts, participant
-handoffs, and isolated worker worktrees remain later phases. Account login changes
+Execution is currently local; sequential participant handoffs are described below.
+Remote hosts and isolated worker worktrees remain later phases. Account login changes
 are blocked while that account has active or uncertain runs.
 
 Validation commands (compilation only):
@@ -125,3 +125,54 @@ execution for linked IDs, rather than silently creating or resuming a native
 conversation. Native continuation remains unavailable until ownership can be
 established. Discovery starts no Codex runtime. Antigravity, Cursor, OpenCode,
 and remote-store import remain outside this phase.
+
+## Shared context and sequential participants (Phase 4)
+
+Managed chats have a **Participant** selector above the composer. **Add participant**
+creates a named, account-bound participant without launching an agent. Sending its
+first prompt creates its own native Codex session; selecting it again resumes that
+same session. Its model picker is restricted to its account. Existing native bindings
+migrate to a default Codex participant without changing native IDs. Accounts are still
+configured in Settings. Linked source chats remain read-only.
+
+The hub stores participant bindings separately from workspace snapshots. Each run and
+approval includes participant identity. The selected participant is saved with the
+chat; timeline entries identify the author and record transitions. The existing
+one-writer-per-canonical-workspace guard also blocks handoffs during active approvals
+or uncertain work. Stop can cancel preparation before turn dispatch.
+
+Shared context uses an append-only journal of original managed messages and tool
+output. Before dispatch, the hub assembles at most 24,000 characters of attributed
+context: an original-objective excerpt, unseen peer turns (or full-history candidates
+for a new session), omission notices, and bounded Git HEAD/status/diff-stat metadata.
+Selection is deterministic, with recent turns prioritized; it does not run an extra
+summarization model or ask the user to edit a handoff. This is a context snapshot,
+not a workspace checkpoint or a guarantee that external processes cannot change files.
+The context packet, target participant, covered position and delivery status are saved
+in the run before dispatch. Acknowledgment and the participant cursor commit together.
+An uncertain dispatch is never replayed automatically.
+
+A required per-session MCP bridge exposes only `helios_context_read`. It lists original
+items in pages of 20 and reads long messages/tool output in 12,000-character chunks.
+Its scoped token works only while that participant has active, non-uncertain work;
+it cannot authenticate any other hub endpoint. Tokens remain stable for a loaded
+participant's MCP process and are replaced on hub restart. The bridge uses the hub's
+Node executable and is configured on native start/resume, including migrated sessions.
+Its files must be deployed alongside the hub.
+
+The reader can also access linked Codex chats in the same project through their
+original store. It reports missing sources and does not persist copies of imported
+transcripts. Native source credentials are not copied. Received history is marked as
+quoted evidence, separate from the current user request.
+
+New interfaces: `GET /participants?threadId=…`, idempotent `POST /participants`, optional
+`participantId` on `/runs`, and scoped `POST /context/read` for the MCP bridge. The
+existing runtime event stream carries preparation and delivery status. Old clients
+without participant selection continue to address the default participant. Deploy
+hub and UI together; do not downgrade the runtime after creating additional sessions.
+
+Compilation/static validation only: `npm run check:hub`, `npm run build`, `node --check`
+on the new hub modules, and `git diff --check`. No live agent turns, runtime tests,
+or browser interactions were run for this phase. Parallel workers, worktree isolation,
+automatic peer wakeups, native imported-session adoption and machine moves remain later
+phases.

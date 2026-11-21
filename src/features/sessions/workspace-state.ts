@@ -1,6 +1,10 @@
 import type { Change, Mode, TranscriptPart } from "@/shared/runner"
 
 export type Turn = {
+  participantId?: string
+  participantName?: string
+  contextStatus?: "preparing" | "ready" | "delivered"
+  handoffFrom?: string
   id: string
   prompt: string
   parts: TranscriptPart[]
@@ -19,6 +23,7 @@ export type WorkbenchTab =
   | { id: string; kind: "plan"; markdown: string }
 
 export type Session = {
+  participantId?: string
   importInfo?: import("@/shared/imports").ImportInfo
   id: string
   title: string

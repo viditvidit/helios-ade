@@ -1,5 +1,7 @@
 import { ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./use-chat-scroll"
+import { useEffect } from "react"
+import { ParticipantPicker, useParticipants } from "./participant-picker"
 import type { ReactNode } from "react"
 import { HeliosMark } from "@/components/helios-mark"
 import { Button } from "@/components/ui/button"
@@ -34,7 +36,16 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
   const { preferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
   const { scroller, transcript, atLatest, latest, events } = useChatScroll(session.id, empty)
-  const canSend = !!runner && !running && !updatingFiles && !!session.draft.trim()
+  const participants = useParticipants(session.importInfo ? undefined : runner?.participants, session.id, running)
+  const selectedId = session.participantId ?? session.turns.at(-1)?.participantId ?? participants.members[0]?.id
+  const member = participants.members.find(member => member.id === selectedId)
+  const models = member ? runner?.models?.filter(model => model.id.startsWith(`${member.accountId}/`)) ?? [] : runner?.models ?? []
+  const memberModel = member && !session.modelId?.startsWith(`${member.accountId}/`) ? member.modelId : session.modelId
+  useEffect(() => {
+    if (member && (session.participantId !== member.id || session.modelId !== memberModel)) edit({ participantId: member.id, modelId: memberModel })
+  }, [member, memberModel, session.participantId, session.modelId, edit])
+  const participantReady = !runner?.participants || (!participants.loading && !participants.error && (!selectedId || Boolean(member)) && (!member || (session.participantId === member.id && models.length > 0)))
+  const canSend = !!runner && participantReady && !running && !updatingFiles && !!session.draft.trim()
 
   const identity = <header className="thread-heading">
     <HeliosMark cubesOnly size={88} loading={loading || running} />
@@ -47,6 +58,14 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
   </header>
 
   const composer = session.importInfo ? <p className="composer-meta">Codex chat · Read only</p> : <div className="composer-position">
+    {runner?.participants && <ParticipantPicker access={runner.participants} threadId={session.id} members={participants.members} selected={selectedId} models={runner.models ?? []}
+      disabled={running || updatingFiles || participants.loading || Boolean(participants.error)} added={participants.setMembers}
+      choose={member => edit({ participantId: member.id, modelId: member.modelId })} />}
+    {participants.loading && <p role="status" className="mb-2 text-xs text-muted-foreground">Loading participants…</p>}
+    {(participants.error || (selectedId && !member && !participants.loading)) && <p role="alert" className="mb-2 text-sm text-destructive">
+      {participants.error || "Selected participant is unavailable. Reload participants before sending."}<Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry</Button>
+    </p>}
+    {member && !models.length && <p className="mb-2 text-xs text-muted-foreground">No models available for this participant. Check its connection in Settings → Agent.</p>}
     <form aria-label="Prompt composer" onSubmit={(event) => {
       event.preventDefault()
       if (canSend) void send(session.draft)
@@ -70,7 +89,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
             <SelectTrigger size="sm" className="composer-select" aria-label="Agent mode"><SelectValue /></SelectTrigger>
             <SelectContent position="popper"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>
-          <ModelPicker inline models={runner?.models ?? []} model={session.modelId} disabled={running}
+          <ModelPicker inline models={models} model={memberModel} disabled={running}
             label="Select model" choose={(modelId) => edit({ modelId })} />
           {running
             ? <InputGroupButton className="composer-action" size="icon-sm" variant="secondary" aria-label="Stop turn" title="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>

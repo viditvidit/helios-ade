@@ -21,7 +21,7 @@ function ApprovalForm({ approval, answer }: { approval: Approval; answer: (body:
   }
   return <form className="flex flex-col gap-2 rounded border p-3" onSubmit={event => { event.preventDefault(); void submit() }}>
     <strong className="text-sm">{approval.questions ? "Codex needs your input" : "Codex requests approval"}</strong>
-    <p className="text-xs text-muted-foreground">Session {approval.threadId} · Run {approval.runId}</p>
+    <p className="text-xs text-muted-foreground">{approval.participantName ?? "Codex"} · Session {approval.threadId} · Run {approval.runId}</p>
     <details><summary className="cursor-pointer text-sm focus-visible:bg-accent focus-visible:text-foreground">Request details</summary><pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs">{approval.details}</pre></details>
     {approval.questions?.map(q => <div key={q.id} className="flex flex-col gap-2">
       <Label htmlFor={`${approval.id}-${q.id}`}>{q.question}</Label>

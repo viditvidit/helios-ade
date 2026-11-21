@@ -1,7 +1,7 @@
 import type { Change, Mode, TranscriptPart } from "./runner.js"
 
-export type SavedTurn = { id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; startedAt?: number; error?: string; stopped?: true }
-export type SavedThread = { importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
+export type SavedTurn = { participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; startedAt?: number; error?: string; stopped?: true }
+export type SavedThread = { participantId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type SavedProject = { id: string; workspaceId: string; hostId: string; directory: string; sessions: SavedThread[] }
 export type HubSnapshot = { hubId: string; revision: number; projects: SavedProject[] }
 export type HubCommand = { id: string; expectedRevision: number; projects: SavedProject[] }
@@ -27,8 +27,11 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
       const t = object(input); id(t.id); string(t.title); timestamp(t.updatedAt)
       if (t.mode !== "plan" && t.mode !== "build") throw new Error("Invalid mode")
       if (t.modelId !== undefined) string(t.modelId)
+      if (t.participantId !== undefined) string(t.participantId)
       for (const input of array(t.turns)) {
         const turn = object(input); id(turn.id); string(turn.prompt); timestamp(turn.startedAt)
+        for (const key of ["participantId", "participantName", "handoffFrom"]) if (turn[key] !== undefined) string(turn[key])
+        if (turn.contextStatus !== undefined && !["preparing", "ready", "delivered"].includes(String(turn.contextStatus))) throw new Error("Invalid context status")
         if (turn.error !== undefined) string(turn.error)
         if (turn.stopped !== undefined && turn.stopped !== true) throw new Error("Invalid stopped state")
         for (const input of array(turn.parts)) {

@@ -1,6 +1,10 @@
 import { DatabaseSync } from "node:sqlite"
 import { mkdirSync, realpathSync } from "node:fs"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { Participants } from "./participants.ts"
+import { SharedContext } from "./context.ts"
+import type { ContextPacket, ParticipantInput } from "../src/shared/participants.ts"
 import { randomUUID } from "node:crypto"
 import { Codex } from "./codex.ts"
 import { codexBinary, codexHome } from "./detection.ts"
@@ -9,10 +13,14 @@ import type { Store } from "./store.ts"
 import { activeRun, itemParts, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import type { AccountView, Approval, Catalog, NativeItem, RunRequest, RunView, RuntimeView } from "../src/shared/runtime.ts"
 
-type StoredRun = RunView & { runtimePid?: number; dispatched?: boolean; request: RunRequest; items: NativeItem[] }
+type StoredRun = RunView & { context?: ContextPacket; runtimePid?: number; dispatched?: boolean; request: RunRequest; items: NativeItem[] }
 type PendingApproval = Approval & { rpcId: string | number; accountId: string }
 export class Runtime {
+  readonly participants: Participants
+  readonly context: SharedContext
+  private contextTokens = new Map<string, string>()
   private owner: DatabaseSync
+  private recovering = true
   private shuttingDown = false
   private removing = new Set<string>()
   private processes = new Map<string, Promise<Codex>>()
@@ -32,24 +40,53 @@ export class Runtime {
       CREATE TABLE IF NOT EXISTS native_sessions(thread_id TEXT PRIMARY KEY,account_id TEXT NOT NULL,native_id TEXT NOT NULL, UNIQUE(account_id,native_id));
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS run_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,data TEXT NOT NULL,created_at INTEGER NOT NULL);`)
+    this.participants = new Participants(store)
+    this.context = new SharedContext(store)
     for (const row of store.db.prepare("SELECT data FROM runs ORDER BY rowid").all()) {
       const run = JSON.parse(String(row.data)) as StoredRun
       // Recover plans from native items saved before they were rendered.
       run.turn.parts = itemParts(run.items)
+      const member = this.participants.list(run.threadId).find(p => p.id === run.participantId) ?? this.participants.list(run.threadId)[0]
+      if (member && !run.participantId) {
+        run.participantId = member.id; run.participantName = member.name
+        run.turn.participantId = member.id; run.turn.participantName = member.name
+      }
       this.runs.set(run.id, run)
       if (activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = "Hub restarted during execution. Reconcile before continuing; the prompt was not replayed."; this.persist(run) }
     }
+    const excluded = new Set(this.runs.keys())
+    for (const threadId of new Set([...this.runs.values()].map(run => run.threadId))) {
+      const member = this.participants.list(threadId)[0]
+      if (member && store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(threadId)) this.context.seed(threadId, member, excluded, [...this.runs.values()].filter(run => run.threadId === threadId && !activeRun(run.state)).map(run => run.turn))
+    }
+    this.recovering = false
+  }
+  addParticipant(input: ParticipantInput) {
+    const thread = this.store.db.prepare("SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
+    if (!thread || this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("Save a managed chat before adding participants")
+    if ([...this.runs.values()].some(run => activeRun(run.state) && (run.threadId === input.threadId || realpathSync(run.request.directory) === realpathSync(String(thread.directory))))) throw new Error("Finish, stop or reconcile active work before adding a participant")
+    if (typeof input.modelId !== "string" || !this.accounts().some(account => input.modelId.startsWith(`${account.id}/`) && input.modelId.length > account.id.length + 1)) throw new Error("Choose a connected account and model")
+    return this.participants.add(input)
+  }
+  async readContext(token: string, args: unknown) {
+    const id = this.contextTokens.get(token)
+    const run = id ? [...this.runs.values()].find(run => run.participantId === id && activeRun(run.state)) : undefined
+    if (!run || !activeRun(run.state) || run.state === "uncertain") throw new Error("Context access expired; resume the participant before reading")
+    return this.context.read(run.threadId, args)
   }
   private persist(run: StoredRun, event: unknown = { state: run.state }) {
+    run.turn.contextStatus = run.contextStatus
     this.store.db.exec("BEGIN IMMEDIATE")
     try {
       const row = this.store.db.prepare("INSERT INTO run_events(run_id,data,created_at) VALUES (?,?,?)").run(run.id, JSON.stringify(Buffer.byteLength(JSON.stringify(event)) > 65536 ? { artifact: this.store.putArtifact(Buffer.from(JSON.stringify(event))) } : event), Date.now())
       run.sequence = Number(row.lastInsertRowid)
       this.store.db.prepare("INSERT INTO runs VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(run.id, run.threadId, JSON.stringify(run))
+      if (run.context?.delivery === "acknowledged" && run.participantId) this.participants.acknowledge(run.participantId, run.context.through, run.request.modelId)
+      if (!this.recovering && !activeRun(run.state)) this.context.record(run.threadId, run.turn, run.participantId)
       this.store.db.exec("COMMIT")
-    } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+    } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
   }
-  view(after = 0): RuntimeView { return { runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, ...approval }) => approval) } }
+  view(after = 0): RuntimeView { return { runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, context: _context, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, ...approval }) => approval) } }
   accounts(includeRemoved = false): AccountView[] {
     return this.store.db.prepare("SELECT a.id,a.name,s.home FROM accounts a LEFT JOIN account_sources s ON s.account_id=a.id WHERE (? OR a.id NOT IN (SELECT account_id FROM removed_accounts)) ORDER BY s.home IS NULL,a.rowid").all(includeRemoved ? 1 : 0)
       .map(a => ({ id: String(a.id), name: String(a.name), home: a.home ? String(a.home) : join(this.directory, "accounts", String(a.id)), source: a.home ? "detected" : "managed" }))
@@ -172,34 +209,51 @@ export class Runtime {
     if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("This imported chat is history-only. Native source ownership has not been established; no new session was started.")
     const accountId = input.modelId.split("/")[0]
     if (!this.accounts().some(a => a.id === accountId) || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
-    const binding = this.store.db.prepare("SELECT * FROM native_sessions WHERE thread_id=?").get(input.threadId)
-    if (binding && binding.account_id !== accountId) throw new Error("This thread belongs to a different account. Account handoffs are not supported yet.")
-    const run: StoredRun = { id: input.id, threadId: input.threadId, accountId, request: input, state: "starting", sequence: 0, items: [], nativeThreadId: binding ? String(binding.native_id) : undefined, turn: { id: input.id, prompt: input.prompt, parts: [], startedAt: Date.now() } }
+    if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
+    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId)
+    this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
+    const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
+    const run: StoredRun = { id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+      turn: { id: input.id, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
+        ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: previousMember.participantName ?? "Codex" } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
     void this.launch(run).catch(error => { if (!activeRun(run.state)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
     return this.view()
   }
   private async launch(run: StoredRun) {
+    const member = this.participants.list(run.threadId).find(p => p.id === run.participantId)!
+    run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.request.directory)
+    if (run.state !== "starting") return
+    run.contextStatus = "ready"; this.persist(run)
     const rpc = await this.process(run.accountId)
+    if (run.state !== "starting") return
     run.runtimePid = rpc.pid; this.persist(run)
     const model = run.request.modelId.slice(run.accountId.length + 1)
-    const settings = { cwd: run.request.directory, model, approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: run.request.mode === "plan" ? "read-only" : "workspace-write" }
+    // Loaded native sessions retain their MCP process across turns. Keep its scoped token stable.
+    const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
+    this.contextTokens.set(token, member.id)
+    const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./context-mcp.ts", import.meta.url))],
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tools: { helios_context_read: { approval_mode: "approve" } } }
+    const settings = { config: { "mcp_servers.helios_context": contextServer }, cwd: run.request.directory, model, approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: run.request.mode === "plan" ? "read-only" : "workspace-write" }
     const result = run.nativeThreadId
       ? await rpc.request<{ thread: { id: string } }>("thread/resume", { ...settings, threadId: run.nativeThreadId, excludeTurns: true })
       : await rpc.request<{ thread: { id: string } }>("thread/start", { ...settings, ephemeral: false })
     if (!result.thread?.id || (run.nativeThreadId && result.thread.id !== run.nativeThreadId)) throw new Error("Native session identity mismatch")
     run.nativeThreadId = result.thread.id
-    this.store.db.prepare("INSERT INTO native_sessions VALUES (?,?,?) ON CONFLICT(thread_id) DO NOTHING").run(run.threadId, run.accountId, run.nativeThreadId)
+    this.participants.bind(member.id, run.nativeThreadId)
+    run.context.nativeId = run.nativeThreadId
     this.persist(run)
     if (run.state !== "starting") return
     run.state = "running"; run.dispatched = true; this.persist(run)
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
-      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: run.request.prompt }], model,
+      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: run.context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }], model,
       approvalPolicy: "on-request", approvalsReviewer: "user",
       sandboxPolicy: run.request.mode === "plan" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", writableRoots: [run.request.directory], networkAccess: false },
       collaborationMode: { mode: run.request.mode === "plan" ? "plan" : "default", settings: { model, developer_instructions: null } },
     })
-    run.nativeTurnId = turn.turn.id; this.persist(run)
+    run.nativeTurnId = turn.turn.id
+    run.context.delivery = "acknowledged"; run.contextStatus = "delivered"
+    this.persist(run)
   }
   private clearApprovals(runId: string) { for (const [id, a] of this.approvals) if (a.runId === runId) this.approvals.delete(id) }
   private receive(accountId: string, frame: Frame) {
@@ -208,7 +262,7 @@ export class Runtime {
     if (!run) { if (frame.method && frame.id !== undefined) void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
     if (frame.id !== undefined && frame.method) {
       if (!["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/tool/requestUserInput"].includes(frame.method)) { void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
-      const approval: PendingApproval = { id: randomUUID(), rpcId: frame.id, accountId, runId: run.id, threadId: run.threadId, method: frame.method, details: JSON.stringify(p, null, 2), questions: p.questions as Approval["questions"] }
+      const approval: PendingApproval = { id: randomUUID(), rpcId: frame.id, accountId, runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName, method: frame.method, details: JSON.stringify(p, null, 2), questions: p.questions as Approval["questions"] }
       this.approvals.set(approval.id, approval); this.persist(run, { approval }); return
     }
     if (typeof p.turnId === "string") run.nativeTurnId = p.turnId
@@ -261,6 +315,7 @@ export class Runtime {
     const run = [...this.runs.values()].find(r => r.threadId === threadId && activeRun(r.state))
     if (!run) return this.view()
     if (run.state === "uncertain") throw new Error("Reconcile this run first")
+    if (!run.dispatched) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run); return this.view() }
     if (!run.nativeTurnId) throw new Error("Turn is still starting; retry Stop shortly")
     await (await this.process(run.accountId)).request("turn/interrupt", { threadId: run.nativeThreadId, turnId: run.nativeTurnId })
     return this.view()

@@ -377,7 +377,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
 
     try {
       await persistence?.save(desktop)
-      await runner.run({ directory, sessionId: id, turnId: turn.id, prompt, mode: session.mode, modelId: session.modelId }, { signal: controller.signal, onUpdate })
+      await runner.run({ directory, sessionId: id, participantId: session.participantId ?? session.turns.at(-1)?.participantId, turnId: turn.id, prompt, mode: session.mode, modelId: session.modelId }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, error: error instanceof Error ? error.message : String(error) }))
     } finally {
