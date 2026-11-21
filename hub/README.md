@@ -61,12 +61,18 @@ snapshot before making further shared edits.
   links. The importer uses the native SQLite index when available and scans
   session records for older homes. It skips archived and internal worker chats
   and keeps native parent links for side chats.
+- **Reply to a linked local chat.** Open it on **This computer** and send a reply
+  through the normal composer. You can choose a model from the original account
+  before the first reply. The hub verifies
+  the original account home, native thread, and project folder. It binds the
+  existing thread to a participant and preserves the original display history in
+  the hub. New turns resume that same native thread and appear in the same
+  Helios chat. Use one client at a time for that thread.
 - **SSH source chats.** Select a connected host, optionally specify its Codex home,
   and link up to 20 chats at a time to an existing Helios project. The source host
   and project execution host can differ. Helios stores provenance and reads the
-  original transcript on demand. Linked chats are read-only because Helios cannot
-  establish exclusive native ownership. A disconnected source retains its
-  identity and reports unavailable history. Remote links cannot open in local Codex.
+  original transcript on demand. SSH-linked chats are history-only. A disconnected
+  source retains its identity and reports unavailable history.
 
 ## Runs, participants, and recovery
 

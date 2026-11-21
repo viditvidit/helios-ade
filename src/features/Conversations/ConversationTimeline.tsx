@@ -78,7 +78,7 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision,
         return <Fragment key={turn.id}>
           {turn.handoffFrom && <p className="text-center text-xs text-muted-foreground">Handoff · {turn.handoffFrom} → {turn.participantName ?? "Codex"}</p>}
           {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {turn.participantName ?? "Codex"} · Peer message</p>}
-          <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat} />
+          <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} />
           {hasResponse && <Message>
             <MessageContent>
               <div className="agent-identity">{agent && <AgentIcon agent={agent} compact />}<span>{turn.participantName ?? "Codex"}</span><SessionTime timestamp={turn.startedAt} trailing /></div>

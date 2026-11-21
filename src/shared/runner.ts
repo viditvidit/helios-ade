@@ -22,6 +22,7 @@ export interface WorkspaceRunner {
   workspaceFor?: (threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./hosts.js").WorkspaceAccess
   team?: import("./team.js").TeamAccess
   participants?: import("./participants.js").ParticipantAccess
+  resumeSource?: (threadId: string, modelId?: string) => Promise<import("./imports.js").SourceContinuation>
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
   stop?: (threadId: string) => Promise<void>
   models?: readonly Model[]
