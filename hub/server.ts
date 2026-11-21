@@ -41,6 +41,7 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
     else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
+    else if (request.method === "GET" && url.pathname === "/imports/read") result = await imports.read(url.searchParams.get("id"))
     else if (request.method === "GET" && url.pathname === "/events") {
       const after = Number(url.searchParams.get("after") ?? 0)
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")

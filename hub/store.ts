@@ -27,6 +27,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS imports(thread_id TEXT PRIMARY KEY,provider TEXT NOT NULL,host TEXT NOT NULL,home TEXT NOT NULL,native_id TEXT NOT NULL,archive TEXT NOT NULL,gaps TEXT NOT NULL, UNIQUE(provider,host,home,native_id));
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       PRAGMA user_version=1;`)
+    if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "parent_native_id")) this.db.exec("ALTER TABLE imports ADD COLUMN parent_native_id TEXT")
     this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('hub_id',?)").run(randomUUID())
     this.hubId = String(this.db.prepare("SELECT value FROM metadata WHERE key='hub_id'").get()!.value)
   }
@@ -37,8 +38,11 @@ export class Store {
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
     for (const p of projects) for (const thread of p.sessions) {
-      const imported = this.db.prepare("SELECT native_id,archive,gaps FROM imports WHERE thread_id=?").get(thread.id)
-      if (imported) thread.importInfo = { nativeId: String(imported.native_id), archive: String(imported.archive), gaps: JSON.parse(String(imported.gaps)), continuation: "history-only" }
+      const imported = this.db.prepare("SELECT native_id,parent_native_id FROM imports WHERE thread_id=?").get(thread.id)
+      if (imported) {
+        thread.importInfo = { nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: "history-only" }
+        thread.turns = []
+      }
       const runs = this.runtimeTurns().filter(r => r.threadId === thread.id)
       const ids = new Set(runs.map(r => r.id))
       thread.turns = [...thread.turns.filter((t: { id: string }) => !ids.has(t.id)), ...runs.map(r => r.turn)]
@@ -65,14 +69,16 @@ export class Store {
         if (activeRun(run.state) && !nextProject) throw new Conflict("Stop or reconcile active work before deleting its thread")
         if (nextProject && currentProject && nextProject.directory !== currentProject.directory) throw new Conflict("Native workspace relocation is not supported yet")
       }
+      const linked = new Set(this.db.prepare("SELECT thread_id FROM imports").all().map(row => row.thread_id))
+      const projects = command.projects.map(project => ({ ...project, sessions: project.sessions.map(thread => linked.has(thread.id) ? { ...thread, turns: [], files: [] } : thread) }))
       this.db.exec("DELETE FROM threads; DELETE FROM projects;")
       const project = this.db.prepare("INSERT INTO projects VALUES (?,?,?,?)")
       const thread = this.db.prepare("INSERT INTO threads VALUES (?,?,?)")
-      for (const p of command.projects) {
+      for (const p of projects) {
         project.run(p.id, p.workspaceId, p.hostId, p.directory)
         for (const t of p.sessions) thread.run(t.id, p.id, JSON.stringify({ ...t, turns: t.turns.filter(turn => !this.runtimeTurns().some(run => run.id === turn.id)) }))
       }
-      this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(command.projects), Date.now())
+      this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(projects), Date.now())
       const result = this.snapshot()
       this.db.prepare("INSERT INTO receipts VALUES (?,?,?)").run(command.id, digest, JSON.stringify(result))
       this.db.exec("COMMIT")

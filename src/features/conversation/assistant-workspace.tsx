@@ -1,5 +1,5 @@
 import { ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, StopIcon } from "@hugeicons/core-free-icons"
-import { useLayoutEffect, useRef, useState } from "react"
+import { useChatScroll } from "./use-chat-scroll"
 import type { ReactNode } from "react"
 import { HeliosMark } from "@/components/helios-mark"
 import { Button } from "@/components/ui/button"
@@ -31,27 +31,9 @@ type Props = {
 
 export function AssistantWorkspace({ directory, branch, session, runner, running, updatingFiles, changeCount, recent, edit, send, stop, reviewChanges }: Props) {
   const { preferences } = usePreferences()
-  const scroller = useRef<HTMLDivElement>(null)
-  const transcript = useRef<HTMLDivElement>(null)
-  const following = useRef(true)
-  const [atLatest, setAtLatest] = useState(true)
   const empty = session.turns.length === 0 && !session.importInfo
+  const { scroller, transcript, atLatest, latest, events } = useChatScroll(session.id, empty)
   const canSend = !!runner && !running && !updatingFiles && !!session.draft.trim()
-
-  useLayoutEffect(() => {
-    const scroll = scroller.current
-    const content = transcript.current
-    if (!scroll || !content) return
-    following.current = true
-    const follow = () => {
-      if (following.current) scroll.scrollTop = scroll.scrollHeight
-    }
-    follow()
-    const observer = new ResizeObserver(follow)
-    observer.observe(content)
-    observer.observe(scroll)
-    return () => observer.disconnect()
-  }, [empty])
 
   const identity = <header className="thread-heading">
     {empty && <HeliosMark cubesOnly size={88} />}
@@ -65,7 +47,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
     </div>
   </header>
 
-  const composer = session.importInfo ? <p className="composer-meta">History only · Native continuation is unavailable.</p> : <div className="composer-position">
+  const composer = session.importInfo ? <p className="composer-meta">Codex chat · Read only</p> : <div className="composer-position">
     <form aria-label="Prompt composer" onSubmit={(event) => {
       event.preventDefault()
       if (canSend) void send(session.draft)
@@ -111,12 +93,8 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
 
   const ready = sessionStatus(session, running).tone === "success"
   return <div className="assistant-thread">
-    <div className="conversation-scroll" role="region" aria-label="Session conversation" tabIndex={0} ref={scroller} onScroll={(event) => {
-      const scroll = event.currentTarget
-      const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 72
-      following.current = nearBottom
-      setAtLatest(nearBottom)
-    }}>
+    <div className="conversation-viewport">
+    <div className="conversation-scroll" role="region" aria-label="Session conversation" tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
         {identity}
         <ConversationTimeline turns={session.turns} running={running} />
@@ -127,15 +105,10 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
         </div>}
       </div>
     </div>
-    {!atLatest && <div className="latest-action">
-      <Button size="xs" variant="outline" onClick={() => {
-        following.current = true
-        if (scroller.current) {
-          scroller.current.scrollTop = scroller.current.scrollHeight
-          scroller.current.focus({ preventScroll: true })
-        }
-      }}>Latest</Button>
-    </div>}
+    <div className="latest-action" data-at-latest={atLatest || undefined}>
+      <Button size="xs" variant="outline" tabIndex={atLatest ? -1 : 0} onClick={latest}>Latest</Button>
+    </div>
+    </div>
     {composer}
   </div>
 }

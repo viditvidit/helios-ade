@@ -1,7 +1,7 @@
 import { Fragment } from "react"
 import { AlertCircleIcon, CommandLineIcon } from "@hugeicons/core-free-icons"
-import Markdown from "react-markdown"
-import remarkGfm from "remark-gfm"
+import { PlanMessage } from "./plan-view"
+import { MessageText } from "./message-text"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ActivityRow } from "@/components/ui/activity-row"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
@@ -12,14 +12,6 @@ import { HeliosMark } from "@/components/helios-mark"
 import { SessionTime } from "@/features/sessions"
 import type { TranscriptPart } from "@/shared/runner"
 import type { Turn } from "@/features/sessions"
-
-const markdownPlugins = [remarkGfm]
-
-function MarkdownText({ text }: { text: string }) {
-  return <div className="message-markdown">
-    <Markdown remarkPlugins={markdownPlugins} skipHtml components={{ a: ({ children }) => <span>{children}</span>, img: ({ alt }) => <span>{alt}</span> }}>{text}</Markdown>
-  </div>
-}
 
 function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "tool" }>) {
   const trailing = status && <span className="tool-status text-xs text-muted-foreground"
@@ -37,6 +29,22 @@ function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "too
     </div>
 }
 
+function ResponseParts({ parts }: { parts: TranscriptPart[] }) {
+  const groups: { trace: boolean; parts: TranscriptPart[] }[] = []
+  for (const part of parts) {
+    const trace = part.type === "tool" || Boolean(part.phase)
+    const last = groups.at(-1)
+    if (last?.trace === trace) last.parts.push(part)
+    else groups.push({ trace, parts: [part] })
+  }
+  return groups.map((group, index) => group.trace ? <Collapsible key={index}>
+    <CollapsibleTrigger asChild><ActivityRow className="activity-summary" label="Work details" /></CollapsibleTrigger>
+    <CollapsibleContent className="flex flex-col gap-3 border-l pl-4">
+      {group.parts.map((part, i) => part.type === "tool" ? <ToolCall key={i} {...part} /> : <div key={i} className="text-xs text-muted-foreground"><MessageText text={part.text} /></div>)}
+    </CollapsibleContent>
+  </Collapsible> : <Fragment key={index}>{group.parts.map((part, i) => part.type === "text" && <PlanMessage key={i} text={part.text} />)}</Fragment>)
+}
+
 export function ConversationTimeline({ turns, running }: { turns: Turn[]; running: boolean }) {
   return (
     <section aria-label="Conversation" className="thread-messages">
@@ -47,16 +55,14 @@ export function ConversationTimeline({ turns, running }: { turns: Turn[]; runnin
           <Message align="end">
             <MessageContent>
               <Bubble align="end" variant="muted">
-                <BubbleContent className="whitespace-pre-wrap">{turn.prompt}</BubbleContent>
+                <BubbleContent><MessageText text={turn.prompt} /></BubbleContent>
               </Bubble>
             </MessageContent>
           </Message>
           {hasResponse && <Message>
             <MessageContent>
               <div className="agent-identity"><HeliosMark size={22} /><span>Helios</span><SessionTime timestamp={turn.startedAt} trailing /></div>
-              {turn.parts.map((part, partIndex) => part.type === "text"
-                ? <MarkdownText key={partIndex} text={part.text} />
-                : <ToolCall key={partIndex} {...part} />)}
+              <ResponseParts parts={turn.parts} />
               {active && <span className="text-xs text-muted-foreground" role="status">Working…</span>}
               {turn.stopped && <span className="text-xs text-muted-foreground">Stopped</span>}
               {turn.error && <Alert variant="destructive">

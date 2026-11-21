@@ -5,6 +5,9 @@ import { useDefaultLayout } from "react-resizable-panels"
 import { Icon } from "@/components/ui/icon"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
+import { useSourceChat } from "@/features/hub/use-source-chat"
+import { SideChatList, SideChatPane } from "@/features/hub/side-chats"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
@@ -27,13 +30,13 @@ import type { Session, ThreadAction, Turn } from "@/features/sessions"
 import { activeRun } from "@/shared/runtime"
 import type { DesktopState } from "@/features/sessions/workspace-state"
 
-export function Desktop({ runner, initialState, persistence, agentSettings, runtimeRequests, downloadArchive, connecting = false }: {
+export function Desktop({ runner, initialState, persistence, agentSettings, runtimeRequests, readSource, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void> }
   agentSettings?: (state: DesktopState, restore: (state: DesktopState) => void) => ReactNode
   runtimeRequests?: ReactNode
-  downloadArchive?: (hash: string) => Promise<void>
+  readSource?: (id: string) => Promise<Turn[]>
   connecting?: boolean
 }) {
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
@@ -74,11 +77,17 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   }), [runner])
 
   const project = desktop.projects.find((item) => item.directory === desktop.directory)
-  const session = project?.sessions.find((item) => item.id === project.active)
+  const selectedSession = project?.sessions.find((item) => item.id === project.active)
+  const parentSession = selectedSession?.importInfo?.parentNativeId
+    ? project?.sessions.find(item => item.importInfo?.nativeId === selectedSession.importInfo!.parentNativeId && item.id !== selectedSession.id) : undefined
+  const sideChat = parentSession ? selectedSession : undefined
+  const source = useSourceChat(parentSession ?? selectedSession, readSource, !settingsOpen)
+  const session = source.session
+  const relatedChats = session?.importInfo ? project?.sessions.filter(item => item.importInfo?.parentNativeId === session.importInfo!.nativeId) ?? [] : []
   const directory = project?.directory
   const activeId = session?.id
   const started = Boolean(session?.turns.length)
-  const sidePane = started ? contextVisible : !!activeId && draftWorkbench === activeId
+  const sidePane = Boolean(sideChat) || (started ? contextVisible : !!activeId && draftWorkbench === activeId)
   const showSidebar = sidebar && !settingsOpen
   const nativeOverlay = isTauri() && navigator.platform.startsWith("Mac")
   const terminal = activeId ? terminalDocks.has(activeId) : false
@@ -110,6 +119,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   }, [])
 
   function toggleWorkbench() {
+    if (sideChat && session) { selectSession(session.id); return }
     if (!started) setDraftWorkbench(sidePane ? undefined : activeId)
     else updatePreferences({ contextVisible: !sidePane })
   }
@@ -125,13 +135,19 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
 
   useEffect(() => {
     function save() {
-      try {
-        saveDesktop(desktop)
-        if (persistence) void persistence.save(desktop).then(() => setStorageError(""), error => setStorageError(String(error)))
-        else setStorageError("")
-      } catch (error) {
-        setStorageError(String(error))
+      function saveDevice(hubConnected: boolean) {
+        try {
+          saveDesktop(desktop, hubConnected)
+          setStorageError("")
+        } catch (error) {
+          setStorageError(error instanceof DOMException && error.name === "QuotaExceededError"
+            ? hubConnected ? "Chats are saved in the hub, but device storage is full. Reduce unsent drafts to save local drafts and layout." : "Device storage is full. Connect to the hub to save chats outside device storage."
+            : `Couldn’t save the device workspace: ${String(error)}`)
+        }
       }
+      // Compact the device copy only after the hub accepts the complete transcript.
+      if (persistence) void persistence.save(desktop).then(() => saveDevice(true), error => setStorageError(String(error)))
+      else saveDevice(false)
     }
     if (!running.size) return save()
     // ponytail: batch local writes while the runner is streaming.
@@ -266,7 +282,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   }
 
   async function run(input: string) {
-    if (!directory || !session || !runner || workingTree.updatingFiles || inflight.current.has(session.id) || running.has(session.id)) return
+    if (!directory || !session || session.importInfo || !runner || workingTree.updatingFiles || inflight.current.has(session.id) || running.has(session.id)) return
     const prompt = input.trim()
     if (!prompt) return
 
@@ -302,8 +318,8 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
       } else {
         updateTurn((turn) => {
           const last = turn.parts.at(-1)
-          const parts = update.type === "text" && last?.type === "text"
-            ? [...turn.parts.slice(0, -1), { type: "text" as const, text: last.text + update.text }]
+          const parts = update.type === "text" && last?.type === "text" && last.phase === update.phase
+            ? [...turn.parts.slice(0, -1), { ...last, text: last.text + update.text }]
             : [...turn.parts, update]
           return { ...turn, parts }
         })
@@ -336,7 +352,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
           {showSidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
-              <Sidebar projects={desktop.projects} project={project} opening={opening} browse={browse}
+              <Sidebar projects={desktop.projects} project={project && { ...project, active: session?.id }} opening={opening} browse={browse}
                 connected={Boolean(runner)} running={running} search={openSearch}
                 selectProject={(directory) => { setDesktop((state) => ({ ...state, directory })); setSettingsOpen(false) }}
                 selectSession={selectSession} addSession={newSession} onChatAction={chatAction} openSettings={openSettings} />
@@ -347,15 +363,11 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
             <div className="desktop-main">
               <main ref={mainRef} tabIndex={-1} className="main">
                 {!settingsOpen && runtimeRequests}
-                {!settingsOpen && session?.importInfo && <Alert className="desktop-alert">
-                  <AlertTitle>Imported Codex chat · History only</AlertTitle>
-                  <AlertDescription>
-                    <details><summary className="cursor-pointer focus-visible:bg-accent">Source and history gaps</summary>
-                    <p className="wrap-anywhere">Native session: {session.importInfo.nativeId}</p>
-                    {downloadArchive && <Button size="sm" variant="outline" onClick={() => void downloadArchive(session.importInfo!.archive).catch(error => setStorageError(String(error)))}>Download source archive</Button>}
-                    <ul className="list-disc pl-4">{session.importInfo.gaps.map(gap => <li key={gap}>{gap}</li>)}</ul>
-                    </details>
-                  </AlertDescription>
+                {!settingsOpen && source.loading && !session?.turns.length && <p role="status" className="flex items-center gap-2 px-6 py-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Reading Codex chat…</p>}
+                {!settingsOpen && source.error && <Alert variant="destructive" className="desktop-alert">
+                  <AlertTitle>Couldn’t read this Codex chat</AlertTitle>
+                  <AlertDescription>{source.error}</AlertDescription>
+                  <Button size="sm" variant="outline" onClick={source.retry}>Retry</Button>
                 </Alert>}
                 {(folderError || storageError) && <Alert variant="destructive" className="desktop-alert">
                   <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>
@@ -376,6 +388,8 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
                 {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} agentSettings={agentSettings?.(desktop, setDesktop)} /> : session && directory
                   ? <Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}
+                      relatedChats={<SideChatList chats={relatedChats} active={sideChat?.id} select={selectSession} />}
+                      sideChat={sideChat && <SideChatPane key={sideChat.id} session={sideChat} directory={directory} read={readSource} close={() => selectSession(session.id)} />}
                       recent={project && <RecentSessions project={project} running={running} select={selectSession} search={openSearch} />}
                       edit={(update) => updateSession(directory, session.id, (session) => (
                         { ...session, ...(typeof update === "function" ? update(session) : update) }

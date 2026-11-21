@@ -33,7 +33,10 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
         if (turn.stopped !== undefined && turn.stopped !== true) throw new Error("Invalid stopped state")
         for (const input of array(turn.parts)) {
           const part = object(input)
-          if (part.type === "text") string(part.text)
+          if (part.type === "text") {
+            string(part.text)
+            if (part.phase !== undefined && part.phase !== "commentary" && part.phase !== "reasoning") throw new Error("Invalid message phase")
+          }
           else if (part.type === "tool") { string(part.name); string(part.status); string(part.output) }
           else throw new Error("Unknown transcript part")
         }

@@ -7,16 +7,17 @@ import { validateProjects } from "@/shared/hub"
 
 export class HubClient implements WorkspaceRunner {
   models: Model[] = []
+  readonly checkedImportSources = new Set<string>()
   private listeners = new Set<(runs: RunView[]) => void>()
   private poll?: ReturnType<typeof setInterval>
   private polling = false
   runtime: RuntimeView = { runs: [], approvals: [] }
   connectionError = ""
-  async api<T>(path: string, body?: unknown): Promise<T> {
+  async api<T>(path: string, body?: unknown, signal: AbortSignal | null = AbortSignal.timeout(70_000)): Promise<T> {
     const response = await fetch(`http://127.0.0.1:1421${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(70_000),
+      body: body === undefined ? undefined : JSON.stringify(body), signal,
     })
     if (response.status === 404) throw new Error("This hub does not support the requested action. Restart the hub to load the latest version.")
     if (response.status === 401) throw new Error("Hub access was rejected. Reconnect with the current access token.")
@@ -24,14 +25,9 @@ export class HubClient implements WorkspaceRunner {
     if (!response.ok) throw new Error(result.error ?? `Hub returned ${response.status}`)
     return result as T
   }
-  async downloadArchive(hash: string) {
-    if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Invalid archive identity")
-    const response = await fetch(`http://127.0.0.1:1421/artifacts/${hash}`, { headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(30_000) })
-    if (!response.ok) throw new Error("Archive unavailable. Reconnect to the hub and try again.")
-    const url = URL.createObjectURL(await response.blob())
-    const link = document.createElement("a")
-    link.href = url; link.download = `codex-${hash.slice(0, 12)}.jsonl`; link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  readSource = async (id: string, signal?: AbortSignal) => {
+    const { turns } = await this.api<{ turns: import("@/shared/hub").SavedTurn[] }>(`/imports/read?id=${encodeURIComponent(id)}`, undefined, signal ?? null)
+    return turns
   }
   async catalog() {
     const catalog = await this.api<Catalog>("/catalog")
@@ -116,7 +112,7 @@ export class HubClient implements WorkspaceRunner {
         this.identities.set(p.directory, identity)
       }
       return { ...identity, hostId: "local", directory: p.directory, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, mode: t.mode, modelId: t.modelId, turns: t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
+        id: t.id, title: t.title, mode: t.mode, modelId: t.modelId, turns: t.importInfo ? [] : t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
   }
@@ -153,12 +149,12 @@ export class HubClient implements WorkspaceRunner {
     this.previous = JSON.stringify(this.projectData(restored))
     return restored
   }
-  async importCodex(local: DesktopState, accountId: string, selections: import("@/shared/imports").ImportSelection[]) {
+  async importCodex(local: DesktopState, accountId: string, selections: import("@/shared/imports").ImportSelection[], automatic = false, reconcile = false) {
     await this.save(local)
-    const snapshot = await this.api<HubSnapshot>("/imports/codex", { accountId, selections, expectedRevision: this.revision })
+    const snapshot = await this.api<HubSnapshot & { warnings: string[] }>("/imports/codex", { accountId, selections, automatic, reconcile, expectedRevision: this.revision })
     validateProjects(snapshot.projects)
     this.revision = snapshot.revision
-    return this.restore(snapshot, local)
+    return { state: this.restore(snapshot, local), warnings: snapshot.warnings ?? [] }
   }
   save(state: DesktopState) {
     const projects = this.projectData(state)

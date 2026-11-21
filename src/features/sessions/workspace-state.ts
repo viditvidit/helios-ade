@@ -35,6 +35,7 @@ export type SessionEdit = Partial<Session> | ((session: Session) => Partial<Sess
 
 export function sessionStatus(session: Session, running: boolean) {
   if (running) return { label: "Running", tone: "running" }
+  if (session.importInfo) return { label: "Codex chat", tone: "neutral" }
   const turn = session.turns.at(-1)
   if (!turn) return { label: "Draft", tone: "neutral" }
   if (turn.error) return { label: "Failed", tone: "error" }
@@ -83,8 +84,12 @@ export function loadDesktop(): DesktopState {
   return { projects: [] }
 }
 
-export function saveDesktop(state: DesktopState) {
-  localStorage.setItem(storageKey, JSON.stringify(state))
+export function saveDesktop(state: DesktopState, hubConnected = false) {
+  // The hub owns transcripts and diffs; the device only needs drafts and layout.
+  const saved = hubConnected ? { ...state, projects: state.projects.map(project => ({
+    ...project, sessions: project.sessions.map(session => ({ ...session, turns: [], files: [] })),
+  })) } : state
+  localStorage.setItem(storageKey, JSON.stringify(saved))
 }
 
 export function uid() {

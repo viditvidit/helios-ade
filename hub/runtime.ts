@@ -214,6 +214,12 @@ export class Runtime {
       let item = run.items.find(i => i.id === p.itemId)
       if (!item) { item = { id: p.itemId, type: "agentMessage", text: "" }; run.items.push(item) }
       item.text = (item.text ?? "") + p.delta
+    } else if (frame.method === "item/reasoning/summaryTextDelta" && typeof p.itemId === "string" && typeof p.delta === "string" && Number.isSafeInteger(p.summaryIndex) && Number(p.summaryIndex) >= 0 && Number(p.summaryIndex) < 1000) {
+      let item = run.items.find(i => i.id === p.itemId)
+      if (!item) { item = { id: p.itemId, type: "reasoning", summary: [] }; run.items.push(item) }
+      item.summary ??= []
+      const index = Number(p.summaryIndex)
+      item.summary[index] = (item.summary[index] ?? "") + p.delta
     } else if (frame.method === "item/commandExecution/outputDelta" && typeof p.itemId === "string" && typeof p.delta === "string") {
       const item = run.items.find(i => i.id === p.itemId)
       if (item) item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta

@@ -11,7 +11,7 @@ export type Change = {
 }
 
 export type TranscriptPart =
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; phase?: "commentary" | "reasoning" }
   | { type: "tool"; name: string; status: string; output: string }
 
 export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }

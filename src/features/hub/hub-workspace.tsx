@@ -28,7 +28,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     finally { setBusy(false) }
   }
 
-  return <Desktop runner={runner ?? client} persistence={client} connecting={busy} downloadArchive={client ? hash => client.downloadArchive(hash) : undefined}
+  return <Desktop runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client && <RuntimeRequests client={client} controls={controls} />}
     agentSettings={(state, restore) => <>
       <div className="settings-card min-w-0 p-4">

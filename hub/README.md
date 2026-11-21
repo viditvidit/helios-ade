@@ -84,25 +84,41 @@ npm run check:hub
 npm run build
 ```
 
-## Local Codex imports (Phase 3)
+## Local Codex chats
 
-Settings → Agent → Import Codex chats discovers JSONL transcripts in the selected
-connection's `sessions` and `archived_sessions` folders. Select up to 20 chats and
-map each to an existing or new absolute project directory on the hub computer.
-Discovery is limited to 2,000 files; each transcript is limited to 32 MB. Skipped
-sources and malformed records are reported, never represented as complete history.
+Settings → Agent automatically lists local chats when Codex connections become
+available. Discovery reads Codex's SQLite index in read-only mode, using its chat
+names and excluding archived chats and internal worker/guardian sessions. Older
+homes without that index fall back to scanning `sessions` files.
+Chat references are linked in batches of 20 to their original project directories;
+existing Helios project mappings are preserved. Unavailable folders are skipped.
+**Refresh chats** updates names and removes stale links after a complete listing.
 
-Imports retain native IDs, host/home provenance, and a content-addressed copy of the
-original transcript. The chat notice can download that archive. Text messages are
-normalized for viewing; tool records and embedded attachment data remain in the
-archive. External attachment files are not copied; their references may become
-unavailable. Reimport uses deterministic identities and updates the existing chat.
+Helios stores only native IDs, account provenance, and sidebar metadata for these
+chats. Opening a chat or refocusing the window reads its original transcript through
+the hub; messages stay in view memory and are not persisted in workspace saves.
+No transcript archive is created or downloaded. Paginated history follows saved
+segment boundaries and reads records incrementally without file-size, total-history,
+or segment-count cutoffs. Tool output is retained without reader truncation.
+Side chats exclude inherited parent messages.
+Injected AGENTS instructions, environment context, and side-conversation boundaries
+are excluded from displayed user messages. System/developer records are not rendered.
+Native completed items supply compact tool summaries. Progress, reasoning summaries,
+and tools share a collapsed work section; final replies remain visible. Older transcripts without a
+complete native item stream retain their message fallback. Side chats use Codex's
+parent links, appear in their parent's side-chat list, and open in the right pane.
+Refresh chats after upgrading to populate existing links. File references are displayed as filename chips;
+attachment paths are not read or fetched by the message renderer.
+
+Managed Helios conversations still persist in the hub. Device storage keeps metadata,
+drafts, and layout after a successful hub save. Existing legacy archive artifacts
+are not deleted by this change, but they are no longer created or used for viewing.
 Project mapping and provenance commit atomically with a durable event; conflicting
-workspace revisions abort the import. Source files and credentials are untouched.
+workspace revisions abort the update. Source files and credentials are untouched.
 
-This adapter reports **history only**: the native Codex store does not provide a
-verified exclusive ownership lease through the filesystem importer. Helios blocks
-execution for imported IDs, rather than silently creating or resuming a native
+Local Codex chats remain **read only**: the native Codex store does not provide a
+verified exclusive ownership lease through this reader. Helios blocks
+execution for linked IDs, rather than silently creating or resuming a native
 conversation. Native continuation remains unavailable until ownership can be
-established. Discovery/import starts no Codex runtime. Antigravity, Cursor, OpenCode,
+established. Discovery starts no Codex runtime. Antigravity, Cursor, OpenCode,
 and remote-store import remain outside this phase.
