@@ -45,6 +45,8 @@ Helios lets several coding agents work on one project across your computer and c
 
 In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. In the settings tab named for your project, choose **Add device** and its destination folder. Helios reuses a matching checkout, clones the origin, or copies an originless project once. Later edits belong to each checkout. Use Git or reviewed worker patches to exchange changes. [Device setup](docs/device-workspaces.md)
 
+Expand a device in **Settings → Devices** to see its active GitHub CLI account. **Sign in to GitHub** shows a one-time code and opens the verification page in your computer’s browser. After authorization, Helios configures GitHub HTTPS credentials on the device.
+
 | To run with | Choose | Where the work happens |
 | --- | --- | --- |
 | Your local subscription and checkout | **This computer** and a local account | The hub computer holds the Codex login, native session, and checkout. |

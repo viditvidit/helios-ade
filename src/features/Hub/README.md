@@ -14,6 +14,9 @@ and shows runtime approval and recovery controls. Agent settings expose Cursor
 CLI sign-in and Antigravity runtime installation, account setup, and sign-in on
 the selected computer. The [hub service](../../../hub/README.md)
 owns persisted accounts, sessions, receipts, and device connections.
+The device list shows each connected computer’s GitHub CLI account. Expand a device
+to sign in with a one-time code, open GitHub in the system browser, or check the
+account again.
 Agent questions display answer choices and their descriptions in a vertical list,
 with a separate entry for a custom answer.
 
