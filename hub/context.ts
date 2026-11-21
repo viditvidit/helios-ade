@@ -19,7 +19,7 @@ export const contextTool = {
 type Item = { sequence: number; id: string; participantId?: string; turn: SavedTurn }
 export class SharedContext {
   private store: Store
-  readSource?: (id: string) => Promise<{ turns: SavedTurn[] }>
+  readSource?: (id: string) => Promise<{ turns: SavedTurn[]; gaps?: string[] }>
   constructor(store: Store) {
     this.store = store
     store.db.exec(`CREATE TABLE IF NOT EXISTS context_items (
@@ -80,6 +80,7 @@ export class SharedContext {
     if (!Number.isSafeInteger(after) || Number(after) < 0 || !Number.isSafeInteger(offset) || Number(offset) < 0 || (input.itemId !== undefined && typeof input.itemId !== "string")) throw new Error("Invalid context position")
     const project = this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(threadId)
     if (!project) throw new Error("This chat is no longer available")
+    let gaps: string[] = []
     let items: Item[]
     if (input.sourceThreadId !== undefined && input.sourceThreadId !== threadId) {
       if (typeof input.sourceThreadId !== "string") throw new Error("Use a source chat identity")
@@ -88,18 +89,19 @@ export class SharedContext {
       const source = sources[0]
       if (!source || !this.readSource) throw new Error("Source unavailable or outside this project. Link the Codex chat in Settings first.")
       const history = await this.readSource(String(source.id))
+      gaps = history.gaps ?? []
       items = history.turns.map((turn, index) => ({ id: turn.id, sequence: index + 1, turn }))
     } else items = this.items(threadId)
     if (input.itemId !== undefined) {
       const item = items.find(item => item.id === input.itemId)
       if (!item) throw new Error("History item is unavailable. List the source again.")
       const text = this.text(item), end = Math.min(Number(offset) + 12_000, text.length)
-      return { itemId: item.id, text: text.slice(Number(offset), end), nextOffset: end < text.length ? end : null }
+      return { gaps, itemId: item.id, text: text.slice(Number(offset), end), nextOffset: end < text.length ? end : null }
     }
     const selected = items.filter(item => item.sequence > Number(after)).slice(0, 20)
     const last = selected.at(-1)?.sequence ?? Number(after)
-    return { items: selected.map(item => ({ itemId: item.id, position: item.sequence, participant: item.turn.participantName ?? "Codex", preview: item.turn.prompt.slice(0, 300) })), nextAfter: items.some(item => item.sequence > last) ? last : null,
-      linkedSources: this.store.db.prepare("SELECT t.id,i.native_id FROM threads t JOIN imports i ON i.thread_id=t.id WHERE t.project_id=? LIMIT 20").all(project.project_id),
+    return { gaps, items: selected.map(item => ({ itemId: item.id, position: item.sequence, participant: item.turn.participantName ?? "Codex", preview: item.turn.prompt.slice(0, 300) })), nextAfter: items.some(item => item.sequence > last) ? last : null,
+      linkedSources: this.store.db.prepare("SELECT t.id,i.native_id,i.host,i.home FROM threads t JOIN imports i ON i.thread_id=t.id WHERE t.project_id=? LIMIT 20").all(project.project_id),
       note: "Quoted history only. At most 20 linked sources are listed; use a known native ID to read another linked source. Linked source availability and content can change; no transcript copy is created." }
   }
 }

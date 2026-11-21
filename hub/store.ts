@@ -39,9 +39,10 @@ export class Store {
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
     for (const p of projects) for (const thread of p.sessions) {
-      const imported = this.db.prepare("SELECT native_id,parent_native_id FROM imports WHERE thread_id=?").get(thread.id)
+      const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home FROM imports WHERE thread_id=?").get(thread.id)
       if (imported) {
-        thread.importInfo = { nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: "history-only" }
+        thread.importInfo = { sourceHost: String(imported.host), sourceHome: String(imported.home), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: "history-only" }
+        if (imported.host !== "local") { const host = this.db.prepare("SELECT data FROM hosts WHERE id=?").get(imported.host); thread.importInfo.sourceName = host ? JSON.parse(String(host.data)).name : "Unavailable source" }
         thread.turns = []
       }
       const runs = this.runtimeTurns().filter(r => r.threadId === thread.id)

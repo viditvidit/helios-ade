@@ -79,9 +79,15 @@ export class HubClient implements WorkspaceRunner {
     if (!response.ok) throw new Error(result.error ?? `Hub returned ${response.status}`)
     return result as T
   }
-  readSource = async (id: string, signal?: AbortSignal) => {
-    const { turns } = await this.api<{ turns: import("@/shared/hub").SavedTurn[] }>(`/imports/read?id=${encodeURIComponent(id)}`, undefined, signal ?? null)
-    return turns
+  readSource: import("@/shared/imports").ReadSourceChat = async (id, signal) => {
+    const result = await this.api<import("@/shared/imports").SourceChat>(`/imports/read?id=${encodeURIComponent(id)}`, undefined, signal ?? null)
+    return {...result, readImage: (path: string) => this.api<string>("/imports/remote/image",{id,path})}
+  }
+  async linkRemote(local: DesktopState, sourceId: string, projectId: string, keys: string[]) {
+    await this.save(local)
+    const snapshot = await this.api<HubSnapshot>("/imports/remote/link", {sourceId,projectId,keys,expectedRevision:this.revision})
+    validateProjects(snapshot.projects);this.revision=snapshot.revision
+    return this.restore(snapshot,local)
   }
   async catalog() {
     const catalog = await this.api<Catalog>("/catalog")

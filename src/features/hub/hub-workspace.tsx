@@ -11,6 +11,7 @@ import type { DesktopState } from "../sessions/workspace-state"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { WorkspaceAccessContext } from "./workspace-access"
 import { HostSettings } from "./host-settings"
+import { RemoteImportSettings } from "./remote-import-settings"
 import { ImportSettings } from "./import-settings"
 import { HubClient } from "./client"
 import { RuntimeRequests, RuntimeSettings, useRuntimeControls } from "./runtime-controls"
@@ -73,6 +74,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
       </div>
       {client && <RuntimeSettings client={client} controls={controls} />}
       {client && <HostSettings client={client} state={state} changed={() => hostChanged(v=>v+1)} />}
+      {client && <RemoteImportSettings client={client} state={state} restore={restore} lock={setBusy} />}
       {client && <ImportSettings client={client} accounts={controls.catalog.accounts} state={state} restore={restore} lock={setBusy} />}
     </>} />
   return client ? <WorkspaceAccessContext.Provider value={client.workspace}>{desktop}</WorkspaceAccessContext.Provider> : desktop

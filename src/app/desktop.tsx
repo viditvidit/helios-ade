@@ -33,7 +33,7 @@ import type { DesktopState } from "@/features/sessions/workspace-state"
 
 function sideChatParent(project: Project | undefined, chat: Session | undefined) {
   const parent = chat?.importInfo?.parentNativeId
-  return parent ? project?.sessions.find(item => item.id !== chat?.id && item.importInfo?.nativeId === parent) : undefined
+  return parent ? project?.sessions.find(item => item.id !== chat?.id && item.importInfo?.nativeId === parent && item.importInfo.sourceHost === chat?.importInfo?.sourceHost && item.importInfo.sourceHome === chat?.importInfo?.sourceHome) : undefined
 }
 
 function openChat(project: Project, id: string, hasChanges: boolean): Project {
@@ -49,7 +49,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   persistence?: { save: (state: DesktopState) => Promise<void> }
   agentSettings?: (state: DesktopState, restore: (state: DesktopState) => void) => ReactNode
   runtimeRequests?: (threadId: string) => ReactNode
-  readSource?: (id: string) => Promise<Turn[]>
+  readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
 }) {
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
@@ -94,7 +94,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   const parentSession = sideChatParent(project, selectedSession)
   const source = useSourceChat(parentSession ?? selectedSession, readSource, !settingsOpen)
   const session = source.session
-  const relatedChats = session?.importInfo ? project?.sessions.filter(item => item.id !== session.id && item.importInfo?.parentNativeId === session.importInfo!.nativeId) ?? [] : []
+  const relatedChats = session?.importInfo ? project?.sessions.filter(item => item.id !== session.id && item.importInfo?.parentNativeId === session.importInfo!.nativeId && item.importInfo.sourceHost === session.importInfo!.sourceHost && item.importInfo.sourceHome === session.importInfo!.sourceHome) ?? [] : []
   const directory = project?.directory
   const activeId = session?.id
   const started = Boolean(session?.turns.length || session?.importInfo)
@@ -269,7 +269,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   }
 
   function findReferencedThread(nativeId: string) {
-    const matches = (chat: Session) => chat.importInfo?.nativeId === nativeId
+    const matches = (chat: Session) => chat.importInfo?.nativeId === nativeId && (!session?.importInfo || (chat.importInfo.sourceHost === session.importInfo.sourceHost && chat.importInfo.sourceHome === session.importInfo.sourceHome))
     const target = project?.sessions.some(matches) ? project : desktop.projects.find(item => item.sessions.some(matches))
     const chat = target?.sessions.find(matches)
     return chat ? () => selectSession(chat.id, target) : undefined
@@ -431,7 +431,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
                 </Alert>}
                 {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} agentSettings={agentSettings?.(desktop, setDesktop)} /> : session && directory
                   ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
-                      sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
+                      sourceGaps={source.gaps} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={runtimeRequests?.(session.id)}
                       loading={connecting || opening || source.loading}
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}

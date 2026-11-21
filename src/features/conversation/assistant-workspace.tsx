@@ -1,8 +1,10 @@
 import { AlertCircleIcon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./use-chat-scroll"
-import { useEffect, useState } from "react"
+import { useContext, useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { useWorkspaceAccess } from "@/features/hub/workspace-access"
+import { MessageFiles } from "./message-text"
+import { SourceImageContext } from "./chat-image"
 import { TeamPanel } from "./team-panel"
 import { ParticipantPicker, useParticipants } from "./participant-picker"
 import type { ReactNode } from "react"
@@ -25,6 +27,8 @@ import { ConversationTimeline } from "./timeline"
 import { projectName, sessionStatus } from "@/features/sessions"
 import type { Session } from "@/features/sessions"
 
+const unavailableSourceImage = async (): Promise<string> => { throw new Error("Source image unavailable") }
+
 type Props = {
   directory: string
   branch?: string
@@ -32,6 +36,8 @@ type Props = {
   runner?: WorkspaceRunner
   running: boolean
   loading: boolean
+  sourceGaps?: string[]
+  sourceImage?: (path: string) => Promise<string>
   sourceError?: string
   sourceLoading?: boolean
   retrySource?: () => void
@@ -45,7 +51,8 @@ type Props = {
   reviewChanges: () => void
 }
 
-export function AssistantWorkspace({ directory, branch, session, runner, running, loading, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, stop, reviewChanges }: Props) {
+export function AssistantWorkspace({ directory, branch, session, runner, running, loading, sourceGaps, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, stop, reviewChanges }: Props) {
+  const messageFiles = useContext(MessageFiles)
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
@@ -53,6 +60,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
   const participants = useParticipants(session.importInfo ? undefined : runner?.participants, session.id, running)
   const selectedId = session.participantId ?? participants.members[0]?.id
   const member = participants.members.find(member => member.id === selectedId)
+  const remoteSource = Boolean(session.importInfo?.sourceHost && session.importInfo.sourceHost !== "local")
   const nativeId = session.importInfo?.nativeId ?? member?.nativeId
   const [openError, setOpenError] = useState("")
   const models = member ? runner?.models?.filter(model => model.id.startsWith(`${member.accountId}/`)) ?? [] : runner?.models ?? []
@@ -73,7 +81,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
     </div>
   </header>
 
-  const composer = session.importInfo ? <p className="composer-meta">Codex chat · Read only</p> : <div className="composer-position">
+  const composer = session.importInfo ? <p className="composer-meta">{session.importInfo.sourceName || "Codex"} chat · {sourceError && remoteSource ? "Source unavailable" : "History only"}{remoteSource && " · Native ownership unverified"}</p> : <div className="composer-position">
     {runner?.participants && <ParticipantPicker access={runner.participants} threadId={session.id} members={participants.members} selected={selectedId} models={runner.models ?? []}
       disabled={running || updatingFiles || participants.loading || Boolean(participants.error)} added={participants.setMembers}
       choose={member => edit({ participantId: member.id, modelId: member.modelId })} />}
@@ -135,11 +143,14 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
     <div className="conversation-viewport">
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
+        {!!sourceGaps?.length && <Alert className="mb-4"><Icon icon={AlertCircleIcon} /><AlertTitle>Source history has limitations</AlertTitle><AlertDescription><ul className="list-disc pl-4">{sourceGaps.map((gap,index)=><li key={index}>{gap}</li>)}</ul></AlertDescription></Alert>}
+        <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
         <ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)}
           planDecision={canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} />
+        </SourceImageContext.Provider></MessageFiles.Provider>
         {sourceLoading && !session.turns.length && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Loading conversation…</p>}
         {sourceError && <Message className={session.turns.length ? "mt-5" : undefined}><MessageContent>
           <Alert variant="destructive">
@@ -166,7 +177,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
       <Button size="xs" variant="outline" tabIndex={atLatest ? -1 : 0} onClick={latest}>Latest</Button>
     </div>
     </div>
-    {nativeId && <div className="flex items-center justify-end gap-2 px-4">
+    {nativeId && !remoteSource && <div className="flex items-center justify-end gap-2 px-4">
       {openError && <span role="alert" className="text-xs text-destructive">{openError}</span>}
       <Button asChild variant="ghost" size="xs"><a href={`codex://threads/${encodeURIComponent(nativeId)}`} onClick={event => {
         if (!isTauri()) return
