@@ -75,7 +75,7 @@ body { -webkit-user-select: none; user-select: none; }
 .titlebar-start { display: flex; align-items: center; min-width: 0; gap: 8px; }
 .app-titlebar[data-mac] .titlebar-start { padding-inline-start: 68px; }
 .titlebar-brand { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; }
-.titlebar-brand img { margin-inline: -8px; pointer-events: none; }
+.titlebar-brand .helios-mark { margin-inline: -8px; }
 .workspace-location, .workspace-branch { display: flex; align-items: center; min-width: 0; gap: 6px; }
 .workspace-location > :first-child:not(:only-child) { max-width: 45%; font-weight: 500; }
 .workspace-location > :last-child, .workspace-location svg, .workspace-branch { color: var(--muted-foreground); }
@@ -126,7 +126,9 @@ body { -webkit-user-select: none; user-select: none; }
 .workspace-menu [data-radix-collection-item] svg { flex: none; }
 
 .workspace-sidebar { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; container-type: inline-size; background: var(--sidebar); color: var(--sidebar-foreground); }
-.helios-mark { flex: none; }
+.helios-mark { display: block; flex: none; padding: 0; border: 0; border-radius: 4px; background: none; }
+.helios-mark > svg { display: block; pointer-events: none; }
+.helios-mark:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .sidebar-actions { display: flex; flex-direction: column; gap: 4px; padding: 10px 10px 4px; }
 .workspace-sidebar :is(.sidebar-command, .sidebar-chat, .project-picker) { justify-content: flex-start; width: 100%; min-width: 0; height: 34px; gap: 8px; padding-inline: 9px; }
 .sidebar-command [data-slot="kbd"] { margin-inline-start: auto; padding: 0; min-width: 0; background: transparent; color: var(--muted-foreground); font-size: 11px; font-weight: 400; }

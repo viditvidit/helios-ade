@@ -163,7 +163,7 @@ export function SettingsPage({ runner, close, nativeOverlay, agentSettings, conn
           <Button variant="ghost" size="icon-sm" onClick={close} disabled={connecting} aria-label="Back to workspace"><Icon icon={ArrowLeft01Icon} /></Button>
           <h1 ref={heading} tabIndex={-1}>Settings</h1>
         </div>
-        <TitlebarBrand nativeOverlay={nativeOverlay} />
+        <TitlebarBrand nativeOverlay={nativeOverlay} loading={connecting} />
       </header>
       <nav aria-label="Settings sections" className="settings-nav">
         {sections.map(({ id, title }, index) => (
