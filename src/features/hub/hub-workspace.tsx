@@ -58,7 +58,8 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
 
   const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
-    agentSettings={(state, restore) => <>
+    settingsPanels={(state, restore) => ({
+      connections: <>
       <div className="settings-card min-w-0 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Helios hub</h3><Badge variant={client ? "success" : "neutral"}>{client ? "Connected" : "Device storage"}</Badge></div>
         <p className="mt-1 text-sm text-muted-foreground">{client ? "Projects and conversations are saved in the hub on this computer." : "Connect to detect coding agents and save conversations in your hub. Your local conversations will be imported, with a recovery copy kept on this device."}</p>
@@ -72,10 +73,13 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
           {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p>}
         </form>}
       </div>
-      {client && <RuntimeSettings client={client} controls={controls} />}
-      {client && <HostSettings client={client} state={state} changed={() => hostChanged(v=>v+1)} />}
-      {client && <RemoteImportSettings client={client} state={state} restore={restore} lock={setBusy} />}
-      {client && <ImportSettings client={client} accounts={controls.catalog.accounts} state={state} restore={restore} lock={setBusy} />}
-    </>} />
+      </>,
+      agent: client ? <RuntimeSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage coding agents.</p>,
+      devices: client ? <HostSettings client={client} state={state} changed={() => hostChanged(v=>v+1)} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage remote devices.</p>,
+      imports: client ? <>
+        <ImportSettings client={client} accounts={controls.catalog.accounts} state={state} restore={restore} lock={setBusy} />
+        <RemoteImportSettings client={client} state={state} restore={restore} lock={setBusy} />
+      </> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to import conversations.</p>,
+    })} />
   return client ? <WorkspaceAccessContext.Provider value={client.workspace}>{desktop}</WorkspaceAccessContext.Provider> : desktop
 }

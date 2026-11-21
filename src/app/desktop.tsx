@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
 import { usePreferences } from "@/shared/preferences"
-import { SettingsPage } from "@/features/settings/settings-page"
+import { SettingsPage, type SettingsPanels } from "@/features/settings/settings-page"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { closeBrowser, discardBrowser, useWorkingTree, workingTreeChangeCount } from "@/features/workbench"
@@ -43,11 +43,11 @@ function openChat(project: Project, id: string, hasChanges: boolean): Project {
     openWorkbenchTab(session, { kind: "side-chat", id: `side-chat:${id}`, chatId: id }, hasChanges || session.files.length > 0))
 }
 
-export function Desktop({ runner, initialState, persistence, agentSettings, runtimeRequests, readSource, connecting = false }: {
+export function Desktop({ runner, initialState, persistence, settingsPanels, runtimeRequests, readSource, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void> }
-  agentSettings?: (state: DesktopState, restore: (state: DesktopState) => void) => ReactNode
+  settingsPanels?: (state: DesktopState, restore: (state: DesktopState) => void) => SettingsPanels
   runtimeRequests?: (threadId: string) => ReactNode
   readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
@@ -429,7 +429,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
                     {workingTree.actionError ? "Dismiss" : "Retry"}
                   </Button>
                 </Alert>}
-                {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} agentSettings={agentSettings?.(desktop, setDesktop)} /> : session && directory
+                {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop)} /> : session && directory
                   ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
                       sourceGaps={source.gaps} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={runtimeRequests?.(session.id)}
