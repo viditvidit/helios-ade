@@ -475,7 +475,7 @@ body { -webkit-user-select: none; user-select: none; }
 
 /* Focus uses fills and carets instead of outlines. */
 :focus { outline: none !important; }
-:is(.desktop, [data-slot="dialog-content"], [data-slot="select-content"], [data-slot="workspace-menu"], [data-slot="thread-menu"], [data-slot="code-find"]) :where(button, textarea, input, [role="switch"], [role="slider"], [tabindex="0"]):where(:not([data-slot="input-group-control"], [data-slot="command-input"], .code-find input)):focus-visible {
+:is(.desktop, [data-slot="dialog-content"], [data-slot="select-content"], [data-slot="workspace-menu"], [data-slot="thread-menu"], [data-slot="code-find"]) :where(button, [role="switch"], [role="slider"], [tabindex="0"]):where(:not(input, textarea, [data-slot="input-group-control"], [data-slot="command-input"], .code-find input)):focus-visible {
   background-color: var(--focus-fill);
   border-color: transparent;
   color: var(--focus-foreground);
@@ -493,3 +493,9 @@ body { -webkit-user-select: none; user-select: none; }
 
 .thread-messages [data-slot="bubble"][data-align="end"] { max-width: 90%; }
 .message-markdown :is(th, td) { min-width: 100px; overflow-wrap: normal; word-break: normal; }
+
+/* Text fields retain their theme surface when focused. */
+:is(.desktop, [data-slot="dialog-content"]) :is(input, textarea):focus-visible {
+  outline: 2px solid var(--ring) !important;
+  outline-offset: 1px;
+}

@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { createInterface } from "node:readline"
 import { readFileSync } from "node:fs"
 import type { Hosts } from "./hosts.ts"
-import { quote, sshArgs } from "./hosts.ts"
+import { quote } from "./hosts.ts"
 import type { Store } from "./store.ts"
 type Event = { sequence: number; type: "data" | "exit"; bytes?: number[]; replay?: boolean; code?: number | null }
 type Session = { owner: number; hostId: string; directory: string; process: ChildProcessWithoutNullStreams; events: Event[]; sequence: number; ended: boolean; commands: Set<string> }
@@ -23,7 +23,7 @@ export class HostTerminals {
     if(this.sessions.has(input.sessionId))return this.attach(input)
     const host=this.hosts.host(location.hostId),args=Buffer.from(JSON.stringify({...input.size,directory:location.directory})).toString("base64")
     this.store.db.prepare("INSERT INTO host_terminals VALUES (?,?,?,'active') ON CONFLICT(id) DO UPDATE SET host_id=excluded.host_id,directory=excluded.directory,state='active'").run(input.sessionId,location.hostId,location.directory)
-    const child=spawn("ssh",[...sshArgs(host.target),['python3','-u','-c',readFileSync(new URL('./remote-terminal.py',import.meta.url),'utf8'),args].map(quote).join(' ')],{stdio:'pipe'})
+    const child=spawn("ssh",[...this.hosts.ssh(host).args,['python3','-u','-c',readFileSync(new URL('./remote-terminal.py',import.meta.url),'utf8'),args].map(quote).join(' ')],{stdio:'pipe',env:this.hosts.ssh(host).env})
     const session:Session={owner:input.owner,hostId:location.hostId,directory:location.directory,process:child,events:[],sequence:0,ended:false,commands:new Set()};this.sessions.set(input.sessionId,session)
     const event=(value:Omit<Event,'sequence'>)=>{session.events.push({...value,sequence:++session.sequence});while(session.events.reduce((n,e)=>n+(e.bytes?.length??0),0)>1024*1024)session.events.shift()}
     createInterface({input:child.stdout}).on('line',line=>{try{event(JSON.parse(line))}catch{child.kill()}})

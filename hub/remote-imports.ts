@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
-import { quote, sshArgs, type Hosts } from "./hosts.ts"
+import { remoteRuntime } from "./remote-runtime.ts"
+import { type Hosts } from "./hosts.ts"
 import { Conflict, type Store } from "./store.ts"
 import type { ImportCandidate, ImportedHistory, RemoteSource, RemoteDiscovery } from "../src/shared/imports.ts"
 import { validateProjects } from "../src/shared/hub.ts"
@@ -17,7 +18,7 @@ export class RemoteImports {
   private async call<T>(hostId:string,input:Record<string,unknown>):Promise<T>{
     const host=this.hosts.host(hostId)
     return new Promise((resolve,reject)=>{
-      const child=execFile("ssh",[...sshArgs(host.target),[host.node,"--input-type=module","-e",script].map(quote).join(" ")],{timeout:60_000,maxBuffer:25*1024*1024},(error,stdout)=>{
+      const child=execFile("ssh",[...this.hosts.ssh(host).args,remoteRuntime(host.node,24,["--input-type=module","-e",script])],{env:this.hosts.ssh(host).env,timeout:60_000,maxBuffer:25*1024*1024},(error,stdout)=>{
         try{const data=JSON.parse(stdout);if(data.error)throw new Error(data.error);if(error)throw new Error("SSH adapter interrupted");resolve(data.result as T)}
         catch(failure){reject(new Error(`Source unavailable on ${host.name}. ${failure instanceof SyntaxError?"Check SSH connectivity and the Node executable.":failure instanceof Error?failure.message:"Read failed."}`))}
       })

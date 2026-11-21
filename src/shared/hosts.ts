@@ -1,5 +1,5 @@
-export type HostInput = { id: string; name: string; target: string; node: string; codex: string; executorPort: number; tokenFile?: string }
-export type Host = HostInput & { status: "unchecked" | "connected" | "unavailable"; error?: string }
+export type HostInput = { sshPort?: number; id: string; name: string; target: string; node: string; codex: string; executorPort: number; tokenFile?: string }
+export type Host = HostInput & { status: "unchecked" | "connected" | "unavailable"; error?: string; codexVersion?: string; requiredCodexVersion?: string; updateRequired?: boolean; executorRestartRequired?: boolean }
 export type WorkspaceLocation = { projectId: string; localDirectory: string; hostId: string; directory: string }
 export type HostCatalog = { pending?: {id:string;directory:string}[]; hosts: Host[]; locations: WorkspaceLocation[] }
 export type WorkspaceAccess = { remote(directory: string): boolean; invoke<T>(command: string, args: Record<string, unknown>): Promise<T>; preview(url: string, directory: string): Promise<string>; label(directory: string): string }
