@@ -27,9 +27,17 @@ Open Settings from the titlebar or with Cmd+, on macOS and Ctrl+, elsewhere. Hel
 
 ### Persistent hub storage
 
-The optional hub requires Node.js 24. Set `HELIOS_HUB_TOKEN` to a randomly generated
-secret of at least 32 characters, then run `npm run hub`. Enter that token on the
-desktop connection screen. The token stays in memory in the desktop client.
+The optional hub requires Node.js 24. From the project directory, start it with:
+
+```sh
+export HELIOS_HUB_TOKEN="$(openssl rand -hex 32)"
+echo "$HELIOS_HUB_TOKEN"
+npm run hub
+```
+
+Copy the printed token into the desktop connection screen and keep the terminal
+running. Each time you run these commands, use the newly printed token. The token
+stays in memory in the desktop client.
 The server listens only on `127.0.0.1:1421`; it is not a public network service.
 
 Use `npm run hub -- --data-dir /absolute/path` to override `~/.helios/hub`.
