@@ -1,5 +1,5 @@
 import { accountDevice } from "@/shared/devices"
-import { AlertCircleIcon, ArrowUp02Icon, ArrowUpRight01Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ArrowUpRight01Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./use-chat-scroll"
 import { useContext, useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
@@ -59,7 +59,11 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
-  const { scroller, transcript, atLatest, latest, events } = useChatScroll(session.id, empty)
+  const lastTurn = session.turns.at(-1)
+  const replyIndex = lastTurn?.parts.reduce((last, part, index) =>
+    part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? index : last, -1) ?? -1
+  const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
+  const { scroller, transcript, footer, atLatest, atTop, unread, latest, events } = useChatScroll(session.id, empty, reply)
   const participants = useParticipants(session.importInfo ? undefined : runner?.participants, session.id, running)
   const accountHost = computer?.kind === "device" ? computer.id : undefined
   const accountModels = (runner?.models ?? []).filter(model => !computer || accountDevice(model.id.split("/")[0])?.hostId === accountHost)
@@ -170,11 +174,10 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
     </div>
   </div>
 
-  const lastTurn = session.turns.at(-1)
   const canDecide = runner && !session.importInfo && !running && lastTurn && !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
   const ready = sessionStatus(session, running).tone === "success"
   return <div className="assistant-thread">
-    <div className="conversation-viewport">
+    <div className="conversation-viewport" data-fade-top={!atTop || undefined}>
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
         {!!sourceGaps?.length && <Alert className="mb-4"><Icon icon={AlertCircleIcon} /><AlertTitle>Source history has limitations</AlertTitle><AlertDescription><ul className="list-disc pl-4">{sourceGaps.map((gap,index)=><li key={index}>{gap}</li>)}</ul></AlertDescription></Alert>}
@@ -207,10 +210,16 @@ export function AssistantWorkspace({ computer, directory, branch, session, runne
         </div>}
       </div>
     </div>
-    <div className="latest-action" data-at-latest={atLatest || undefined}>
-      <Button size="xs" variant="outline" tabIndex={atLatest ? -1 : 0} onClick={latest}>Latest</Button>
     </div>
+    <div className="conversation-footer" ref={footer}>
+    <div className="latest-action" data-at-latest={atLatest || undefined}>
+      <Button type="button" size={unread || running ? "sm" : "icon-sm"} variant="outline" tabIndex={atLatest ? -1 : 0} onClick={latest}
+        aria-label={`${unread ? "New message. " : ""}${running ? "Agent is working. " : ""}Scroll to latest message`}>
+        <Icon icon={ArrowDown02Icon} />{unread && <span>New message</span>}
+        {running && !atLatest && <HeliosMark size={23} decorative loading />}
+      </Button>
     </div>
     {composer}
+    </div>
   </div>
 }
