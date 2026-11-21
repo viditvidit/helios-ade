@@ -14,6 +14,7 @@ import { Store, Conflict } from "./store.ts"
 import { RemoteImports } from "./remoteImports.ts"
 import { Imports } from "./imports.ts"
 import { HostTerminals } from "./hostTerminals.ts"
+import { PreviewShares } from "./previewShares.ts"
 import { Hosts } from "./hosts.ts"
 import { Team } from "./team.ts"
 import { Runtime } from "./runtime.ts"
@@ -29,6 +30,7 @@ const hash = (value: string) => createHash("sha256").update(value).digest()
 const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
 const store = new Store(directory)
 const hosts = new Hosts(store)
+const previews = new PreviewShares(hosts)
 const devices = new Devices(store, hosts)
 hosts.connected = id => devices.discover(id)
 const runtime = new Runtime(store, directory, hosts, devices)
@@ -82,6 +84,7 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/hosts/terminal/read") result = terminals.read(url.searchParams.get("id") ?? "", Number(url.searchParams.get("owner")), Number(url.searchParams.get("after")))
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
+    else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(url.searchParams.get("directory") ?? "")
     else if (request.method === "GET" && url.pathname === "/hosts") result = hosts.catalog()
     else if (request.method === "GET" && url.pathname === "/team") result = team.list(url.searchParams.get("threadId") ?? "")
     else if (request.method === "GET" && url.pathname === "/participants") result = runtime.participants.list(url.searchParams.get("threadId") ?? "")
@@ -95,7 +98,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -108,6 +111,8 @@ const server = createServer(async (request, response) => {
         const input = JSON.parse(body.toString("utf8"))
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
+          case "/project/previews/start": result = previews.start(input); break
+          case "/project/previews/stop": result = previews.stop(input.directory, input.id); break
           case "/devices/connect": result = await devices.connect(input.hostId); break
           case "/devices/setup-project":
             result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory)
@@ -217,6 +222,7 @@ async function shutdown() {
   team.close()
   terminals.close()
   deviceTerminals.close()
+  previews.close()
   hosts.close()
   await runtime.close()
   await stopped
