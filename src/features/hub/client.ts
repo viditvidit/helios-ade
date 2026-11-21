@@ -24,13 +24,11 @@ export class HubClient implements WorkspaceRunner {
     const [devices] = await Promise.all([this.api<DeviceCatalog>("/devices"), this.refreshHosts()])
     const result: WorkspaceComputer[] = [{ id: "local", name: "This computer", directory, kind: "local", available: true }]
     for (const host of this.hosts.hosts) {
+      if (!host.accountSource) throw new Error("Restart the Helios hub to select a computer for execution.")
       const projects: NonNullable<WorkspaceComputer["projects"]> = {}
-      for (const location of this.hosts.locations.filter(l => l.hostId === host.id)) {
-        projects[location.localDirectory] = { directory: location.directory, kind: "executor" }
-      }
       for (const [local, identity] of this.identities) {
         const location = devices.workspaces.find(l => l.projectId === identity.id && l.hostId === host.id)
-        if (location) projects[local] = { directory: location.directory, kind: "device" }
+        if (location) projects[local] = { directory: location.directory, kind: host.accountSource === "local" ? "executor" : "device" }
       }
       const checkout = projects[directory]
       result.push({ id: host.id, name: host.name, available: host.status === "connected",
@@ -44,17 +42,28 @@ export class HubClient implements WorkspaceRunner {
     if (!projectId) throw new Error("Save this project in the hub before adding a device.")
     return this.api("/devices/setup-project", { projectId, hostId, directory: destination }, AbortSignal.timeout(190_000))
   }
+  remoteExecutionHost = (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
+    const runs = this.runtime.runs.filter(run => run.threadId === threadId && (!participantId || run.participantId === participantId))
+    const current = this.runtime.runs.find(run => run.threadId === threadId && activeRun(run.state) && !run.assignmentId)
+    if (!current && computer) return computer.kind === "local" ? undefined : computer.name
+    const last = runs.at(-1)
+    const recorded = current ?? (!participantId && !modelId ? last : undefined)
+    const account = modelId?.split("/")[0] ?? last?.accountId ?? this.models[0]?.id.split("/")[0]
+    const hostId = recorded ? recorded.hostId ?? recorded.runtimeHostId :
+      accountDevice(account ?? "")?.hostId ?? this.hosts.locations.find(location => location.localDirectory === directory)?.hostId
+    return hostId ? this.hosts.hosts.find(host => host.id === hostId)?.name ?? "Remote computer" : undefined
+  }
   workspaceFor = (threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
     if (computer?.kind === "local") return this.localWorkspace
     if (computer?.kind === "executor") {
       const key = `executor:${computer.id}:${computer.directory}`
       if (!this.deviceWorkspaces.has(key)) {
-        const checked = () => {
-          if (!this.hosts.locations.some(l => l.hostId === computer.id && l.directory === computer.directory)) throw new Error("This workspace mapping changed. Select its computer again.")
-          return this.workspace
-        }
+        const hostId = computer.id
         this.deviceWorkspaces.set(key, { id: key, remote: () => true, label: () => computer.name,
-          invoke: (command, args) => checked().invoke(command, args), preview: (url, directory) => checked().preview(url, directory) })
+          invoke: (command, args) => this.workspaceInvoke(command, { ...args, hostId,
+            ...(args.sessionId ? { sessionId: `${args.sessionId}_executor_${hostId}` } : {}) }),
+          preview: (url, directory) => this.api("/hosts/preview", { hostId, directory, url }),
+        })
       }
       return this.deviceWorkspaces.get(key)!
     }
@@ -69,7 +78,7 @@ export class HubClient implements WorkspaceRunner {
   private terminalPolls = new Map<string, { owner: number; timer: ReturnType<typeof setInterval> }>()
   private async workspaceInvoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
     const sessionId = String(args.sessionId ?? "")
-    const remote = this.hosts.locations.some(l=>l.localDirectory===args.directory)
+    const remote = Boolean(args.hostId) || this.hosts.locations.some(l=>l.localDirectory===args.directory)
     if (command === "terminal_attach" && remote) {
       this.remoteTerminals.add(sessionId)
       const previous = this.terminalPolls.get(sessionId); if(previous)clearInterval(previous.timer)
@@ -175,7 +184,7 @@ export class HubClient implements WorkspaceRunner {
     const previous = this.runtime.runs.filter(run => run.threadId === request.sessionId && (!request.participantId || run.participantId === request.participantId)).at(-1)
     const modelId = request.modelId ?? this.models.find(model => !previous || model.id.startsWith(`${previous.accountId}/`))?.id
     if (!modelId || !request.turnId) throw new Error("Connect a coding agent in Settings → Agent, or select an authenticated account and model")
-    const input = { id: request.turnId, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId }
+    const input = { id: request.turnId, computerId: request.computerId, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId }
     const view = await this.api<RuntimeView>("/runs", input)
     this.runtime = view
     return new Promise<void>((resolve, reject) => {

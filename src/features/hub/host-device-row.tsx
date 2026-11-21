@@ -49,7 +49,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
           <Button size="sm" variant="outline" disabled={busy||!password}>Save and connect</Button>
           {host.passwordSaved&&<Button size="sm" variant="ghost" disabled={busy} onClick={()=>{setChangingPassword(false);setPassword('')}}>Cancel</Button>}
         </form>}
-        <DeviceAgentSettings client={client} hostId={host.id} changed={changed} catalog={devices} onCatalogChange={onDevicesChange} />
+        <DeviceAgentSettings client={client} hostId={host.id} computerName={host.name} changed={changed} catalog={devices} onCatalogChange={onDevicesChange} />
         <div className="flex flex-wrap gap-2"><Button size="xs" variant="outline" disabled={busy} onClick={()=>void action('/hosts/probe',{id:host.id})}>Check connection</Button><Button size="xs" variant="ghost" disabled={busy} onClick={edit}>Edit</Button><Button size="xs" variant="ghost" disabled={busy} onClick={()=>void action('/hosts/remove',{id:host.id})}>Remove</Button></div>
       </div>
     </CollapsibleContent>

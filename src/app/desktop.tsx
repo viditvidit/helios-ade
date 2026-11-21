@@ -60,7 +60,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<"general" | "devices" | "project">("general")
-  const [selectedComputer, setComputer] = useState<WorkspaceComputer>()
+  const [selectedComputer, setComputer] = useState<WorkspaceComputer | undefined>(runner?.computers ? { id: "local", name: "This computer", kind: "local", directory: "", available: true } : undefined)
   const [searchOpen, setSearchOpen] = useState(false)
   const [draftWorkbench, setDraftWorkbench] = useState<string>()
   const settingsReturnFocus = useRef<HTMLElement>(null)
@@ -397,7 +397,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 
     try {
       await persistence?.save(desktop)
-      await runner.run({ directory, sessionId: id, participantId: session.participantId ?? session.turns.at(-1)?.participantId, turnId: turn.id, prompt, mode: requestedMode ?? session.mode, modelId: session.modelId }, { signal: controller.signal, onUpdate })
+      await runner.run({ directory, computerId: computer?.id, sessionId: id, participantId: session.participantId ?? (computer ? undefined : session.turns.at(-1)?.participantId), turnId: turn.id, prompt, mode: requestedMode ?? session.mode, modelId: session.modelId }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, error: error instanceof Error ? error.message : String(error) }))
     } finally {
@@ -426,6 +426,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
           {showSidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
               <Sidebar projects={visibleProjects} project={project && { ...project, active: session?.id }} opening={opening} browse={browse}
+                remoteHost={chat => directory && !chat.importInfo ? runner?.remoteExecutionHost?.(directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined) : undefined}
                 connected={Boolean(runner)} running={running} search={openSearch}
                 selectProject={(directory) => { setDesktop((state) => ({ ...state, directory })); setSettingsOpen(false) }}
                 selectSession={selectSession} addSession={newSession} onChatAction={chatAction} openSettings={openSettings} />
@@ -452,7 +453,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                   </Button>
                 </Alert>}
                 {settingsOpen ? <SettingsPage projectName={desktop.directory?.split("/").pop()} initialSection={settingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, selectedHostId)} /> : session && directory
-                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
+                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
                       sourceGaps={source.gaps} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={runtimeRequests?.(session.id)}
                       loading={connecting || opening || source.loading}

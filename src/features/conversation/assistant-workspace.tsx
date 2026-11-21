@@ -1,3 +1,4 @@
+import { accountDevice } from "@/shared/devices"
 import { AlertCircleIcon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./use-chat-scroll"
 import { useContext, useEffect, useState } from "react"
@@ -30,6 +31,7 @@ import type { Session } from "@/features/sessions"
 const unavailableSourceImage = async (): Promise<string> => { throw new Error("Source image unavailable") }
 
 type Props = {
+  computer?: import("@/shared/hosts").WorkspaceComputer
   directory: string
   branch?: string
   session: Session
@@ -51,24 +53,29 @@ type Props = {
   reviewChanges: () => void
 }
 
-export function AssistantWorkspace({ directory, branch, session, runner, running, loading, sourceGaps, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, stop, reviewChanges }: Props) {
+export function AssistantWorkspace({ computer, directory, branch, session, runner, running, loading, sourceGaps, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, stop, reviewChanges }: Props) {
   const messageFiles = useContext(MessageFiles)
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
   const { scroller, transcript, atLatest, latest, events } = useChatScroll(session.id, empty)
   const participants = useParticipants(session.importInfo ? undefined : runner?.participants, session.id, running)
-  const selectedId = session.participantId ?? participants.members[0]?.id
-  const member = participants.members.find(member => member.id === selectedId)
+  const accountHost = computer?.kind === "device" ? computer.id : undefined
+  const accountModels = (runner?.models ?? []).filter(model => !computer || accountDevice(model.id.split("/")[0])?.hostId === accountHost)
+  const members = participants.members.filter(member => !computer || member.runtimeHostId === accountHost)
+  const member = members.find(member => member.id === session.participantId) ?? members[0]
+  const selectedId = member?.id
   const remoteSource = Boolean(session.importInfo?.sourceHost && session.importInfo.sourceHost !== "local")
   const nativeId = session.importInfo?.nativeId ?? member?.nativeId
   const [openError, setOpenError] = useState("")
-  const models = member ? runner?.models?.filter(model => model.id.startsWith(`${member.accountId}/`)) ?? [] : runner?.models ?? []
-  const memberModel = member && !session.modelId?.startsWith(`${member.accountId}/`) ? member.modelId : session.modelId
+  const models = member ? accountModels.filter(model => model.id.startsWith(`${member.accountId}/`)) : accountModels
+  const memberModel = models.find(model => model.id === session.modelId)?.id ?? models.find(model => model.id === member?.modelId)?.id ?? models[0]?.id
   useEffect(() => {
-    if (member && (session.participantId !== member.id || session.modelId !== memberModel)) edit({ participantId: member.id, modelId: memberModel })
-  }, [member, memberModel, session.participantId, session.modelId, edit])
-  const participantReady = !runner?.participants || (!participants.loading && !participants.error && (!selectedId || Boolean(member)) && (!member || (session.participantId === member.id && models.length > 0)))
+    if (running || participants.loading || participants.error || !runner?.participants || !memberModel) return
+    if (session.participantId !== selectedId || session.modelId !== memberModel) edit({ participantId: selectedId, modelId: memberModel })
+  }, [running, participants.loading, participants.error, runner, selectedId, memberModel, session.participantId, session.modelId, edit])
+  const executionHost = runner?.remoteExecutionHost?.(directory, session.id, selectedId, memberModel, computer) ?? "This computer"
+  const participantReady = !runner?.participants || (!participants.loading && !participants.error && !!memberModel && session.modelId === memberModel && session.participantId === selectedId)
   const canSend = !!runner && participantReady && !running && !updatingFiles && !!session.draft.trim()
 
   const identity = <header className="thread-heading">
@@ -82,16 +89,15 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
   </header>
 
   const composer = session.importInfo ? <p className="composer-meta">{session.importInfo.sourceName || "Codex"} chat · {sourceError && remoteSource ? "Source unavailable" : "History only"}{remoteSource && " · Native ownership unverified"}</p> : <div className="composer-position">
-    {runner?.participants && <ParticipantPicker access={runner.participants} threadId={session.id} members={participants.members} selected={selectedId} models={runner.models ?? []}
+    {runner?.participants && <ParticipantPicker access={runner.participants} threadId={session.id} members={members} selected={selectedId} models={accountModels}
       disabled={running || updatingFiles || participants.loading || Boolean(participants.error)} added={participants.setMembers}
       choose={member => edit({ participantId: member.id, modelId: member.modelId })} />}
     {participants.loading && <p role="status" className="mb-2 text-xs text-muted-foreground">Loading participants…</p>}
-    {(participants.error || (selectedId && !member && !participants.loading)) && <p role="alert" className="mb-2 text-sm text-destructive">
-      {participants.error || "Selected participant is unavailable. Reload participants before sending."}<Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry</Button>
+    {participants.error && <p role="alert" className="mb-2 text-sm text-destructive">
+      {participants.error}<Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry</Button>
     </p>}
-    {member && !models.length && <p className="mb-2 text-xs text-muted-foreground">No models available for this participant. Check its connection in Settings → Agent.</p>}
+    {runner?.participants && !participants.loading && !models.length && <p className="mb-2 text-xs text-muted-foreground">No models available for the selected account. Check its connection in Settings → Agents.</p>}
     {runner?.team && <div className="mb-2"><TeamPanel access={runner.team} threadId={session.id} members={participants.members} /></div>}
-    {workspaceAccess.label(directory) !== "Local" && <p className="mb-2 text-xs text-muted-foreground">Execution · {workspaceAccess.label(directory)}</p>}
     {runtimeRequests}
     <form aria-label="Prompt composer" onSubmit={(event) => {
       event.preventDefault()
@@ -118,6 +124,9 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
           </Select>
           <ModelPicker inline models={models} model={memberModel} disabled={running}
             label="Select model" choose={(modelId) => edit({ modelId })} />
+          <span className="composer-execution" title={`Execution on ${executionHost}`}>
+            <Icon icon={ComputerTerminal01Icon} size={14} /><span className="truncate">{running ? "Running on" : "Runs on"} {executionHost}</span>
+          </span>
           {running
             ? <InputGroupButton className="composer-action" size="icon-sm" variant="secondary" aria-label="Stop turn" title="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>
             : <InputGroupButton className="composer-action" size="icon-sm" variant="default" type="submit" disabled={!canSend}
