@@ -14,6 +14,8 @@ export type SidePanel = "changes" | "files" | "browser"
 export type WorkbenchTab =
   | { id: string; kind: "file"; path: string; staged?: true }
   | { id: string; kind: "browser"; url?: string }
+  | { id: string; kind: "side-chat"; chatId: string }
+  | { id: string; kind: "plan"; markdown: string }
 
 export type Session = {
   importInfo?: import("@/shared/imports").ImportInfo
@@ -52,6 +54,13 @@ export function workbenchTabs(session: Session): WorkbenchTab[] {
   return session.workbenchTabs ?? [{ kind: "browser", id: session.id, url: session.browserUrl }]
 }
 
+export function openWorkbenchTab(session: Session, tab: WorkbenchTab): Session {
+  const tabs = workbenchTabs(session)
+  const existing = tabs.find(entry => entry.id === tab.id ||
+    (entry.kind === "plan" && tab.kind === "plan" && entry.markdown === tab.markdown))
+  return { ...session, workbenchTabs: existing ? tabs : [...tabs, tab], activeWorkbenchTab: existing?.id ?? tab.id }
+}
+
 export function activeWorkbenchTab(session: Session, tabs: WorkbenchTab[], hasChanges: boolean) {
   const active = session.activeWorkbenchTab
   if (active === "changes") return hasChanges ? "changes" : "files"
@@ -84,12 +93,21 @@ export function loadDesktop(): DesktopState {
   return { projects: [] }
 }
 
+export function desktopForStorage(state: DesktopState, hubConnected = false): DesktopState {
+  return { ...state, projects: state.projects.map(project => ({
+    ...project, sessions: project.sessions.map(session => ({
+      ...session,
+      ...(hubConnected ? { turns: [], files: [] } : {}),
+      // Open plans can contain read-through transcript content, so keep their tabs in memory.
+      workbenchTabs: session.workbenchTabs?.filter(tab => tab.kind !== "plan"),
+      activeWorkbenchTab: session.workbenchTabs?.some(tab => tab.kind === "plan" && tab.id === session.activeWorkbenchTab)
+        ? undefined : session.activeWorkbenchTab,
+    })),
+  })) }
+}
+
 export function saveDesktop(state: DesktopState, hubConnected = false) {
-  // The hub owns transcripts and diffs; the device only needs drafts and layout.
-  const saved = hubConnected ? { ...state, projects: state.projects.map(project => ({
-    ...project, sessions: project.sessions.map(session => ({ ...session, turns: [], files: [] })),
-  })) } : state
-  localStorage.setItem(storageKey, JSON.stringify(saved))
+  localStorage.setItem(storageKey, JSON.stringify(desktopForStorage(state, hubConnected)))
 }
 
 export function uid() {

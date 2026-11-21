@@ -1,6 +1,6 @@
 import {
   Add01Icon, ArrowDown01Icon, ArrowRight01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon,
-  Search01Icon, Settings01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
+  MessageMultiple01Icon, Search01Icon, Settings01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
 import { DropdownMenu } from "radix-ui"
 import type { ReactNode } from "react"
@@ -33,13 +33,15 @@ type TitlebarProps = {
   nativeOverlay: boolean
   sidePane: boolean
   terminal: boolean
+  sideChats: Session[]
+  openSideChat: (id: string) => void
   toggleSidebar: () => void
   toggleSidePane: () => void
   toggleTerminal: () => void
 }
 
-export function Titlebar({ project, session, workingTree, running, sidebar, nativeOverlay, sidePane, terminal, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
-  const started = Boolean(session?.turns.length)
+export function Titlebar({ project, session, workingTree, running, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
+  const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
 
   return <header className="titlebar app-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
     <div className="titlebar-start" data-tauri-drag-region={nativeOverlay || undefined}>
@@ -51,12 +53,21 @@ export function Titlebar({ project, session, workingTree, running, sidebar, nati
           <span className="truncate" title={project.directory}>{projectName(project.directory)}</span>
           <Icon icon={ArrowRight01Icon} size={14} />
         </>}
-        <span>{project ? started ? "Session" : "Sessions" : "Workspace"}</span>
+        <span className="truncate" title={chat?.title} aria-current={chat ? "page" : undefined}>{chat?.title ?? (project ? "Sessions" : "Workspace")}</span>
       </div>
     </div>
     <TitlebarBrand nativeOverlay={nativeOverlay} />
     <div className="titlebar-actions">
       {project && workingTree.data?.repository && <GitMenu key={project.directory} directory={project.directory} workingTree={workingTree} running={running} />}
+      {sideChats.length > 0 && <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild><IconButton label="Side chats" tooltip={false}><Icon icon={MessageMultiple01Icon} /></IconButton></DropdownMenu.Trigger>
+        <MenuContent>
+          <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Side chats</DropdownMenu.Label>
+          {sideChats.map(chat => <DropdownMenu.Item key={chat.id} onSelect={() => openSideChat(chat.id)}>
+            <span className="wrap-anywhere">{chat.title}</span>
+          </DropdownMenu.Item>)}
+        </MenuContent>
+      </DropdownMenu.Root>}
       <IconButton label="Toggle terminal" tooltip={false} aria-pressed={terminal} disabled={!session} onClick={toggleTerminal}><Icon icon={ComputerTerminal01Icon} /></IconButton>
       {session &&
         <IconButton label="Toggle workbench" tooltip={false} aria-pressed={sidePane} onClick={toggleSidePane}><Icon icon={SidebarRightIcon} /></IconButton>

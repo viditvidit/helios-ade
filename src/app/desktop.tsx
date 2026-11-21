@@ -7,7 +7,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useSourceChat } from "@/features/hub/use-source-chat"
-import { SideChatList, SideChatPane } from "@/features/hub/side-chats"
+import { SideChatPane } from "@/features/hub/side-chats"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
@@ -26,9 +26,22 @@ import {
   addProject, addSession, closeSession, deleteSession, editProject, editSession, loadDesktop,
   openSession, RecentSessions, saveDesktop, SessionSearch, uid, workbenchTabs,
 } from "@/features/sessions"
-import type { Session, ThreadAction, Turn } from "@/features/sessions"
+import type { Project, Session, ThreadAction, Turn } from "@/features/sessions"
 import { activeRun } from "@/shared/runtime"
+import { openWorkbenchTab } from "@/features/sessions/workspace-state"
 import type { DesktopState } from "@/features/sessions/workspace-state"
+
+function sideChatParent(project: Project | undefined, chat: Session | undefined) {
+  const parent = chat?.importInfo?.parentNativeId
+  return parent ? project?.sessions.find(item => item.id !== chat?.id && item.importInfo?.nativeId === parent) : undefined
+}
+
+function openChat(project: Project, id: string): Project {
+  const parent = sideChatParent(project, project.sessions.find(chat => chat.id === id))
+  if (!parent) return openSession(project, id)
+  return editSession(openSession(closeSession(project, id), parent.id), parent.id, session =>
+    openWorkbenchTab(session, { kind: "side-chat", id: `side-chat:${id}`, chatId: id }))
+}
 
 export function Desktop({ runner, initialState, persistence, agentSettings, runtimeRequests, readSource, connecting = false }: {
   runner?: WorkspaceRunner
@@ -78,16 +91,14 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
 
   const project = desktop.projects.find((item) => item.directory === desktop.directory)
   const selectedSession = project?.sessions.find((item) => item.id === project.active)
-  const parentSession = selectedSession?.importInfo?.parentNativeId
-    ? project?.sessions.find(item => item.importInfo?.nativeId === selectedSession.importInfo!.parentNativeId && item.id !== selectedSession.id) : undefined
-  const sideChat = parentSession ? selectedSession : undefined
+  const parentSession = sideChatParent(project, selectedSession)
   const source = useSourceChat(parentSession ?? selectedSession, readSource, !settingsOpen)
   const session = source.session
-  const relatedChats = session?.importInfo ? project?.sessions.filter(item => item.importInfo?.parentNativeId === session.importInfo!.nativeId) ?? [] : []
+  const relatedChats = session?.importInfo ? project?.sessions.filter(item => item.id !== session.id && item.importInfo?.parentNativeId === session.importInfo!.nativeId) ?? [] : []
   const directory = project?.directory
   const activeId = session?.id
-  const started = Boolean(session?.turns.length)
-  const sidePane = Boolean(sideChat) || (started ? contextVisible : !!activeId && draftWorkbench === activeId)
+  const started = Boolean(session?.turns.length || session?.importInfo)
+  const sidePane = started ? contextVisible : !!activeId && draftWorkbench === activeId
   const showSidebar = sidebar && !settingsOpen
   const nativeOverlay = isTauri() && navigator.platform.startsWith("Mac")
   const terminal = activeId ? terminalDocks.has(activeId) : false
@@ -97,6 +108,15 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "helios:projects", panelIds: showSidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
   })
+
+  // Restore a child selected by older versions as a tab on its parent.
+  const legacySideChat = parentSession ? selectedSession?.id : undefined
+  useEffect(() => {
+    if (!directory || !legacySideChat) return
+    updatePreferences({ contextVisible: true })
+    setDesktop(state => editProject(state, directory, project =>
+      project.active === legacySideChat ? openChat(project, legacySideChat) : project))
+  }, [directory, legacySideChat, updatePreferences])
 
   const openSettings = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) settingsReturnFocus.current = document.activeElement
@@ -119,7 +139,6 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   }, [])
 
   function toggleWorkbench() {
-    if (sideChat && session) { selectSession(session.id); return }
     if (!started) setDraftWorkbench(sidePane ? undefined : activeId)
     else updatePreferences({ contextVisible: !sidePane })
   }
@@ -223,7 +242,10 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   }, [activeId, browse, chatDialog, closeSettings, connecting, newSession, openSearch, openSettings, searchOpen, settingsOpen, sidebar, toggleTerminal, updatePreferences])
 
   function selectSession(id: string) {
-    if (directory) setDesktop((state) => editProject(state, directory, (project) => openSession(project, id)))
+    if (directory) {
+      if (sideChatParent(project, project?.sessions.find(chat => chat.id === id))) updatePreferences({ contextVisible: true })
+      setDesktop(state => editProject(state, directory, project => openChat(project, id)))
+    }
     setSettingsOpen(false)
   }
 
@@ -347,6 +369,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
       {!settingsOpen && <Titlebar project={project} session={session} sidebar={showSidebar} sidePane={sidePane}
         workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
         terminal={terminal} nativeOverlay={nativeOverlay}
+        sideChats={relatedChats} openSideChat={selectSession}
         toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} toggleTerminal={toggleTerminal} />}
       <div className="desktop-body">
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
@@ -388,8 +411,9 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
                 {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} agentSettings={agentSettings?.(desktop, setDesktop)} /> : session && directory
                   ? <Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}
-                      relatedChats={<SideChatList chats={relatedChats} active={sideChat?.id} select={selectSession} />}
-                      sideChat={sideChat && <SideChatPane key={sideChat.id} session={sideChat} directory={directory} read={readSource} close={() => selectSession(session.id)} />}
+                      sideChats={relatedChats}
+                      renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} />}
+                      showWorkbench={() => updatePreferences({ contextVisible: true })}
                       recent={project && <RecentSessions project={project} running={running} select={selectSession} search={openSearch} />}
                       edit={(update) => updateSession(directory, session.id, (session) => (
                         { ...session, ...(typeof update === "function" ? update(session) : update) }
