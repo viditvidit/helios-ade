@@ -116,6 +116,14 @@ export type Project = {
 
 export type DesktopState = { projects: Project[]; directory?: string }
 
+export function sideChatParent(project: Project | undefined, chat: Session | undefined) {
+  const info = chat?.importInfo
+  const parentId = info?.parentNativeId
+  if (!chat || !info || !parentId) return undefined
+  return project?.sessions.find(parent => parent.id !== chat.id && parent.importInfo?.nativeId === parentId &&
+    parent.importInfo.sourceHost === info.sourceHost && parent.importInfo.sourceHome === info.sourceHome)
+}
+
 const storageKey = "helios.workspace.v1"
 
 export function loadDesktop(): DesktopState {
