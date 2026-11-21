@@ -3,7 +3,7 @@ import type { SavedTurn } from "./hub.js"
 
 export type RunRequest = { id: string; threadId: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string }
 export type RunState = "starting" | "running" | "completed" | "interrupted" | "failed" | "uncertain"
-export type RunView = { participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; state: RunState; turn: SavedTurn; sequence: number }
+export type RunView = { assignmentId?: string; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; state: RunState; turn: SavedTurn; sequence: number }
 export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; questions?: { id: string; question: string; isSecret?: boolean; options?: { label: string; description: string }[] | null }[] }
 export type RuntimeView = { runs: RunView[]; approvals: Approval[] }
 export type AccountView = { id: string; name: string; home: string; source: "detected" | "managed"; identity?: string; error?: string }

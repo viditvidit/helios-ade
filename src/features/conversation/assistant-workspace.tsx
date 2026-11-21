@@ -2,6 +2,7 @@ import { AlertCircleIcon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, G
 import { useChatScroll } from "./use-chat-scroll"
 import { useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
+import { TeamPanel } from "./team-panel"
 import { ParticipantPicker, useParticipants } from "./participant-picker"
 import type { ReactNode } from "react"
 import { HeliosMark } from "@/components/helios-mark"
@@ -79,6 +80,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
       {participants.error || "Selected participant is unavailable. Reload participants before sending."}<Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry</Button>
     </p>}
     {member && !models.length && <p className="mb-2 text-xs text-muted-foreground">No models available for this participant. Check its connection in Settings → Agent.</p>}
+    {runner?.team && <div className="mb-2"><TeamPanel access={runner.team} threadId={session.id} members={participants.members} /></div>}
     {runtimeRequests}
     <form aria-label="Prompt composer" onSubmit={(event) => {
       event.preventDefault()

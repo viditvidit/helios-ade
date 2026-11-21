@@ -17,6 +17,7 @@ export type TranscriptPart =
 export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }
 
 export interface WorkspaceRunner {
+  team?: import("./team.js").TeamAccess
   participants?: import("./participants.js").ParticipantAccess
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
   stop?: (threadId: string) => Promise<void>
