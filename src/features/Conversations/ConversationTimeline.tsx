@@ -13,12 +13,13 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Icon } from "@/components/ui/icon"
 import { Message, MessageContent } from "@/components/ui/message"
 import { AgentIcon } from "@/components/AgentIcon"
+import { HeliosMark } from "@/components/HeliosMark"
 import { SessionTime } from "@/features/Sessions"
 import type { TranscriptPart } from "@/shared/runner"
 import type { Turn } from "@/features/Sessions"
 
 function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "tool" }>) {
-  const trailing = status && <span className="text-xs">{status}</span>
+  const trailing = status && <span className="text-xs">{status === "inProgress" ? "Running" : status}</span>
 
   return output ? <Collapsible>
       <CollapsibleTrigger asChild><ActivityRow label={name} title={name} trailing={trailing} /></CollapsibleTrigger>
@@ -30,6 +31,20 @@ function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "too
       <span className="flex-1 truncate" title={name}>{name}</span>
       {trailing}
     </div>
+}
+
+function turnActivity({ contextStatus, parts }: Turn) {
+  if (contextStatus === "preparing") return "Preparing shared context…"
+  if (contextStatus === "ready") return "Connecting participant…"
+  const tool = parts.slice().reverse().find(part => part.type === "tool" && part.status === "inProgress")
+  if (tool?.type === "tool") return tool.activity ?? `Running ${tool.name}…`
+  const last = parts.at(-1)
+  if (last?.type === "text" && last.phase === "reasoning") {
+    const summary = last.text.trim().split("\n", 1)[0]
+    const heading = /^(?:\*\*(.+?)\*\*|#{1,6}\s+(.+))/.exec(summary)
+    return heading?.[1] ?? heading?.[2] ?? "Thinking…"
+  }
+  return parts.some(part => part.type === "text" && !part.phase && part.text.trim()) ? "Writing response…" : "Thinking…"
 }
 
 type PlanAction = (markdown: string) => ReactNode
@@ -70,7 +85,7 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   </Message>
 })
 
-export function ConversationTimeline({ turns, running, sourceChat, planDecision, editFrom, agent = "codex" }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string) => void; agent?: ComponentProps<typeof AgentIcon>["agent"] | null }) {
+export function ConversationTimeline({ turns, running, sourceChat, planDecision, editFrom, agent = "codex", monochrome = false }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string) => void; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
   return (
     <section aria-label="Conversation" className="thread-messages">
       {turns.map((turn, index) => {
@@ -79,7 +94,7 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision,
         return <Fragment key={turn.id}>
           {turn.handoffFrom && <p className="text-center text-xs text-muted-foreground">Handoff · {turn.handoffFrom} → {turn.participantName ?? "Codex"}</p>}
           {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {turn.participantName ?? "Codex"} · Peer message</p>}
-          <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat} />
+          <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} />
           {editFrom && <div className="flex justify-end"><Button size="xs" variant="ghost" onClick={() => editFrom(turn.id)}>Edit from here</Button></div>}
           {hasResponse && <Message>
             <MessageContent>
@@ -88,7 +103,10 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision,
                 {turn.steers.map(steer => <li key={steer.id}><span className="font-medium">{steer.state === "accepted" ? "Live follow-up" : steer.state === "sending" ? "Sending follow-up" : "Follow-up delivery uncertain"}</span><p className="whitespace-pre-wrap wrap-anywhere">{steer.prompt}</p></li>)}
               </ul>}
               <ResponseParts parts={turn.parts} planDecision={index === turns.length - 1 ? planDecision : undefined} />
-              {active && <span className="text-xs text-muted-foreground" role="status">{turn.contextStatus === "preparing" ? "Preparing shared context…" : turn.contextStatus === "ready" && turn.runState !== "running" ? "Connecting participant…" : "Working…"}</span>}
+              {active && <div className="flex min-w-0 items-start gap-1 text-sm text-muted-foreground" role="status">
+                <span className="shrink-0"><HeliosMark cubesOnly size={22} decorative loading monochrome={monochrome} /></span>
+                <span className="wrap-anywhere">{turnActivity(turn)}</span>
+              </div>}
               {turn.stopped && <span className="text-xs text-muted-foreground">Stopped</span>}
               {turn.error && <Alert variant="destructive">
                 <Icon icon={AlertCircleIcon} />

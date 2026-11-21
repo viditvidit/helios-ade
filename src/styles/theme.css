@@ -3,6 +3,9 @@
   color-scheme: light;
   --radius: 10px;
   --radius-pill: 999px;
+  --helios-mark-start: #759fe4;
+  --helios-mark-middle: #4f7bc8;
+  --helios-mark-end: #3c65ad;
   --background: #ffffff;
   --foreground: #171717;
   --card: #ffffff;

@@ -8,7 +8,8 @@ export class TeamWorkspaces {
   private devices?: Devices
   constructor(root: string, devices?: Devices) { this.root = root; this.devices = devices }
   async prepare(a: Assignment, old?: Assignment) {
-    if (a.runtimeHostId) return this.devices!.call<{ workspace: string; base: string }>(a.runtimeHostId, '/device/workspace', { command: 'prepare', id: a.id, directory: a.deviceDirectory, workerId: a.workerId, workspace: old?.workspace })
+    const host = a.executionHostId ?? a.runtimeHostId
+    if (host) return this.devices!.call<{ workspace: string; base: string }>(host, '/device/workspace', { command: 'prepare', id: a.id, directory: a.deviceDirectory, workerId: a.workerId, workspace: old?.workspace })
     if (!old) return prepareWorkspace(a.directory, this.root, a.workerId)
     await clean(old.workspace!); await clean(a.directory)
     const base = (await git(a.directory, ['rev-parse', 'HEAD'])).trim()
@@ -16,7 +17,8 @@ export class TeamWorkspaces {
     return { workspace: old.workspace!, base }
   }
   capture(a: Assignment) {
-    return a.runtimeHostId ? this.devices!.call<{ tree: string; patch: string; summary: string }>(a.runtimeHostId, '/device/workspace', { command: 'capture', directory: a.workspace, base: a.base }) : captureWorkspace(a.workspace!, a.base!)
+    const host = a.executionHostId ?? a.runtimeHostId
+    return host ? this.devices!.call<{ tree: string; patch: string; summary: string }>(host, '/device/workspace', { command: 'capture', directory: a.workspace, base: a.base }) : captureWorkspace(a.workspace!, a.base!)
   }
   async checkIntegration(a: Assignment) {
     if (a.integrationHostId) {
@@ -31,7 +33,8 @@ export class TeamWorkspaces {
     return a.integrationHostId ? this.devices!.call(a.integrationHostId, '/device/workspace', { command: 'integrate', id: `integrate-${a.id}`, directory: a.integrationDirectory, base: a.base, patch }) : integrateWorkspace(a.directory, patch)
   }
   async reconcile(a: Assignment) {
-    if (a.runtimeHostId) await this.devices!.call(a.runtimeHostId, '/device/workspace', { command: 'reconcile', id: a.id, directory: a.deviceDirectory })
+    const host = a.executionHostId ?? a.runtimeHostId
+    if (host) await this.devices!.call(host, '/device/workspace', { command: 'reconcile', id: a.id, directory: a.deviceDirectory })
     if (a.integrationHostId) await this.devices!.call(a.integrationHostId, '/device/workspace', { command: 'reconcile', id: `integrate-${a.id}`, directory: a.integrationDirectory })
   }
   async integrated(a: Assignment) {
