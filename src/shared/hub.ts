@@ -1,6 +1,6 @@
 import type { Change, Mode, TranscriptPart } from "./runner.js"
 
-export type SavedTurn = { id: string; prompt: string; parts: TranscriptPart[]; startedAt?: number; error?: string; stopped?: true }
+export type SavedTurn = { id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; startedAt?: number; error?: string; stopped?: true }
 export type SavedThread = { importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type SavedProject = { id: string; workspaceId: string; hostId: string; directory: string; sessions: SavedThread[] }
 export type HubSnapshot = { hubId: string; revision: number; projects: SavedProject[] }

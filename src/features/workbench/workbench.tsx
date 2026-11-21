@@ -14,6 +14,7 @@ import { usePreferences } from "@/shared/preferences"
 import { ProjectFile, ProjectFiles } from "./project-files"
 import { activeWorkbenchTab, uid, workbenchTabs } from "@/features/sessions"
 import type { Session, SessionEdit, WorkbenchTab } from "@/features/sessions"
+import { closeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab } from "@/features/sessions/workspace-state"
 import { PlanPane, planTitle } from "@/features/conversation/plan-view"
 
 function tabTitle(tab: WorkbenchTab, sideChats: Session[]) {
@@ -63,20 +64,12 @@ export function Workbench({ directory, session, edit, workingTree, sideChats, re
 
   function select(id: string) {
     if (active === id) return
-    edit({ activeWorkbenchTab: id })
+    edit(current => selectWorkbenchTab(current, id, hasChanges))
   }
 
   function open(tab: WorkbenchTab) {
     focusTab.current = true
-    edit((current) => {
-      const tabs = workbenchTabs(current)
-      const existing = tab.kind === "file" && tabs.find((entry) => entry.kind === "file" && entry.path === tab.path)
-      if (existing) return {
-        workbenchTabs: tabs.map((entry) => entry.id === existing.id ? { ...tab, id: existing.id } : entry),
-        activeWorkbenchTab: existing.id,
-      }
-      return { workbenchTabs: [...tabs, tab], activeWorkbenchTab: tab.id }
-    })
+    edit(current => openWorkbenchTab(current, tab, hasChanges))
   }
 
   function openFile(path: string, revision?: FileRevision) {
@@ -84,11 +77,8 @@ export function Workbench({ directory, session, edit, workingTree, sideChats, re
   }
 
   function close(tab: WorkbenchTab, restoreFocus: boolean) {
-    const index = tabs.findIndex((entry) => entry.id === tab.id)
-    const remaining = tabs.filter((entry) => entry.id !== tab.id)
-    const fallback = remaining[index]?.id ?? remaining[index - 1]?.id ?? (tab.kind === "browser" && hasChanges ? "changes" : "files")
     focusTab.current = restoreFocus
-    edit({ workbenchTabs: remaining, activeWorkbenchTab: active === tab.id ? fallback : active })
+    edit(current => closeWorkbenchTab(current, tab.id, hasChanges))
     if (tab.kind === "browser") {
       setBrowserAddresses((addresses) => {
         const remainingAddresses = { ...addresses }
@@ -147,9 +137,9 @@ export function Workbench({ directory, session, edit, workingTree, sideChats, re
       <ProjectFiles key={workingTree.filesRevision} directory={directory} openFile={openFile} onRefresh={workingTree.refresh} />
     </TabsContent>
     {tabs.map(tab => {
-      if (tab.kind === "file") return <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount>
-          <ProjectFile key={String(tab.staged)} directory={directory} path={tab.path} staged={tab.staged}
-            revision={fileRevision(tab.path, tab.staged)} refreshKey={workingTree.revision} />
+      if (tab.kind === "file") return <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount={tab.directory ? undefined : true}>
+          <ProjectFile key={String(tab.staged)} directory={tab.directory ?? directory} path={tab.path} staged={tab.staged}
+            revision={tab.directory ? undefined : fileRevision(tab.path, tab.staged)} refreshKey={tab.directory ? 0 : workingTree.revision} />
         </TabsContent>
       if (active !== tab.id) return null
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined

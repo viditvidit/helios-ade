@@ -149,7 +149,9 @@ export function SettingsPage({ runner, close, nativeOverlay, agentSettings, conn
     ["Open project", modifier, "Shift", "O"],
     ["New session", modifier, "T"],
     ["Search sessions", modifier, "K"],
-    ["Toggle sidebar", modifier, "Shift", "B"],
+    ["Toggle left sidebar", modifier, "B"],
+    ["Toggle right sidebar", modifier, modifier === "⌘" ? "⌥" : "Alt", "B"],
+    ["Next right-sidebar tab", "Ctrl", "Tab"],
     ["Toggle terminal", "Ctrl", "`"],
     ["Send prompt", ...(prefs.sendOn === "ctrlEnter" ? [modifier, "Enter"] : ["Enter"])],
   ]

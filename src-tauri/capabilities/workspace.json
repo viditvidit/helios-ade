@@ -9,6 +9,7 @@
     "allow-dev-hub-token",
     "allow-project-files",
     "allow-project-file",
+    "allow-chat-image",
     "allow-project-search",
     "allow-project-changes",
     "allow-project-diff",

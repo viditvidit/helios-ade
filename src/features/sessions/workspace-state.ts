@@ -4,6 +4,7 @@ export type Turn = {
   id: string
   prompt: string
   parts: TranscriptPart[]
+  images?: string[]
   startedAt?: number
   error?: string
   stopped?: true
@@ -12,7 +13,7 @@ export type Turn = {
 export type SidePanel = "changes" | "files" | "browser"
 
 export type WorkbenchTab =
-  | { id: string; kind: "file"; path: string; staged?: true }
+  | { id: string; kind: "file"; path: string; directory?: string; staged?: true }
   | { id: string; kind: "browser"; url?: string }
   | { id: string; kind: "side-chat"; chatId: string }
   | { id: string; kind: "plan"; markdown: string }
@@ -31,6 +32,7 @@ export type Session = {
   browserUrl?: string
   workbenchTabs?: WorkbenchTab[]
   activeWorkbenchTab?: string
+  workbenchHistory?: string[]
 }
 
 export type SessionEdit = Partial<Session> | ((session: Session) => Partial<Session>)
@@ -54,11 +56,36 @@ export function workbenchTabs(session: Session): WorkbenchTab[] {
   return session.workbenchTabs ?? [{ kind: "browser", id: session.id, url: session.browserUrl }]
 }
 
-export function openWorkbenchTab(session: Session, tab: WorkbenchTab): Session {
+export function openWorkbenchTab(session: Session, tab: WorkbenchTab, hasChanges: boolean): Session {
   const tabs = workbenchTabs(session)
   const existing = tabs.find(entry => entry.id === tab.id ||
+    (entry.kind === "file" && tab.kind === "file" && entry.path === tab.path && entry.directory === tab.directory) ||
     (entry.kind === "plan" && tab.kind === "plan" && entry.markdown === tab.markdown))
-  return { ...session, workbenchTabs: existing ? tabs : [...tabs, tab], activeWorkbenchTab: existing?.id ?? tab.id }
+  return {
+    ...selectWorkbenchTab(session, existing?.id ?? tab.id, hasChanges),
+    workbenchTabs: existing ? tabs.map(entry => entry.id === existing.id ? { ...tab, id: existing.id } : entry) : [...tabs, tab],
+  }
+}
+
+export function workbenchTabOrder(tabs: WorkbenchTab[], hasChanges: boolean) {
+  return [...(hasChanges ? ["changes"] : []), "files", ...tabs.map(tab => tab.id)]
+}
+
+export function selectWorkbenchTab(session: Session, id: string, hasChanges: boolean): Session {
+  const previous = activeWorkbenchTab(session, workbenchTabs(session), hasChanges)
+  if (previous === id) return session
+  return { ...session, activeWorkbenchTab: id,
+    workbenchHistory: [previous, ...(session.workbenchHistory ?? []).filter(entry => entry !== previous && entry !== id)] }
+}
+
+export function closeWorkbenchTab(session: Session, id: string, hasChanges: boolean): Session {
+  const tabs = workbenchTabs(session)
+  const remaining = tabs.filter(tab => tab.id !== id)
+  const available = workbenchTabOrder(remaining, hasChanges)
+  const history = (session.workbenchHistory ?? []).filter(entry => available.includes(entry))
+  const active = activeWorkbenchTab(session, tabs, hasChanges)
+  const next = active === id ? history.shift() ?? available[0] : active
+  return { ...session, workbenchTabs: remaining, activeWorkbenchTab: next, workbenchHistory: history }
 }
 
 export function activeWorkbenchTab(session: Session, tabs: WorkbenchTab[], hasChanges: boolean) {
@@ -95,14 +122,16 @@ export function loadDesktop(): DesktopState {
 
 export function desktopForStorage(state: DesktopState, hubConnected = false): DesktopState {
   return { ...state, projects: state.projects.map(project => ({
-    ...project, sessions: project.sessions.map(session => ({
-      ...session,
-      ...(hubConnected ? { turns: [], files: [] } : {}),
+    ...project, sessions: project.sessions.map(session => {
       // Open plans can contain read-through transcript content, so keep their tabs in memory.
-      workbenchTabs: session.workbenchTabs?.filter(tab => tab.kind !== "plan"),
-      activeWorkbenchTab: session.workbenchTabs?.some(tab => tab.kind === "plan" && tab.id === session.activeWorkbenchTab)
-        ? undefined : session.activeWorkbenchTab,
-    })),
+      const plans = new Set(session.workbenchTabs?.filter(tab => tab.kind === "plan").map(tab => tab.id))
+      const history = session.workbenchHistory?.filter(id => !plans.has(id))
+      return { ...session, ...(hubConnected ? { turns: [], files: [] } : {}),
+        workbenchTabs: session.workbenchTabs?.filter(tab => tab.kind !== "plan"),
+        workbenchHistory: history,
+        activeWorkbenchTab: plans.has(session.activeWorkbenchTab ?? "") ? history?.[0] : session.activeWorkbenchTab,
+      }
+    }),
   })) }
 }
 

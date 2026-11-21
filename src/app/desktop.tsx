@@ -17,7 +17,7 @@ import { usePreferences } from "@/shared/preferences"
 import { SettingsPage } from "@/features/settings/settings-page"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
-import { closeBrowser, discardBrowser, useWorkingTree } from "@/features/workbench"
+import { closeBrowser, discardBrowser, useWorkingTree, workingTreeChangeCount } from "@/features/workbench"
 import { Sidebar, Titlebar } from "./desktop-chrome"
 import type { RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/session-frame"
@@ -28,7 +28,7 @@ import {
 } from "@/features/sessions"
 import type { Project, Session, ThreadAction, Turn } from "@/features/sessions"
 import { activeRun } from "@/shared/runtime"
-import { openWorkbenchTab } from "@/features/sessions/workspace-state"
+import { activeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab, workbenchTabOrder } from "@/features/sessions/workspace-state"
 import type { DesktopState } from "@/features/sessions/workspace-state"
 
 function sideChatParent(project: Project | undefined, chat: Session | undefined) {
@@ -36,11 +36,11 @@ function sideChatParent(project: Project | undefined, chat: Session | undefined)
   return parent ? project?.sessions.find(item => item.id !== chat?.id && item.importInfo?.nativeId === parent) : undefined
 }
 
-function openChat(project: Project, id: string): Project {
+function openChat(project: Project, id: string, hasChanges: boolean): Project {
   const parent = sideChatParent(project, project.sessions.find(chat => chat.id === id))
   if (!parent) return openSession(project, id)
   return editSession(openSession(closeSession(project, id), parent.id), parent.id, session =>
-    openWorkbenchTab(session, { kind: "side-chat", id: `side-chat:${id}`, chatId: id }))
+    openWorkbenchTab(session, { kind: "side-chat", id: `side-chat:${id}`, chatId: id }, hasChanges || session.files.length > 0))
 }
 
 export function Desktop({ runner, initialState, persistence, agentSettings, runtimeRequests, readSource, connecting = false }: {
@@ -100,9 +100,11 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   const started = Boolean(session?.turns.length || session?.importInfo)
   const sidePane = started ? contextVisible : !!activeId && draftWorkbench === activeId
   const showSidebar = sidebar && !settingsOpen
-  const nativeOverlay = isTauri() && navigator.platform.startsWith("Mac")
+  const mac = navigator.platform.startsWith("Mac")
+  const nativeOverlay = isTauri() && mac
   const terminal = activeId ? terminalDocks.has(activeId) : false
   const workingTree = useWorkingTree(directory)
+  const hasChanges = workingTreeChangeCount(workingTree.data, session?.files ?? []) > 0
   const gitError = workingTree.actionError ?? (isTauri() ? workingTree.error : undefined)
   const { refresh: refreshWorkingTree } = workingTree
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
@@ -115,8 +117,8 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
     if (!directory || !legacySideChat) return
     updatePreferences({ contextVisible: true })
     setDesktop(state => editProject(state, directory, project =>
-      project.active === legacySideChat ? openChat(project, legacySideChat) : project))
-  }, [directory, legacySideChat, updatePreferences])
+      project.active === legacySideChat ? openChat(project, legacySideChat, hasChanges) : project))
+  }, [directory, legacySideChat, hasChanges, updatePreferences])
 
   const openSettings = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) settingsReturnFocus.current = document.activeElement
@@ -138,10 +140,10 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
     setSearchOpen(true)
   }, [])
 
-  function toggleWorkbench() {
+  const toggleWorkbench = useCallback(() => {
     if (!started) setDraftWorkbench(sidePane ? undefined : activeId)
     else updatePreferences({ contextVisible: !sidePane })
-  }
+  }, [activeId, sidePane, started, updatePreferences])
 
   const toggleTerminal = useCallback(() => {
     if (!activeId) return
@@ -205,14 +207,23 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   useEffect(() => {
     function onShortcut(event: KeyboardEvent) {
       if (connecting) return
-      if (chatDialog || event.defaultPrevented || (!event.metaKey && !event.ctrlKey) || event.altKey || event.repeat || event.isComposing) return
+      if (chatDialog || event.defaultPrevented || (!event.metaKey && !event.ctrlKey) || event.repeat || event.isComposing) return
       const key = event.key.toLowerCase()
-      if (!event.shiftKey && key === "k" && searchOpen) {
+      if (!event.altKey && !event.shiftKey && key === "k" && searchOpen) {
         event.preventDefault()
         setSearchOpen(false)
         return
       }
       if (document.querySelector('[data-slot="dialog-content"][data-state="open"], [data-slot="thread-menu"], [data-slot="workspace-menu"], [data-slot="git-menu"], [role="listbox"][data-state="open"]')) return
+      const command = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+      if (!settingsOpen && command && !event.shiftKey && (event.code === "KeyB" || key === "b")) {
+        if (event.altKey && !activeId) return
+        event.preventDefault()
+        if (event.altKey) toggleWorkbench()
+        else updatePreferences({ sidebarVisible: !sidebar })
+        return
+      }
+      if (event.altKey) return
       if (!event.shiftKey && key === ",") {
         event.preventDefault()
         if (settingsOpen) closeSettings()
@@ -226,9 +237,16 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
       } else if (event.shiftKey && key === "o") {
         event.preventDefault()
         void browse()
-      } else if (event.shiftKey && key === "b") {
+      } else if (key === "tab" && event.ctrlKey && !event.metaKey && sidePane && directory && activeId) {
         event.preventDefault()
-        updatePreferences({ sidebarVisible: !sidebar })
+        updateSession(directory, activeId, current => {
+          const tabs = workbenchTabs(current)
+          const order = workbenchTabOrder(tabs, hasChanges)
+          const index = order.indexOf(activeWorkbenchTab(current, tabs, hasChanges))
+          const offset = event.shiftKey ? -1 : 1
+          return selectWorkbenchTab(current, order[(index + offset + order.length) % order.length], hasChanges)
+        })
+        requestAnimationFrame(() => mainRef.current?.querySelector<HTMLButtonElement>('.workbench [role="tab"][data-state="active"]')?.focus({ preventScroll: true }))
       } else if (!event.shiftKey && event.ctrlKey && !event.metaKey && key === "`" && activeId) {
         event.preventDefault()
         toggleTerminal()
@@ -239,12 +257,12 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
     }
     window.addEventListener("keydown", onShortcut)
     return () => window.removeEventListener("keydown", onShortcut)
-  }, [activeId, browse, chatDialog, closeSettings, connecting, newSession, openSearch, openSettings, searchOpen, settingsOpen, sidebar, toggleTerminal, updatePreferences])
+  }, [activeId, browse, chatDialog, closeSettings, connecting, directory, hasChanges, mac, newSession, openSearch, openSettings, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
 
   function selectSession(id: string) {
     if (directory) {
       if (sideChatParent(project, project?.sessions.find(chat => chat.id === id))) updatePreferences({ contextVisible: true })
-      setDesktop(state => editProject(state, directory, project => openChat(project, id)))
+      setDesktop(state => editProject(state, directory, project => openChat(project, id, hasChanges)))
     }
     setSettingsOpen(false)
   }
@@ -424,7 +442,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
                       }}
                       showChanges={() => {
                         updatePreferences({ contextVisible: true })
-                        updateSession(directory, session.id, (session) => ({ ...session, activeWorkbenchTab: "changes" }))
+                        updateSession(directory, session.id, current => selectWorkbenchTab(current, "changes", hasChanges))
                       }}
                       closeTerminal={toggleTerminal} />
                   : <SessionRouteFrame>

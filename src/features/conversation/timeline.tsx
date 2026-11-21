@@ -1,7 +1,9 @@
-import { Fragment } from "react"
+import { Fragment, memo, useContext, useMemo } from "react"
 import { AlertCircleIcon, CommandLineIcon } from "@hugeicons/core-free-icons"
 import { PlanMessage } from "./plan-view"
-import { MessageText } from "./message-text"
+import { MessageFiles, MessageText, messageAttachments } from "./message-text"
+import { SourcePrompt } from "./source-prompt"
+import { ChatImage } from "./chat-image"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ActivityRow } from "@/components/ui/activity-row"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
@@ -45,20 +47,31 @@ function ResponseParts({ parts }: { parts: TranscriptPart[] }) {
   </Collapsible> : <Fragment key={index}>{group.parts.map((part, i) => part.type === "text" && <PlanMessage key={i} text={part.text} />)}</Fragment>)
 }
 
-export function ConversationTimeline({ turns, running }: { turns: Turn[]; running: boolean }) {
+const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceChat }: { turn: Turn; previousParts?: TranscriptPart[]; sourceChat: boolean }) {
+  const files = useContext(MessageFiles)
+  const { body, images } = useMemo(() => messageAttachments(turn.prompt, sourceChat ? turn.images : undefined), [turn.prompt, turn.images, sourceChat])
+  return <Message align="end">
+    <MessageContent>
+      {images.length > 0 && <ul aria-label="Image attachments" className="flex flex-wrap justify-end gap-2">
+        {images.map(({ source, alt }, index) => <li key={index} className="grid h-18 w-24 max-w-full place-items-center overflow-hidden rounded-lg border bg-card">
+          <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail />
+        </li>)}
+      </ul>}
+      {body.trim() && <Bubble align="end" variant="muted"><BubbleContent>
+        {sourceChat ? <SourcePrompt text={body} previousParts={previousParts} /> : <MessageText text={body} />}
+      </BubbleContent></Bubble>}
+    </MessageContent>
+  </Message>
+})
+
+export function ConversationTimeline({ turns, running, sourceChat }: { turns: Turn[]; running: boolean; sourceChat: boolean }) {
   return (
     <section aria-label="Conversation" className="thread-messages">
       {turns.map((turn, index) => {
         const active = running && index === turns.length - 1
         const hasResponse = turn.parts.length > 0 || active || turn.stopped || turn.error
         return <Fragment key={turn.id}>
-          <Message align="end">
-            <MessageContent>
-              <Bubble align="end" variant="muted">
-                <BubbleContent><MessageText text={turn.prompt} /></BubbleContent>
-              </Bubble>
-            </MessageContent>
-          </Message>
+          <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat} />
           {hasResponse && <Message>
             <MessageContent>
               <div className="agent-identity"><AgentIcon agent="codex" compact /><span>Codex</span><SessionTime timestamp={turn.startedAt} trailing /></div>

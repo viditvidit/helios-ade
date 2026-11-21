@@ -19,6 +19,7 @@ import type { SourceMatch } from "./code-lines"
 import { IconButton } from "@/components/icon-button"
 import { projectName } from "@/features/sessions"
 import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./project-search"
+import { ChatImage, isImagePath } from "@/features/conversation/chat-image"
 
 const FileSource = lazy(() => import("./file-source").then(({ FileSource }) => ({ default: FileSource })))
 const FileMarkdown = lazy(() => import("./file-source").then(({ FileMarkdown }) => ({ default: FileMarkdown })))
@@ -28,7 +29,8 @@ type FileList = { entries: { name: string; directory: boolean; ignored?: boolean
 export function ProjectFile({ directory, path, revision, staged, refreshKey }: {
   directory: string; path: string; revision?: FileRevision; staged?: true; refreshKey: number
 }) {
-  const { data, error, refresh } = useProjectRead<TextPreview>("project_file", directory, path, { staged: staged && revision?.stage === "staged" }, refreshKey)
+  const image = isImagePath(path) && !staged
+  const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image ? undefined : directory, path, { staged: staged && revision?.stage === "staged" }, refreshKey)
   const [diff, setDiff] = useState(false)
   const showDiff = diff && revision !== undefined
   const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data, refreshKey)
@@ -57,6 +59,7 @@ export function ProjectFile({ directory, path, revision, staged, refreshKey }: {
       }}>Refresh</Button>
     </div>
     {showDiff ? <div className="file-full-diff"><DiffSource {...diffSource} wrap={wrap} match={match} /></div>
+      : image ? <div className="p-4"><ChatImage key={`${refreshKey}:${previewRevision}`} directory={directory} source={path} alt={path} /></div>
       : error ? <p role="alert" className="inspector-note">{error}</p>
       : !data ? loading
       : data.text === null ? <p className="inspector-note">Text preview is unavailable for this file.</p>

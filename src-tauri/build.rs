@@ -6,6 +6,7 @@ fn main() {
         "dev_hub_token",
         "project_files",
         "project_file",
+        "chat_image",
         "project_search",
         "project_changes",
         "project_diff",

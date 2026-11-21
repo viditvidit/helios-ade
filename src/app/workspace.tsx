@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react"
+import { lazy, Suspense, useMemo } from "react"
 import type { ReactNode } from "react"
 import { useDefaultLayout } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
@@ -10,8 +10,9 @@ import type { WorkspaceRunner } from "@/shared/runner"
 import { SessionRouteFrame } from "@/components/session-frame"
 import { uid } from "@/features/sessions"
 import type { Session, SessionEdit } from "@/features/sessions"
-import { openWorkbenchTab } from "@/features/sessions/workspace-state"
-import { OpenPlan } from "@/features/conversation/plan-view"
+import { openWorkbenchTab, workbenchTabs } from "@/features/sessions/workspace-state"
+import { OpenPlan, OpenedPlans } from "@/features/conversation/plan-view"
+import { MessageFiles } from "@/features/conversation/message-text"
 
 const TerminalPane = lazy(() => import("@/features/terminal/terminal-pane"))
 
@@ -35,22 +36,29 @@ type WorkspaceProps = {
 }
 
 export function Workspace({ directory, session, runner, running, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+  const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
     const id = uid()
-    edit(current => openWorkbenchTab(current, { id, kind: "plan", markdown }))
+    edit(current => openWorkbenchTab(current, { id, kind: "plan", markdown }, changeCount > 0))
     showWorkbench()
   }
+  function openFile(path: string, fileDirectory?: string) {
+    const id = uid()
+    edit(current => openWorkbenchTab(current, { id, kind: "file", path, directory: fileDirectory }, changeCount > 0))
+    showWorkbench()
+  }
+  const openedPlans = useMemo(() => new Set(workbenchTabs(session).flatMap(tab => tab.kind === "plan" ? [tab.markdown] : [])), [session])
   const contextLayout = useDefaultLayout({ id: "helios:context", panelIds: sidePane ? ["chat", "context"] : ["chat"], onlySaveAfterUserInteractions: true })
   const terminalLayout = useDefaultLayout({ id: "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
 
-  return <OpenPlan.Provider value={openPlan}><SessionRouteFrame>
+  return <MessageFiles.Provider value={{ directory, open: openFile }}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={terminalLayout.onLayoutChanged}>
       <ResizablePanel id="workspace" minSize={terminal ? "38%" : 0}>
         <ResizableGroup orientation="horizontal" defaultLayout={contextLayout.defaultLayout} onLayoutChanged={contextLayout.onLayoutChanged} className="workspace-page">
           <ResizablePanel id="chat" minSize={sidePane ? "38%" : 0}>
             <div className="chat-pane">
               <AssistantWorkspace directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
-                running={running} updatingFiles={workingTree.updatingFiles} changeCount={workingTreeChangeCount(workingTree.data, session.files)}
+                running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}
                 recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} />
             </div>
           </ResizablePanel>
@@ -73,5 +81,5 @@ export function Workspace({ directory, session, runner, running, recent, sidePan
         </ResizablePanel>
       </>}
     </ResizableGroup>
-  </SessionRouteFrame></OpenPlan.Provider>
+  </SessionRouteFrame></OpenedPlans.Provider></OpenPlan.Provider></MessageFiles.Provider>
 }
