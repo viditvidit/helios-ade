@@ -2,6 +2,7 @@ import { accountDevice } from "../src/shared/devices.ts"
 import { randomUUID } from "node:crypto"
 import type { Store } from "./store.ts"
 import type { Participant, ParticipantInput } from "../src/shared/participants.ts"
+import { participantLabel, type ProviderKind } from "../src/shared/runtime.ts"
 
 export class Participants {
   private store: Store
@@ -22,8 +23,11 @@ export class Participants {
     }
   }
   list(threadId: string): Participant[] {
-    return this.store.db.prepare("SELECT p.*, b.native_id AS bound_native_id FROM participants p LEFT JOIN orchestration_provider_threads b ON b.participant_id=p.id LEFT JOIN imports i ON i.thread_id=p.thread_id AND i.archive<>'' AND i.native_id=b.native_id WHERE p.thread_id=? ORDER BY i.thread_id IS NULL,p.rowid").all(threadId).map(row => ({
-      runtimeHostId: accountDevice(String(row.account_id))?.hostId, id: String(row.id), threadId, name: String(row.name), accountId: String(row.account_id), modelId: String(row.model_id),
+    const rows = this.store.db.prepare("SELECT p.*, b.native_id AS bound_native_id, a.kind AS provider_kind FROM participants p LEFT JOIN agent_accounts a ON a.account_id=p.account_id LEFT JOIN orchestration_provider_threads b ON b.participant_id=p.id LEFT JOIN imports i ON i.thread_id=p.thread_id AND i.archive<>'' AND i.native_id=b.native_id WHERE p.thread_id=? ORDER BY i.thread_id IS NULL,p.rowid").all(threadId)
+    const legacyCodex = rows.some(row => row.name === "Codex" && (row.provider_kind === "cursor" || row.provider_kind === "antigravity"))
+    const realCodex = rows.some(row => row.name === "Codex" && row.provider_kind !== "cursor" && row.provider_kind !== "antigravity")
+    return rows.map(row => ({
+      runtimeHostId: accountDevice(String(row.account_id))?.hostId, id: String(row.id), threadId, name: legacyCodex && !realCodex && row.name === "Codex 2" && (!row.provider_kind || row.provider_kind === "codex") ? "Codex" : participantLabel(String(row.name), row.provider_kind as ProviderKind | undefined), accountId: String(row.account_id), modelId: String(row.model_id),
       ...(row.bound_native_id ? { nativeId: String(row.bound_native_id) } : {}),
     }))
   }
@@ -32,7 +36,8 @@ export class Participants {
     const accountId = input.modelId.split("/")[0]
     const existing = this.store.db.prepare("SELECT * FROM participants WHERE id=?").get(input.id)
     if (existing) {
-      if (existing.thread_id !== input.threadId || existing.name !== input.name.trim() || existing.account_id !== accountId || existing.model_id !== input.modelId) throw new Error("Participant identity was reused")
+      const name = this.list(input.threadId).find(member => member.id === input.id)?.name
+      if (existing.thread_id !== input.threadId || (existing.name !== input.name.trim() && name !== input.name.trim()) || existing.account_id !== accountId || existing.model_id !== input.modelId) throw new Error("Participant identity was reused")
       return this.list(input.threadId)
     }
     if (this.list(input.threadId).some(member => member.name.toLowerCase() === input.name.trim().toLowerCase())) throw new Error("Choose a unique participant name in this chat")
