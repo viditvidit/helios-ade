@@ -1,8 +1,11 @@
-import { useMemo } from "react"
+import { lazy, Suspense, useMemo } from "react"
 import { CodeLines } from "./code-lines"
 import type { CodeLine, SourceMatch } from "./code-lines"
 import { useProjectRead } from "./project-read"
 import type { TextPreview } from "./project-read"
+import { fileType } from "./file-types"
+
+const HighlightedCodeLines = lazy(() => import("./file-source").then(module => ({ default: module.HighlightedCodeLines })))
 
 export type ChangeStage = "staged" | "unstaged"
 export type FileRevision = { stage: ChangeStage; previousPath?: string; untracked?: boolean; reportedPatch?: string }
@@ -39,17 +42,20 @@ export function useFileDiff(directory: string, path: string, revision?: FileRevi
 }
 
 export function FileDiff({ directory, path, revision }: { directory: string; path: string; revision: FileRevision }) {
-  return <DiffSource {...useFileDiff(directory, path, revision)} />
+  return <DiffSource {...useFileDiff(directory, path, revision)} grammar={fileType(path).grammar} />
 }
 
-export function DiffSource({ view, error, wrap = false, match }: {
-  view?: DiffView; error?: string; wrap?: boolean; match?: SourceMatch
+export function DiffSource({ view, error, wrap = false, match, grammar }: {
+  view?: DiffView; error?: string; wrap?: boolean; match?: SourceMatch; grammar?: string
 }) {
   if (error) return <p className="inspector-note" role="alert">{error}</p>
   if (!view) return <p className="inspector-note" role="status">Loading diff…</p>
+  const code = { lines: view.lines, className: "patch", label: view.label, wrap, match }
   return <>
     {view.lines.length
-      ? <CodeLines lines={view.lines} className="patch" label={view.label} wrap={wrap} match={match} />
+      ? grammar
+        ? <Suspense fallback={<CodeLines {...code} />}><HighlightedCodeLines {...code} grammar={grammar} diff /></Suspense>
+        : <CodeLines {...code} />
       : <p className="inspector-note">{view.empty}</p>}
     {view.notice && <p className="inspector-note">{view.notice}</p>}
   </>

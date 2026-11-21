@@ -59,7 +59,7 @@ export function ProjectFile({ directory, path, revision, staged, refreshKey }: {
       }}>Refresh</Button>
     </div>
     <div className="file-viewer">
-      {showDiff ? <DiffSource {...diffSource} wrap={wrap} match={match} />
+      {showDiff ? <DiffSource {...diffSource} grammar={type.grammar} wrap={wrap} match={match} />
         : image ? <div className="overflow-auto p-4"><ChatImage key={`${refreshKey}:${previewRevision}`} directory={directory} source={path} alt={path} /></div>
         : error ? <p role="alert" className="inspector-note">{error}</p>
         : !data ? loading
