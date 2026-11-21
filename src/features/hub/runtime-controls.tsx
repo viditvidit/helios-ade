@@ -3,39 +3,13 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { AgentIcon } from "@/components/agent-icon"
+import { ApprovalCard } from "./approval-card"
 import { ConnectionCard } from "./connection-card"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
 import { Badge } from "@/components/ui/badge"
-import type { AccountView, Approval, Catalog, RuntimeView } from "@/shared/runtime"
+import type { AccountView, Catalog, RuntimeView } from "@/shared/runtime"
 import type { HubClient } from "./client"
-
-function ApprovalForm({ approval, answer }: { approval: Approval; answer: (body: unknown) => Promise<void> }) {
-  const [values, setValues] = useState<Record<string, string>>({})
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
-  async function submit(decision?: string) {
-    setBusy(true); setError("")
-    try { await answer({ id: approval.id, decision, answers: approval.questions ? Object.fromEntries(approval.questions.map(q => [q.id, { answers: [values[q.id] ?? ""] }])) : undefined }) }
-    catch (error) { setError(String(error)); setBusy(false) }
-  }
-  return <form className="flex flex-col gap-2 rounded border p-3" onSubmit={event => { event.preventDefault(); void submit() }}>
-    <strong className="text-sm">{approval.questions ? "Codex needs your input" : "Codex requests approval"}</strong>
-    <p className="text-xs text-muted-foreground">{approval.participantName ?? "Codex"} · Session {approval.threadId} · Run {approval.runId}</p>
-    <details><summary className="cursor-pointer text-sm focus-visible:bg-accent focus-visible:text-foreground">Request details</summary><pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs">{approval.details}</pre></details>
-    {approval.questions?.map(q => <div key={q.id} className="flex flex-col gap-2">
-      <Label htmlFor={`${approval.id}-${q.id}`}>{q.question}</Label>
-      {q.options?.map(option => <Button key={option.label} type="button" size="sm" variant={values[q.id] === option.label ? "secondary" : "outline"} title={option.description} disabled={busy} onClick={() => setValues(v => ({ ...v, [q.id]: option.label }))}>{option.label}</Button>)}
-      <Input id={`${approval.id}-${q.id}`} type={q.isSecret ? "password" : "text"} required disabled={busy} value={values[q.id] ?? ""} onChange={event => setValues(v => ({ ...v, [q.id]: event.target.value }))} />
-    </div>)}
-    <div className="flex gap-2">{approval.questions ? <Button disabled={busy} size="sm">Send answers</Button> : <>
-      <Button type="button" disabled={busy} size="sm" onClick={() => void submit("accept")}>Allow once</Button>
-      <Button type="button" disabled={busy} size="sm" variant="outline" onClick={() => void submit("decline")}>Decline</Button>
-      <Button type="button" disabled={busy} size="sm" variant="ghost" onClick={() => void submit("cancel")}>Cancel turn</Button>
-    </>}</div>
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-  </form>
-}
 
 export function useRuntimeControls(client?: HubClient) {
   const [removed, setRemoved] = useState<AccountView>()
@@ -161,21 +135,22 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
   </div>
 }
 
-export function RuntimeRequests({ client, controls }: { client: HubClient; controls: Controls }) {
+export function RuntimeRequests({ client, controls, threadId }: { client: HubClient; controls: Controls; threadId: string }) {
   const { view } = controls
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
-  const uncertain = view.runs.filter(r => r.state === "uncertain")
-  if (!view.approvals.length && !uncertain.length && !client.connectionError && !error) return null
-  return <aside aria-label="Agent requests" className="max-h-[40vh] shrink-0 overflow-auto border-b p-4">
+  const uncertain = view.runs.filter(r => r.threadId === threadId && r.state === "uncertain")
+  const approvals = view.approvals.filter(approval => approval.threadId === threadId)
+  if (!approvals.length && !uncertain.length && !client.connectionError && !error) return null
+  return <aside aria-label="Agent requests" className="mb-3 max-h-[min(42dvh,420px)] min-w-0 overflow-auto overscroll-contain">
     {(error || client.connectionError) && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error || client.connectionError}</p>}
     {uncertain.map(run => <div key={run.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-      <span className="min-w-0 flex-1 wrap-anywhere">Session {run.threadId}: {run.turn.error}</span>
+      <span className="min-w-0 flex-1 wrap-anywhere">{run.participantName ?? "Codex"}: {run.turn.error}</span>
       <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
         setBusy(true); setError("")
         try { await client.api("/reconcile", { id: run.id }) } catch (error) { setError(String(error)) } finally { setBusy(false) }
       }}>Reconcile</Button>
     </div>)}
-    <div className="flex flex-col gap-2">{view.approvals.map(approval => <ApprovalForm key={approval.id} approval={approval} answer={async body => { await client.api("/answer", body) }} />)}</div>
+    <div className="flex flex-col gap-2">{approvals.map(approval => <ApprovalCard key={approval.id} approval={approval} answer={async body => { await client.api("/answer", body) }} />)}</div>
   </aside>
 }

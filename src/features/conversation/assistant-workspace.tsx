@@ -35,6 +35,7 @@ type Props = {
   retrySource?: () => void
   updatingFiles: boolean
   changeCount: number
+  runtimeRequests?: ReactNode
   recent: ReactNode
   edit: (update: Partial<Session>) => void
   send: (prompt: string, mode?: Mode) => Promise<void>
@@ -42,7 +43,7 @@ type Props = {
   reviewChanges: () => void
 }
 
-export function AssistantWorkspace({ directory, branch, session, runner, running, loading, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, recent, edit, send, stop, reviewChanges }: Props) {
+export function AssistantWorkspace({ directory, branch, session, runner, running, loading, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, stop, reviewChanges }: Props) {
   const { preferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
   const { scroller, transcript, atLatest, latest, events } = useChatScroll(session.id, empty)
@@ -78,6 +79,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
       {participants.error || "Selected participant is unavailable. Reload participants before sending."}<Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry</Button>
     </p>}
     {member && !models.length && <p className="mb-2 text-xs text-muted-foreground">No models available for this participant. Check its connection in Settings → Agent.</p>}
+    {runtimeRequests}
     <form aria-label="Prompt composer" onSubmit={(event) => {
       event.preventDefault()
       if (canSend) void send(session.draft)

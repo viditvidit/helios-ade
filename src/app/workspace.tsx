@@ -25,6 +25,7 @@ type WorkspaceProps = {
   sourceError?: string
   sourceLoading?: boolean
   retrySource?: () => void
+  runtimeRequests?: ReactNode
   recent: ReactNode
   sidePane: boolean
   sideChats: Session[]
@@ -39,7 +40,7 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ directory, session, runner, running, loading, sourceError, sourceLoading, retrySource, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ directory, session, runner, running, loading, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
     const id = uid()
@@ -65,7 +66,7 @@ export function Workspace({ directory, session, runner, running, loading, source
                 sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}
-                recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} />
+                runtimeRequests={runtimeRequests} recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} />
             </div>
           </ResizablePanel>
           {sidePane && <>
