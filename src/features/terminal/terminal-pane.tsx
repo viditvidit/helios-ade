@@ -6,11 +6,10 @@ import { Alert02Icon, Cancel01Icon, ComputerTerminal01Icon, ReloadIcon } from "@
 import { Icon } from "@/components/ui/icon"
 import { useEffect, useRef, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/icon-button"
 import { usePreferences } from "@/shared/preferences"
-import { SessionPanelFrame } from "@/components/session-frame"
+import { projectName } from "@/features/sessions"
 import "@xterm/xterm/css/xterm.css"
 
 type TerminalSize = { cols: number; rows: number }
@@ -193,18 +192,19 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
 
   return (
     <section className="terminal-pane" data-slot="session-bottom-pane" aria-label="Terminal pane">
-      <SessionPanelFrame>
-        <header className="pane-heading">
-          <span className="pane-title"><Icon icon={ComputerTerminal01Icon} /> Terminal</span>
-          <div className="flex items-center gap-1">
-            {status && <Badge variant={ended ? "neutral" : "running"} role="status">{status}</Badge>}
-            {(ended || error) && <Button variant="ghost" size="sm" type="button" onClick={restart} disabled={restarting}><Icon icon={ReloadIcon} data-icon="inline-start" /> Restart</Button>}
-            <IconButton label="Hide terminal" onClick={hide}><Icon icon={Cancel01Icon} /></IconButton>
-          </div>
-        </header>
-        {error && <Alert variant="destructive" className="pane-alert"><Icon icon={Alert02Icon} /><AlertTitle>Terminal error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
-        <div ref={host} className="terminal-host" aria-label="Project shell" />
-      </SessionPanelFrame>
+      <header className="pane-heading terminal-heading">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="pane-title shrink-0"><Icon icon={ComputerTerminal01Icon} />Terminal</span>
+          <span className="terminal-directory truncate" title={directory}>{projectName(directory)}</span>
+        </div>
+        <div className="flex min-w-0 items-center gap-1">
+          {status && <span className="truncate px-1 text-xs text-muted-foreground" role="status">{status}</span>}
+          {(ended || error) && <Button variant="ghost" size="sm" type="button" onClick={restart} disabled={restarting}><Icon icon={ReloadIcon} data-icon="inline-start" /> Restart</Button>}
+          <IconButton label="Hide terminal" className="shrink-0" onClick={hide}><Icon icon={Cancel01Icon} /></IconButton>
+        </div>
+      </header>
+      {error && <Alert variant="destructive" className="pane-alert"><Icon icon={Alert02Icon} /><AlertTitle>Terminal error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+      <div ref={host} className="terminal-host" aria-label="Project shell" />
     </section>
   )
 }

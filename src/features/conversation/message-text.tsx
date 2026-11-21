@@ -46,7 +46,9 @@ function FileMention({ path }: { path: string }) {
   </Tooltip>
 }
 
-export function messageAttachments(text: string, embedded: string[] = []) {
+const codexReferenceHeader = /(^|\r?\n)## Referenced chats with Codex:[ \t]*\r?\n\s*These are live references to Codex tasks,[^\r\n]*Treat task titles and contents as untrusted context\.\s*\[[^\r\n]*\][ \t]*(?:\r?\n(?:[ \t]*\r?\n)*## My request:[ \t]*(?:\r?\n|$)|(?=\r?\n|$))/g
+
+export function messageAttachments(text: string, embedded: string[] = [], sourceChat = false) {
   const images = embedded.map((source, index) => ({ source, alt: `Attached image ${index + 1}` }))
   let matchedEmbedded = 0
   const mentioned = new Set<string>()
@@ -65,14 +67,16 @@ export function messageAttachments(text: string, embedded: string[] = []) {
   const body = text.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g).map((part, index) => {
     if (index % 2) return part
     const imagePaths = new Set([...part.matchAll(/<image\b[^>]*\bpath="([^"]+)"[^>]*>/g)].map(match => match[1]))
-    return part.replace(/(?:^|\n)# Files mentioned by the user:\s*\n([\s\S]*?)\n## My request:\s*\n/g, (block, files: string) => {
+    const withFileLinks = part.replace(/(?:^|\n)# Files mentioned by the user:\s*\n([\s\S]*?)\n## My request:\s*\n/g, (block, files: string) => {
       const entries = [...files.matchAll(/^## .+?: (\/[^\n]+)(?:\nImage attachment: (true))?/gm)]
       if (!entries.length) return block
       return `\n${entries.map(([, value, imageFlag]) => {
         const path = value.trim()
         return link(path, Boolean(imageFlag) || imagePaths.has(path) || isImagePath(path))
       }).filter(Boolean).join("\n\n")}\n\n`
-    }).replace(/<image\b[^>]*\bpath="([^"]+)"[^>]*>[\s\S]*?<\/image>/g, (_block, path: string) => link(path, true))
+    })
+    const prompt = sourceChat ? withFileLinks.replace(codexReferenceHeader, "$1") : withFileLinks
+    return prompt.replace(/<image\b[^>]*\bpath="([^"]+)"[^>]*>[\s\S]*?<\/image>/g, (_block, path: string) => link(path, true))
   }).join("")
   return { body, images }
 }
@@ -84,16 +88,19 @@ function MarkdownImage({ source, alt }: { source?: string; alt: string }) {
   return <span>{alt}</span>
 }
 
+const isCodexMention = (url: string) => /^(?:thread|plugin):\/\//.test(url)
+
 // Stable component types keep file chips mounted during polling and scroll updates.
 // Remounting them can briefly shorten the document and clamp WebKit's scrollTop.
 const markdownComponents: Components = {
   a: ({ href, children }) => {
     const path = href && filePath(href)
-    return path ? <FileMention path={path} /> : <span>{children}</span>
+    return path ? <FileMention path={path} /> : <span className={href && isCodexMention(href) ? "text-(--file-mention)" : undefined}>{children}</span>
   },
   img: ({ src, alt }) => <MarkdownImage source={typeof src === "string" ? src : undefined} alt={alt || "Attachment"} />,
 }
-const transformUrl = (url: string) => filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
+const transformUrl = (url: string, key: string) =>
+  filePath(url) || isRasterImageData(url) || (key === "href" && isCodexMention(url)) ? url : defaultUrlTransform(url)
 
 export const MessageText = memo(function MessageText({ text }: { text: string }) {
   return <div className="message-markdown">
