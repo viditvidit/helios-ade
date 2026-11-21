@@ -76,6 +76,8 @@ body { -webkit-user-select: none; user-select: none; }
 .app-titlebar[data-mac] .titlebar-start { padding-inline-start: 68px; }
 .titlebar-brand { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; }
 .titlebar-brand .helios-mark { margin-inline: -8px; }
+.titlebar-brand-name { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.titlebar-brand-name:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .workspace-location, .workspace-branch { display: flex; align-items: center; min-width: 0; gap: 6px; }
 .workspace-location > :first-child:not(:only-child) { max-width: 45%; font-weight: 500; }
 .workspace-location > :last-child, .workspace-location svg, .workspace-branch { color: var(--muted-foreground); }

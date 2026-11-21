@@ -1,4 +1,4 @@
-import { useId, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { motion, useReducedMotion } from "motion/react"
 import { markClick, markMotion } from "./helios-mark-motion"
 
@@ -11,10 +11,17 @@ const blocks = [
   { x: 77, y: 71, height: 23, order: 2 },
 ]
 
-export function HeliosMark({ size = 28, cubesOnly = false, loading = false }: { size?: number; cubesOnly?: boolean; loading?: boolean }) {
+export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trigger = 0 }: { size?: number; cubesOnly?: boolean; loading?: boolean; trigger?: number }) {
   const id = useId()
   const reduceMotion = useReducedMotion()
   const [press, setPress] = useState(0)
+  const previousTrigger = useRef(trigger)
+  useEffect(() => {
+    if (previousTrigger.current !== trigger) {
+      previousTrigger.current = trigger
+      if (!reduceMotion) setPress(value => value + 1)
+    }
+  }, [reduceMotion, trigger])
   const mode = reduceMotion ? "idle" : press ? "click" : loading ? "loading" : "idle"
   const fill = (name: string) => `url(#${id}-${name})`
 
@@ -71,7 +78,9 @@ export function HeliosMark({ size = 28, cubesOnly = false, loading = false }: { 
 }
 
 export function TitlebarBrand({ nativeOverlay, loading = false }: { nativeOverlay: boolean; loading?: boolean }) {
+  const [press, setPress] = useState(0)
   return <div className="titlebar-brand" data-tauri-drag-region={nativeOverlay || undefined}>
-    <HeliosMark cubesOnly size={34} loading={loading} />Helios
+    <HeliosMark cubesOnly size={34} loading={loading} trigger={press} />
+    <button type="button" className="titlebar-brand-name" aria-label="Animate Helios logo" onClick={() => setPress(value => value + 1)}>Helios</button>
   </div>
 }
