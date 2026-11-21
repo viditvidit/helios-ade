@@ -22,15 +22,19 @@ export class HubClient implements WorkspaceRunner {
   computers = async (directory: string): Promise<WorkspaceComputer[]> => {
     await this.queue
     const [devices] = await Promise.all([this.api<DeviceCatalog>("/devices"), this.refreshHosts()])
-    const projectId = this.identities.get(directory)?.id
     const result: WorkspaceComputer[] = [{ id: "local", name: "This computer", directory, kind: "local", available: true }]
-    for (const location of devices.workspaces.filter(l => l.projectId === projectId)) {
-      const host = this.hosts.hosts.find(h => h.id === location.hostId)
-      result.push({ id: location.hostId, name: host?.name ?? "Unavailable device", directory: location.directory, kind: "device", available: !!host && devices.devices.some(d => d.hostId === host.id && d.status === "connected") })
-    }
-    for (const location of this.hosts.locations.filter(l => l.projectId === projectId)) {
-      const host = this.hosts.hosts.find(h => h.id === location.hostId)
-      if (!result.some(c => c.id === location.hostId)) result.push({ id: location.hostId, name: host?.name ?? "Unavailable device", directory: location.directory, kind: "executor", available: host?.status === "connected" })
+    for (const host of this.hosts.hosts) {
+      const projects: NonNullable<WorkspaceComputer["projects"]> = {}
+      for (const location of this.hosts.locations.filter(l => l.hostId === host.id)) {
+        projects[location.localDirectory] = { directory: location.directory, kind: "executor" }
+      }
+      for (const [local, identity] of this.identities) {
+        const location = devices.workspaces.find(l => l.projectId === identity.id && l.hostId === host.id)
+        if (location) projects[local] = { directory: location.directory, kind: "device" }
+      }
+      const checkout = projects[directory]
+      result.push({ id: host.id, name: host.name, available: host.status === "connected",
+        kind: checkout?.kind ?? "device", directory: checkout?.directory ?? "", projects })
     }
     return result
   }

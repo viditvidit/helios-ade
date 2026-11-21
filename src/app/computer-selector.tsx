@@ -25,7 +25,7 @@ export function ComputerSelector({ directory, label, selected, list, onSelect, o
       const rows = await list?.(directory) ?? [{ id: "local", name: "This computer", directory, kind: "local" as const, available: true }]
       if (id === request.current) setComputers(rows)
     } catch (error) {
-      if (id === request.current) setError(error instanceof Error ? error.message : "Could not load computers")
+      if (id === request.current) { setComputers([]); setError(error instanceof Error ? error.message : "Could not load computers") }
     } finally { if (id === request.current) setPending(false) }
   }
   return <DropdownMenu.Root onOpenChange={open => void refresh(open)}>
@@ -35,19 +35,19 @@ export function ComputerSelector({ directory, label, selected, list, onSelect, o
       </Button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal><DropdownMenu.Content className="workspace-menu computer-menu" data-slot="workspace-menu" align="end" sideOffset={5}>
-      <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Project workspace</DropdownMenu.Label>
+      <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Computers</DropdownMenu.Label>
       <DropdownMenu.RadioGroup value={selected?.id ?? "follow"} onValueChange={id => onSelect(computers.find(c => c.id === id))}>
-        <DropdownMenu.RadioItem value="follow"><span>Follow participant</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>
-        {computers.map(computer => <DropdownMenu.RadioItem key={computer.id} value={computer.id} disabled={pending || !computer.available}>
+        <DropdownMenu.RadioItem value="follow"><span>Follow active agent</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>
+        {computers.map(computer => <DropdownMenu.RadioItem key={computer.id} value={computer.id} disabled={pending}>
           <Icon icon={ComputerIcon} />
-          <span className="computer-menu-location"><span>{computer.name}{!computer.available && " · Unavailable"}</span><small>{computer.directory}</small></span>
+          <span className="computer-menu-location"><span>{computer.name}{!computer.available && " · Unavailable"}</span><small title={computer.directory}>{computer.directory || "Project not added"}</small></span>
           <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
         </DropdownMenu.RadioItem>)}
       </DropdownMenu.RadioGroup>
       {pending && <p className="computer-menu-notice" role="status"><Icon icon={Loading03Icon} className="animate-spin" />Loading computers…</p>}
       {error && <p className="computer-menu-notice text-destructive" role="alert">{error}</p>}
       <DropdownMenu.Separator />
-      <p className="computer-menu-notice">View files, branches, and terminals here. Agents keep their own computer and account.</p>
+      <p className="computer-menu-notice">Follow active agent shows its working folder.</p>
       <DropdownMenu.Item onSelect={onSettings}>Manage devices…</DropdownMenu.Item>
     </DropdownMenu.Content></DropdownMenu.Portal>
   </DropdownMenu.Root>

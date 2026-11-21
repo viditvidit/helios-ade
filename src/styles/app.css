@@ -128,6 +128,10 @@ body { -webkit-user-select: none; user-select: none; }
 .thread-menu, .workspace-menu { z-index: 50; min-width: 150px; max-height: min(60dvh, 360px); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px; background: var(--popover); box-shadow: 0 6px 24px rgb(0 0 0 / .14); }
 .workspace-menu { min-width: 180px; max-width: min(320px, 92vw); max-height: var(--radix-dropdown-menu-content-available-height); }
 :is(.thread-menu, .workspace-menu) :is([role="menuitem"], [role="menuitemradio"]) { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; padding: 5px 10px; border-radius: var(--radius-sm); outline: none; cursor: default; }
+.workspace-menu.computer-menu { width: min(304px, 92vw); padding: 5px; border-radius: var(--radius-2xl); }
+.workspace-menu.computer-menu [role^="menuitem"] { justify-content: flex-start; border-radius: var(--radius-xl); padding: 6px 10px; gap: 8px; }
+.computer-menu [role="menuitemradio"] > span:first-of-type { flex: 1; min-width: 0; }
+.computer-menu-location small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-menu [data-disabled] { opacity: .55; }
 :is(.thread-menu, .workspace-menu) [data-highlighted] { background: var(--accent); color: var(--foreground); }
 .workspace-menu [role="separator"] { height: 1px; margin: 4px; background: var(--border); }

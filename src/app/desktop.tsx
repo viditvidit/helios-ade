@@ -60,7 +60,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<"general" | "devices">("general")
-  const [computerViews, setComputerViews] = useState<Record<string, WorkspaceComputer | undefined>>({})
+  const [selectedComputer, setComputer] = useState<WorkspaceComputer>()
   const [searchOpen, setSearchOpen] = useState(false)
   const [draftWorkbench, setDraftWorkbench] = useState<string>()
   const settingsReturnFocus = useRef<HTMLElement>(null)
@@ -94,7 +94,18 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     })
   }), [runner])
 
-  const project = desktop.projects.find((item) => item.directory === desktop.directory)
+  const remote = selectedComputer && selectedComputer.kind !== "local"
+  const visibleProjects = remote ? desktop.projects.filter(p => selectedComputer.projects?.[p.directory]) : desktop.projects
+  const project = visibleProjects.find((item) => item.directory === desktop.directory)
+  const selectedHostId = selectedComputer?.id
+  useEffect(() => {
+    if (settingsOpen || !selectedHostId || selectedHostId === "local" || !runner?.computers) return
+    let cancelled = false
+    void runner.computers(desktop.directory ?? "").then(rows => {
+      if (!cancelled) setComputer(current => rows.find(c => c.id === selectedHostId) ?? (current && { ...current, available: false, projects: {} }))
+    }).catch(error => { if (!cancelled) setFolderError(String(error)) })
+    return () => { cancelled = true }
+  }, [runner, settingsOpen, selectedHostId, desktop.directory])
   const selectedSession = project?.sessions.find((item) => item.id === project.active)
   const parentSession = sideChatParent(project, selectedSession)
   const source = useSourceChat(parentSession ?? selectedSession, readSource, !settingsOpen)
@@ -109,7 +120,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const nativeOverlay = isTauri() && mac
   const terminal = activeId ? terminalDocks.has(activeId) : false
   const inheritedWorkspace = useWorkspaceAccess()
-  const computer = directory ? computerViews[directory] : undefined
+  const computer = selectedComputer && directory ? { ...selectedComputer, ...selectedComputer.projects?.[directory] } : selectedComputer
   const workspace = runner?.workspaceFor?.(session?.id ?? "", session?.participantId ?? session?.turns.at(-1)?.participantId, session?.modelId, computer) ?? inheritedWorkspace
   const workingTree = useWorkingTree(directory, workspace)
   const hasChanges = workingTreeChangeCount(workingTree.data, session?.files ?? []) > 0
@@ -189,6 +200,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   }, [desktop, running.size, persistence])
 
   const browse = useCallback(async () => {
+    if (remote) { setSettingsSection("devices"); setSettingsOpen(true); return }
     if (opening || connecting) return
     setOpening(true)
     setFolderError("")
@@ -203,7 +215,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     } finally {
       setOpening(false)
     }
-  }, [opening, connecting, defaultMode, defaultModel])
+  }, [remote, opening, connecting, defaultMode, defaultModel])
 
   const newSession = useCallback(() => {
     if (!directory) return void browse()
@@ -278,7 +290,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 
   function findReferencedThread(nativeId: string) {
     const matches = (chat: Session) => chat.importInfo?.nativeId === nativeId && (!session?.importInfo || (chat.importInfo.sourceHost === session.importInfo.sourceHost && chat.importInfo.sourceHome === session.importInfo.sourceHome))
-    const target = project?.sessions.some(matches) ? project : desktop.projects.find(item => item.sessions.some(matches))
+    const target = project?.sessions.some(matches) ? project : visibleProjects.find(item => item.sessions.some(matches))
     const chat = target?.sessions.find(matches)
     return chat ? () => selectSession(chat.id, target) : undefined
   }
@@ -402,8 +414,8 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   return (
     <WorkspaceAccessContext.Provider value={workspace}><div className="desktop">
       {!settingsOpen && <Titlebar workspaceKey={workspace.id} project={project} session={session} sidebar={showSidebar} sidePane={sidePane}
-        computerSelector={directory && session && <ComputerSelector key={directory} directory={directory} label={workspace.label(directory)} selected={computer} list={runner?.computers}
-          onSelect={value => setComputerViews(current => ({ ...current, [directory]: value }))} onSettings={() => { openSettings(); setSettingsSection("devices") }} />}
+        computerSelector={<ComputerSelector directory={desktop.directory ?? ""} label={workspace.label(directory ?? "")} selected={computer} list={runner?.computers}
+          onSelect={setComputer} onSettings={() => { openSettings(); setSettingsSection("devices") }} />}
         workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
         loading={connecting || opening || source.loading}
         terminal={terminal} nativeOverlay={nativeOverlay}
@@ -413,7 +425,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
           {showSidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
-              <Sidebar projects={desktop.projects} project={project && { ...project, active: session?.id }} opening={opening} browse={browse}
+              <Sidebar projects={visibleProjects} project={project && { ...project, active: session?.id }} opening={opening} browse={browse}
                 connected={Boolean(runner)} running={running} search={openSearch}
                 selectProject={(directory) => { setDesktop((state) => ({ ...state, directory })); setSettingsOpen(false) }}
                 selectSession={selectSession} addSession={newSession} onChatAction={chatAction} openSettings={openSettings} />
@@ -466,11 +478,11 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                         <div className="project-landing">
                           <Empty>
                             <EmptyHeader>
-                              <EmptyTitle>{project ? "Start a conversation" : "Open a project"}</EmptyTitle>
-                              <EmptyDescription>{project ? "Create a new session to plan or work on this project." : "Choose a local folder to open the workspace, terminal, and preview."}</EmptyDescription>
+                              <EmptyTitle>{project ? "Start a conversation" : remote ? "Choose a project on " + selectedComputer.name : "Open a project"}</EmptyTitle>
+                              <EmptyDescription>{project ? "Create a new session to plan or work on this project." : remote ? "Select a project in the sidebar or add one to this computer." : "Choose a local folder to open the workspace, terminal, and preview."}</EmptyDescription>
                             </EmptyHeader>
                             <EmptyContent><Button onClick={project ? newSession : browse} disabled={opening}>
-                              {project ? "New session" : "Choose folder"}
+                              {project ? "New session" : remote ? "Add project to device" : "Choose folder"}
                             </Button></EmptyContent>
                           </Empty>
                           {project && <RecentSessions project={project} running={running} select={selectSession} search={openSearch} />}
