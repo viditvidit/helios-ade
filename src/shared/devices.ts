@@ -1,0 +1,15 @@
+import type { AccountView, Catalog, RunRequest, RuntimeView } from './runtime.js'
+
+export const DEVICE_PROTOCOL = 1
+export type Device = { hostId: string; deviceId: string; status: 'connected' | 'unavailable'; error?: string; accounts: AccountView[] }
+export type DeviceWorkspace = { projectId: string; hostId: string; directory: string }
+export type DeviceCatalog = { devices: Device[]; workspaces: DeviceWorkspace[] }
+export type DeviceRun = { coordinatorId: string; request: RunRequest; participantName: string; context: string; nativeId?: string }
+export type DevicePoll = { runtime: RuntimeView; requests: { id: string; runId: string; path: 'read' | 'team'; input: unknown }[] }
+export type DeviceConnection = Device & { port: number; token: string; catalog?: Catalog }
+// Account IDs carry the runtime owner; selecting a model can never silently select another device.
+export const deviceAccount = (hostId: string, accountId: string) => `device:${hostId}:${accountId}`
+export function accountDevice(id: string) {
+  const match = /^device:([\w-]+):([\w-]+)$/.exec(id)
+  return match ? { hostId: match[1], accountId: match[2] } : undefined
+}

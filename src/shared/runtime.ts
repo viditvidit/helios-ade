@@ -6,7 +6,7 @@ export type RunState = "starting" | "running" | "completed" | "interrupted" | "f
 export type RunView = { hostId?: string; executionDirectory?: string; assignmentId?: string; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; state: RunState; turn: SavedTurn; sequence: number }
 export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; questions?: { id: string; question: string; isSecret?: boolean; options?: { label: string; description: string }[] | null }[] }
 export type RuntimeView = { runs: RunView[]; approvals: Approval[] }
-export type AccountView = { id: string; name: string; home: string; source: "detected" | "managed"; identity?: string; error?: string }
+export type AccountView = { hostId?: string; hostName?: string; id: string; name: string; home: string; source: "detected" | "managed"; identity?: string; error?: string }
 export const CATALOG_VERSION = 1
 export type Catalog = { version?: number; removedAccounts?: AccountView[]; accounts: AccountView[]; models: Model[]; detection?: { binary: string; error?: string; homeFound: boolean } }
 export const activeRun = (state: RunState) => state === "starting" || state === "running" || state === "uncertain"
