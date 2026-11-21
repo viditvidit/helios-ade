@@ -12,7 +12,7 @@ import type { WorkingTree } from "@/features/Workbench"
 import { Kbd } from "@/components/ui/kbd"
 import { TitlebarBrand } from "@/components/HeliosMark"
 import { IconButton } from "@/components/IconButton"
-import { projectName, recentSessions, SessionStatus, sessionStatus, SessionTime, ThreadMenu } from "@/features/Sessions"
+import { projectName, recentSessions, SessionStatus, sessionStatus, SessionTime, sideChatParent, ThreadMenu } from "@/features/Sessions"
 import type { Project, Session, ThreadAction } from "@/features/Sessions"
 
 type ChatAction = (id: string, action: ThreadAction, trigger: HTMLElement) => void
@@ -113,7 +113,7 @@ type SidebarProps = {
 
 export function Sidebar({ projects, project, opening, running, connected, remoteHost, browse, selectProject, selectSession, addSession, search, onChatAction, openSettings }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
-  const sessions = recentSessions(project?.sessions ?? []).filter(session => !session.importInfo?.parentNativeId || !project?.sessions.some(parent => parent.id !== session.id && parent.importInfo?.nativeId === session.importInfo!.parentNativeId))
+  const sessions = recentSessions(project?.sessions ?? []).filter(session => !sideChatParent(project, session))
   const current = sessions.find((session) => session.id === project?.active)
   const currentHost = current && remoteHost(current)
   const active = sessions.filter((session) => {

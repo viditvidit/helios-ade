@@ -27,17 +27,12 @@ import { Workspace } from "./Workspace"
 import { FindReferencedThread } from "@/features/Conversations/MessageText"
 import {
   addProject, addSession, closeSession, deleteSession, editProject, editSession, loadDesktop,
-  openSession, RecentSessions, saveDesktop, SessionSearch, uid, workbenchTabs,
+  openSession, RecentSessions, saveDesktop, SessionSearch, sideChatParent, uid, workbenchTabs,
 } from "@/features/Sessions"
 import type { Project, Session, ThreadAction, Turn } from "@/features/Sessions"
 import { activeRun } from "@/shared/runtime"
 import { activeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab, workbenchTabOrder } from "@/features/Sessions/workspaceState"
 import type { DesktopState } from "@/features/Sessions/workspaceState"
-
-function sideChatParent(project: Project | undefined, chat: Session | undefined) {
-  const parent = chat?.importInfo?.parentNativeId
-  return parent ? project?.sessions.find(item => item.id !== chat?.id && item.importInfo?.nativeId === parent && item.importInfo.sourceHost === chat?.importInfo?.sourceHost && item.importInfo.sourceHome === chat?.importInfo?.sourceHome) : undefined
-}
 
 function openChat(project: Project, id: string, hasChanges: boolean): Project {
   const parent = sideChatParent(project, project.sessions.find(chat => chat.id === id))
