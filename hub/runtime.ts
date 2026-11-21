@@ -1,4 +1,4 @@
-import { deviceKind } from "./device-kind.ts"
+import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice } from "../src/shared/devices.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
@@ -205,9 +205,16 @@ export class Runtime {
         let cursor: string | null = null
         const cursors = new Set<string>()
         do {
-          const page: { data: { model: string; displayName: string; hidden: boolean; isDefault: boolean }[]; nextCursor: string | null } = await rpc.inspect("model/list", { cursor }, deadline)
+          const page: { data: {
+            model: string; displayName: string; hidden: boolean; isDefault: boolean
+            defaultReasoningEffort?: string
+            supportedReasoningEfforts?: { reasoningEffort: string }[]
+          }[]; nextCursor: string | null } = await rpc.inspect("model/list", { cursor }, deadline)
           for (const model of page.data.filter(m => !m.hidden)) {
-            const entry = { id: `${account.id}/${model.model}`, name: model.displayName, provider: account.name }
+            const entry = { id: `${account.id}/${model.model}`, name: model.displayName, provider: account.name,
+              reasoningEfforts: model.supportedReasoningEfforts?.map(option => option.reasoningEffort),
+              defaultReasoningEffort: model.defaultReasoningEffort,
+            }
             if (model.isDefault) available.unshift(entry); else available.push(entry)
           }
           cursor = page.nextCursor
@@ -233,6 +240,7 @@ export class Runtime {
   }
   start(input: RunRequest, assignment?: Assignment, injectedContext?: string) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
+    if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
     if (this.executionHosts?.pending().some(p=>p.directory===input.directory)) throw new Error("Reconcile the remote workspace operation before starting another turn")
     if (this.shuttingDown) throw new Error("Hub is shutting down")
     const previous = this.runs.get(input.id)
@@ -309,7 +317,7 @@ export class Runtime {
     // Loaded native sessions retain their MCP process across turns. Keep its scoped token stable.
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
-    const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./context-mcp.ts", import.meta.url))],
+    const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
       env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tools: { helios_context_read: { approval_mode: "approve" }, helios_assign_task: { approval_mode: "approve" }, helios_team_status: { approval_mode: "approve" }, helios_message_peer: { approval_mode: "approve" } } }
     const settings = { config: { "mcp_servers.helios_context": contextServer }, cwd: run.request.directory, model, approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: run.request.mode === "plan" ? "read-only" : "workspace-write" }
     const result = run.nativeThreadId
@@ -326,7 +334,7 @@ export class Runtime {
       environments, threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: run.context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }], model,
       approvalPolicy: "on-request", approvalsReviewer: "user",
       sandboxPolicy: run.request.mode === "plan" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", writableRoots: [run.executionDirectory ?? run.request.directory], networkAccess: false },
-      collaborationMode: { mode: run.request.mode === "plan" ? "plan" : "default", settings: { model, developer_instructions: null } },
+      collaborationMode: { mode: run.request.mode === "plan" ? "plan" : "default", settings: { model, reasoning_effort: run.request.reasoningEffort, developer_instructions: null } },
     })
     run.nativeTurnId = turn.turn.id
     run.context.delivery = "acknowledged"; run.contextStatus = "delivered"

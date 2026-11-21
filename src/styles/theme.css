@@ -19,9 +19,7 @@
   --accent-foreground: var(--foreground);
   --border: #dddddd;
   --input: #c9c9c9;
-  --ring: var(--focus-fill);
-  --focus-fill: #303030;
-  --focus-foreground: #ffffff;
+  --ring: #303030;
   --sidebar: #fafafa;
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
@@ -62,8 +60,7 @@
   --accent: #292929;
   --border: #292929;
   --input: #393939;
-  --focus-fill: #cccccc;
-  --focus-foreground: #151515;
+  --ring: #cccccc;
   --sidebar: #111111;
   --running: #ffc469;
   --running-background: #382912;

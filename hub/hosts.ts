@@ -1,7 +1,7 @@
 import { accountDevice } from "../src/shared/devices.ts"
 import { pipeline } from "node:stream/promises"
 import type { Readable } from "node:stream"
-import { SshPasswords } from "./ssh-passwords.ts"
+import { SshPasswords } from "./sshPasswords.ts"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
@@ -11,14 +11,14 @@ import { createServer, connect } from "node:net"
 import { createHash } from "node:crypto"
 import type { Store } from "./store.ts"
 import type { Host, HostInput, WorkspaceLocation } from "../src/shared/hosts.ts"
-import { remoteRuntime, quote } from "./remote-runtime.ts"
+import { remoteRuntime, quote } from "./remoteRuntime.ts"
 import { activeRun } from "../src/shared/runtime.ts"
 import { CODEX_VERSION } from "./codex.ts"
 const execute = promisify(execFile)
-export { quote } from "./remote-runtime.ts"
+export { quote } from "./remoteRuntime.ts"
 export const sshArgs = (target: string) => ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", target]
-const script = readFileSync(new URL("./remote-workspace.mjs", import.meta.url), "utf8")
-const updateScript = readFileSync(new URL("./remote-update.mjs", import.meta.url), "utf8")
+const script = readFileSync(new URL("./remoteWorkspace.mjs", import.meta.url), "utf8")
+const updateScript = readFileSync(new URL("./remoteUpdate.mjs", import.meta.url), "utf8")
 export class Hosts {
   private updating = new Set<string>()
   private savedPasswords: SshPasswords
@@ -93,7 +93,7 @@ export class Hosts {
   async call<T>(hostId: string, input: Record<string,unknown>, body?: Readable): Promise<T> {
     const host=this.host(hostId)
     try {
-      const command=remoteRuntime(host.node,["--input-type=module","-e",input.command==="setupProject"?readFileSync(new URL("./remote-project-setup.mjs",import.meta.url),"utf8"):input.command==="update"?updateScript:script,Buffer.from(JSON.stringify(input)).toString("base64")])
+      const command=remoteRuntime(host.node,["--input-type=module","-e",input.command==="setupProject"?readFileSync(new URL("./remoteProjectSetup.mjs",import.meta.url),"utf8"):input.command==="update"?updateScript:script,Buffer.from(JSON.stringify(input)).toString("base64")])
       const ssh=this.ssh(host)
       const request=execute("ssh",[...ssh.args,command],{env:ssh.env,timeout:["setupProject","update"].includes(String(input.command))?180_000:30_000,maxBuffer:32*1024*1024})
       const upload = body && pipeline(body, request.child.stdin!).catch(error => {
