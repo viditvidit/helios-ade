@@ -50,7 +50,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void> }
-  settingsPanels?: (state: DesktopState, restore: (state: DesktopState) => void) => SettingsPanels
+  settingsPanels?: (state: DesktopState, restore: (state: DesktopState) => void, hostId?: string) => SettingsPanels
   runtimeRequests?: (threadId: string) => ReactNode
   readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
@@ -59,7 +59,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const { preferences, update: updatePreferences } = usePreferences()
   const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsSection, setSettingsSection] = useState<"general" | "devices">("general")
+  const [settingsSection, setSettingsSection] = useState<"general" | "devices" | "project">("general")
   const [selectedComputer, setComputer] = useState<WorkspaceComputer>()
   const [searchOpen, setSearchOpen] = useState(false)
   const [draftWorkbench, setDraftWorkbench] = useState<string>()
@@ -200,7 +200,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   }, [desktop, running.size, persistence])
 
   const browse = useCallback(async () => {
-    if (remote) { setSettingsSection("devices"); setSettingsOpen(true); return }
+    if (remote) { setSettingsSection(desktop.directory ? "project" : "devices"); setSettingsOpen(true); return }
     if (opening || connecting) return
     setOpening(true)
     setFolderError("")
@@ -215,7 +215,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     } finally {
       setOpening(false)
     }
-  }, [remote, opening, connecting, defaultMode, defaultModel])
+  }, [desktop.directory, remote, opening, connecting, defaultMode, defaultModel])
 
   const newSession = useCallback(() => {
     if (!directory) return void browse()
@@ -451,7 +451,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                     {workingTree.actionError ? "Dismiss" : "Retry"}
                   </Button>
                 </Alert>}
-                {settingsOpen ? <SettingsPage initialSection={settingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop)} /> : session && directory
+                {settingsOpen ? <SettingsPage projectName={desktop.directory?.split("/").pop()} initialSection={settingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, selectedHostId)} /> : session && directory
                   ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
                       sourceGaps={source.gaps} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={runtimeRequests?.(session.id)}

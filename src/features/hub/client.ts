@@ -38,6 +38,12 @@ export class HubClient implements WorkspaceRunner {
     }
     return result
   }
+  async addProjectToDevice(directory: string, hostId: string, destination: string) {
+    await this.queue
+    const projectId = this.identities.get(directory)?.id
+    if (!projectId) throw new Error("Save this project in the hub before adding a device.")
+    return this.api("/devices/setup-project", { projectId, hostId, directory: destination }, AbortSignal.timeout(190_000))
+  }
   workspaceFor = (threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
     if (computer?.kind === "local") return this.localWorkspace
     if (computer?.kind === "executor") {

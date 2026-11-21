@@ -75,9 +75,9 @@ export class Hosts {
   async call<T>(hostId: string, input: Record<string,unknown>): Promise<T> {
     const host=this.host(hostId)
     try {
-      const command=remoteRuntime(host.node,["--input-type=module","-e",input.command==="update"?updateScript:script,Buffer.from(JSON.stringify(input)).toString("base64")])
+      const command=remoteRuntime(host.node,["--input-type=module","-e",input.command==="setupProject"?readFileSync(new URL("./remote-project-setup.mjs",import.meta.url),"utf8"):input.command==="update"?updateScript:script,Buffer.from(JSON.stringify(input)).toString("base64")])
       const ssh=this.ssh(host)
-      const {stdout}=await execute("ssh",[...ssh.args,command],{env:ssh.env,timeout:input.command==="update"?180_000:30_000,maxBuffer:32*1024*1024})
+      const {stdout}=await execute("ssh",[...ssh.args,command],{env:ssh.env,timeout:["setupProject","update"].includes(String(input.command))?180_000:30_000,maxBuffer:32*1024*1024})
       const result=JSON.parse(stdout); if(result.error)throw new Error(result.error); return result.result as T
     } catch(error) {
       const failure=error as {stdout?:string;stderr?:string;message?:string}

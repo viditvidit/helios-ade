@@ -10,6 +10,7 @@ import { desktopForStorage, loadDesktop } from "../sessions/workspace-state"
 import type { DesktopState } from "../sessions/workspace-state"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { WorkspaceAccessContext } from "./workspace-access"
+import { ProjectSettings } from "./project-settings"
 import { HostSettings } from "./host-settings"
 import { RemoteImportSettings } from "./remote-import-settings"
 import { ImportSettings } from "./import-settings"
@@ -58,7 +59,8 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
 
   const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
-    settingsPanels={(state, restore) => ({
+    settingsPanels={(state, restore, hostId) => ({
+      project: client && state.directory ? <ProjectSettings key={state.directory} client={client} directory={state.directory} hostId={hostId} /> : <p>Connect your hub to manage project devices.</p>,
       connections: <>
       <div className="settings-card min-w-0 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Helios hub</h3><Badge variant={client ? "success" : "neutral"}>{client ? "Connected" : "Device storage"}</Badge></div>

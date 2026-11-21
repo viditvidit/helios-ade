@@ -19,17 +19,18 @@ import { ModelPicker } from "@/components/model-picker"
 import { usePreferences } from "@/shared/preferences"
 import type { WorkspaceRunner } from "@/shared/runner"
 
-const sections = [
+const allSections = [
   { id: "general", title: "General", description: "Manage workspace preferences, appearance, terminal, and keyboard shortcuts." },
   { id: "agent", title: "Agents", description: "Manage coding agents and choose session defaults." },
   { id: "devices", title: "Devices", description: "Connect and manage remote computers." },
   { id: "connections", title: "Connections", description: "Manage your connection to the Helios hub." },
   { id: "imports", title: "Imports", description: "Bring existing coding-agent conversations into your workspace." },
   { id: "browser", title: "Browser", description: "Set preferences for the embedded preview." },
+  { id: "project", title: "Project", description: "Manage this project’s checkouts across devices." },
 ] as const
 
-type Section = typeof sections[number]["id"]
-export type SettingsPanels = Partial<Record<"agent" | "devices" | "connections" | "imports", ReactNode>>
+type Section = typeof allSections[number]["id"]
+export type SettingsPanels = Partial<Record<"agent" | "devices" | "connections" | "imports" | "project", ReactNode>>
 const themes = [
   { value: "system", label: "System", icon: ComputerIcon },
   { value: "light", label: "Light", icon: Sun01Icon },
@@ -93,9 +94,11 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   )
 }
 
-export function SettingsPage({ runner, close, nativeOverlay, panels, connecting, initialSection = "general" }: {
-  runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean; panels?: SettingsPanels; connecting?: boolean; initialSection?: Section
+export function SettingsPage({ runner, close, nativeOverlay, panels, connecting, projectName, initialSection = "general" }: {
+  runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean; panels?: SettingsPanels; connecting?: boolean; initialSection?: Section; projectName?: string
 }) {
+  const sections = allSections.filter(section => section.id !== "project" || projectName).map(section =>
+    section.id === "project" ? { ...section, title: projectName! } : section)
   const { preferences: prefs, update, reset, storageError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const heading = useRef<HTMLHeadingElement>(null)
@@ -180,7 +183,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                   <PreferenceSelect id="preference-density" value={prefs.density} options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} onChange={(density) => update({ density })} />
                 </SettingRow>
               </FieldGroup></section>}
-              {(id === "agent" || id === "devices" || id === "connections" || id === "imports") && panels?.[id]}
+              {(id === "agent" || id === "devices" || id === "connections" || id === "imports" || id === "project") && panels?.[id]}
               {id === "agent" && <FieldGroup className="settings-card gap-0">
                 <SettingRow title="Runner status" description={runner ? "Helios sends prompts to the connected runner." : "You can draft prompts while a runner is disconnected."}>
                   <Badge variant={runner ? "success" : "neutral"}>{runner ? "Connected" : "Disconnected"}</Badge>
