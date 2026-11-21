@@ -1,0 +1,59 @@
+# Context and linked history
+
+[Internals guide](README.md) · [Run lifecycle](run-lifecycle.md)
+
+One conversation can show work from several provider sessions. Each participant owns a binding to a native session. Helios keeps the account and native ID together, so returning to a participant resumes only that account's session. The shared transcript is the source for handoffs.
+
+## Handoffs
+
+The hub records settled turns as attributed context items with ordered positions. Each participant stores the highest position it has acknowledged. For a new turn, the hub reads items after that position. A participant with an existing native session receives new peer work and can rely on its provider for its own earlier messages.
+
+```mermaid
+flowchart LR
+    T["Recorded work in the shared chat"]
+    C["Participant's acknowledged position"]
+    G["Current checkout's Git status and diff summaries"]
+    P["Bounded packet of attributed excerpts"]
+    U["Current user message"]
+    A["Selected provider session"]
+    T --> P
+    C --> P
+    G --> P
+    P -->|"Quoted evidence"| A
+    U -->|"Current request"| A
+    A -. Read specific originals .-> T
+```
+
+The packet includes the original objective when available, the current checkout's Git head and change summaries, and recent relevant turns. The builder targets a 24,000-character budget and marks omitted or shortened items with identities the agent can use to retrieve the originals. If Git metadata is unavailable, the packet says so. It describes the checkout at the time of preparation. Any actual file reads happen in the execution folder.
+
+For example, on the first Codex turn after a Cursor diagnosis, Codex receives recent Cursor work as quoted evidence. When you switch back to Cursor after Codex changes the code, Cursor resumes its own conversation and receives new peer work since its last acknowledged position. If Codex wrote on a different computer, the receiving agent gets context about that work and a snapshot of its own checkout. The changed files still need to reach that checkout separately.
+
+The position advances after the runtime acknowledges context delivery. Native commands that bypass the packet leave that context pending. Side chats include excerpts from their parent on the first turn and can read the original parent transcript. [Context builder](../../hub/context.ts) · [Participant cursor](../../hub/participants.ts)
+
+## Reading original evidence
+
+The hub starts a scoped helper for providers that can use the context bridge. During an active run, `helios_context_read` can page through shared items by position or read a specific item by ID and offset. A parent side-chat relationship or a linked source in the same project lets the agent request that transcript. A link identifies the source even when several account homes contain the same native ID.
+
+The bridge also supplies Team operations, such as asking a read-only peer or, for the chat's lead, assigning bounded work. An expired or uncertain run loses access. On a device-owned run, the owning hub relays shared context calls through the coordinating hub, because the shared chat is stored there. Outstanding remote context calls can expire while disconnected, leaving the native agent with context it already received. [Context bridge](../../hub/contextMcp.ts) · [Device relay](../../hub/deviceRuns.ts)
+
+## Source discovery
+
+**Import chats** asks connected accounts for history that matches projects already added. Codex uses its native history index. Cursor and Antigravity must advertise both listing and transcript loading over ACP. The hub collects discovery results before checking the workspace revision and writing links in one transaction.
+
+| Source case | How Helios handles it |
+| --- | --- |
+| Local source belongs to an added project | Match the canonical working directory and add a link to that project. |
+| Local source refers to a folder outside the added projects | Skip the source. Open that folder as a project and run the import to link its chats. |
+| Source is on a connected device | Match the source directory against that device's explicit project mapping. |
+| History is already linked or bound to a managed participant | Deduplicate by source provenance or the account and native-session binding. |
+| Provider or device is temporarily unavailable | Keep existing links and report discovery warnings. A previously read ACP source can use its last cached transcript. |
+
+For example, suppose `native-42` appears in two independent account homes. The account or source provenance distinguishes the two sessions. Repeated refreshes of one account keep a single link for its original source. The shared thread uses a Helios ID. The import stores the source provider, host, account home, and native ID. [Discovery and replay](../../hub/providerHistory.ts) · [Import records](../../hub/store.ts)
+
+## Continue an old conversation
+
+The first managed reply to a linked Codex chat verifies the account home, native thread, and checkout before binding the original session. Helios can then show the original transcript followed by managed turns in the same chat. A device verifies its own session and mapping when it owns execution.
+
+ACP replay instead loads a readable transcript. **Continue in a new Helios session** copies the visible history into a fresh chat. The provider opens a new native session at the first send with that retained history available to the context builder. A cloned chat and an imported source have separate Helios identities. Native tool results and attachments may be missing from the replay. [User steps for opening history](../user/agents-and-chats.md#open-linked-history)
+
+Next, [trace workspace selection and Team assignments](workspaces-and-team.md).

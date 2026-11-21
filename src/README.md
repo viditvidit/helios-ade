@@ -1,11 +1,6 @@
 # Renderer
 
-The React renderer composes the desktop shell and owns the workspace UI.
-[`main.tsx`](main.tsx) mounts the router and preferences provider, then opens
-[HubWorkspace](features/Hub/HubWorkspace.tsx). The [app shell](app/Desktop.tsx)
-coordinates navigation, the selected project and computer, and workspace panes.
-The titlebar's workbench toggle saves one visibility preference for draft and
-started chats.
+The React renderer composes the desktop shell and owns the workspace UI. [`main.tsx`](main.tsx) mounts the router and preferences provider, then opens [HubWorkspace](features/Hub/HubWorkspace.tsx). The [app shell](app/Desktop.tsx) coordinates navigation, the selected project and computer, and workspace panes. The titlebar's workbench toggle saves one visibility preference for draft and started chats.
 
 | Feature | What it owns |
 | --- | --- |
@@ -16,7 +11,4 @@ started chats.
 | [Terminal](features/Terminal/README.md) | Shell dock, input, and output. |
 | [Workbench](features/Workbench/README.md) | Files, Git changes, search, and browser preview. |
 
-`components/ui` contains the UI primitives. Reusable Helios controls live in
-`components`. `shared` holds the runner contract, cross-feature types, and
-preferences. `styles` owns the theme and global styles. Use the owning feature's
-existing `index.ts` when it exposes the needed symbol.
+`components/ui` contains the UI primitives. Reusable Helios controls live in `components`. `shared` holds the runner contract, cross-feature types, and preferences. `styles` owns the theme and global styles. Use the owning feature's existing `index.ts` when it exposes the needed symbol.
