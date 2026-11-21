@@ -35,6 +35,7 @@ pub fn run() {
             dev_hub_token,
             project::project_files,
             project::project_file,
+            project::chat_image,
             project::project_search,
             project::project_changes,
             project::project_diff,

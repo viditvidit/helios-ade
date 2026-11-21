@@ -6,6 +6,7 @@ import type { SavedTurn } from "../src/shared/hub.ts"
 import { codexIndex, internalSource } from "./codex-index.ts"
 import { codexItem, type SourceMessage } from "./codex-items.ts"
 import { readCodexHistory, readCodexLines } from "./codex-history.ts"
+import { isRasterImageData } from "../src/shared/chat-images.ts"
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex")
 class HiddenTranscript extends Error {}
@@ -43,6 +44,7 @@ export class CodexImporter implements ProviderImporter {
     const nativeMessages: SourceMessage[] = []
     const completedIds = new Set<string>()
     const fallback: typeof messages = []
+    const normalized = (text: string) => text.replace(/<image\b[^>]*>[\s\S]*?<\/image>/g, "").replace(/\s+/g, " ").trim()
     for await (const line of transcript.lines) {
       if (!line.trim()) continue
       let record
@@ -64,10 +66,11 @@ export class CodexImporter implements ProviderImporter {
           if (id) completedIds.add(id)
         }
       } else if (record.type === "response_item" && p.type === "message" && ["user", "assistant"].includes(p.role)) {
-        const parts: { text?: unknown }[] = Array.isArray(p.content) ? p.content : []
+        const parts: { text?: unknown; type?: string; image_url?: unknown }[] = Array.isArray(p.content) ? p.content : []
         const text = parts.filter(v => v && typeof v.text === "string").map(v => v.text).join("\n")
-        if (parts.some(v => !v || typeof v.text !== "string")) gaps.add("Some attachments cannot be displayed.")
-        if (text && !(p.role === "user" && contextMessage(text))) messages.push({ role: p.role, text, time: Number.isFinite(time) ? time : undefined, phase: p.role === "assistant" && p.phase === "commentary" ? "commentary" : undefined })
+        const images = p.role === "user" ? parts.flatMap(part => part?.type === "input_image" && isRasterImageData(part.image_url) ? [part.image_url] : []) : []
+        if (parts.some(v => !v || (typeof v.text !== "string" && !images.includes(String(v.image_url))))) gaps.add("Some attachments cannot be displayed.")
+        if ((text || images.length) && !(p.role === "user" && contextMessage(text))) messages.push({ role: p.role, text, ...(images.length ? { images } : {}), time: Number.isFinite(time) ? time : undefined, phase: p.role === "assistant" && p.phase === "commentary" ? "commentary" : undefined })
       } else if (record.type === "response_item" && p.type === "reasoning") {
         const summary = Array.isArray(p.summary) ? p.summary.flatMap((part: { text?: unknown } | null) => typeof part?.text === "string" ? [part.text] : []).join("\n\n") : ""
         if (summary) messages.push({ role: "assistant", text: summary, time: Number.isFinite(time) ? time : undefined, phase: "reasoning" })
@@ -78,7 +81,18 @@ export class CodexImporter implements ProviderImporter {
     if (!nativeId || nativeId.length > 200) throw new Error("Transcript has no valid native conversation ID")
     // Prefer native items only when they cover the visible user history too.
     // Native UserMessage items keep attachments separately from the prompt text.
-    const normalized = (text: string) => text.replace(/<image\b[^>]*>[\s\S]*?<\/image>/g, "").replace(/\s+/g, " ").trim()
+    const sourcePrompts = new Map<string, SourceMessage[]>()
+    for (const message of messages.filter(item => item.role === "user")) {
+      const key = normalized(message.text)
+      const matches = sourcePrompts.get(key) ?? []
+      matches.push(message)
+      sourcePrompts.set(key, matches)
+    }
+    for (const message of nativeMessages.filter(item => item.role === "user")) {
+      const original = sourcePrompts.get(normalized(message.text))?.shift()
+      if (original?.images) message.images = original.images
+      if (original && /<image\b|^Image attachment: true$/m.test(original.text)) message.text = original.text
+    }
     const nativePrompts = new Set(nativeMessages.filter(message => message.role === "user").map(message => normalized(message.text)))
     if (nativePrompts.size && messages.filter(message => message.role === "user").every(message => nativePrompts.has(normalized(message.text)))
       && nativeMessages.some(message => message.role === "assistant" && message.text && !message.phase)) messages = nativeMessages
@@ -110,7 +124,7 @@ export class CodexImporter implements ProviderImporter {
     if (!messages.length) gaps.add("No accessible user or assistant messages were found.")
     const turns: SavedTurn[] = []
     for (const message of messages) {
-      if (message.role === "user" || !turns.length) turns.push({ id: `import-${hash(JSON.stringify([root, nativeId, turns.length]))}`, prompt: message.role === "user" ? message.text : "[Earlier prompt unavailable]", parts: [], startedAt: message.time })
+      if (message.role === "user" || !turns.length) turns.push({ id: `import-${hash(JSON.stringify([root, nativeId, turns.length]))}`, prompt: message.role === "user" ? message.text : "[Earlier prompt unavailable]", parts: [], images: message.images, startedAt: message.time })
       if (message.role === "assistant") turns[turns.length - 1].parts.push(message.part ?? { type: "text", text: message.text, ...(message.phase ? { phase: message.phase } : {}) })
       if (!title && message.role === "user") title = message.text.trim().split("\n")[0].slice(0, 120)
     }

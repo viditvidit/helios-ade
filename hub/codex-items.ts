@@ -1,6 +1,6 @@
 import type { TranscriptPart } from "../src/shared/runner.ts"
 
-export type SourceMessage = { role: string; text: string; time?: number; phase?: "commentary" | "reasoning"; part?: TranscriptPart }
+export type SourceMessage = { role: string; text: string; images?: string[]; time?: number; phase?: "commentary" | "reasoning"; part?: TranscriptPart }
 const textContent = (value: unknown): string => typeof value === "string" ? value : Array.isArray(value)
   ? value.map(part => typeof part === "string" ? part : typeof part?.text === "string" ? part.text : "").filter(Boolean).join("\n\n") : ""
 

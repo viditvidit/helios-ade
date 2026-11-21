@@ -1,11 +1,28 @@
-import { memo } from "react"
+import { createContext, memo, useContext } from "react"
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Badge } from "@/components/ui/badge"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { FileTypeIcon } from "@/features/workbench/file-types"
+import { isRasterImageData } from "@/shared/chat-images"
+import { ChatImage, isImagePath } from "./chat-image"
 
 const plugins = [remarkGfm]
+export const MessageFiles = createContext<{ directory: string; open: (path: string, directory?: string) => void } | undefined>(undefined)
+
+const withoutLine = (path: string) => path.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "")
+
+function fileTarget(path: string, directory: string) {
+  const root = directory.replaceAll("\\", "/").replace(/\/$/, "")
+  const file = withoutLine(path).replaceAll("\\", "/")
+  const absolute = /^(?:[a-z]:\/|\/)/i.test(file)
+  const parts = (absolute ? file.replace(/^(?:[a-z]:)?\//i, "") : file.replace(/^\.\//, "")).split("/")
+  if (parts.some(part => !part || part === "." || part === ".." || part === ".git")) return
+  if (file.startsWith(`${root}/`)) return { path: file.slice(root.length + 1) }
+  if (!absolute) return { path: parts.join("/") }
+  // Use the same native preview for a file deliberately clicked outside the project.
+  return { path: parts.at(-1)!, directory: file.slice(0, file.lastIndexOf("/") + 1) }
+}
 
 function filePath(href: string) {
   if (/^(?:https?:|mailto:|#|\/\/)/i.test(href)) return
@@ -14,34 +31,57 @@ function filePath(href: string) {
 }
 
 function FileMention({ path }: { path: string }) {
+  const files = useContext(MessageFiles)
+  const target = files && fileTarget(path, files.directory)
   const name = path.split(/[\\/]/).at(-1) || path
   return <Tooltip>
     <TooltipTrigger asChild>
-      <Badge variant="secondary" tabIndex={0} aria-label={`File: ${path}`} className="max-w-full whitespace-normal align-middle">
-        <FileTypeIcon path={path.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "")} /><span className="wrap-anywhere">{name}</span>
+      <Badge variant="secondary" asChild={Boolean(target)} tabIndex={target ? undefined : 0} className="file-mention max-w-full whitespace-normal align-middle">
+        {target && files ? <button type="button" onClick={() => files.open(target.path, target.directory)} aria-label={`Preview ${path}`}>
+          <FileTypeIcon path={withoutLine(path)} /><span className="wrap-anywhere">{name}</span>
+        </button> : <><FileTypeIcon path={withoutLine(path)} /><span className="wrap-anywhere">{name}</span></>}
       </Badge>
     </TooltipTrigger>
     <TooltipContent className="wrap-anywhere motion-reduce:animate-none">{path}</TooltipContent>
   </Tooltip>
 }
 
-// Convert Codex's attachment envelopes for display only; never read their paths.
-function displayText(text: string) {
+export function messageAttachments(text: string, embedded: string[] = []) {
+  const images = embedded.map((source, index) => ({ source, alt: `Attached image ${index + 1}` }))
+  let matchedEmbedded = 0
   const mentioned = new Set<string>()
-  const link = (path: string) => `[${(path.split(/[\\/]/).at(-1) || path).replace(/[\[\]\\]/g, "\\$&")}](${encodeURI(path).replace(/[()]/g, c => c === "(" ? "%28" : "%29")})`
-  return text.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g).map((part, index) => {
+  const link = (path: string, image: boolean) => {
+    if (mentioned.has(path)) return ""
+    mentioned.add(path)
+    const name = path.split(/[\\/]/).at(-1) || path
+    if (image) {
+      if (matchedEmbedded < embedded.length) images[matchedEmbedded++].alt = name
+      else images.push({ source: path, alt: name })
+      return ""
+    }
+    const url = encodeURI(path).replace(/[()#?]/g, char => `%${char.charCodeAt(0).toString(16)}`)
+    return `[${name.replace(/[\[\]\\]/g, "\\$&")}](${url})`
+  }
+  const body = text.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g).map((part, index) => {
     if (index % 2) return part
+    const imagePaths = new Set([...part.matchAll(/<image\b[^>]*\bpath="([^"]+)"[^>]*>/g)].map(match => match[1]))
     return part.replace(/(?:^|\n)# Files mentioned by the user:\s*\n([\s\S]*?)\n## My request:\s*\n/g, (block, files: string) => {
-      const paths = [...files.matchAll(/^## .+?: (\/[^\n]+)\s*$/gm)].map(match => match[1].trim())
-      if (!paths.length) return block
-      for (const path of paths) mentioned.add(path)
-      return `\n${paths.map(link).join(" ")}\n\n`
-    }).replace(/<image\b[^>]*\bpath="([^"]+)"[^>]*>[\s\S]*?<\/image>/g, (_block, path: string) => {
-      if (mentioned.has(path)) return ""
-      mentioned.add(path)
-      return link(path)
-    })
+      const entries = [...files.matchAll(/^## .+?: (\/[^\n]+)(?:\nImage attachment: (true))?/gm)]
+      if (!entries.length) return block
+      return `\n${entries.map(([, value, imageFlag]) => {
+        const path = value.trim()
+        return link(path, Boolean(imageFlag) || imagePaths.has(path) || isImagePath(path))
+      }).filter(Boolean).join("\n\n")}\n\n`
+    }).replace(/<image\b[^>]*\bpath="([^"]+)"[^>]*>[\s\S]*?<\/image>/g, (_block, path: string) => link(path, true))
   }).join("")
+  return { body, images }
+}
+
+function MarkdownImage({ source, alt }: { source?: string; alt: string }) {
+  const files = useContext(MessageFiles)
+  const path = source && filePath(source)
+  if (path || isRasterImageData(source)) return <ChatImage directory={files?.directory} source={path || source!} alt={alt} />
+  return <span>{alt}</span>
 }
 
 // Stable component types keep file chips mounted during polling and scroll updates.
@@ -51,15 +91,12 @@ const markdownComponents: Components = {
     const path = href && filePath(href)
     return path ? <FileMention path={path} /> : <span>{children}</span>
   },
-  img: ({ src, alt }) => {
-    const path = typeof src === "string" && filePath(src)
-    return path ? <FileMention path={path} /> : <span>{alt || "Attachment"}</span>
-  },
+  img: ({ src, alt }) => <MarkdownImage source={typeof src === "string" ? src : undefined} alt={alt || "Attachment"} />,
 }
-const transformUrl = (url: string) => filePath(url) ? url : defaultUrlTransform(url)
+const transformUrl = (url: string) => filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
 
 export const MessageText = memo(function MessageText({ text }: { text: string }) {
   return <div className="message-markdown">
-    <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={markdownComponents}>{displayText(text)}</Markdown>
+    <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={markdownComponents}>{text}</Markdown>
   </div>
 })

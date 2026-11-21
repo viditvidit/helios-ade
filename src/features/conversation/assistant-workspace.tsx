@@ -94,7 +94,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
     <div className="conversation-viewport">
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
-        <ConversationTimeline turns={session.turns} running={running} />
+        <ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)} />
         {ready && changeCount > 0 && <div className="review-summary">
           <Icon icon={GitPullRequestIcon} />
           <div><strong>Changes ready to review</strong><p>{changeCount} {changeCount === 1 ? "file" : "files"} changed</p></div>
