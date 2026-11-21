@@ -3,6 +3,8 @@ import { mkdirSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Assignment } from "../src/shared/team.ts"
+import type { Hosts } from "./hosts.ts"
+import { CODEX_VERSION } from "./codex.ts"
 import { Participants } from "./participants.ts"
 import { SharedContext } from "./context.ts"
 import type { ContextPacket, ParticipantInput } from "../src/shared/participants.ts"
@@ -21,6 +23,8 @@ export class Runtime {
   participantWorkspace: (id: string) => string | undefined = () => undefined
   readonly participants: Participants
   readonly context: SharedContext
+  private executionHosts?: Hosts
+  private environments = new Set<string>()
   private contextTokens = new Map<string, string>()
   private owner: DatabaseSync
   private recovering = true
@@ -32,8 +36,9 @@ export class Runtime {
   private directory: string
   private store: Store
   private binary = process.env.HELIOS_CODEX_BIN ?? "codex"
-  constructor(store: Store, directory: string) {
-    this.store = store; this.directory = directory
+  constructor(store: Store, directory: string, hosts?: Hosts) {
+    this.store = store; this.directory = directory; this.executionHosts = hosts
+    if (hosts) hosts.lost = id => { for (const run of this.runs.values()) if (run.hostId === id && activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = "SSH connection lost. Reconcile the remote outcome before continuing."; this.persist(run) } }
     // Separate SQLite lock is released by the OS after a crash; no stale PID files.
     this.owner = new DatabaseSync(join(directory, "runtime-owner.sqlite"))
     this.owner.exec("CREATE TABLE IF NOT EXISTS owner(id INTEGER); BEGIN EXCLUSIVE;")
@@ -163,6 +168,7 @@ export class Runtime {
     if (!pending) {
       pending = Codex.verify(this.binary).then(() => new Codex(this.binary, account.home, frame => this.receive(accountId, frame), error => {
         this.processes.delete(accountId)
+        for (const key of this.environments) if (key.startsWith(`${accountId}:`)) this.environments.delete(key)
         for (const run of this.runs.values()) if (run.accountId === accountId && activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = error.message; this.clearApprovals(run.id); this.persist(run) }
       }))
       this.processes.set(accountId, pending)
@@ -209,6 +215,7 @@ export class Runtime {
   }
   start(input: RunRequest, assignment?: Assignment) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
+    if (this.executionHosts?.pending().some(p=>p.directory===input.directory)) throw new Error("Reconcile the remote workspace operation before starting another turn")
     if (this.shuttingDown) throw new Error("Hub is shutting down")
     const previous = this.runs.get(input.id)
     if (previous) { if (JSON.stringify(previous.request) !== JSON.stringify(input)) throw new Error("Run identity reused"); return this.view() }
@@ -220,11 +227,13 @@ export class Runtime {
     const accountId = input.modelId.split("/")[0]
     if (!this.accounts().some(a => a.id === accountId) || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
+    const execution = this.executionHosts?.location(input.threadId)
+    if (execution && assignment && !assignment.senderId) throw new Error("Remote contributor worktrees are not supported yet; use sequential participants on this host")
     const member = this.participants.resolve(input.threadId, input.participantId, input.modelId)
     if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
-    const run: StoredRun = { id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+    const run: StoredRun = { hostId: execution?.hostId, executionDirectory: execution?.directory, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, senderName: assignment?.senderName, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: previousMember.participantName ?? "Codex" } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
@@ -233,13 +242,31 @@ export class Runtime {
   }
   private async launch(run: StoredRun) {
     const member = this.participants.list(run.threadId).find(p => p.id === run.participantId)!
-    run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.request.directory)
+    const remoteContext = run.hostId ? JSON.stringify(await this.executionHosts!.call(run.hostId, { command: "context", directory: run.executionDirectory })) : undefined
+    run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.executionDirectory ?? run.request.directory, remoteContext)
     if (run.state !== "starting") return
     run.contextStatus = "ready"; this.persist(run)
     const rpc = await this.process(run.accountId)
     if (run.state !== "starting") return
     run.runtimePid = rpc.pid; this.persist(run)
     const model = run.request.modelId.slice(run.accountId.length + 1)
+    let environments: {environmentId: string; cwd: string; runtimeWorkspaceRoots: string[]}[] = []
+    if (run.hostId) {
+      const hosts = this.executionHosts!, host = hosts.host(run.hostId)
+      const credentials = await hosts.credentials(host.id)
+      if (credentials.version !== `codex-cli ${CODEX_VERSION}`) throw new Error(`Remote executor requires Codex ${CODEX_VERSION}`)
+      const port = await hosts.tunnel(host.id, host.executorPort), environmentId = `helios-${host.id}`
+      const key = `${run.accountId}:${environmentId}:${port}`
+      if (!this.environments.has(key)) {
+        await rpc.request("environment/add", { environmentId, execServerUrl: `ws://127.0.0.1:${port}`, authBearerToken: credentials.token, connectTimeoutMs: 8000 })
+        await rpc.request("environment/info", { environmentId })
+        this.environments.add(key)
+      }
+      const health = await rpc.request<{status: string}>("environment/status", { environmentId })
+      if (health.status !== "ready") throw new Error("Remote executor unavailable; no local fallback was started")
+      environments = [{ environmentId, cwd: run.executionDirectory!, runtimeWorkspaceRoots: [run.executionDirectory!] }]
+    }
+    if (run.state !== "starting") return
     // Loaded native sessions retain their MCP process across turns. Keep its scoped token stable.
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
@@ -257,9 +284,9 @@ export class Runtime {
     if (run.state !== "starting") return
     run.state = "running"; run.dispatched = true; this.persist(run)
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
-      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: run.context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }], model,
+      environments, threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: run.context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }], model,
       approvalPolicy: "on-request", approvalsReviewer: "user",
-      sandboxPolicy: run.request.mode === "plan" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", writableRoots: [run.request.directory], networkAccess: false },
+      sandboxPolicy: run.request.mode === "plan" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", writableRoots: [run.executionDirectory ?? run.request.directory], networkAccess: false },
       collaborationMode: { mode: run.request.mode === "plan" ? "plan" : "default", settings: { model, developer_instructions: null } },
     })
     run.nativeTurnId = turn.turn.id

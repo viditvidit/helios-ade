@@ -1,4 +1,5 @@
-import { Channel, invoke } from "@tauri-apps/api/core"
+import { useWorkspaceAccess } from "@/features/hub/workspace-access"
+import { Channel } from "@tauri-apps/api/core"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
 import type { ITheme } from "@xterm/xterm"
@@ -42,11 +43,9 @@ function nextOwner() {
   return previousOwner
 }
 
-function control(sessionId: string, owner: number, action: TerminalAction) {
-  return invoke<void>("terminal_control", { sessionId, owner, action })
-}
-
 export default function TerminalPane({ sessionId, directory, hide }: { sessionId: string; directory: string; hide: () => void }) {
+  const { invoke, label } = useWorkspaceAccess()
+  const control = (sessionId: string, owner: number, action: TerminalAction) => invoke<void>("terminal_control", {sessionId, owner, action})
   const { preferences, dark } = usePreferences()
   const { terminalFont, terminalScrollback, terminalCursor, terminalBlink } = preferences
   const options = useRef<Pick<Terminal["options"], "theme" | "fontSize" | "scrollback" | "cursorStyle" | "cursorBlink">>({})
@@ -173,7 +172,7 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
       terminal.dispose()
       if (attachment) void attachment.then(() => control(sessionId, id, { kind: "detach" })).catch(() => {})
     }
-  }, [sessionId, directory, revision])
+  }, [sessionId, directory, revision, invoke])
 
   async function restart() {
     setRestarting(true)
@@ -195,7 +194,7 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
       <header className="pane-heading terminal-heading">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="pane-title shrink-0"><Icon icon={ComputerTerminal01Icon} />Terminal</span>
-          <span className="terminal-directory truncate" title={directory}>{projectName(directory)}</span>
+          <span className="terminal-directory truncate" title={directory}>{label(directory)} · {projectName(directory)}</span>
         </div>
         <div className="flex min-w-0 items-center gap-1">
           {status && <span className="truncate px-1 text-xs text-muted-foreground" role="status">{status}</span>}

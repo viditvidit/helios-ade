@@ -45,13 +45,13 @@ export class SharedContext {
     return JSON.stringify({ itemId: item.id, position: item.sequence, user: item.turn.prompt, images: item.turn.images,
       participant: item.turn.participantName ?? "Codex", response: item.turn.parts, error: item.turn.error, stopped: item.turn.stopped })
   }
-  async prepare(threadId: string, participant: Participant, cursor: number, directory: string): Promise<ContextPacket> {
+  async prepare(threadId: string, participant: Participant, cursor: number, directory: string, remoteSnapshot?: string): Promise<ContextPacket> {
     const items = this.items(threadId)
     const through = items.at(-1)?.sequence ?? 0
     const unseen = items.filter(item => item.sequence > cursor && (!participant.nativeId || item.participantId !== participant.id))
     // ponytail: deterministic, bounded excerpts; original evidence stays available through the reader.
-    let workspace = "Git metadata unavailable; inspect the workspace before editing."
-    try {
+    let workspace = remoteSnapshot ?? "Git metadata unavailable; inspect the workspace before editing."
+    if (!remoteSnapshot) try {
       const options = { cwd: directory, timeout: 3000, maxBuffer: 256 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } }
       const [head, status, unstaged, staged] = await Promise.all([
         execute("git", ["rev-parse", "HEAD"], options), execute("git", ["status", "--porcelain=v1", "--untracked-files=normal"], options),

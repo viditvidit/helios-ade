@@ -9,6 +9,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { desktopForStorage, loadDesktop } from "../sessions/workspace-state"
 import type { DesktopState } from "../sessions/workspace-state"
 import type { WorkspaceRunner } from "@/shared/runner"
+import { WorkspaceAccessContext } from "./workspace-access"
+import { HostSettings } from "./host-settings"
 import { ImportSettings } from "./import-settings"
 import { HubClient } from "./client"
 import { RuntimeRequests, RuntimeSettings, useRuntimeControls } from "./runtime-controls"
@@ -27,6 +29,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [token, setToken] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [, hostChanged] = useState(0)
   const controls = useRuntimeControls(client)
 
   useEffect(() => {
@@ -52,7 +55,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
 
   if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
 
-  return <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
+  const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
     agentSettings={(state, restore) => <>
       <div className="settings-card min-w-0 p-4">
@@ -69,6 +72,8 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
         </form>}
       </div>
       {client && <RuntimeSettings client={client} controls={controls} />}
+      {client && <HostSettings client={client} state={state} changed={() => hostChanged(v=>v+1)} />}
       {client && <ImportSettings client={client} accounts={controls.catalog.accounts} state={state} restore={restore} lock={setBusy} />}
     </>} />
+  return client ? <WorkspaceAccessContext.Provider value={client.workspace}>{desktop}</WorkspaceAccessContext.Provider> : desktop
 }

@@ -38,6 +38,7 @@ export class Team {
       for (const key of ["threadId", "leadId", "workerId", "prompt", "mode"] as const) if (previous[key] !== input[key]) throw new Error("Assignment identity reused")
       return this.list(input.threadId)
     }
+    if (this.store.db.prepare("SELECT 1 FROM workspace_locations l JOIN threads t ON t.project_id=l.project_id WHERE t.id=?").get(input.threadId)) throw new Error("Remote contributors are not available; use sequential participants or read-only peers")
     const members = this.runtime.participants.list(input.threadId)
     if (!members.length || members[0].id !== input.leadId) throw new Error("The first participant leads this chat")
     if (input.workerId === input.leadId || !members.some(p => p.id === input.workerId)) throw new Error("Choose another participant as worker")

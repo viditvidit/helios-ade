@@ -2,6 +2,7 @@ import { AlertCircleIcon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, G
 import { useChatScroll } from "./use-chat-scroll"
 import { useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
+import { useWorkspaceAccess } from "@/features/hub/workspace-access"
 import { TeamPanel } from "./team-panel"
 import { ParticipantPicker, useParticipants } from "./participant-picker"
 import type { ReactNode } from "react"
@@ -45,6 +46,7 @@ type Props = {
 }
 
 export function AssistantWorkspace({ directory, branch, session, runner, running, loading, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, stop, reviewChanges }: Props) {
+  const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
   const { scroller, transcript, atLatest, latest, events } = useChatScroll(session.id, empty)
@@ -67,7 +69,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
     <div className="session-metadata">
       <span title={directory}><Icon icon={Folder01Icon} size={15} />{projectName(directory)}</span>
       {branch && <WorkspaceBranch branch={branch} />}
-      <span><Icon icon={ComputerTerminal01Icon} size={14} />Local</span>
+      <span><Icon icon={ComputerTerminal01Icon} size={14} />{workspaceAccess.label(directory)}</span>
     </div>
   </header>
 
@@ -81,6 +83,7 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
     </p>}
     {member && !models.length && <p className="mb-2 text-xs text-muted-foreground">No models available for this participant. Check its connection in Settings → Agent.</p>}
     {runner?.team && <div className="mb-2"><TeamPanel access={runner.team} threadId={session.id} members={participants.members} /></div>}
+    {workspaceAccess.label(directory) !== "Local" && <p className="mb-2 text-xs text-muted-foreground">Execution · {workspaceAccess.label(directory)}</p>}
     {runtimeRequests}
     <form aria-label="Prompt composer" onSubmit={(event) => {
       event.preventDefault()
