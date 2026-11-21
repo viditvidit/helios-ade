@@ -1,5 +1,5 @@
 import { accountDevice } from "../src/shared/devices.ts"
-import { TeamWorkspaces } from "./team-devices.ts"
+import { TeamWorkspaces } from "./teamDevices.ts"
 import { join } from "node:path"
 import { realpathSync } from "node:fs"
 import type { Store } from "./store.ts"

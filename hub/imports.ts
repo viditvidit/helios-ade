@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { realpath, stat } from "node:fs/promises"
 import { isAbsolute } from "node:path"
-import { CodexImporter } from "./codex-import.ts"
+import { CodexImporter } from "./codexImport.ts"
 import { Conflict, type Store } from "./store.ts"
 import type { Runtime } from "./runtime.ts"
 import type { ImportSelection } from "../src/shared/imports.ts"
