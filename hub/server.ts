@@ -95,7 +95,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -176,6 +176,7 @@ const server = createServer(async (request, response) => {
           case "/accounts": result = runtime.addAccount(input.name); break
           case "/imports/discover": result = await imports.discover(input.accountId); break
           case "/imports/codex": result = await imports.import(input); break
+          case "/imports/resume": result = await imports.resume(input); break
           case "/accounts/rename": result = await runtime.renameAccount(input.id, input.name); break
           case "/accounts/remove": result = await runtime.removeAccount(input.id); break;
           case "/accounts/restore": result = await runtime.restoreAccount(input.id); break;

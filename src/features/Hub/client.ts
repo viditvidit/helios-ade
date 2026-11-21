@@ -146,6 +146,16 @@ export class HubClient implements WorkspaceRunner {
     const result = await this.api<import("@/shared/imports").SourceChat>(`/imports/read?id=${encodeURIComponent(id)}`, undefined, signal ?? null)
     return {...result, readImage: (path: string) => this.api<string>("/imports/remote/image",{id,path})}
   }
+  resumeSource: NonNullable<WorkspaceRunner["resumeSource"]> = (threadId, modelId) => {
+    const queue = this.queue
+    const resume = queue.then(async () => {
+      const result = await this.api<import("@/shared/imports").SourceContinuation>("/imports/resume", { threadId, modelId, expectedRevision: this.revision })
+      this.revision = result.revision
+      return result
+    })
+    this.queue = queue.then(() => resume.then(() => {}, () => {}))
+    return resume
+  }
   async linkRemote(local: DesktopState, sourceId: string, projectId: string, keys: string[]) {
     await this.save(local)
     const snapshot = await this.api<HubSnapshot>("/imports/remote/link", {sourceId,projectId,keys,expectedRevision:this.revision})

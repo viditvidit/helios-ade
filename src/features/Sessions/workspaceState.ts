@@ -47,8 +47,8 @@ export type SessionEdit = Partial<Session> | ((session: Session) => Partial<Sess
 
 export function sessionStatus(session: Session, running: boolean) {
   if (running) return { label: "Running", tone: "running" }
-  if (session.importInfo) return { label: "Codex chat", tone: "neutral" }
   const turn = session.turns.at(-1)
+  if (session.importInfo && (session.importInfo.continuation === "history-only" || !turn || turn.id.startsWith("import-"))) return { label: "Codex chat", tone: "neutral" }
   if (!turn) return { label: "Draft", tone: "neutral" }
   if (turn.error) return { label: "Failed", tone: "error" }
   if (turn.stopped) return { label: "Stopped", tone: "neutral" }

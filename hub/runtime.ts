@@ -189,42 +189,42 @@ export class Runtime {
     }
     return pending
   }
+  private async accountModels(account: AccountView) {
+    const available: Catalog["models"] = []
+    const deadline = Date.now() + 20_000
+    try {
+      const rpc = await this.process(account.id)
+      const auth = await rpc.inspect<{ account: { email?: string; type: string; planType?: string } | null }>("account/read", {}, deadline)
+      if (!auth.account) { account.error = "Sign in to this account"; return available }
+      account.identity = auth.account.email ?? auth.account.type
+      account.plan = typeof auth.account.planType === "string" ? auth.account.planType : undefined
+      let cursor: string | null = null
+      const cursors = new Set<string>()
+      do {
+        const page: { data: {
+          model: string; displayName: string; hidden: boolean; isDefault: boolean
+          defaultReasoningEffort?: string
+          supportedReasoningEfforts?: { reasoningEffort: string }[]
+        }[]; nextCursor: string | null } = await rpc.inspect("model/list", { cursor }, deadline)
+        for (const model of page.data.filter(m => !m.hidden)) {
+          const entry = { id: `${account.id}/${model.model}`, name: model.displayName, provider: account.name,
+            reasoningEfforts: model.supportedReasoningEfforts?.map(option => option.reasoningEffort),
+            defaultReasoningEffort: model.defaultReasoningEffort,
+          }
+          if (model.isDefault) available.unshift(entry); else available.push(entry)
+        }
+        cursor = page.nextCursor
+        if (cursor && cursors.has(cursor)) throw new Error("Codex returned a repeated model page")
+        if (cursor) cursors.add(cursor)
+      } while (cursor)
+    } catch (error) { account.error = String(error) }
+    return available
+  }
   async catalog(): Promise<Catalog> {
     const remote = this.devices ? this.devices.catalogs() : Promise.resolve([])
     const detection = await this.detect()
-    const accounts = this.accounts(); const models: Catalog["models"] = []
-    const accountModels = await Promise.all(accounts.map(async account => {
-      const available: Catalog["models"] = []
-      const deadline = Date.now() + 20_000
-      try {
-        const rpc = await this.process(account.id)
-        const auth = await rpc.inspect<{ account: { email?: string; type: string; planType?: string } | null }>("account/read", {}, deadline)
-        if (!auth.account) { account.error = "Sign in to this account"; return available }
-        account.identity = auth.account.email ?? auth.account.type
-        account.plan = typeof auth.account.planType === "string" ? auth.account.planType : undefined
-        let cursor: string | null = null
-        const cursors = new Set<string>()
-        do {
-          const page: { data: {
-            model: string; displayName: string; hidden: boolean; isDefault: boolean
-            defaultReasoningEffort?: string
-            supportedReasoningEfforts?: { reasoningEffort: string }[]
-          }[]; nextCursor: string | null } = await rpc.inspect("model/list", { cursor }, deadline)
-          for (const model of page.data.filter(m => !m.hidden)) {
-            const entry = { id: `${account.id}/${model.model}`, name: model.displayName, provider: account.name,
-              reasoningEfforts: model.supportedReasoningEfforts?.map(option => option.reasoningEffort),
-              defaultReasoningEffort: model.defaultReasoningEffort,
-            }
-            if (model.isDefault) available.unshift(entry); else available.push(entry)
-          }
-          cursor = page.nextCursor
-          if (cursor && cursors.has(cursor)) throw new Error("Codex returned a repeated model page")
-          if (cursor) cursors.add(cursor)
-        } while (cursor)
-      } catch (error) { account.error = String(error) }
-      return available
-    }))
-    models.push(...accountModels.flat())
+    const accounts = this.accounts()
+    const models = (await Promise.all(accounts.map(account => this.accountModels(account)))).flat()
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
     return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)], detection,
@@ -235,6 +235,25 @@ export class Runtime {
     if (remote) return this.devices!.call(remote.hostId, "/login", { id: remote.accountId })
     if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account's work before changing its login")
     return (await this.process(id)).request("account/login/start", { type: "chatgptDeviceCode" }) }
+  private async readResumableThread(rpc: Codex, nativeId: string, directory: string) {
+    const { thread } = await rpc.inspect<{ thread: { id: string; cwd: string; model?: string | null; status: { type: string }; canAcceptDirectInput?: boolean | null } }>(
+      "thread/read", { threadId: nativeId }, Date.now() + 5000,
+    )
+    if (thread.id !== nativeId || realpathSync(thread.cwd) !== realpathSync(directory)) throw new Error("Open the chat in its original project folder to resume it")
+    if (!["idle", "notLoaded"].includes(thread.status.type)) throw new Error("Wait for the native Codex thread to become idle before resuming it")
+    if (thread.canAcceptDirectInput === false) throw new Error("This Codex thread cannot accept new prompts")
+    return thread
+  }
+  async importedModel(account: AccountView, nativeId: string, directory: string, selectedModelId?: string) {
+    const models = await this.accountModels(account)
+    if (account.error || !models.length) throw new Error(account.error || "The original Codex account has no available models")
+    const thread = await this.readResumableThread(await this.process(account.id), nativeId, directory)
+    if (selectedModelId !== undefined) {
+      if (!models.some(model => model.id === selectedModelId)) throw new Error("Choose an available model from the original Codex account")
+      return selectedModelId
+    }
+    return (models.find(model => model.id === `${account.id}/${thread.model}`) ?? models[0]).id
+  }
   workspaceActive(directory: string, readOnly = false) {
     return [...this.runs.values()].some(run => activeRun(run.state) && realpathSync(run.request.directory) === realpathSync(directory) && (!readOnly || run.request.mode !== "plan"))
   }
@@ -248,6 +267,9 @@ export class Runtime {
     if ([...this.runs.values()].filter(r => activeRun(r.state)).length >= 3) throw new Error("Three runs are already active or awaiting reconciliation")
     const thread = this.store.db.prepare("SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || (!assignment && realpathSync(String(thread.directory)) !== realpathSync(input.directory))) throw new Error("Save this thread in its project before running")
+    const source = this.store.db.prepare("SELECT archive,native_id FROM imports WHERE thread_id=?").get(input.threadId)
+    if (source && !source.archive) throw new Error("The original Codex session is unavailable for this reply")
+    if (source && (assignment || input.computerId !== "local")) throw new Error("Select This computer to resume this chat using its original Codex session")
     const accountId = input.modelId.split("/")[0]
     const device = accountDevice(accountId)
     let execution: { hostId: string; directory: string } | undefined
@@ -262,11 +284,13 @@ export class Runtime {
     }
     const physicalDirectory = device && assignment?.workspace ? assignment.workspace : execution?.directory ?? input.directory
     if ((!assignment && this.workspaceLocked(input.directory)) || [...this.runs.values()].some(r => activeRun(r.state) && ((!assignment && !r.assignmentId && r.threadId === input.threadId) || (input.participantId && r.participantId === input.participantId) || (!((assignment?.senderId || injectedContext) && input.mode === "plan" && r.request.mode === "plan") && (r.hostId ?? "local") === (execution?.hostId ?? "local") && (r.executionDirectory ?? realpathSync(r.request.directory)) === physicalDirectory)))) throw new Error("This workspace has active or uncertain work; resolve it first")
-    if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(input.threadId)) throw new Error("This imported chat is history-only. Native source ownership has not been established; no new session was started.")
     if (![...this.accounts(), ...(this.devices?.accounts() ?? [])].some(a => a.id === accountId) || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
     if (execution && !device && assignment && !assignment.senderId) throw new Error("Remote contributor worktrees are not supported yet; use sequential participants on this host")
-    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined)
+    const member = source
+      ? this.participants.list(input.threadId).find(participant => participant.nativeId === source.native_id && participant.accountId === accountId && (!input.participantId || participant.id === input.participantId))
+      : this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined)
+    if (!member) throw new Error("Reconnect the original Codex account to resume this chat")
     if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
@@ -274,10 +298,10 @@ export class Runtime {
       turn: { id: input.id, senderName: assignment?.senderName, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: previousMember.participantName ?? "Codex" } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
-    void this.launch(run).catch(error => { if (!activeRun(run.state)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
+    void this.launch(run, source ? String(source.native_id) : undefined).catch(error => { if (!activeRun(run.state)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
     return this.view()
   }
-  private async launch(run: StoredRun) {
+  private async launch(run: StoredRun, importedNativeId?: string) {
     const member = this.participants.list(run.threadId).find(p => p.id === run.participantId)!
     const remoteContext = run.hostId ? JSON.stringify(await this.executionHosts!.call(run.hostId, { command: "context", directory: run.executionDirectory })) : undefined
     run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.executionDirectory ?? run.request.directory, remoteContext)
@@ -294,6 +318,7 @@ export class Runtime {
       return
     }
     const rpc = await this.process(run.accountId)
+    if (importedNativeId) await this.readResumableThread(rpc, importedNativeId, run.request.directory)
     if (run.state !== "starting") return
     run.runtimePid = rpc.pid; this.persist(run)
     const model = run.request.modelId.slice(run.accountId.length + 1)
@@ -321,9 +346,10 @@ export class Runtime {
       env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tools: { helios_context_read: { approval_mode: "approve" }, helios_assign_task: { approval_mode: "approve" }, helios_team_status: { approval_mode: "approve" }, helios_message_peer: { approval_mode: "approve" } } }
     const settings = { config: { "mcp_servers.helios_context": contextServer }, cwd: run.request.directory, model, approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: run.request.mode === "plan" ? "read-only" : "workspace-write" }
     const result = run.nativeThreadId
-      ? await rpc.request<{ thread: { id: string } }>("thread/resume", { ...settings, threadId: run.nativeThreadId, excludeTurns: true })
+      ? await rpc.request<{ thread: { id: string; canAcceptDirectInput?: boolean | null } }>("thread/resume", { ...settings, threadId: run.nativeThreadId, excludeTurns: true })
       : await rpc.request<{ thread: { id: string } }>("thread/start", { ...settings, ephemeral: false })
     if (!result.thread?.id || (run.nativeThreadId && result.thread.id !== run.nativeThreadId)) throw new Error("Native session identity mismatch")
+    if (importedNativeId && "canAcceptDirectInput" in result.thread && result.thread.canAcceptDirectInput === false) throw new Error("This Codex thread cannot accept new prompts")
     run.nativeThreadId = result.thread.id
     this.participants.bind(member.id, run.nativeThreadId)
     run.context.nativeId = run.nativeThreadId

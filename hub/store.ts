@@ -39,9 +39,9 @@ export class Store {
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
     for (const p of projects) for (const thread of p.sessions) {
-      const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home FROM imports WHERE thread_id=?").get(thread.id)
+      const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home,archive FROM imports WHERE thread_id=?").get(thread.id)
       if (imported) {
-        thread.importInfo = { sourceHost: String(imported.host), sourceHome: String(imported.home), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: "history-only" }
+        thread.importInfo = { sourceHost: String(imported.host), sourceHome: String(imported.home), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: imported.archive ? "resumed" : "history-only" }
         if (imported.host !== "local") { const host = this.db.prepare("SELECT data FROM hosts WHERE id=?").get(imported.host); thread.importInfo.sourceName = host ? JSON.parse(String(host.data)).name : "Unavailable source" }
         thread.turns = []
       }
@@ -67,6 +67,7 @@ export class Store {
       if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
       for (const project of current.projects) for (const thread of project.sessions) {
         if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new Conflict("Resolve team assignments before deleting this chat")
+        if (thread.importInfo?.continuation === "resumed" && command.projects.some(p => p.directory !== project.directory && p.sessions.some(t => t.id === thread.id))) throw new Conflict("A resumed Codex chat stays in its original project folder")
       }
       for (const run of this.runtimeTurns()) {
         const nextProject = command.projects.find(p => p.sessions.some(t => t.id === run.threadId))
@@ -74,8 +75,8 @@ export class Store {
         if (activeRun(run.state) && !nextProject) throw new Conflict("Stop or reconcile active work before deleting its thread")
         if (nextProject && currentProject && nextProject.directory !== currentProject.directory) throw new Conflict("Native workspace relocation is not supported yet")
       }
-      const linked = new Set(this.db.prepare("SELECT thread_id FROM imports").all().map(row => row.thread_id))
-      const projects = command.projects.map(project => ({ ...project, sessions: project.sessions.map(thread => linked.has(thread.id) ? { ...thread, turns: [], files: [] } : thread) }))
+      const linked = new Map(this.db.prepare("SELECT thread_id,archive FROM imports").all().map(row => [row.thread_id, Boolean(row.archive)]))
+      const projects = command.projects.map(project => ({ ...project, sessions: project.sessions.map(thread => linked.has(thread.id) ? { ...thread, turns: [], files: linked.get(thread.id) ? thread.files : [] } : thread) }))
       this.db.exec("DELETE FROM threads; DELETE FROM projects;")
       const project = this.db.prepare("INSERT INTO projects VALUES (?,?,?,?)")
       const thread = this.db.prepare("INSERT INTO threads VALUES (?,?,?)")

@@ -115,7 +115,9 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const nativeOverlay = isTauri() && mac
   const terminal = activeId ? terminalDocks.has(activeId) : false
   const inheritedWorkspace = useWorkspaceAccess()
-  const computer = selectedComputer && directory ? { ...selectedComputer, ...selectedComputer.projects?.[directory] } : selectedComputer
+  const localSource = session?.importInfo?.sourceHost === "local"
+  const computer: WorkspaceComputer | undefined = selectedComputer && directory ? { ...selectedComputer, ...selectedComputer.projects?.[directory] } : selectedComputer ??
+    (localSource && directory ? { id: "local", name: "This computer", kind: "local", directory, available: true } : undefined)
   const workspace = runner?.workspaceFor?.(session?.id ?? "", session?.participantId ?? session?.turns.at(-1)?.participantId, session?.modelId, computer) ?? inheritedWorkspace
   const workingTree = useWorkingTree(directory, workspace)
   const hasChanges = workingTreeChangeCount(workingTree.data, session?.files ?? []) > 0
@@ -347,8 +349,13 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     setDesktop((state) => editProject(state, directory, (project) => editSession(project, id, update)))
   }
 
-  async function run(input: string, requestedMode?: Mode) {
-    if (!directory || !session || session.importInfo || !runner || workingTree.updatingFiles || inflight.current.has(session.id) || running.has(session.id)) return
+  async function run(session: Session, input: string, requestedMode?: Mode) {
+    if (!directory || !runner || workingTree.updatingFiles || inflight.current.has(session.id) || running.has(session.id)) return
+    const localSource = session.importInfo?.sourceHost === "local"
+    const computerId = computer?.id ?? (localSource ? "local" : undefined)
+    const firstSourceTurn = session.importInfo?.continuation === "history-only"
+    const resume = firstSourceTurn ? runner.resumeSource : undefined
+    if (session.importInfo && (!localSource || computerId !== "local" || (firstSourceTurn && !resume))) return
     const prompt = input.trim()
     if (!prompt) return
 
@@ -393,20 +400,38 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
       }
     }
 
+    let binding: import("@/shared/imports").SourceContinuation | undefined
     try {
       await persistence?.save(desktop)
-      await runner.run({ directory, computerId: computer?.id, sessionId: id, participantId: session.participantId ?? (computer ? undefined : session.turns.at(-1)?.participantId), turnId: turn.id, prompt, mode: requestedMode ?? session.mode, modelId: session.modelId, reasoningEffort: session.reasoningEffort }, { signal: controller.signal, onUpdate })
+      if (controller.signal.aborted) return
+      if (resume) {
+        binding = await resume(id, session.modelId)
+        const { participantId, modelId } = binding
+        updateSession(directory, id, current => current.importInfo ? {
+          ...current, importInfo: { ...current.importInfo, continuation: "resumed" }, participantId, modelId,
+          reasoningEffort: modelId === session.modelId ? session.reasoningEffort : undefined,
+        } : current)
+      }
+      if (controller.signal.aborted) return
+      const modelId = binding?.modelId ?? session.modelId
+      await runner.run({ directory, computerId, sessionId: id, participantId: binding?.participantId ?? session.participantId ?? (computer ? undefined : session.turns.at(-1)?.participantId), turnId: turn.id, prompt, mode: requestedMode ?? session.mode, modelId, reasoningEffort: modelId === session.modelId ? session.reasoningEffort : undefined }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, error: error instanceof Error ? error.message : String(error) }))
     } finally {
       if (inflight.current.get(id) === controller) {
         if (controller.signal.aborted) updateTurn((turn) => ({ ...turn, stopped: true }))
-        updateSession(projectDirectory, id, (session) => ({ ...session, updatedAt: Date.now() }))
+        const restoreDraft = firstSourceTurn && (!binding || controller.signal.aborted)
+        updateSession(projectDirectory, id, (session) => ({ ...session, draft: restoreDraft && !session.draft ? input : session.draft, updatedAt: Date.now() }))
         inflight.current.delete(id)
         if (!runner.subscribe) setRunning(new Set(inflight.current.keys()))
         refreshWorkingTree()
       }
     }
+  }
+
+  function stop(session: Session) {
+    if (runner?.stop && session.importInfo?.continuation !== "history-only") void runner.stop(session.id).catch(error => setStorageError(String(error)))
+    else inflight.current.get(session.id)?.abort()
   }
 
   return (
@@ -451,22 +476,22 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                   </Button>
                 </Alert>}
                 {settingsOpen ? <SettingsPage projectName={desktop.directory?.split("/").pop()} initialSection={settingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, selectedHostId)} /> : session && directory
-                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
-                      sourceGaps={source.gaps} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
+                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} directory={directory} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
+                      sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={runtimeRequests?.(session.id)}
                       loading={connecting || opening || source.loading}
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}
                       sideChats={relatedChats}
-                      renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} />}
+                      renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} runner={runner} computer={computer}
+                        running={running.has(chat.id) || inflight.current.has(chat.id)} updatingFiles={workingTree.updatingFiles} runtimeRequests={runtimeRequests?.(chat.id)}
+                        edit={update => updateSession(directory, chat.id, current => ({ ...current, ...update }))}
+                        send={(prompt, mode) => run(chat, prompt, mode)} stop={() => stop(chat)} />}
                       showWorkbench={() => updatePreferences({ contextVisible: true })}
                       recent={project && <RecentSessions project={project} running={running} select={selectSession} search={openSearch} />}
                       edit={(update) => updateSession(directory, session.id, (session) => (
                         { ...session, ...(typeof update === "function" ? update(session) : update) }
                       ))}
-                      send={run} stop={() => {
-                        if (runner?.stop) void runner.stop(session.id).catch(error => setStorageError(String(error)))
-                        else inflight.current.get(session.id)?.abort()
-                      }}
+                      send={(prompt, mode) => run(session, prompt, mode)} stop={() => stop(session)}
                       showChanges={() => {
                         updatePreferences({ contextVisible: true })
                         updateSession(directory, session.id, current => selectWorkbenchTab(current, "changes", hasChanges))
