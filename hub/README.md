@@ -165,6 +165,11 @@ remains available for manual integration.
 
 See [Work on a project across computers](../docs/device-workspaces.md) for setup.
 
+[Device GitHub sign-in](deviceGithub.ts) uses the saved SSH connection to run
+GitHub CLI under the device’s SSH user. The hub returns the account name or
+one-time verification code to Settings. GitHub CLI stores credentials and
+configures HTTPS Git on the device.
+
 - **Device-owned account.** In **Settings → Devices**, connect an existing Linux
   SSH host with a trusted host key. Helios packages its hub as JavaScript and
   runs it on the device with Git, compatible Codex, and a Node installation

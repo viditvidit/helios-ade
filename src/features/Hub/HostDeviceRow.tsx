@@ -2,6 +2,7 @@ import type { HubClient } from "./client"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { AgentIcon } from "@/components/AgentIcon"
 import type { DeviceCatalog } from "@/shared/devices"
+import { DeviceGithubSettings, useDeviceGithub } from "./DeviceGithubSettings"
 import { DeviceAgentSettings } from "./DeviceAgentSettings"
 import { useState } from "react"
 import { ArrowDown01Icon, Download01Icon } from "@hugeicons/core-free-icons"
@@ -16,6 +17,7 @@ import { Spinner } from "@/components/ui/spinner"
 import type { Host } from "@/shared/hosts"
 
 export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devices,onDevicesChange}:{devices:DeviceCatalog;onDevicesChange:(catalog:DeviceCatalog)=>void;client:HubClient;changed:()=>void;host:Host;busy:boolean;pending:string;action:(path:string,input:unknown)=>Promise<void>;edit:()=>void}) {
+  const github=useDeviceGithub(client,host)
   const [password,setPassword]=useState('')
   const [changingPassword,setChangingPassword]=useState(false)
   const device=devices.devices.find(device=>device.hostId===host.id)
@@ -31,6 +33,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
         <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {checking ? <><Spinner /><span>Checking agents…</span></> : check?.state === 'failed' ? 'Agent check failed' : device?.accounts.length ? <><AgentIcon agent="codex" compact size={14} /><span>Codex · {device.accounts.length} {device.accounts.length === 1 ? 'account' : 'accounts'}{device.status === 'unavailable' ? ' · Unavailable' : ''}</span></> : device?.status === 'unavailable' ? 'Agents unavailable' : device ? 'No Codex accounts found' : 'Agents not checked'}
         </span>
+        <span className="mt-1 wrap-anywhere text-xs text-muted-foreground">GitHub · {github.status}</span>
       </span>
       {working&&<Spinner />}<Badge variant={host.status==='connected'&&!working?'success':'neutral'}>{status}</Badge>
       <Icon icon={ArrowDown01Icon} className="shrink-0 transition-transform group-data-[state=open]:rotate-180" />
@@ -49,6 +52,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
           <Button size="sm" variant="outline" disabled={busy||!password}>Save and connect</Button>
           {host.passwordSaved&&<Button size="sm" variant="ghost" disabled={busy} onClick={()=>{setChangingPassword(false);setPassword('')}}>Cancel</Button>}
         </form>}
+        <DeviceGithubSettings github={github} computerName={host.name} />
         <DeviceAgentSettings client={client} hostId={host.id} computerName={host.name} changed={changed} catalog={devices} onCatalogChange={onDevicesChange} />
         <div className="flex flex-wrap gap-2"><Button size="xs" variant="outline" disabled={busy} onClick={()=>void action('/hosts/probe',{id:host.id})}>Check connection</Button><Button size="xs" variant="ghost" disabled={busy} onClick={edit}>Edit</Button><Button size="xs" variant="ghost" disabled={busy} onClick={()=>void action('/hosts/remove',{id:host.id})}>Remove</Button></div>
       </div>

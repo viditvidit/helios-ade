@@ -15,6 +15,7 @@ import { RemoteImports } from "./remoteImports.ts"
 import { Imports } from "./imports.ts"
 import { HostTerminals } from "./hostTerminals.ts"
 import { PreviewShares } from "./previewShares.ts"
+import { DeviceGithub } from "./deviceGithub.ts"
 import { Hosts } from "./hosts.ts"
 import { Team } from "./team.ts"
 import { Runtime } from "./runtime.ts"
@@ -30,6 +31,7 @@ const hash = (value: string) => createHash("sha256").update(value).digest()
 const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
 const store = new Store(directory)
 const hosts = new Hosts(store)
+const github = new DeviceGithub(hosts)
 const previews = new PreviewShares(hosts)
 const devices = new Devices(store, hosts)
 hosts.connected = id => devices.discover(id)
@@ -98,7 +100,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -149,6 +151,7 @@ const server = createServer(async (request, response) => {
           case "/hosts/terminal/attach": result = await terminals.attach(input); break
           case "/hosts/terminal/control": result = terminals.control(input) ?? {}; break
           case "/hosts/reconcile": if (input.reviewed !== true) throw new Error("Inspect remote changes before reconciling"); result = hosts.reconcile(input.id); break
+          case "/hosts/github": result = await github.request(input.id, input.action); break
           case "/hosts/update": result = await hosts.update(input.id); break
           case "/hosts/password": hosts.password(input.id,input.password); result = input.password ? await hosts.probe(input.id) : hosts.catalog(); break
           case "/hosts/save":
@@ -158,7 +161,7 @@ const server = createServer(async (request, response) => {
           case "/hosts/bind": result = await hosts.bind(input.projectId, input.hostId, input.directory); break
           case "/hosts/remove":
             if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before removing it")
-            result = hosts.remove(input.id); break
+            result = hosts.remove(input.id); github.remove(input.id); break
           case "/hosts/workspace": {
             const location = hosts.workspace(input.directory, input.hostId)
             if (!location) throw new Error("Remote workspace mapping unavailable")
@@ -231,6 +234,7 @@ async function shutdown() {
   terminals.close()
   deviceTerminals.close()
   previews.close()
+  github.close()
   hosts.close()
   await runtime.close()
   await stopped
