@@ -11,7 +11,8 @@ const disconnected: DeviceGithubAuth = { state: 'error', message: 'Could not che
 export class DeviceGithub {
   private logins = new Map<string, { state: DeviceGithubAuth; process?: ChildProcessWithoutNullStreams }>()
 
-  constructor(private hosts: Hosts) {}
+  private hosts: Hosts
+  constructor(hosts: Hosts) { this.hosts = hosts }
 
   async request(id: string, action: unknown): Promise<DeviceGithubAuth> {
     const host = this.hosts.host(id)
