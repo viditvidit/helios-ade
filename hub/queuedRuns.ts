@@ -1,0 +1,99 @@
+import { realpathSync } from "node:fs"
+import type { QueuedRun, RunRequest } from "../src/shared/runtime.ts"
+import { activeRun } from "../src/shared/runtime.ts"
+import type { StoredRun } from "./orchestrationStore.ts"
+import type { Store } from "./store.ts"
+
+type Queued = QueuedRun & { afterRunId: string; request: RunRequest; checkout: string }
+
+export class QueuedRuns {
+  private store: Store
+  constructor(store: Store) { this.store = store }
+
+  private rows(): Queued[] {
+    return this.store.db.prepare("SELECT * FROM orchestration_queue WHERE state IN ('waiting','ready','held') ORDER BY sequence").all().map(row => {
+      const { request, checkout } = JSON.parse(String(row.request)) as Pick<Queued, "request" | "checkout">
+      return { id: String(row.id), threadId: String(row.thread_id), afterRunId: String(row.after_run_id), prompt: request.prompt,
+        request, checkout, state: row.state as Queued["state"], reason: row.reason ? String(row.reason) : undefined }
+    })
+  }
+
+  view(): QueuedRun[] {
+    return this.rows().map(({ request: _request, checkout: _checkout, afterRunId: _after, ...view }) => view)
+  }
+
+  add(id: string, prompt: string, previous: StoredRun) {
+    const { id: _id, prompt: _prompt, operation: _operation, ...target } = previous.request
+    const request: RunRequest = { ...target, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
+    const checkout = previous.executionDirectory ?? realpathSync(previous.request.directory)
+    const encoded = JSON.stringify({ request, checkout, originRunId: previous.id })
+    const db = this.store.db
+    db.exec("BEGIN IMMEDIATE")
+    try {
+      const existing = db.prepare("SELECT request FROM orchestration_queue WHERE id=?").get(id)
+      if (existing) {
+        if (existing.request !== encoded) throw new Error("Queued follow-up identity reused")
+      } else {
+        if (db.prepare("SELECT 1 FROM runs WHERE id=?").get(id)) throw new Error("Run identity already exists")
+        const count = db.prepare("SELECT count(*) AS count FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held')").get(previous.threadId)
+        if (Number(count?.count) >= 10) throw new Error("This chat already has ten queued follow-ups")
+        const last = db.prepare("SELECT id,state FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held') ORDER BY sequence DESC LIMIT 1").get(previous.threadId)
+        const after = last ? String(last.id) : previous.id
+        const held = previous.stopRequested || last?.state === "held"
+        db.prepare("INSERT INTO orchestration_queue(id,thread_id,after_run_id,request,state,reason) VALUES (?,?,?,?,?,?)")
+          .run(id, previous.threadId, after, encoded, held ? "held" : "waiting", held ? "Previous work is on hold." : null)
+        this.store.orchestration.append(previous.threadId, previous.id, "queue.added", { request, checkout, after })
+      }
+      db.exec("COMMIT")
+    } catch (error) { db.exec("ROLLBACK"); throw error }
+  }
+
+  private set(row: Queued, state: string, reason?: string) {
+    const db = this.store.db
+    db.prepare("UPDATE orchestration_queue SET state=?,reason=? WHERE id=?").run(state, reason ?? null, row.id)
+    this.store.orchestration.append(row.threadId, row.afterRunId, "queue." + state, { id: row.id, reason })
+  }
+
+  change(id: string, action: "resume" | "discard") {
+    const row = this.rows().find(row => row.id === id)
+    if (!row) throw new Error("This follow-up is no longer queued")
+    if (action === "resume" && row.state !== "held") throw new Error("Only a held follow-up can be resumed")
+    this.transaction(() => this.set(row, action === "resume" ? "ready" : "discarded"))
+  }
+
+  hold(threadId: string, reason: string) {
+    const pending = this.rows().filter(row => row.threadId === threadId && row.state !== "held")
+    if (pending.length) this.transaction(() => { for (const row of pending) this.set(row, "held", reason) })
+  }
+
+  dispatched(run: StoredRun) {
+    // Called inside the run-admission transaction, before native work can start.
+    const row = this.rows().find(row => row.id === run.id)
+    if (!row) return
+    if (JSON.stringify(row.request) !== JSON.stringify(run.request)) throw new Error("Run identity belongs to a queued follow-up")
+    this.set(row, "dispatched")
+  }
+
+  tick(runs: Map<string, StoredRun>, start: (queued: Queued) => void) {
+    const rows = this.rows()
+    for (const row of rows) {
+      if (row.state === "held") continue
+      const previous = runs.get(row.afterRunId)
+      if (row.state === "waiting" && !previous && rows.some(item => item.id === row.afterRunId)) continue
+      if ((row.state === "waiting" && !previous) || previous?.state === "uncertain" || (row.state === "waiting" && previous && (previous.stopRequested || (!activeRun(previous.state) && previous.state !== "completed")))) {
+        this.transaction(() => this.set(row, "held", "The previous turn did not complete."))
+        continue
+      }
+      if ([...runs.values()].some(run => run.threadId === row.threadId && activeRun(run.state))) continue
+      try { start(row) }
+      catch (error) { this.transaction(() => this.set(row, "held", error instanceof Error ? error.message : String(error))) }
+    }
+  }
+
+  private transaction(action: () => void) {
+    const db = this.store.db
+    db.exec("BEGIN IMMEDIATE")
+    try { action(); db.exec("COMMIT") }
+    catch (error) { db.exec("ROLLBACK"); throw error }
+  }
+}

@@ -77,7 +77,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
 
   useEffect(() => runner?.subscribe?.(runs => {
-    setRunning(new Set(runs.filter(r => activeRun(r.state)).map(r => r.threadId)))
+    setRunning(new Set(runs.filter(r => !r.assignmentId && activeRun(r.state)).map(r => r.threadId)))
     setDesktop(state => {
       let changed = false
       const projects = state.projects.map(project => ({ ...project, sessions: project.sessions.map(session => {

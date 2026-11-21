@@ -136,17 +136,17 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
   const [steering, setSteering] = useState(false)
   const maySteer = !!runner?.steer && selectedModel?.capabilities?.steer && running && lastTurn?.runState === "running" &&
     !session.draft.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
-  const mayQueue = native && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
+  const mayQueue = (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
   const agentCommands = session.turns.filter(turn => turn.participantId === selectedId && turn.providerKind === selectedModel?.providerKind).at(-1)?.commands ?? selectedModel?.capabilities?.commands ?? []
   const commandMatches = native && /^\/[\w-]*$/.test(session.draft) ? agentCommands.filter(command => command.name.startsWith(session.draft.slice(1))) : []
   const queued = session.queued
   const sameTarget = queued?.modelId === memberModel && queued?.computerId === computer?.id &&
     queued?.participantId === selectedId && queued?.agentMode === agentMode
   useEffect(() => {
-    if (!queued || queued.held || !sameTarget || !participantReady || updatingFiles || running || lastTurn?.id !== queued.afterTurn || lastTurn.runState !== "completed") return
+    if (runner?.queueFollowUp || !queued || queued.held || !sameTarget || !participantReady || updatingFiles || running || lastTurn?.id !== queued.afterTurn || lastTurn.runState !== "completed") return
     edit({ queued: undefined })
     void send(queued.prompt, undefined, undefined, true)
-  }, [queued, sameTarget, participantReady, updatingFiles, running, lastTurn, edit, send])
+  }, [queued, sameTarget, participantReady, updatingFiles, running, lastTurn, edit, send, runner])
   function submit() {
     if (canSend) void send(session.draft)
     else if (maySteer && !steering && session.draft.trim() && lastTurn && runner?.steer) {
@@ -155,9 +155,16 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
       void runner.steer({ id: crypto.randomUUID(), runId: lastTurn.id, prompt: draft.trim() }).then(() => {
         edit({ draft: "" })
       }, error => toast(String(error), true)).finally(() => setSteering(false))
-    } else if (mayQueue && !steering && session.draft.trim() && !queued && lastTurn) edit({
-      draft: "", queued: { prompt: session.draft.trim(), afterTurn: lastTurn.id, modelId: memberModel!, computerId: computer?.id, participantId: selectedId, agentMode },
-    })
+    } else if (mayQueue && !steering && session.draft.trim() && !queued && lastTurn) {
+      const prompt = session.draft.trim()
+      if (!runner?.queueFollowUp) {
+        edit({ draft: "", queued: { prompt, afterTurn: lastTurn.id, modelId: memberModel!, computerId: computer?.id, participantId: selectedId, agentMode } })
+        return
+      }
+      setSteering(true)
+      void runner.queueFollowUp(crypto.randomUUID(), lastTurn.id, prompt).then(() => edit({ draft: "" }),
+        error => toast(String(error), true)).finally(() => setSteering(false))
+    }
   }
 
   const identity = <header className="thread-heading">

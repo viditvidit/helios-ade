@@ -32,12 +32,22 @@ in the client's memory. The default listener is `127.0.0.1:1421`. Use
 
 ## Storage
 
-The default directory is `~/.helios/hub`. It contains `state.sqlite`,
-content-addressed files under `artifacts/`, and isolated managed account homes
-under `accounts/`. Projects reference checkouts by path. Stop the hub before
-backing up the whole directory, including SQLite sidecars. A separate SQLite
-ownership lock permits one runtime per data directory and is released when the
-process exits.
+The default directory is `~/.helios/hub`. The hub stores shared state in
+`state-v2.sqlite`, content-addressed files under `artifacts/`, and managed
+account homes under `accounts/`. The exclusive SQLite ownership lock is
+acquired before opening or migrating shared state.
+
+On first startup with an existing `state.sqlite`, the hub takes a consistent
+SQLite snapshot and migrates the copy. It checks integrity and record counts
+before activating the new file. The original database stays available for
+recovery. The files diverge after cutover. Stop the hub and back up the full
+data directory before rolling back. Use a separate data directory if running
+the parent branch after cutover. Device-owned hubs follow the same migration.
+
+The orchestration store separates thread metadata, turns, messages, activity,
+native provider bindings, runtime requests, and queued follow-ups. App events
+and command receipts commit alongside their projections. Workspace revisions
+remain separate from streaming run events.
 
 On first connection, the hub imports device conversations by identity. Existing
 hub threads take precedence. The desktop keeps a recovery copy in webview storage
@@ -105,6 +115,15 @@ in **Settings → Devices** to update their device hub before adding agents.
 The local-account SSH executor uses the Codex protocol.
 
 ## Runs, participants, and recovery
+
+The hub shares run admission, recovery, approvals, and workspace protection
+across the Codex and ACP adapters. Each user-visible chat can retain several
+native threads. Queued follow-ups persist with their original route and send
+in order after the preceding turn completes. Stop or an uncertain outcome
+holds the queue until the user resumes or discards it. ACP-reported active
+children and background work remain correlated to the parent run. Team
+assignments use their existing dedicated workspace and patch review flow.
+
 
 [Runtime](runtime.ts) supervises one Codex app-server per account and runs ACP
 turns in a supervised local CLI process. [The ACP client](acp.ts) owns stdio

@@ -32,7 +32,7 @@ export class SharedContext {
   seed(threadId: string, participant: Participant, excluded: Set<string>, completed: SavedTurn[] = []) {
     const thread = this.store.db.prepare("SELECT data FROM threads WHERE id=?").get(threadId)
     if (!thread) throw new Error("Save this chat before preparing context")
-    const turns: SavedTurn[] = JSON.parse(String(thread.data)).turns
+    const turns = this.store.orchestration.history(threadId)
     const history = [...turns.filter(turn => !excluded.has(turn.id)), ...completed].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))
     for (const turn of history) this.record(threadId, { ...turn, participantName: turn.participantName ?? participant.name }, turn.participantId ?? participant.id)
   }

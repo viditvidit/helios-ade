@@ -27,7 +27,7 @@ export class Imports {
     return account
   }
   private managedNativeIds(accountId: string) {
-    const rows = this.store.db.prepare("SELECT native_id FROM participants JOIN threads ON threads.id=participants.thread_id WHERE account_id=? AND native_id IS NOT NULL").all(accountId)
+    const rows = this.store.db.prepare("SELECT native_id FROM orchestration_provider_threads b JOIN threads t ON t.id=b.thread_id WHERE b.account_id=?").all(accountId)
     return new Set(rows.map(row => String(row.native_id)))
   }
   async reconcileManagedLinks() {
@@ -38,7 +38,7 @@ export class Imports {
     db.exec("BEGIN IMMEDIATE")
     try {
       const duplicates = db.prepare(`SELECT i.thread_id FROM imports i
-        JOIN participants p ON p.native_id=i.native_id
+        JOIN orchestration_provider_threads p ON p.native_id=i.native_id
         JOIN threads owner ON owner.id=p.thread_id
         WHERE i.provider='codex' AND i.host='local' AND i.home=? AND p.account_id=?
           AND i.archive='' AND i.thread_id<>owner.id AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.thread_id=i.thread_id)`)
@@ -46,7 +46,7 @@ export class Imports {
       for (const { id, home } of accounts) {
         if (!home) continue
         for (const row of duplicates.all(home, id)) {
-          db.prepare("DELETE FROM threads WHERE id=?").run(row.thread_id)
+          this.store.orchestration.removeThread(String(row.thread_id))
           db.prepare("DELETE FROM imports WHERE thread_id=?").run(row.thread_id)
           changed = true
         }
@@ -115,7 +115,7 @@ export class Imports {
       if (!current || current.host !== host || current.home !== home || current.native_id !== nativeId || current.directory !== directory || snapshot.revision !== expectedRevision) throw new Conflict("The workspace changed. Reload before resuming this chat.")
       const registered = (remote ? this.runtime.devices?.accounts() : this.runtime.accounts())?.find(candidate => candidate.id === account.id)
       if (!registered || (remote ? registered.home : realpathSync(registered.home)) !== home) throw new Error("The original Codex account is no longer available")
-      const owner = db.prepare("SELECT id,thread_id,model_id FROM participants WHERE account_id=? AND native_id=?").get(account.id, nativeId)
+      const owner = db.prepare("SELECT p.id,p.thread_id,p.model_id FROM participants p JOIN orchestration_provider_threads b ON b.participant_id=p.id WHERE b.account_id=? AND b.native_id=?").get(account.id, nativeId)
       if (current.archive && owner?.thread_id === threadId) {
         db.exec("COMMIT")
         return { revision: snapshot.revision, participantId: String(owner.id), modelId: input.modelId ?? String(owner.model_id) }
@@ -131,7 +131,7 @@ export class Imports {
       this.runtime.participants.bind(participantId, nativeId)
       db.prepare("UPDATE imports SET archive=? WHERE thread_id=?").run(archive, threadId)
       const data = JSON.parse(String(current.data)) as SavedThread
-      db.prepare("UPDATE threads SET data=? WHERE id=?").run(JSON.stringify({ ...data, participantId, modelId }), threadId)
+      this.store.writeThread({ ...data, participantId, modelId, turns: [] }, String(db.prepare("SELECT project_id FROM threads WHERE id=?").get(threadId)?.project_id))
       const event = db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
         .run(randomUUID(), "codex.resumed", JSON.stringify(this.store.snapshot().projects), Date.now())
       db.exec("COMMIT")
@@ -173,7 +173,7 @@ export class Imports {
         let project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
         if (!project) { project = { id: randomUUID() }; this.store.db.prepare("INSERT INTO projects(id,workspace_id,host_id,directory) VALUES (?,?,?,?)").run(project.id, randomUUID(), "local", directory) }
         const thread = { id, title: history.title, mode: "plan", turns: [], files: [], updatedAt: history.updatedAt }
-        this.store.db.prepare("INSERT INTO threads VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,data=excluded.data").run(id, project.id, JSON.stringify(thread))
+        this.store.writeThread({ ...thread, mode: "plan" }, String(project.id))
         this.store.db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET archive=excluded.archive,gaps=excluded.gaps,parent_native_id=excluded.parent_native_id").run(id, "codex", "local", home, history.nativeId, "", "[]", history.parentNativeId ?? null)
       }
       // Remove stale Helios links only after a complete, successful source listing.
@@ -181,7 +181,7 @@ export class Imports {
         const visible = new Set(found.conversations.map(chat => chat.nativeId))
         for (const row of this.store.db.prepare("SELECT thread_id,native_id FROM imports WHERE provider='codex' AND host='local' AND home=? AND archive=''").all(home)) {
           if ((visible.has(String(row.native_id)) && !managed.has(String(row.native_id))) || this.store.runtimeTurns().some(run => run.threadId === row.thread_id)) continue
-          this.store.db.prepare("DELETE FROM threads WHERE id=?").run(row.thread_id)
+          this.store.orchestration.removeThread(String(row.thread_id))
           this.store.db.prepare("DELETE FROM imports WHERE thread_id=?").run(row.thread_id)
         }
       }
