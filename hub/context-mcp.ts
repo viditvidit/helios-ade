@@ -1,0 +1,24 @@
+// A per-participant, read-only MCP bridge. Its scoped token cannot call other hub endpoints.
+import { createInterface } from "node:readline"
+import { contextTool } from "./context.ts"
+
+const token = process.env.HELIOS_CONTEXT_TOKEN
+const endpoint = process.env.HELIOS_CONTEXT_URL
+if (!token || !endpoint || !/^http:\/\/127\.0\.0\.1:\d+\/context\/read$/.test(endpoint)) throw new Error("Missing context connection")
+createInterface({ input: process.stdin }).on("line", line => {
+  void (async () => {
+    let request: { id?: string | number; method?: string; params?: { protocolVersion?: string; name?: string; arguments?: unknown } }
+    try { request = JSON.parse(line) } catch { return }
+    if (!request || request.id === undefined) return
+    const send = (body: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, ...body })}\n`)
+    try {
+      if (request.method === "initialize") { send({ result: { protocolVersion: request.params?.protocolVersion ?? "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "helios-context", version: "1" } } }); return }
+      if (request.method === "ping") { send({ result: {} }); return }
+      if (request.method === "tools/list") { send({ result: { tools: [contextTool] } }); return }
+      if (request.method !== "tools/call" || request.params?.name !== contextTool.name) { send({ error: { code: -32601, message: "Only the read-only context tool is available" } }); return }
+      const response = await fetch(endpoint, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(request.params.arguments ?? {}), signal: AbortSignal.timeout(30_000) })
+      const result = await response.json()
+      send({ result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: !response.ok } })
+    } catch { send({ result: { content: [{ type: "text", text: "Context unavailable. Retry the read; do not assume missing evidence." }], isError: true } }) }
+  })()
+})

@@ -7,6 +7,10 @@ import { validateProjects } from "@/shared/hub"
 
 export class HubClient implements WorkspaceRunner {
   models: Model[] = []
+  participants: import("@/shared/participants").ParticipantAccess = {
+    list: async threadId => { await this.queue; return this.api(`/participants?threadId=${encodeURIComponent(threadId)}`) },
+    add: async input => { await this.queue; return this.api("/participants", input) },
+  }
   readonly checkedImportSources = new Set<string>()
   private listeners = new Set<(runs: RunView[]) => void>()
   private poll?: ReturnType<typeof setInterval>
@@ -58,10 +62,10 @@ export class HubClient implements WorkspaceRunner {
   async stop(threadId: string) { await this.api("/stop", { threadId }); await this.refreshRuntime() }
   run: WorkspaceRunner["run"] = async (request, options) => {
     await this.queue
-    const previous = this.runtime.runs.find(run => run.threadId === request.sessionId)
+    const previous = this.runtime.runs.filter(run => run.threadId === request.sessionId && (!request.participantId || run.participantId === request.participantId)).at(-1)
     const modelId = request.modelId ?? this.models.find(model => !previous || model.id.startsWith(`${previous.accountId}/`))?.id
     if (!modelId || !request.turnId) throw new Error("Connect a coding agent in Settings → Agent, or select an authenticated account and model")
-    const input = { id: request.turnId, threadId: request.sessionId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId }
+    const input = { id: request.turnId, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId }
     const view = await this.api<RuntimeView>("/runs", input)
     this.runtime = view
     return new Promise<void>((resolve, reject) => {
@@ -112,7 +116,7 @@ export class HubClient implements WorkspaceRunner {
         this.identities.set(p.directory, identity)
       }
       return { ...identity, hostId: "local", directory: p.directory, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, mode: t.mode, modelId: t.modelId, turns: t.importInfo ? [] : t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
+        id: t.id, title: t.title, participantId: t.participantId, mode: t.mode, modelId: t.modelId, turns: t.importInfo ? [] : t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
   }

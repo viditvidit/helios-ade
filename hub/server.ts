@@ -19,6 +19,7 @@ const store = new Store(directory)
 const runtime = new Runtime(store, directory)
 const imports = new Imports(store, runtime)
 store.runtimeTurns = () => runtime.view().runs
+runtime.context.readSource = id => imports.read(id)
 const server = createServer(async (request, response) => {
   response.setHeader("Cache-Control", "no-store")
   response.setHeader("X-Content-Type-Options", "nosniff")
@@ -30,7 +31,8 @@ const server = createServer(async (request, response) => {
     response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
     response.writeHead(204); response.end(); return
   }
-  if (!timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
+  const contextRequest = request.method === "POST" && request.url === "/context/read"
+  if (!contextRequest && !timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
   try {
     const url = new URL(request.url ?? "/", "http://localhost")
     let result: unknown
@@ -39,6 +41,7 @@ const server = createServer(async (request, response) => {
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
       result = runtime.view(after)
     }
+    else if (request.method === "GET" && url.pathname === "/participants") result = runtime.participants.list(url.searchParams.get("threadId") ?? "")
     else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
     else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await imports.read(url.searchParams.get("id"))
@@ -49,11 +52,11 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
-        if (size > 32 * 1024 * 1024) { response.writeHead(413); response.end(); return }
+        if (size > (contextRequest ? 16_384 : 32 * 1024 * 1024)) { response.writeHead(413); response.end(); return }
         chunks.push(Buffer.from(chunk))
       }
       const body = Buffer.concat(chunks)
@@ -62,6 +65,8 @@ const server = createServer(async (request, response) => {
         const input = JSON.parse(body.toString("utf8"))
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
+          case "/context/read": result = await runtime.readContext((request.headers.authorization ?? "").replace(/^Bearer /, ""), input); break
+          case "/participants": result = runtime.addParticipant(input); break
           case "/workspace": result = store.save(input); break
           case "/accounts": result = runtime.addAccount(input.name); break
           case "/imports/discover": result = await imports.discover(input.accountId); break

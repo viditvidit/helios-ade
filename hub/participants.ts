@@ -1,0 +1,55 @@
+import { randomUUID } from "node:crypto"
+import type { Store } from "./store.ts"
+import type { Participant, ParticipantInput } from "../src/shared/participants.ts"
+
+export class Participants {
+  private store: Store
+  constructor(store: Store) {
+    this.store = store
+    store.db.exec(`CREATE TABLE IF NOT EXISTS participants (
+      id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,name TEXT NOT NULL,account_id TEXT NOT NULL,
+      model_id TEXT NOT NULL,native_id TEXT,cursor INTEGER NOT NULL DEFAULT 0,UNIQUE(account_id,native_id));`)
+    // Old bindings remain as migration evidence; all subsequent writes use participants.
+    for (const row of store.db.prepare("SELECT * FROM native_sessions").all()) {
+      if (this.list(String(row.thread_id)).length) continue
+      const run = store.db.prepare("SELECT data FROM runs WHERE thread_id=? ORDER BY rowid DESC LIMIT 1").get(row.thread_id)
+      const model = run ? JSON.parse(String(run.data)).request.modelId : ""
+      store.db.prepare("INSERT INTO participants(id,thread_id,name,account_id,model_id,native_id) VALUES (?,?,?,?,?,?)")
+        .run(`participant-${row.thread_id}`, row.thread_id, "Codex", row.account_id, model, row.native_id)
+    }
+  }
+  list(threadId: string): Participant[] {
+    return this.store.db.prepare("SELECT * FROM participants WHERE thread_id=? ORDER BY rowid").all(threadId).map(row => ({
+      id: String(row.id), threadId, name: String(row.name), accountId: String(row.account_id), modelId: String(row.model_id),
+      ...(row.native_id ? { nativeId: String(row.native_id) } : {}),
+    }))
+  }
+  add(input: ParticipantInput) {
+    if (!input || typeof input.id !== "string" || !/^[\w-]{1,160}$/.test(input.id) || typeof input.threadId !== "string" || typeof input.name !== "string" || !input.name.trim() || input.name.length > 80 || typeof input.modelId !== "string" || !input.modelId.includes("/")) throw new Error("Enter a participant name and choose a connected model")
+    const accountId = input.modelId.split("/")[0]
+    const existing = this.store.db.prepare("SELECT * FROM participants WHERE id=?").get(input.id)
+    if (existing) {
+      if (existing.thread_id !== input.threadId || existing.name !== input.name.trim() || existing.account_id !== accountId || existing.model_id !== input.modelId) throw new Error("Participant identity was reused")
+      return this.list(input.threadId)
+    }
+    if (this.list(input.threadId).some(member => member.name.toLowerCase() === input.name.trim().toLowerCase())) throw new Error("Choose a unique participant name in this chat")
+    this.store.db.prepare("INSERT INTO participants(id,thread_id,name,account_id,model_id) VALUES (?,?,?,?,?)").run(input.id, input.threadId, input.name.trim(), accountId, input.modelId)
+    return this.list(input.threadId)
+  }
+  resolve(threadId: string, id: string | undefined, modelId: string) {
+    const members = this.list(threadId)
+    const member = id ? members.find(p => p.id === id) : members[0]
+    if (id && !member) throw new Error("Participant is unavailable. Reload the chat and select a participant.")
+    if (member && member.accountId !== modelId.split("/")[0]) throw new Error("This participant uses another account. Add or select a participant for that account.")
+    return member ?? this.add({ id: randomUUID(), threadId, name: "Codex", modelId })[0]
+  }
+  bind(id: string, nativeId: string) {
+    const row = this.store.db.prepare("SELECT native_id FROM participants WHERE id=?").get(id)
+    if (!row || (row.native_id && row.native_id !== nativeId)) throw new Error("Participant native identity changed")
+    this.store.db.prepare("UPDATE participants SET native_id=? WHERE id=?").run(nativeId, id)
+  }
+  cursor(id: string) { return Number(this.store.db.prepare("SELECT cursor FROM participants WHERE id=?").get(id)?.cursor ?? 0) }
+  acknowledge(id: string, through: number, modelId: string) {
+    this.store.db.prepare("UPDATE participants SET cursor=MAX(cursor,?),model_id=? WHERE id=?").run(through, modelId, id)
+  }
+}
