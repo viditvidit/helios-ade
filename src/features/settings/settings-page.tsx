@@ -130,7 +130,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
     ["Toggle left sidebar", modifier, "B"],
     ["Toggle right sidebar", modifier, modifier === "⌘" ? "⌥" : "Alt", "B"],
     ["Next right-sidebar tab", "Ctrl", "Tab"],
-    ["Toggle terminal", "Ctrl", "`"],
+    ["Toggle terminal", ...(modifier === "⌘" ? [modifier, "J"] : ["Ctrl", "`"])],
     ["Send prompt", ...(prefs.sendOn === "ctrlEnter" ? [modifier, "Enter"] : ["Enter"])],
   ]
 

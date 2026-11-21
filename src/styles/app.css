@@ -471,10 +471,11 @@ body { -webkit-user-select: none; user-select: none; }
 .terminal-loading { align-items: center; justify-content: center; gap: 7px; color: var(--muted-foreground); }
 .terminal-heading { padding-inline: 14px 8px; }
 .terminal-directory { padding-inline-start: 10px; border-inline-start: 1px solid var(--border); color: var(--muted-foreground); font-size: 12px; }
-.terminal-host { box-sizing: content-box; flex: 1; min-width: 0; min-height: 0; overflow: hidden; margin: 0 8px 8px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--terminal-surface); }
-.terminal-host:focus-within { border-color: var(--muted-foreground); }
+.terminal-host { box-sizing: content-box; flex: 1; min-width: 0; min-height: 0; overflow: hidden; margin: 0 8px 8px; border-radius: var(--radius-md); background: var(--terminal-surface); }
 .terminal-host .xterm { height: 100%; padding: 8px 10px; }
 .terminal-host :is(.xterm, .xterm-viewport, .composition-view) { background-color: var(--terminal-surface); }
+/* xterm sets the scrollable backdrop inline, behind the rendered terminal cells. */
+.terminal-host .xterm-scrollable-element { background-color: var(--terminal-surface) !important; }
 .terminal-host .composition-view { color: var(--foreground); }
 .browser-pane { display: flex; flex-direction: column; min-width: 0; min-height: 100%; }
 .browser-toolbar { display: flex; flex: none; align-items: center; gap: 6px; min-height: 38px; padding: 2px 9px; border-block-end: 1px solid var(--border); background: var(--sidebar); }
