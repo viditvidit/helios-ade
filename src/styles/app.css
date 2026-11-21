@@ -322,10 +322,24 @@ body { -webkit-user-select: none; user-select: none; }
   .recent-session > .session-status { min-width: 0; }
   .recent-session-time { display: none; }
 }
+.assistant-thread { --conversation-footer-height: 0px; --conversation-bottom-fade: 60px; position: relative; isolation: isolate; }
 .conversation-viewport { position: relative; display: flex; flex: 1; min-height: 0; }
-.conversation-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; overflow-anchor: none; overscroll-behavior: none; }
-.conversation-content, .assistant-thread > .composer-position { width: min(100%, calc(max(70%, var(--thread-width)) + var(--thread-gutter) * 2)); }
-.conversation-content { margin-inline: auto; padding: 24px var(--thread-gutter) 16px; }
+.conversation-viewport[data-fade-top]::before { content: ""; position: absolute; inset: 0 0 auto; z-index: 1; height: 24px; background: linear-gradient(var(--background), transparent); pointer-events: none; }
+.conversation-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; overflow-anchor: none; overscroll-behavior: none; scroll-padding-block: 24px calc(var(--conversation-footer-height) + var(--conversation-bottom-fade)); }
+.conversation-content, .conversation-footer > .composer-position { width: min(100%, calc(max(70%, var(--thread-width)) + var(--thread-gutter) * 2)); }
+.conversation-content { margin-inline: auto; padding: 24px var(--thread-gutter) calc(var(--conversation-footer-height) + var(--conversation-bottom-fade)); }
+.conversation-footer { position: absolute; inset: auto 0 0; isolation: isolate; z-index: 2; pointer-events: none; }
+.conversation-footer::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--conversation-bottom-fade)) 0 0;
+  z-index: -1;
+  background: var(--background);
+  mask-image: linear-gradient(transparent, rgb(0 0 0 / .16) 24%, rgb(0 0 0 / .48) 52%, rgb(0 0 0 / .84) 78%, #000);
+}
+.conversation-footer > .composer-position { padding-block-end: 26px; }
+.conversation-footer > .composer-position > * { pointer-events: auto; }
+.conversation-footer .chat-composer { box-shadow: 0 8px 24px rgb(0 0 0 / .15); }
 .thread-messages { display: flex; flex-direction: column; gap: 20px; }
 .thread-messages [data-slot="bubble-content"] { max-width: 100%; background: var(--secondary); }
 .plan-card-preview { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 180ms ease-out, opacity 140ms ease-out; }
@@ -336,7 +350,9 @@ body { -webkit-user-select: none; user-select: none; }
 .review-summary > div { flex: 1 1 110px; min-width: 0; }
 .review-summary strong { font-weight: 500; }
 .review-summary p { color: var(--muted-foreground); font-size: 12px; }
-.latest-action { position: absolute; bottom: 8px; right: var(--thread-gutter); z-index: 1; }
+.latest-action { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); pointer-events: auto; }
+.latest-action button { box-shadow: 0 3px 12px rgb(0 0 0 / .18); }
+.latest-action button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .latest-action[data-at-latest] { opacity: 0; pointer-events: none; }
 .latest-action[data-at-latest]:has(:focus-visible) { opacity: 1; pointer-events: auto; }
 
@@ -365,7 +381,7 @@ body { -webkit-user-select: none; user-select: none; }
 .session-start .composer-position { width: 100%; padding: 0; }
 .chat-controls, .chat-control-actions, .participant-controls { display: flex; align-items: center; min-width: 0; gap: 4px; }
 .chat-controls { flex-wrap: wrap; gap: 4px 8px; }
-.composer-shelf { margin-inline: 10px; margin-block-end: -10px; padding: 5px 9px 15px; border: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--sidebar); }
+.composer-shelf { margin-inline: 10px; margin-block-end: -10px; padding: 5px 9px 15px; border: 1px solid var(--border); border-radius: 16px 16px 0 0; background: var(--sidebar); }
 .chat-control-actions { flex: none; }
 .chat-controls > .chat-control-actions { margin-inline-start: auto; }
 .participant-controls { max-width: 100%; font-size: 12px; }
