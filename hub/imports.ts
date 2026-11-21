@@ -19,8 +19,43 @@ export class Imports {
     if (!account) throw new Error("Select an available Codex connection")
     return account
   }
+  private managedNativeIds(accountId: string) {
+    const rows = this.store.db.prepare("SELECT native_id FROM participants JOIN threads ON threads.id=participants.thread_id WHERE account_id=? AND native_id IS NOT NULL").all(accountId)
+    return new Set(rows.map(row => String(row.native_id)))
+  }
+  async reconcileManagedLinks() {
+    const accounts = await Promise.all(this.runtime.accounts(true).map(async account => ({
+      id: account.id, home: await realpath(account.home).catch(() => undefined),
+    })))
+    const db = this.store.db
+    db.exec("BEGIN IMMEDIATE")
+    try {
+      const duplicates = db.prepare(`SELECT i.thread_id FROM imports i
+        JOIN participants p ON p.native_id=i.native_id
+        JOIN threads owner ON owner.id=p.thread_id
+        WHERE i.provider='codex' AND i.host='local' AND i.home=? AND p.account_id=?
+          AND i.thread_id<>owner.id AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.thread_id=i.thread_id)`)
+      let changed = false
+      for (const { id, home } of accounts) {
+        if (!home) continue
+        for (const row of duplicates.all(home, id)) {
+          db.prepare("DELETE FROM threads WHERE id=?").run(row.thread_id)
+          db.prepare("DELETE FROM imports WHERE thread_id=?").run(row.thread_id)
+          changed = true
+        }
+      }
+      if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
+        .run(randomUUID(), "codex.linked", JSON.stringify(this.store.snapshot().projects), Date.now())
+      db.exec("COMMIT")
+    } catch (error) { db.exec("ROLLBACK"); throw error }
+  }
   async discover(id: unknown) {
-    try { return { ...await this.provider.discover(this.account(id).home), capabilities: this.provider.capabilities } }
+    try {
+      const account = this.account(id)
+      const found = await this.provider.discover(account.home)
+      const managed = this.managedNativeIds(account.id)
+      return { ...found, conversations: found.conversations.filter(chat => !managed.has(chat.nativeId)), capabilities: this.provider.capabilities }
+    }
     catch (error) { throw new Error(`Source unavailable. Check the account location and try again. ${error instanceof Error ? error.message : ""}`) }
   }
   async read(id: unknown) {
@@ -61,7 +96,9 @@ export class Imports {
     this.store.db.exec("BEGIN IMMEDIATE")
     try {
       if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during import. Refresh before importing again.")
+      const managed = this.managedNativeIds(this.account(input.accountId).id)
       for (const { history, directory } of histories) {
+        if (managed.has(history.nativeId)) continue
         const id = `codex-${createHash("sha256").update(`local\0${home}\0${history.nativeId}`).digest("hex")}`
         if (this.store.runtimeTurns().some(run => run.threadId === id)) throw new Error("This chat has managed work; reimport cannot overwrite it")
         let project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
@@ -74,7 +111,7 @@ export class Imports {
       if (input.automatic && input.reconcile && found.complete) {
         const visible = new Set(found.conversations.map(chat => chat.nativeId))
         for (const row of this.store.db.prepare("SELECT thread_id,native_id FROM imports WHERE provider='codex' AND host='local' AND home=?").all(home)) {
-          if (visible.has(String(row.native_id)) || this.store.runtimeTurns().some(run => run.threadId === row.thread_id)) continue
+          if ((visible.has(String(row.native_id)) && !managed.has(String(row.native_id))) || this.store.runtimeTurns().some(run => run.threadId === row.thread_id)) continue
           this.store.db.prepare("DELETE FROM threads WHERE id=?").run(row.thread_id)
           this.store.db.prepare("DELETE FROM imports WHERE thread_id=?").run(row.thread_id)
         }

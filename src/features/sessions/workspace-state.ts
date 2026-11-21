@@ -27,6 +27,7 @@ export type Session = {
   importInfo?: import("@/shared/imports").ImportInfo
   id: string
   title: string
+  dismissedPlanTurnId?: string
   draft: string
   mode: Mode
   modelId?: string

@@ -19,6 +19,7 @@ const store = new Store(directory)
 const runtime = new Runtime(store, directory)
 const imports = new Imports(store, runtime)
 store.runtimeTurns = () => runtime.view().runs
+await imports.reconcileManagedLinks()
 runtime.context.readSource = id => imports.read(id)
 const server = createServer(async (request, response) => {
   response.setHeader("Cache-Control", "no-store")

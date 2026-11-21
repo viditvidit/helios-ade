@@ -3,6 +3,7 @@ fn main() {
 
     let commands = &[
         "browser_control",
+        "open_codex_thread",
         "open_external_url",
         "dev_hub_token",
         "project_files",

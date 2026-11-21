@@ -18,7 +18,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { closeBrowser, discardBrowser, useWorkingTree, workingTreeChangeCount } from "@/features/workbench"
 import { Sidebar, Titlebar } from "./desktop-chrome"
-import type { RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
+import type { Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/session-frame"
 import { Workspace } from "./workspace"
 import { FindReferencedThread } from "@/features/conversation/message-text"
@@ -329,7 +329,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
     setDesktop((state) => editProject(state, directory, (project) => editSession(project, id, update)))
   }
 
-  async function run(input: string) {
+  async function run(input: string, requestedMode?: Mode) {
     if (!directory || !session || session.importInfo || !runner || workingTree.updatingFiles || inflight.current.has(session.id) || running.has(session.id)) return
     const prompt = input.trim()
     if (!prompt) return
@@ -343,7 +343,8 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
     setRunning(new Set(inflight.current.keys()))
     updateSession(directory, id, (session) => ({
       ...session,
-      draft: "",
+      draft: requestedMode ? session.draft : "",
+      mode: requestedMode ?? session.mode,
       updatedAt: turn.startedAt,
       title: session.title === "New session" ? prompt.split(/\s+/).join(" ").slice(0, 80) : session.title,
       turns: [...session.turns, turn],
@@ -376,7 +377,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
 
     try {
       await persistence?.save(desktop)
-      await runner.run({ directory, sessionId: id, participantId: session.participantId ?? session.turns.at(-1)?.participantId, turnId: turn.id, prompt, mode: session.mode, modelId: session.modelId }, { signal: controller.signal, onUpdate })
+      await runner.run({ directory, sessionId: id, participantId: session.participantId ?? session.turns.at(-1)?.participantId, turnId: turn.id, prompt, mode: requestedMode ?? session.mode, modelId: session.modelId }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, error: error instanceof Error ? error.message : String(error) }))
     } finally {

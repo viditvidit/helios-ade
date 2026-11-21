@@ -6,12 +6,12 @@ import { Spinner } from "@/components/ui/spinner"
 import { AssistantWorkspace } from "@/features/conversation"
 import { Workbench, workingTreeChangeCount } from "@/features/workbench"
 import type { WorkingTree } from "@/features/workbench"
-import type { WorkspaceRunner } from "@/shared/runner"
+import type { Mode, WorkspaceRunner } from "@/shared/runner"
 import { SessionRouteFrame } from "@/components/session-frame"
 import { uid } from "@/features/sessions"
 import type { Session, SessionEdit } from "@/features/sessions"
 import { openWorkbenchTab, workbenchTabs } from "@/features/sessions/workspace-state"
-import { OpenPlan, OpenedPlans } from "@/features/conversation/plan-view"
+import { OpenPlan, OpenedPlans } from "@/features/conversation/plan-context"
 import { MessageFiles } from "@/features/conversation/message-text"
 
 const TerminalPane = lazy(() => import("@/features/terminal/terminal-pane"))
@@ -33,7 +33,7 @@ type WorkspaceProps = {
   terminal: boolean
   workingTree: WorkingTree
   edit: (update: SessionEdit) => void
-  send: (prompt: string) => Promise<void>
+  send: (prompt: string, mode?: Mode) => Promise<void>
   stop: () => void
   closeTerminal: () => void
   showChanges: () => void

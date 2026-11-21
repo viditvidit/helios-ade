@@ -1,6 +1,7 @@
 import { AlertCircleIcon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./use-chat-scroll"
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
+import { invoke, isTauri } from "@tauri-apps/api/core"
 import { ParticipantPicker, useParticipants } from "./participant-picker"
 import type { ReactNode } from "react"
 import { HeliosMark } from "@/components/helios-mark"
@@ -17,6 +18,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { ModelPicker } from "@/components/model-picker"
 import { usePreferences } from "@/shared/preferences"
 import type { Mode, WorkspaceRunner } from "@/shared/runner"
+import { PlanDecision } from "./plan-view"
 import { ConversationTimeline } from "./timeline"
 import { projectName, sessionStatus } from "@/features/sessions"
 import type { Session } from "@/features/sessions"
@@ -35,7 +37,7 @@ type Props = {
   changeCount: number
   recent: ReactNode
   edit: (update: Partial<Session>) => void
-  send: (prompt: string) => Promise<void>
+  send: (prompt: string, mode?: Mode) => Promise<void>
   stop: () => void
   reviewChanges: () => void
 }
@@ -47,6 +49,8 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
   const participants = useParticipants(session.importInfo ? undefined : runner?.participants, session.id, running)
   const selectedId = session.participantId ?? session.turns.at(-1)?.participantId ?? participants.members[0]?.id
   const member = participants.members.find(member => member.id === selectedId)
+  const nativeId = session.importInfo?.nativeId ?? member?.nativeId
+  const [openError, setOpenError] = useState("")
   const models = member ? runner?.models?.filter(model => model.id.startsWith(`${member.accountId}/`)) ?? [] : runner?.models ?? []
   const memberModel = member && !session.modelId?.startsWith(`${member.accountId}/`) ? member.modelId : session.modelId
   useEffect(() => {
@@ -117,12 +121,18 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
     </div>
   </div>
 
+  const lastTurn = session.turns.at(-1)
+  const canDecide = runner && !session.importInfo && !running && lastTurn && !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
   const ready = sessionStatus(session, running).tone === "success"
   return <div className="assistant-thread">
     <div className="conversation-viewport">
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
-        <ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)} />
+        <ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)}
+          planDecision={canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
+            implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
+            revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
+            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} />
         {sourceLoading && !session.turns.length && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Loading conversation…</p>}
         {sourceError && <Message className={session.turns.length ? "mt-5" : undefined}><MessageContent>
           <Alert variant="destructive">
@@ -149,6 +159,15 @@ export function AssistantWorkspace({ directory, branch, session, runner, running
       <Button size="xs" variant="outline" tabIndex={atLatest ? -1 : 0} onClick={latest}>Latest</Button>
     </div>
     </div>
+    {nativeId && <div className="flex items-center justify-end gap-2 px-4">
+      {openError && <span role="alert" className="text-xs text-destructive">{openError}</span>}
+      <Button asChild variant="ghost" size="xs"><a href={`codex://threads/${encodeURIComponent(nativeId)}`} onClick={event => {
+        if (!isTauri()) return
+        event.preventDefault()
+        setOpenError("")
+        void invoke("open_codex_thread", { id: nativeId }).catch(() => setOpenError("Could not open the Codex desktop app."))
+      }}>Open in Codex</a></Button>
+    </div>}
     {composer}
   </div>
 }
