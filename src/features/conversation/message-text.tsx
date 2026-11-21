@@ -1,7 +1,11 @@
-import { createContext, memo, useContext } from "react"
+import { BubbleChatIcon } from "@hugeicons/core-free-icons"
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import { Children, createContext, memo, useContext, useState } from "react"
+import type { MouseEvent, ReactNode } from "react"
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Badge } from "@/components/ui/badge"
+import { Icon } from "@/components/ui/icon"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { FileTypeIcon } from "@/features/workbench/file-types"
 import { isRasterImageData } from "@/shared/chat-images"
@@ -9,6 +13,7 @@ import { ChatImage, isImagePath } from "./chat-image"
 
 const plugins = [remarkGfm]
 export const MessageFiles = createContext<{ directory: string; open: (path: string, directory?: string) => void } | undefined>(undefined)
+export const FindReferencedThread = createContext<((nativeId: string) => (() => void) | undefined) | undefined>(undefined)
 
 const withoutLine = (path: string) => path.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "")
 
@@ -90,10 +95,47 @@ function MarkdownImage({ source, alt }: { source?: string; alt: string }) {
 
 const isCodexMention = (url: string) => /^(?:thread|plugin):\/\//.test(url)
 
+function ThreadMention({ href, children }: { href: string; children: ReactNode }) {
+  const findThread = useContext(FindReferencedThread)
+  const match = href.match(/^thread:\/\/([a-z\d-]+)\/?(?:\?([^#]*))?$/i)
+  const host = new URLSearchParams(match?.[2]).get("hostId")
+  const open = match && (!host || host === "local") ? findThread?.(match[1]) : undefined
+  const title = Children.map(children, (child, index) =>
+    index === 0 && typeof child === "string" ? child.replace(/^@/, "") : child)
+  // Underline the inline space beneath the icon with the rest of the title.
+  const label = <>
+    <span aria-hidden="true" className="relative font-mono">
+      <Icon icon={BubbleChatIcon} size="1em" className="absolute start-0 top-1/2 -translate-y-1/2" />
+      {"\u00a0\u00a0"}
+    </span>{title}
+  </>
+
+  return open
+    ? <button type="button" className="cursor-pointer text-left text-(--file-mention) hover:underline focus-visible:underline" onClick={open}>{label}</button>
+    : <span className="text-muted-foreground" title="This chat isn’t available in Helios">{label}</span>
+}
+
+function WebLink({ href, children }: { href: string; children: ReactNode }) {
+  const [failed, setFailed] = useState(false)
+  function open(event: MouseEvent<HTMLAnchorElement>) {
+    if (!isTauri() || (event.type === "auxclick" && event.button !== 1)) return
+    event.preventDefault()
+    setFailed(false)
+    void invoke("open_external_url", { url: href }).catch(() => setFailed(true))
+  }
+
+  return <>
+    <a href={href} target="_blank" rel="noopener noreferrer" className="text-(--file-mention) underline-offset-2 hover:underline" onClick={open} onAuxClick={open}>{children}</a>
+    {failed && <span role="alert" className="ms-1 text-destructive">Couldn’t open link.</span>}
+  </>
+}
+
 // Stable component types keep file chips mounted during polling and scroll updates.
 // Remounting them can briefly shorten the document and clamp WebKit's scrollTop.
 const markdownComponents: Components = {
   a: ({ href, children }) => {
+    if (href?.startsWith("thread://")) return <ThreadMention href={href}>{children}</ThreadMention>
+    if (href && /^https?:\/\//i.test(href)) return <WebLink href={href}>{children}</WebLink>
     const path = href && filePath(href)
     return path ? <FileMention path={path} /> : <span className={href && isCodexMention(href) ? "text-(--file-mention)" : undefined}>{children}</span>
   },

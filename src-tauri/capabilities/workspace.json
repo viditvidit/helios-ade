@@ -6,6 +6,7 @@
     "dialog:allow-open",
     "core:window:allow-start-dragging",
     "allow-browser-control",
+    "allow-open-external-url",
     "allow-dev-hub-token",
     "allow-project-files",
     "allow-project-file",
