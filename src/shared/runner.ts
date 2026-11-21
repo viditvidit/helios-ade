@@ -1,6 +1,6 @@
 export type Mode = "plan" | "build"
 
-export type Model = { id: string; name: string; provider?: string }
+export type Model = { id: string; name: string; provider?: string; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string }
 
 export type Change = {
   file: string
@@ -26,7 +26,7 @@ export interface WorkspaceRunner {
   stop?: (threadId: string) => Promise<void>
   models?: readonly Model[]
   run(
-    request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string },
+    request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }

@@ -400,7 +400,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 
     try {
       await persistence?.save(desktop)
-      await runner.run({ directory, computerId: computer?.id, sessionId: id, participantId: session.participantId ?? (computer ? undefined : session.turns.at(-1)?.participantId), turnId: turn.id, prompt, mode: requestedMode ?? session.mode, modelId: session.modelId }, { signal: controller.signal, onUpdate })
+      await runner.run({ directory, computerId: computer?.id, sessionId: id, participantId: session.participantId ?? (computer ? undefined : session.turns.at(-1)?.participantId), turnId: turn.id, prompt, mode: requestedMode ?? session.mode, modelId: session.modelId, reasoningEffort: session.reasoningEffort }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, error: error instanceof Error ? error.message : String(error) }))
     } finally {
