@@ -1,3 +1,4 @@
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -143,8 +144,7 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
           })}>{busy && <Spinner />}Retry check</Button>}
         </div>}
         <div className="flex items-center gap-3">
-          <AgentIcon agent="codex" />
-          <strong className="text-sm">Codex</strong>
+          <strong className="text-sm">Accounts</strong>
           {(checking || deviceChecking || checkError || deviceError || !connected) && <Badge variant={status === "Detected" ? "success" : "neutral"} aria-live="polite">
             {(checking || deviceChecking) && <Spinner />} {status}
           </Badge>}
@@ -181,14 +181,19 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
           <summary className="cursor-pointer font-medium focus-visible:bg-accent focus-visible:text-foreground">Add a separate account</summary>
           <form className="mt-3 flex flex-col gap-3" onSubmit={event => { event.preventDefault(); void action(async () => { await client.api("/accounts", { name, kind, hostId, key: kind === "cursor" && key ? key : undefined }); setName(""); setKey(""); await refresh() }) }}>
             <Label htmlFor="agent-kind">Coding agent</Label>
-            <select id="agent-kind" className="rounded-md border bg-background p-2" value={kind} onChange={event => { setKind(event.target.value as ProviderKind); setKey("") }}>
-              <option value="codex">Codex</option><option value="cursor">Cursor</option><option value="antigravity">Antigravity</option>
-            </select>
+            <Select value={kind} disabled={busy} onValueChange={value => { setKind(value as ProviderKind); setKey("") }}>
+              <SelectTrigger id="agent-kind" className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="codex">Codex</SelectItem>
+                <SelectItem value="cursor">Cursor</SelectItem>
+                <SelectItem value="antigravity">Antigravity</SelectItem>
+              </SelectContent>
+            </Select>
             {kind === "cursor" && <Input aria-label="Cursor API key" type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder="API key (optional with CLI sign-in)" />}
             <Label htmlFor="codex-account-name">Account name</Label>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Input className="min-w-0 flex-1 basis-48" id="codex-account-name" required maxLength={80} value={name} onChange={event => setName(event.target.value)} placeholder="Personal or work" />
-              <Button size="sm" disabled={busy}>Add account</Button>
+              <Button size="sm" disabled={busy || !name.trim()}>Add account</Button>
             </div>
           </form>
         </details>}

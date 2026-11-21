@@ -1,3 +1,4 @@
+import { participantLabel } from "../src/shared/runtime.ts"
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice } from "../src/shared/devices.ts"
@@ -401,7 +402,7 @@ export class Runtime {
     if (input.agentMode !== undefined && (!isAcp(account) || typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
     if (isAcp(account) && (operation || input.serviceTier)) throw new Error("This Codex command is unavailable for the selected agent")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
-    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined)
+    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined, participantLabel(undefined, account.providerKind))
     if (!member) throw new Error("Reconnect the original Codex account to resume this chat")
     if (operation?.kind === "compact" && !member.nativeId) throw new Error("Send a message before compacting this participant’s context")
     if (operation && !device) {

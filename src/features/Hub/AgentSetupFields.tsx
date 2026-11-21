@@ -1,3 +1,4 @@
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -60,12 +61,15 @@ export function AgentSetupFields({ account, client, disabled, refresh }: {
       <Input id={`binary-${account.id}`} value={binary} onChange={e => setBinary(e.target.value)} placeholder="Detect automatically" disabled={disabled || busy} />
       {antigravity && <>
         <Label htmlFor={`auth-${account.id}`}>Sign-in method</Label>
-        <select className="rounded-md border bg-background p-2" id={`auth-${account.id}`} disabled={disabled || busy} value={method} onChange={e => setMethod(e.target.value)}>
-          <option value="oauth-personal">Google account</option>
-          <option value="oauth-business">Gemini Enterprise</option>
-          <option value="gemini-api-key">Gemini API key</option>
-          <option value="agent-platform">Agent Platform or Vertex AI</option>
-        </select>
+        <Select disabled={disabled || busy} value={method} onValueChange={setMethod}>
+          <SelectTrigger id={`auth-${account.id}`} className="w-full"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="oauth-personal">Google account</SelectItem>
+            <SelectItem value="oauth-business">Gemini Enterprise</SelectItem>
+            <SelectItem value="gemini-api-key">Gemini API key</SelectItem>
+            <SelectItem value="agent-platform">Agent Platform or Vertex AI</SelectItem>
+          </SelectContent>
+        </Select>
         {cloud && <>
           <Input aria-label="GCP project" placeholder="GCP project" value={project} onChange={e => setProject(e.target.value)} disabled={disabled || busy} />
           <Input aria-label="GCP location" placeholder="GCP location" value={location} onChange={e => setLocation(e.target.value)} disabled={disabled || busy} />
