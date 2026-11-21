@@ -435,7 +435,7 @@ export class Runtime {
   private async launchOperation(rpc: Codex, run: StoredRun, operation: NonNullable<RunRequest["operation"]>) {
     const threadId = run.nativeThreadId!
     if (operation.kind === "goal") run.goalStatus = "active"
-    run.state = "running"; run.dispatched = true; run.contextStatus = "delivered"; this.persist(run)
+    run.state = "running"; run.dispatched = true; run.contextStatus = undefined; this.persist(run)
     if (operation.kind === "goal") {
       await rpc.request("thread/goal/set", { threadId, origin: "user", objective: run.request.prompt, status: "active" })
     } else if (operation.kind === "compact") {
@@ -593,9 +593,9 @@ export class Runtime {
       if (run.nativeThreadId && incoming.nativeThreadId && run.nativeThreadId !== incoming.nativeThreadId) throw new Error("Device changed the native session identity")
       if (incoming.nativeThreadId && run.participantId) this.participants.bind(run.participantId, incoming.nativeThreadId)
       run.nativeThreadId = incoming.nativeThreadId; run.nativeTurnId = incoming.nativeTurnId
-      run.deviceSequence = incoming.sequence; run.state = incoming.state; run.contextStatus = incoming.contextStatus
+      run.deviceSequence = incoming.sequence; run.state = incoming.state; run.contextStatus = run.request.operation ? undefined : incoming.contextStatus
       run.turn = { ...incoming.turn, id: run.id, prompt: run.request.prompt, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
-      if (run.context && incoming.contextStatus === "delivered") run.context.delivery = "acknowledged"
+      if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
       this.persist(run)
     }
     for (const [id, approval] of this.approvals) if (accountDevice(approval.accountId)?.hostId === hostId) this.approvals.delete(id)

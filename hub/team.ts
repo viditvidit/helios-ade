@@ -50,10 +50,11 @@ export class Team {
     const leadHost = accountDevice(members[0].accountId)?.hostId
     const integrationHost = input.computerId === "local" ? undefined : input.computerId ?? leadHost
     const computeHost = integrationHost && this.runtime.executionHosts?.host(integrationHost).accountSource === "local" ? integrationHost : undefined
-    const executionHost = workerHost ?? computeHost
-    const workerLocation = executionHost ? this.runtime.devices!.location(input.threadId, executionHost) : undefined
+    const previousWorktree = this.list().find(a => a.workerId === input.workerId && a.workspace && !a.senderId)
+    const executionHost = previousWorktree ? previousWorktree.executionHostId ?? previousWorktree.runtimeHostId : workerHost ?? computeHost
+    const workerDirectory = previousWorktree?.deviceDirectory ?? (executionHost ? this.runtime.devices!.location(input.threadId, executionHost).directory : undefined)
     const leadLocation = integrationHost ? this.runtime.devices!.location(input.threadId, integrationHost) : undefined
-    this.save({ ...input, runtimeHostId: workerHost, executionHostId: executionHost, deviceDirectory: workerLocation?.directory, integrationHostId: integrationHost, integrationDirectory: leadLocation?.directory, directory: realpathSync(String(project.directory)), state: "queued", createdAt: Date.now() })
+    this.save({ ...input, runtimeHostId: workerHost, executionHostId: executionHost, deviceDirectory: workerDirectory, integrationHostId: integrationHost, integrationDirectory: leadLocation?.directory, directory: realpathSync(String(project.directory)), state: "queued", createdAt: Date.now() })
     void this.tick(); return this.list(input.threadId)
   }
   message(input: { id: string; threadId: string; recipientId: string; prompt: string }, sender?: { id: string; runId: string }) {

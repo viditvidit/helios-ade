@@ -47,7 +47,7 @@ export class HubClient implements WorkspaceRunner {
     const current = this.runtime.runs.find(run => run.threadId === threadId && activeRun(run.state) && !run.assignmentId)
     if (!current && computer) return computer.kind === "local" ? undefined : computer.name
     const last = runs.at(-1)
-    const recorded = current ?? (!participantId && !modelId ? last : undefined)
+    const recorded = current ?? (participantId || !modelId ? last : runs.filter(run => run.accountId === modelId.split("/")[0]).at(-1))
     const account = modelId?.split("/")[0] ?? last?.accountId ?? this.models[0]?.id.split("/")[0]
     const hostId = recorded ? recorded.hostId ?? recorded.runtimeHostId :
       accountDevice(account ?? "")?.hostId ?? this.hosts.locations.find(location => location.localDirectory === directory)?.hostId
@@ -57,7 +57,7 @@ export class HubClient implements WorkspaceRunner {
     const runs = this.runtime.runs.filter(run => run.threadId === threadId && (!participantId || run.participantId === participantId))
     const current = runs.find(run => activeRun(run.state) && !run.assignmentId)
     const last = runs.at(-1)
-    const recorded = current ?? (!participantId && !modelId ? last : undefined)
+    const recorded = current ?? (participantId || !modelId ? last : runs.filter(run => run.accountId === modelId.split("/")[0]).at(-1))
     const account = modelId?.split("/")[0] ?? last?.accountId ?? this.models[0]?.id.split("/")[0]
     const hostId = recorded ? recorded.hostId ?? recorded.runtimeHostId :
       accountDevice(account ?? "")?.hostId ?? this.hosts.locations.find(location => location.localDirectory === directory)?.hostId

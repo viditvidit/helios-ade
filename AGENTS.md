@@ -45,7 +45,7 @@ Independent chats can run alongside one another. Within a shared chat, the first
 The current scheduler admits up to three active or uncertain runs per hub, protects a participant from overlapping runs, and prevents conflicting writers in the same workspace. Contributor assignments wait for an ordinary active turn in their chat to finish, then eligible workers can run in parallel in isolated worktrees. Parallelism means separate execution workspaces, not several agents editing the same checkout unchecked.
 
 Local workers, device-owned workers, and **Use local account** remote workers support isolated contributor worktrees and reviewed integration. Preserve the account and execution ownership of each path and surface unavailable devices.
-Team assignments use the selected or followed computer as the integration destination. Peer questions to an existing worker use its recorded computer and worktree.
+Team assignments use the selected or followed computer as the integration destination. Repeat assignments and peer questions use the worker's recorded computer and worktree.
 
 Completed worker changes are captured for **Review result**. **Integrate reviewed changes** applies the approved patch to the index of a clean destination at the recorded base revision. Diverged destinations require manual integration, with the worker checkout retained. Keep assignments, approvals, results, and durable run receipts attached to the chat so reconnecting resumes observation of the original work rather than launching it again.
 
