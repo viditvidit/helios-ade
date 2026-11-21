@@ -20,15 +20,12 @@ import { usePreferences } from "@/shared/preferences"
 import type { WorkspaceRunner } from "@/shared/runner"
 
 const sections = [
-  { id: "general", title: "General", description: "Set up your workspace and composer." },
-  { id: "appearance", title: "Appearance", description: "Adjust the theme and interface spacing." },
+  { id: "general", title: "General", description: "Manage workspace preferences, appearance, terminal, and keyboard shortcuts." },
   { id: "agent", title: "Agents", description: "Manage coding agents and choose session defaults." },
   { id: "devices", title: "Devices", description: "Connect and manage remote computers." },
   { id: "connections", title: "Connections", description: "Manage your connection to the Helios hub." },
   { id: "imports", title: "Imports", description: "Bring existing coding-agent conversations into your workspace." },
-  { id: "terminal", title: "Terminal", description: "Customize the project shell display." },
   { id: "browser", title: "Browser", description: "Set preferences for the embedded preview." },
-  { id: "shortcuts", title: "Shortcuts", description: "Find keyboard shortcuts for everyday actions." },
 ] as const
 
 type Section = typeof sections[number]["id"]
@@ -168,7 +165,9 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting 
                   <PreferenceSelect id="preference-send" value={prefs.sendOn} options={[[ "ctrlEnter", `${modifier}+Enter` ], ["enter", "Enter"]]} onChange={(sendOn) => update({ sendOn })} />
                 </SettingRow>
               </FieldGroup>}
-              {id === "appearance" && <FieldGroup className="settings-card gap-0">
+              {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-appearance">
+                <h3 id="settings-appearance" className="font-medium">Appearance</h3>
+                <FieldGroup className="settings-card gap-0">
                 <SettingRow title="Theme" description="System follows your operating system appearance.">
                   <RadioGroup.Root className="settings-theme" aria-label="Theme" orientation="horizontal" value={prefs.theme}
                     onValueChange={(theme) => update({ theme: theme as typeof prefs.theme })}>
@@ -180,7 +179,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting 
                 <SettingRow id="preference-density" title="Interface density" description="Adjust spacing in the workspace and session list.">
                   <PreferenceSelect id="preference-density" value={prefs.density} options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} onChange={(density) => update({ density })} />
                 </SettingRow>
-              </FieldGroup>}
+              </FieldGroup></section>}
               {(id === "agent" || id === "devices" || id === "connections" || id === "imports") && panels?.[id]}
               {id === "agent" && <FieldGroup className="settings-card gap-0">
                 <SettingRow title="Runner status" description={runner ? "Helios sends prompts to the connected runner." : "You can draft prompts while a runner is disconnected."}>
@@ -193,7 +192,9 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting 
                   <ModelPicker models={runner?.models ?? []} model={prefs.defaultModel} disabled={!runner} choose={(defaultModel) => update({ defaultModel })} label="Default model" />
                 </SettingRow>
               </FieldGroup>}
-              {id === "terminal" && <FieldGroup className="settings-card gap-0">
+              {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-terminal">
+                <h3 id="settings-terminal" className="font-medium">Terminal</h3>
+                <FieldGroup className="settings-card gap-0">
                 <SettingRow title="Font size" description="Text size in the terminal dock.">
                   <div className="settings-slider">
                     <Slider min={10} max={22} step={1} value={[prefs.terminalFont]} aria-label="Terminal font size"
@@ -210,7 +211,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting 
                 <SettingRow id="preference-scrollback" title="Scrollback" description="Number of lines retained in the terminal view.">
                   <PreferenceSelect id="preference-scrollback" value={String(prefs.terminalScrollback)} options={[["1000", "1,000 lines"], ["3000", "3,000 lines"], ["10000", "10,000 lines"], ["20000", "20,000 lines"]]} onChange={(value) => update({ terminalScrollback: Number(value) })} />
                 </SettingRow>
-              </FieldGroup>}
+              </FieldGroup></section>}
               {id === "browser" && <FieldGroup className="settings-card gap-0">
                 <SettingRow id="preference-search" title="Address bar search" description="Choose how the browser handles text that isn’t an address.">
                   <PreferenceSelect id="preference-search" value={prefs.browserSearch} options={[["google", "Google"], ["duckduckgo", "DuckDuckGo"], ["off", "Addresses only"]]} onChange={(browserSearch) => update({ browserSearch })} />
@@ -220,9 +221,11 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting 
                 </SettingRow>
                 <BrowserHomeField key={prefs.browserHome} browserHome={prefs.browserHome} save={(browserHome) => update({ browserHome })} />
               </FieldGroup>}
-              {id === "shortcuts" && <div className="settings-card settings-shortcuts">
+              {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-shortcuts">
+                <h3 id="settings-shortcuts" className="font-medium">Shortcuts</h3>
+                <div className="settings-card settings-shortcuts">
                 {shortcuts.map(([label, ...keys]) => <div key={label}><span>{label}</span><span className="flex gap-1">{keys.map((key) => <Kbd key={key}>{key}</Kbd>)}</span></div>)}
-              </div>}
+              </div></section>}
               {id === "general" && <div className="settings-actions">
                 <Button variant="outline" size="sm" onClick={reset}>Restore defaults</Button>
               </div>}
