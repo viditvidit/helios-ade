@@ -1,10 +1,51 @@
+import { fork } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import { rename, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
+import type { Plugin } from "vite"
 
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
+function tauriDevHub(): Plugin {
+  let stop: (() => Promise<void>) | undefined
+  const token = randomBytes(32).toString("hex")
+  return {
+    name: "helios-dev-hub",
+    async configureServer() {
+      const child = fork(fileURLToPath(new URL("./hub/server.ts", import.meta.url)), [], {
+        env: { ...process.env, HELIOS_HUB_TOKEN: token, HELIOS_HUB_PORT: "1421" },
+        stdio: ["ignore", "inherit", "inherit", "ipc"],
+      })
+      const closed = new Promise<void>(resolve => child.once("close", () => resolve()))
+      stop = async () => {
+        if (child.connected) child.disconnect()
+        await closed
+      }
+      await new Promise<void>((resolve, reject) => {
+        child.once("message", () => resolve())
+        child.once("error", reject)
+        child.once("exit", () => reject(new Error("Helios hub failed to start. Check the hub output above and stop any manually running hub before retrying.")))
+      })
+      // Vite blocks .env.* files. The desktop receives this token through native IPC.
+      const tokenFile = join(homedir(), ".helios", "hub", ".env.helios-dev")
+      const temporary = `${tokenFile}.${child.pid}`
+      try {
+        await writeFile(temporary, token, { mode: 0o600, flag: "wx" })
+        await rename(temporary, tokenFile)
+      } catch (error) {
+        await stop()
+        throw error
+      }
+    },
+    async closeBundle() { await stop?.() },
+  }
+}
+
+export default defineConfig(({ command, mode, isPreview }) => ({
+  plugins: [react(), tailwindcss(), command === "serve" && mode === "tauri" && !isPreview && tauriDevHub()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   clearScreen: false,
   server: {
@@ -13,4 +54,4 @@ export default defineConfig({
     strictPort: true,
     watch: { ignored: ["**/src-tauri/**"] },
   },
-})
+}))

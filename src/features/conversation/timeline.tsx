@@ -1,29 +1,23 @@
-import { Fragment } from "react"
+import { Fragment, memo, useContext, useMemo } from "react"
 import { AlertCircleIcon, CommandLineIcon } from "@hugeicons/core-free-icons"
-import Markdown from "react-markdown"
-import remarkGfm from "remark-gfm"
+import type { ReactNode } from "react"
+import { PlanMessage, proposedPlans } from "./plan-view"
+import { MessageFiles, MessageText, messageAttachments } from "./message-text"
+import { SourcePrompt } from "./source-prompt"
+import { ChatImage } from "./chat-image"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ActivityRow } from "@/components/ui/activity-row"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Icon } from "@/components/ui/icon"
 import { Message, MessageContent } from "@/components/ui/message"
-import { HeliosMark } from "@/components/helios-mark"
+import { AgentIcon } from "@/components/agent-icon"
 import { SessionTime } from "@/features/sessions"
 import type { TranscriptPart } from "@/shared/runner"
 import type { Turn } from "@/features/sessions"
 
-const markdownPlugins = [remarkGfm]
-
-function MarkdownText({ text }: { text: string }) {
-  return <div className="message-markdown">
-    <Markdown remarkPlugins={markdownPlugins} skipHtml components={{ a: ({ children }) => <span>{children}</span>, img: ({ alt }) => <span>{alt}</span> }}>{text}</Markdown>
-  </div>
-}
-
 function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "tool" }>) {
-  const trailing = status && <span className="tool-status text-xs text-muted-foreground"
-    data-done={/^(done|complete|completed|success|succeeded|ok)$/i.test(status) || undefined}>{status}</span>
+  const trailing = status && <span className="text-xs">{status}</span>
 
   return output ? <Collapsible>
       <CollapsibleTrigger asChild><ActivityRow label={name} title={name} trailing={trailing} /></CollapsibleTrigger>
@@ -31,33 +25,65 @@ function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "too
         <pre className="tool-output" tabIndex={0} aria-label={`${name} output`}>{output}</pre>
       </CollapsibleContent>
     </Collapsible> : <div className="activity-row">
-      <Icon icon={CommandLineIcon} className="shrink-0 text-muted-foreground" />
+      <Icon icon={CommandLineIcon} className="shrink-0" />
       <span className="flex-1 truncate" title={name}>{name}</span>
       {trailing}
     </div>
 }
 
-export function ConversationTimeline({ turns, running }: { turns: Turn[]; running: boolean }) {
+type PlanAction = (markdown: string) => ReactNode
+
+function ResponseParts({ parts, planDecision }: { parts: TranscriptPart[]; planDecision?: PlanAction }) {
+  const decisionPart = planDecision && [...parts].reverse().find(part =>
+    part.type === "text" && !part.phase && proposedPlans(part.text).length > 0)
+  const groups: { trace: boolean; parts: TranscriptPart[] }[] = []
+  for (const part of parts) {
+    if (part.type === "text" && !part.text.trim()) continue
+    const trace = part.type === "tool" || part.phase === "reasoning"
+    const last = groups.at(-1)
+    if (last?.trace === trace) last.parts.push(part)
+    else groups.push({ trace, parts: [part] })
+  }
+  return groups.map((group, index) => group.trace ? <Collapsible key={index}>
+    <CollapsibleTrigger asChild><ActivityRow label="Work details" /></CollapsibleTrigger>
+    <CollapsibleContent className="flex flex-col gap-3 border-l pl-4">
+      {group.parts.map((part, i) => part.type === "tool" ? <ToolCall key={i} {...part} /> : <div key={i} className="text-xs text-muted-foreground"><MessageText text={part.text} /></div>)}
+    </CollapsibleContent>
+  </Collapsible> : <Fragment key={index}>{group.parts.map((part, i) => part.type === "text" && <PlanMessage key={i} text={part.text} decision={part === decisionPart ? planDecision : undefined} />)}</Fragment>)
+}
+
+const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceChat }: { turn: Turn; previousParts?: TranscriptPart[]; sourceChat: boolean }) {
+  const files = useContext(MessageFiles)
+  const { body, images } = useMemo(() => messageAttachments(turn.prompt, sourceChat ? turn.images : undefined, sourceChat), [turn.prompt, turn.images, sourceChat])
+  return <Message align="end">
+    <MessageContent>
+      {images.length > 0 && <ul aria-label="Image attachments" className="flex flex-wrap justify-end gap-2">
+        {images.map(({ source, alt }, index) => <li key={index} className="grid h-18 w-24 max-w-full place-items-center overflow-hidden rounded-lg border bg-card">
+          <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail />
+        </li>)}
+      </ul>}
+      {body.trim() && <Bubble align="end" variant="muted"><BubbleContent>
+        {sourceChat || body.startsWith("PLEASE IMPLEMENT THIS PLAN:") ? <SourcePrompt text={body} previousParts={previousParts} /> : <MessageText text={body} />}
+      </BubbleContent></Bubble>}
+    </MessageContent>
+  </Message>
+})
+
+export function ConversationTimeline({ turns, running, sourceChat, planDecision }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction }) {
   return (
     <section aria-label="Conversation" className="thread-messages">
       {turns.map((turn, index) => {
-        const active = running && index === turns.length - 1
+        const active = turn.runState ? ["starting", "running"].includes(turn.runState) : running && index === turns.length - 1
         const hasResponse = turn.parts.length > 0 || active || turn.stopped || turn.error
         return <Fragment key={turn.id}>
-          <Message align="end">
-            <MessageContent>
-              <Bubble align="end" variant="muted">
-                <BubbleContent className="whitespace-pre-wrap">{turn.prompt}</BubbleContent>
-              </Bubble>
-            </MessageContent>
-          </Message>
+          {turn.handoffFrom && <p className="text-center text-xs text-muted-foreground">Handoff · {turn.handoffFrom} → {turn.participantName ?? "Codex"}</p>}
+          {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {turn.participantName ?? "Codex"} · Peer message</p>}
+          <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat} />
           {hasResponse && <Message>
             <MessageContent>
-              <div className="agent-identity"><HeliosMark size={22} /><span>Helios</span><SessionTime timestamp={turn.startedAt} trailing /></div>
-              {turn.parts.map((part, partIndex) => part.type === "text"
-                ? <MarkdownText key={partIndex} text={part.text} />
-                : <ToolCall key={partIndex} {...part} />)}
-              {active && <span className="text-xs text-muted-foreground" role="status">Working…</span>}
+              <div className="agent-identity"><AgentIcon agent="codex" compact /><span>{turn.participantName ?? "Codex"}</span><SessionTime timestamp={turn.startedAt} trailing /></div>
+              <ResponseParts parts={turn.parts} planDecision={index === turns.length - 1 ? planDecision : undefined} />
+              {active && <span className="text-xs text-muted-foreground" role="status">{turn.contextStatus === "preparing" ? "Preparing shared context…" : turn.contextStatus === "ready" ? "Connecting participant…" : "Working…"}</span>}
               {turn.stopped && <span className="text-xs text-muted-foreground">Stopped</span>}
               {turn.error && <Alert variant="destructive">
                 <Icon icon={AlertCircleIcon} />

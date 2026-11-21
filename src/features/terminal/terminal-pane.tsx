@@ -1,4 +1,5 @@
-import { Channel, invoke } from "@tauri-apps/api/core"
+import { useWorkspaceAccess } from "@/features/hub/workspace-access"
+import { Channel } from "@tauri-apps/api/core"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
 import type { ITheme } from "@xterm/xterm"
@@ -6,11 +7,10 @@ import { Alert02Icon, Cancel01Icon, ComputerTerminal01Icon, ReloadIcon } from "@
 import { Icon } from "@/components/ui/icon"
 import { useEffect, useRef, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/icon-button"
 import { usePreferences } from "@/shared/preferences"
-import { SessionPanelFrame } from "@/components/session-frame"
+import { projectName } from "@/features/sessions"
 import "@xterm/xterm/css/xterm.css"
 
 type TerminalSize = { cols: number; rows: number }
@@ -43,11 +43,9 @@ function nextOwner() {
   return previousOwner
 }
 
-function control(sessionId: string, owner: number, action: TerminalAction) {
-  return invoke<void>("terminal_control", { sessionId, owner, action })
-}
-
 export default function TerminalPane({ sessionId, directory, hide }: { sessionId: string; directory: string; hide: () => void }) {
+  const { invoke, label } = useWorkspaceAccess()
+  const control = (sessionId: string, owner: number, action: TerminalAction) => invoke<void>("terminal_control", {sessionId, owner, action})
   const { preferences, dark } = usePreferences()
   const { terminalFont, terminalScrollback, terminalCursor, terminalBlink } = preferences
   const options = useRef<Pick<Terminal["options"], "theme" | "fontSize" | "scrollback" | "cursorStyle" | "cursorBlink">>({})
@@ -174,7 +172,7 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
       terminal.dispose()
       if (attachment) void attachment.then(() => control(sessionId, id, { kind: "detach" })).catch(() => {})
     }
-  }, [sessionId, directory, revision])
+  }, [sessionId, directory, revision, invoke])
 
   async function restart() {
     setRestarting(true)
@@ -193,18 +191,19 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
 
   return (
     <section className="terminal-pane" data-slot="session-bottom-pane" aria-label="Terminal pane">
-      <SessionPanelFrame>
-        <header className="pane-heading">
-          <span className="pane-title"><Icon icon={ComputerTerminal01Icon} /> Terminal</span>
-          <div className="flex items-center gap-1">
-            {status && <Badge variant={ended ? "neutral" : "running"} role="status">{status}</Badge>}
-            {(ended || error) && <Button variant="ghost" size="sm" type="button" onClick={restart} disabled={restarting}><Icon icon={ReloadIcon} data-icon="inline-start" /> Restart</Button>}
-            <IconButton label="Hide terminal" onClick={hide}><Icon icon={Cancel01Icon} /></IconButton>
-          </div>
-        </header>
-        {error && <Alert variant="destructive" className="pane-alert"><Icon icon={Alert02Icon} /><AlertTitle>Terminal error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
-        <div ref={host} className="terminal-host" aria-label="Project shell" />
-      </SessionPanelFrame>
+      <header className="pane-heading terminal-heading">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="pane-title shrink-0"><Icon icon={ComputerTerminal01Icon} />Terminal</span>
+          <span className="terminal-directory truncate" title={directory}>{label(directory)} · {projectName(directory)}</span>
+        </div>
+        <div className="flex min-w-0 items-center gap-1">
+          {status && <span className="truncate px-1 text-xs text-muted-foreground" role="status">{status}</span>}
+          {(ended || error) && <Button variant="ghost" size="sm" type="button" onClick={restart} disabled={restarting}><Icon icon={ReloadIcon} data-icon="inline-start" /> Restart</Button>}
+          <IconButton label="Hide terminal" className="shrink-0" onClick={hide}><Icon icon={Cancel01Icon} /></IconButton>
+        </div>
+      </header>
+      {error && <Alert variant="destructive" className="pane-alert"><Icon icon={Alert02Icon} /><AlertTitle>Terminal error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+      <div ref={host} className="terminal-host" aria-label="Project shell" />
     </section>
   )
 }

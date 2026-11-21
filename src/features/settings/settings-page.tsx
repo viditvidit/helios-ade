@@ -11,6 +11,7 @@ import { Icon } from "@/components/ui/icon"
 import { ScrollEdges } from "@/components/scroll-edges"
 import { Kbd } from "@/components/ui/kbd"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { resolveBrowserAddress } from "@/features/workbench"
@@ -18,29 +19,23 @@ import { ModelPicker } from "@/components/model-picker"
 import { usePreferences } from "@/shared/preferences"
 import type { WorkspaceRunner } from "@/shared/runner"
 
-const sections = [
-  { id: "general", title: "General", description: "Set up your workspace and composer." },
-  { id: "appearance", title: "Appearance", description: "Adjust the theme and interface spacing." },
-  { id: "agent", title: "Agent", description: "Choose defaults for new coding sessions." },
-  { id: "terminal", title: "Terminal", description: "Customize the project shell display." },
+const allSections = [
+  { id: "general", title: "General", description: "Manage workspace preferences, appearance, terminal, and keyboard shortcuts." },
+  { id: "agent", title: "Agents", description: "Manage coding agents and choose session defaults." },
+  { id: "devices", title: "Devices", description: "Connect and manage remote computers." },
+  { id: "connections", title: "Connections", description: "Manage your connection to the Helios hub." },
+  { id: "imports", title: "Imports", description: "Bring existing coding-agent conversations into your workspace." },
   { id: "browser", title: "Browser", description: "Set preferences for the embedded preview." },
-  { id: "shortcuts", title: "Shortcuts", description: "Find keyboard shortcuts for everyday actions." },
+  { id: "project", title: "Project", description: "Manage this project’s folders across devices." },
 ] as const
 
-type Section = typeof sections[number]["id"]
-const sectionsFromBottom = [...sections].reverse()
+type Section = typeof allSections[number]["id"]
+export type SettingsPanels = Partial<Record<"agent" | "devices" | "connections" | "imports" | "project", ReactNode>>
 const themes = [
   { value: "system", label: "System", icon: ComputerIcon },
   { value: "light", label: "Light", icon: Sun01Icon },
   { value: "dark", label: "Dark", icon: Moon02Icon },
 ] as const
-
-function jumpToSection(id: Section) {
-  const heading = document.getElementById("settings-" + id)
-  heading?.scrollIntoView({ block: "start" })
-  heading?.focus({ preventScroll: true })
-  return heading?.closest(".settings-page")?.scrollTop
-}
 
 function SettingRow({ id, title, description, children }: { id?: string; title: string; description: string; children: ReactNode }) {
   return (
@@ -99,32 +94,17 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   )
 }
 
-export function SettingsPage({ runner, close, nativeOverlay }: { runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean }) {
+export function SettingsPage({ runner, close, nativeOverlay, panels, connecting, projectName, initialSection = "general" }: {
+  runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean; panels?: SettingsPanels; connecting?: boolean; initialSection?: Section; projectName?: string
+}) {
+  const sections = allSections.filter(section => section.id !== "project" || projectName).map(section =>
+    section.id === "project" ? { ...section, title: projectName! } : section)
   const { preferences: prefs, update, reset, storageError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const heading = useRef<HTMLHeadingElement>(null)
-  const navigationOffset = useRef<number | undefined>(undefined)
-  const [activeSection, setActiveSection] = useState<Section>(sections[0].id)
+  const [activeSection, setActiveSection] = useState<Section>(initialSection)
 
-  const selectSection = useCallback((id: Section) => {
-    navigationOffset.current = jumpToSection(id)
-    setActiveSection(id)
-  }, [])
-
-  function updateSection(viewport: HTMLDivElement) {
-    if (navigationOffset.current === viewport.scrollTop) return
-    navigationOffset.current = undefined
-    if (viewport.scrollTop > 0 && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1) {
-      setActiveSection(sectionsFromBottom[0].id)
-      return
-    }
-    const threshold = viewport.getBoundingClientRect().top + 36
-    const current = sectionsFromBottom.find(({ id }) => {
-      const top = document.getElementById("settings-" + id)?.getBoundingClientRect().top
-      return top !== undefined && top <= threshold
-    })
-    setActiveSection(current?.id ?? sections[0].id)
-  }
+  const selectSection = useCallback((id: Section) => { setActiveSection(id) }, [])
 
   useEffect(() => { heading.current?.focus() }, [])
 
@@ -147,34 +127,32 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
     ["Open project", modifier, "Shift", "O"],
     ["New session", modifier, "T"],
     ["Search sessions", modifier, "K"],
-    ["Toggle sidebar", modifier, "Shift", "B"],
+    ["Toggle left sidebar", modifier, "B"],
+    ["Toggle right sidebar", modifier, modifier === "⌘" ? "⌥" : "Alt", "B"],
+    ["Next right-sidebar tab", "Ctrl", "Tab"],
     ["Toggle terminal", "Ctrl", "`"],
     ["Send prompt", ...(prefs.sendOn === "ctrlEnter" ? [modifier, "Enter"] : ["Enter"])],
   ]
 
   return (
-    <div className="settings-layout">
+    <Tabs value={activeSection} onValueChange={value=>selectSection(value as Section)} className="settings-layout">
       <header className="titlebar app-titlebar settings-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
         <div className="titlebar-start" data-tauri-drag-region={nativeOverlay || undefined}>
-          <Button variant="ghost" size="icon-sm" onClick={close} aria-label="Back to workspace"><Icon icon={ArrowLeft01Icon} /></Button>
+          <Button variant="ghost" size="icon-sm" onClick={close} disabled={connecting} aria-label="Back to workspace"><Icon icon={ArrowLeft01Icon} /></Button>
           <h1 ref={heading} tabIndex={-1}>Settings</h1>
         </div>
-        <TitlebarBrand nativeOverlay={nativeOverlay} />
+        <TitlebarBrand nativeOverlay={nativeOverlay} loading={connecting} />
       </header>
-      <nav aria-label="Settings sections" className="settings-nav">
+      <TabsList aria-label="Settings sections" className="settings-nav" variant="navigation">
         {sections.map(({ id, title }, index) => (
-          <a key={id} href={"#settings-" + id} aria-current={id === activeSection ? "location" : undefined}
-            aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`} onClick={(event) => {
-              event.preventDefault()
-              selectSection(id)
-            }}>{title}</a>
+          <TabsTrigger key={id} value={id} aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`}>{title}</TabsTrigger>
         ))}
-      </nav>
-      <ScrollEdges label="Settings" viewportClassName="settings-page" bottom={false} onScroll={updateSection}>
+      </TabsList>
+      <ScrollEdges key={activeSection} label="Settings" viewportClassName="settings-page" bottom={false}>
         <div className="settings-page-inner">
           {storageError && <p role="alert" className="text-sm text-destructive">Preferences could not be saved.</p>}
           {sections.map(({ id, title, description }) => (
-            <section key={id} className="settings-section" aria-labelledby={"settings-" + id}>
+            <TabsContent key={id} value={id} className="settings-section">
               <header className="flex flex-col gap-1">
                 <h2 id={"settings-" + id} tabIndex={-1}>{title}</h2>
                 <p className="text-muted-foreground">{description}</p>
@@ -190,7 +168,9 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
                   <PreferenceSelect id="preference-send" value={prefs.sendOn} options={[[ "ctrlEnter", `${modifier}+Enter` ], ["enter", "Enter"]]} onChange={(sendOn) => update({ sendOn })} />
                 </SettingRow>
               </FieldGroup>}
-              {id === "appearance" && <FieldGroup className="settings-card gap-0">
+              {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-appearance">
+                <h3 id="settings-appearance" className="font-medium">Appearance</h3>
+                <FieldGroup className="settings-card gap-0">
                 <SettingRow title="Theme" description="System follows your operating system appearance.">
                   <RadioGroup.Root className="settings-theme" aria-label="Theme" orientation="horizontal" value={prefs.theme}
                     onValueChange={(theme) => update({ theme: theme as typeof prefs.theme })}>
@@ -202,7 +182,8 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
                 <SettingRow id="preference-density" title="Interface density" description="Adjust spacing in the workspace and session list.">
                   <PreferenceSelect id="preference-density" value={prefs.density} options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} onChange={(density) => update({ density })} />
                 </SettingRow>
-              </FieldGroup>}
+              </FieldGroup></section>}
+              {(id === "agent" || id === "devices" || id === "connections" || id === "imports" || id === "project") && panels?.[id]}
               {id === "agent" && <FieldGroup className="settings-card gap-0">
                 <SettingRow title="Runner status" description={runner ? "Helios sends prompts to the connected runner." : "You can draft prompts while a runner is disconnected."}>
                   <Badge variant={runner ? "success" : "neutral"}>{runner ? "Connected" : "Disconnected"}</Badge>
@@ -214,7 +195,9 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
                   <ModelPicker models={runner?.models ?? []} model={prefs.defaultModel} disabled={!runner} choose={(defaultModel) => update({ defaultModel })} label="Default model" />
                 </SettingRow>
               </FieldGroup>}
-              {id === "terminal" && <FieldGroup className="settings-card gap-0">
+              {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-terminal">
+                <h3 id="settings-terminal" className="font-medium">Terminal</h3>
+                <FieldGroup className="settings-card gap-0">
                 <SettingRow title="Font size" description="Text size in the terminal dock.">
                   <div className="settings-slider">
                     <Slider min={10} max={22} step={1} value={[prefs.terminalFont]} aria-label="Terminal font size"
@@ -231,7 +214,7 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
                 <SettingRow id="preference-scrollback" title="Scrollback" description="Number of lines retained in the terminal view.">
                   <PreferenceSelect id="preference-scrollback" value={String(prefs.terminalScrollback)} options={[["1000", "1,000 lines"], ["3000", "3,000 lines"], ["10000", "10,000 lines"], ["20000", "20,000 lines"]]} onChange={(value) => update({ terminalScrollback: Number(value) })} />
                 </SettingRow>
-              </FieldGroup>}
+              </FieldGroup></section>}
               {id === "browser" && <FieldGroup className="settings-card gap-0">
                 <SettingRow id="preference-search" title="Address bar search" description="Choose how the browser handles text that isn’t an address.">
                   <PreferenceSelect id="preference-search" value={prefs.browserSearch} options={[["google", "Google"], ["duckduckgo", "DuckDuckGo"], ["off", "Addresses only"]]} onChange={(browserSearch) => update({ browserSearch })} />
@@ -241,16 +224,18 @@ export function SettingsPage({ runner, close, nativeOverlay }: { runner?: Worksp
                 </SettingRow>
                 <BrowserHomeField key={prefs.browserHome} browserHome={prefs.browserHome} save={(browserHome) => update({ browserHome })} />
               </FieldGroup>}
-              {id === "shortcuts" && <div className="settings-card settings-shortcuts">
+              {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-shortcuts">
+                <h3 id="settings-shortcuts" className="font-medium">Shortcuts</h3>
+                <div className="settings-card settings-shortcuts">
                 {shortcuts.map(([label, ...keys]) => <div key={label}><span>{label}</span><span className="flex gap-1">{keys.map((key) => <Kbd key={key}>{key}</Kbd>)}</span></div>)}
-              </div>}
+              </div></section>}
               {id === "general" && <div className="settings-actions">
                 <Button variant="outline" size="sm" onClick={reset}>Restore defaults</Button>
               </div>}
-            </section>
+            </TabsContent>
           ))}
         </div>
       </ScrollEdges>
-    </div>
+    </Tabs>
   )
 }

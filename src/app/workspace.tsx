@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react"
+import { lazy, Suspense, useMemo } from "react"
 import type { ReactNode } from "react"
 import { useDefaultLayout } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
@@ -6,48 +6,77 @@ import { Spinner } from "@/components/ui/spinner"
 import { AssistantWorkspace } from "@/features/conversation"
 import { Workbench, workingTreeChangeCount } from "@/features/workbench"
 import type { WorkingTree } from "@/features/workbench"
-import type { WorkspaceRunner } from "@/shared/runner"
+import type { Mode, WorkspaceRunner } from "@/shared/runner"
 import { SessionRouteFrame } from "@/components/session-frame"
+import { uid } from "@/features/sessions"
 import type { Session, SessionEdit } from "@/features/sessions"
+import { openWorkbenchTab, workbenchTabs } from "@/features/sessions/workspace-state"
+import { OpenPlan, OpenedPlans } from "@/features/conversation/plan-context"
+import { MessageFiles } from "@/features/conversation/message-text"
 
 const TerminalPane = lazy(() => import("@/features/terminal/terminal-pane"))
 
 type WorkspaceProps = {
+  computer?: import("@/shared/hosts").WorkspaceComputer
   directory: string
   session: Session
   runner?: WorkspaceRunner
   running: boolean
+  loading: boolean
+  sourceGaps?: string[]
+  sourceImage?: (path: string) => Promise<string>
+  sourceError?: string
+  sourceLoading?: boolean
+  retrySource?: () => void
+  runtimeRequests?: ReactNode
   recent: ReactNode
   sidePane: boolean
+  sideChats: Session[]
+  renderSideChat: (chat: Session) => ReactNode
+  showWorkbench: () => void
   terminal: boolean
   workingTree: WorkingTree
   edit: (update: SessionEdit) => void
-  send: (prompt: string) => Promise<void>
+  send: (prompt: string, mode?: Mode) => Promise<void>
   stop: () => void
   closeTerminal: () => void
   showChanges: () => void
 }
 
-export function Workspace({ directory, session, runner, running, recent, sidePane, terminal, workingTree, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, directory, session, runner, running, loading, sourceGaps, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, renderSideChat, showWorkbench, terminal, workingTree, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+  const changeCount = workingTreeChangeCount(workingTree.data, session.files)
+  function openPlan(markdown: string) {
+    const id = uid()
+    edit(current => openWorkbenchTab(current, { id, kind: "plan", markdown }, changeCount > 0))
+    showWorkbench()
+  }
+  function openFile(path: string, fileDirectory?: string) {
+    const id = uid()
+    edit(current => openWorkbenchTab(current, { id, kind: "file", path, directory: fileDirectory }, changeCount > 0))
+    showWorkbench()
+  }
+  const openedPlans = useMemo(() => new Set(workbenchTabs(session).flatMap(tab => tab.kind === "plan" ? [tab.markdown] : [])), [session])
   const contextLayout = useDefaultLayout({ id: "helios:context", panelIds: sidePane ? ["chat", "context"] : ["chat"], onlySaveAfterUserInteractions: true })
   const terminalLayout = useDefaultLayout({ id: "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
 
-  return <SessionRouteFrame>
+  return <MessageFiles.Provider value={{ directory, open: openFile }}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={terminalLayout.onLayoutChanged}>
       <ResizablePanel id="workspace" minSize={terminal ? "38%" : 0}>
         <ResizableGroup orientation="horizontal" defaultLayout={contextLayout.defaultLayout} onLayoutChanged={contextLayout.onLayoutChanged} className="workspace-page">
           <ResizablePanel id="chat" minSize={sidePane ? "38%" : 0}>
             <div className="chat-pane">
-              <AssistantWorkspace directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
-                running={running} updatingFiles={workingTree.updatingFiles} changeCount={workingTreeChangeCount(workingTree.data, session.files)}
-                recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} />
+              <AssistantWorkspace computer={computer} directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
+                sourceGaps={sourceGaps} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
+                loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
+                running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}
+                runtimeRequests={runtimeRequests} recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} />
             </div>
           </ResizablePanel>
           {sidePane && <>
             <ResizeHandle aria-label="Resize workbench" />
             <ResizablePanel id="context" defaultSize="494px" minSize="168px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
               <aside className="side-pane" aria-label="Workbench">
-                <Workbench directory={directory} session={session} edit={edit} workingTree={workingTree} />
+                <Workbench directory={directory} session={session} edit={edit} workingTree={workingTree} sideChats={sideChats} renderSideChat={renderSideChat} />
               </aside>
             </ResizablePanel>
           </>}
@@ -62,5 +91,5 @@ export function Workspace({ directory, session, runner, running, recent, sidePan
         </ResizablePanel>
       </>}
     </ResizableGroup>
-  </SessionRouteFrame>
+  </SessionRouteFrame></OpenedPlans.Provider></OpenPlan.Provider></MessageFiles.Provider>
 }

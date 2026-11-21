@@ -11,15 +11,22 @@ export type Change = {
 }
 
 export type TranscriptPart =
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; phase?: "commentary" | "reasoning" }
   | { type: "tool"; name: string; status: string; output: string }
 
-export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] }
+export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }
 
 export interface WorkspaceRunner {
+  remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
+  computers?: (directory: string) => Promise<import("./hosts.js").WorkspaceComputer[]>
+  workspaceFor?: (threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./hosts.js").WorkspaceAccess
+  team?: import("./team.js").TeamAccess
+  participants?: import("./participants.js").ParticipantAccess
+  subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
+  stop?: (threadId: string) => Promise<void>
   models?: readonly Model[]
   run(
-    request: { directory: string; sessionId: string; prompt: string; mode: Mode; modelId?: string },
+    request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }

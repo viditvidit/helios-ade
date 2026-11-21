@@ -43,6 +43,67 @@ fn within_project(root: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
+#[tauri::command]
+pub async fn chat_image(
+    directory: String,
+    path: String,
+    clipboard: bool,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        const IMAGE_LIMIT: u64 = 16 * 1024 * 1024;
+        let path = Path::new(&path);
+        let root = project_root(&directory)?;
+        let resolved = if let Ok(local) = path
+            .strip_prefix(&directory)
+            .or_else(|_| path.strip_prefix(&root))
+        {
+            within_project(&root, local.to_str().ok_or("Invalid image path.")?)?
+        } else if !path.is_absolute() {
+            within_project(&root, path.to_str().ok_or("Invalid image path.")?)?
+        } else if clipboard {
+            let temp = std::env::temp_dir()
+                .canonicalize()
+                .map_err(|error| error.to_string())?;
+            let resolved = path
+                .canonicalize()
+                .map_err(|_| "The attachment is no longer available.")?;
+            if !resolved.starts_with(temp)
+                || path.file_name() != resolved.file_name()
+                || !resolved
+                    .file_name()
+                    .and_then(OsStr::to_str)
+                    .is_some_and(|name| name.starts_with("codex-clipboard-"))
+            {
+                return Err("The image is outside the project or Codex clipboard folder.".into());
+            }
+            resolved
+        } else {
+            return Err("The image is outside the project.".into());
+        };
+        if !resolved.is_file() {
+            return Err("Choose a regular image file.".into());
+        }
+        let mut bytes = Vec::new();
+        File::open(resolved)
+            .and_then(|file| file.take(IMAGE_LIMIT + 1).read_to_end(&mut bytes))
+            .map_err(|error| error.to_string())?;
+        if bytes.len() as u64 > IMAGE_LIMIT {
+            return Err("The image exceeds the 16 MB preview limit.".into());
+        }
+        let raster = bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+            || bytes.starts_with(&[0xff, 0xd8, 0xff])
+            || bytes.starts_with(b"GIF87a")
+            || bytes.starts_with(b"GIF89a")
+            || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"));
+        if !raster {
+            return Err("This image format is unavailable for preview.".into());
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[derive(Serialize)]
 pub struct FileEntry {
     name: String,

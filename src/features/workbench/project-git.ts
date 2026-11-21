@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core"
+import type { WorkspaceAccess } from "@/shared/hosts"
+import { useWorkspaceAccess } from "@/features/hub/workspace-access"
 import { useEffect, useRef, useState } from "react"
 import type { Change } from "@/shared/runner"
 import { useProjectRead } from "./project-read"
@@ -20,12 +21,15 @@ export function workingTreeChangeCount(data: GitChanges | undefined, reported: C
   return data?.repository ? data.total_files : reported.length
 }
 
-export function useWorkingTree(directory: string | undefined) {
-  const result = useProjectRead<GitChanges>("project_changes", directory)
+export function useWorkingTree(directory: string | undefined, access?: WorkspaceAccess) {
+  const inherited = useWorkspaceAccess()
+  const { invoke } = access ?? inherited
+  const result = useProjectRead<GitChanges>("project_changes", directory, "", undefined, undefined, access)
   const { refresh } = result
   const actionInProgress = useRef(false)
   const [pending, setPending] = useState<{ directory: string; updatesFiles: boolean }>()
-  const [failure, setFailure] = useState<{ directory: string; message: string }>()
+  const scope = (access ?? inherited).id
+  const [failure, setFailure] = useState<{ directory: string; scope?: string; message: string }>()
   const [filesRevision, setFilesRevision] = useState(0)
 
   useEffect(() => {
@@ -45,7 +49,7 @@ export function useWorkingTree(directory: string | undefined) {
       if (updatesFiles) setFilesRevision((value) => value + 1)
       return true
     } catch (error) {
-      setFailure({ directory, message: String(error) })
+      setFailure({ directory, scope, message: String(error) })
       return false
     } finally {
       refresh()
@@ -58,7 +62,7 @@ export function useWorkingTree(directory: string | undefined) {
     ...result, act, filesRevision,
     busy: Boolean(pending),
     updatingFiles: pending?.directory === directory && !!pending?.updatesFiles,
-    actionError: failure?.directory === directory ? failure?.message : undefined,
+    actionError: failure?.directory === directory && failure?.scope === scope ? failure?.message : undefined,
     dismissError: () => setFailure(undefined),
   }
 }
