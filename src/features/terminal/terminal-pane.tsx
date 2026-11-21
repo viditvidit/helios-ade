@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/icon-button"
 import { usePreferences } from "@/shared/preferences"
 import { projectName } from "@/features/sessions"
-import "@xterm/xterm/css/xterm.css"
 
 type TerminalSize = { cols: number; rows: number }
 type TerminalEvent = { type: "data"; bytes: number[]; replay: boolean } | { type: "exit"; code?: number | null }
