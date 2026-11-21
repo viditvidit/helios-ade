@@ -53,7 +53,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
 
   return <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
-    runtimeRequests={client && <RuntimeRequests client={client} controls={controls} />}
+    runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
     agentSettings={(state, restore) => <>
       <div className="settings-card min-w-0 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Helios hub</h3><Badge variant={client ? "success" : "neutral"}>{client ? "Connected" : "Device storage"}</Badge></div>

@@ -48,7 +48,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void> }
   agentSettings?: (state: DesktopState, restore: (state: DesktopState) => void) => ReactNode
-  runtimeRequests?: ReactNode
+  runtimeRequests?: (threadId: string) => ReactNode
   readSource?: (id: string) => Promise<Turn[]>
   connecting?: boolean
 }) {
@@ -413,7 +413,6 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
           <ResizablePanel id="main">
             <div className="desktop-main">
               <main ref={mainRef} tabIndex={-1} className="main">
-                {!settingsOpen && runtimeRequests}
                 {(folderError || storageError) && <Alert variant="destructive" className="desktop-alert">
                   <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>
                   <AlertDescription>{folderError || storageError}</AlertDescription>
@@ -433,6 +432,7 @@ export function Desktop({ runner, initialState, persistence, agentSettings, runt
                 {settingsOpen ? <SettingsPage runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} agentSettings={agentSettings?.(desktop, setDesktop)} /> : session && directory
                   ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} directory={directory} session={session} runner={session.importInfo ? undefined : runner} running={running.has(session.id)}
                       sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
+                      runtimeRequests={runtimeRequests?.(session.id)}
                       loading={connecting || opening || source.loading}
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}
                       sideChats={relatedChats}
