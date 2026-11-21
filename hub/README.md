@@ -197,3 +197,21 @@ The scoped MCP bridge now also permits bounded lead assignments and team status.
 It cannot integrate results, execute arbitrary hub commands or assign as another
 participant. UI uses the existing dialog, select, button, badge and typography system.
 Compilation/build checks only; no live agent turns or tests were run for this phase.
+
+## Explicit peer participation (Phase 6)
+
+**Team → Message peer** sends a durable, explicitly addressed message. Agents can
+call `helios_message_peer`; the scoped caller identity supplies the author, never
+agent-provided impersonation fields. Peer replies are read-only. Build assignments
+continue to use isolated contributor worktrees. Read-only peers can run concurrently;
+a participant never receives two simultaneous native turns. Pending messages wait
+behind workspace writers and the concurrency limit. Unaddressed composer prompts
+use the selected participant, defaulting to the lead rather than the latest replier.
+
+The assignment journal also records peer sender, recipient, root exchange and depth.
+Retries with the same identity return the existing receipt. Agent follow-ups are
+limited to three hops and twelve messages per root exchange. Team status exposes
+receipts/results and the shared context reader exposes the attributed replies.
+The timeline labels peer senders. Cancellation targets the individual run, and hub
+recovery never redispatches uncertain work. No automatic broadcast or reply loop is
+introduced. Compilation/static checks only; no live multi-agent runs or tests.

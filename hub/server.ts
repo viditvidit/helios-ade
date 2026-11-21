@@ -56,7 +56,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/discover", "/imports/codex", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -69,12 +69,14 @@ const server = createServer(async (request, response) => {
         const input = JSON.parse(body.toString("utf8"))
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
+          case "/team/message": result = team.message(input); break
           case "/team/assign": result = team.assign(input); break
           case "/team/action": result = await team.action(input.id, input.action); break
           case "/context/team": {
             const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
             if (input.tool === "helios_team_status") result = { participants: runtime.participants.list(caller.threadId), assignments: team.list(caller.threadId) }
             else if (input.tool === "helios_assign_task") result = team.assign({ ...input.args, threadId: caller.threadId, leadId: caller.participantId })
+            else if (input.tool === "helios_message_peer") result = team.message({ ...input.args, threadId: caller.threadId }, { id: caller.participantId!, runId: caller.id })
             else throw new Error("Unknown team tool")
             break
           }
