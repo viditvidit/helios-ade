@@ -3,6 +3,7 @@ import {
   MessageMultiple01Icon, Search01Icon, Settings01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
 import { DropdownMenu } from "radix-ui"
+import { useLayoutEffect, useRef } from "react"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
@@ -45,6 +46,20 @@ type TitlebarProps = {
 
 export function Titlebar({ workspaceKey, computerSelector, project, session, workingTree, running, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
   const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
+  const title = chat?.title ?? (project ? "Sessions" : "Workspace")
+  const titleClip = useRef<HTMLSpanElement>(null)
+
+  useLayoutEffect(() => {
+    const clip = titleClip.current
+    const text = clip?.firstElementChild
+    if (!clip || !text) return
+    const update = () => clip.toggleAttribute("data-overflow", clip.scrollWidth > clip.clientWidth)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(clip)
+    observer.observe(text)
+    return () => observer.disconnect()
+  }, [title])
 
   return <header className="titlebar app-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
     <div className="titlebar-start" data-tauri-drag-region={nativeOverlay || undefined}>
@@ -56,7 +71,7 @@ export function Titlebar({ workspaceKey, computerSelector, project, session, wor
           <span className="truncate" title={project.directory}>{projectName(project.directory)}</span>
           <Icon icon={ArrowRight01Icon} size={14} />
         </>}
-        <span className="truncate" title={chat?.title} aria-current={chat ? "page" : undefined}>{chat?.title ?? (project ? "Sessions" : "Workspace")}</span>
+        <span ref={titleClip} className="titlebar-chat-title" title={chat?.title} aria-current={chat ? "page" : undefined}><span>{title}</span></span>
       </div>
     </div>
     <TitlebarBrand nativeOverlay={nativeOverlay} loading={loading || running || workingTree.busy} />

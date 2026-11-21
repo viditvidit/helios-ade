@@ -82,6 +82,10 @@ body { -webkit-user-select: none; user-select: none; }
 .workspace-location, .workspace-branch { display: flex; align-items: center; min-width: 0; gap: 6px; }
 .workspace-location > :first-child:not(:only-child) { max-width: 45%; font-weight: 500; }
 .workspace-location > :last-child, .workspace-location svg, .workspace-branch { color: var(--muted-foreground); }
+.titlebar-chat-title { max-inline-size: 36ch; min-inline-size: 0; overflow: hidden; white-space: nowrap; }
+.titlebar-chat-title > span { display: block; inline-size: max-content; }
+.titlebar-chat-title[data-overflow] { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
+.titlebar-chat-title[data-overflow]:dir(rtl) { mask-image: linear-gradient(to left, #000 calc(100% - 24px), transparent); }
 .titlebar-start > [data-slot="button"], .titlebar-actions > [data-slot="button"] { flex: none; }
 .workspace-location svg, .workspace-branch svg { flex: none; }
 .workspace-branch { max-width: 100%; font-size: 12px; }
