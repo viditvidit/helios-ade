@@ -34,7 +34,8 @@ import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, RunReq
 
 type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
 export class Runtime {
-  workspaceLocked: (directory: string) => boolean = () => false
+  workspaceLockState: (directory: string) => "busy" | "uncertain" | undefined = () => undefined
+  workspaceLocked(directory: string) { return this.workspaceLockState(directory) !== undefined }
   participantWorkspace: (id: string) => string | undefined = () => undefined
   readonly participants: Participants
   readonly context: SharedContext
@@ -444,8 +445,9 @@ export class Runtime {
       return !canShare && (run.hostId ?? "local") === (execution?.hostId ?? "local") &&
         (run.executionDirectory ?? realpathSync(run.request.directory)) === physicalDirectory
     })
-    if ((!assignment && this.workspaceLocked(input.directory)) || conflicts.some(run => run.state === "uncertain")) throw new Error("This workspace has active or uncertain work; resolve it first")
-    if (conflicts.length) throw new AdmissionBusyError("This workspace has active or uncertain work; resolve it first")
+    const lock = assignment ? undefined : this.workspaceLockState(input.directory)
+    if (lock === "uncertain" || conflicts.some(run => run.state === "uncertain")) throw new Error("This workspace has uncertain work; reconcile it first")
+    if (lock === "busy" || conflicts.length) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
     const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
     if (!account || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")
