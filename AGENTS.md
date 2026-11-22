@@ -10,9 +10,9 @@ Helios runs Codex through app-server and Cursor and Antigravity through ACP. Eac
 
 ### One project, several agents
 
-A project represents a repository and its chats across computers. A participant belongs to a chat and has its own account, selected model, native session, and working folder. Several participants can use the same account, or different accounts of the same harness. Adding another participant must not replace an existing participant's native identity.
+A project represents a repository and its chats across computers. A chat can bind separate native sessions to its accounts and checkouts. Preserve each binding when the user switches agents.
 
-Users can select a participant for the next turn, hand work to another participant in the same chat, or assign separate tasks to workers. Each participant continues its own native session. Handoffs supply bounded, attributed shared context and Git change summaries; the context bridge can retrieve original messages and tool output. A shared chat does not imply one shared provider session or an unlimited copy of every agent's history.
+Users select an account and model in the composer. The hub resumes a compatible native binding or starts a new session with a handoff. Handoffs supply bounded, attributed shared context and Git change summaries; the context bridge can retrieve original messages and tool output. A shared chat does not imply one shared provider session or an unlimited copy of every agent's history.
 
 Read the [glossary](GLOSSARY.md) before changing project, checkout, or participant behavior.
 
@@ -20,7 +20,7 @@ Read the [glossary](GLOSSARY.md) before changing project, checkout, or participa
 
 The goal is to choose where work happens without leaving the project or rebuilding its conversational context. Today, a cloud computer means a **user-provided Linux VM or other Linux machine connected over SSH**. Helios installs its device service and maps a checkout on that computer to the existing project. It can reuse a matching checkout or clone the repository when adding the device.
 
-The titlebar computer selector routes files, diffs, Git operations, terminals, and previews to the selected checkout. A named computer also selects the execution target for the next turn using that device's configured account mode. **Follow active agent** uses the participant's resolved computer for follow-up turns and shows its actual working folder, including a worker worktree. **This computer** shows the original local checkout.
+The titlebar computer selector routes files, diffs, Git operations, terminals, and previews to the selected checkout. A named computer also selects the execution target for the next turn using an account on that device. **Follow active agent** uses the participant's resolved computer for follow-up turns and shows its actual working folder, including a worker worktree. **This computer** shows the original local checkout.
 
 Make switching seamless at the workspace level while preserving execution ownership: existing runs retain their recorded account, computer, and folder. Each checkout has its own branch, files, and uncommitted changes. Switching views does not synchronize files or migrate a native session. Use Git to share committed work, or the reviewed worker-patch workflow to integrate contributions. An unavailable computer must remain visibly unavailable rather than silently falling back to local execution. Setup and current routing are documented in the [device guide](docs/device-workspaces.md).
 
@@ -74,7 +74,7 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 - Reuse Helios's components, theme tokens, and patterns, including established uses of gradients, shadows, and borders. Check that new UI works in light and dark themes and that focused, active, and disabled controls are distinguishable.
 - Keep common actions within reach and use concise labels. Match the surrounding screen's spacing and controls when changing a feature.
 - Show plans, work details, and results next to the conversation or workspace action they belong to. Keep approvals and pending questions visible until resolved. Preserve drafts, run identity, and workspace selection during navigation and reconnects.
-- Use Settings to manage connections and accounts. Use the title bar and chat controls for computer, workspace, and participant selection.
+- Use Settings to manage connections and accounts. Use the title bar and chat controls for computer, workspace, and model selection.
 - Scope slash suggestions to the selected agent and its execution route. Use chat controls for Helios workspace actions and `$` for Codex skills.
 
 ## Repository map and READMEs

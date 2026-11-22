@@ -6,7 +6,7 @@ A Helios chat is the conversation you see. A participant is an agent in that cha
 
 ## Switch agents in the same chat
 
-Open the composer model picker and select a different model or account. The left rail shows providers. The right pane lists models under each account on the selected computer. If multiple participants use the selected account and none is already selected, Helios asks which participant to use.
+Open the composer model picker and select a different model or account. The left rail shows providers. The right pane lists models under each account on the selected computer. Helios reuses a compatible session for the account and checkout when you send.
 
 For example, use Cursor to inspect a UI bug, then choose a Codex model to make the change once Cursor finishes. The first Codex turn opens its own native session and receives relevant excerpts from the chat. Both turns can use the same checkout. If you return to Cursor, Helios resumes its original native session and supplies relevant context from the intervening work.
 
@@ -22,7 +22,7 @@ flowchart LR
 
 The handoff contains bounded, attributed excerpts and a summary of Git changes. The agent can request earlier messages or tool output through the context bridge when available. For a precise follow-up, name the relevant decision or file in your prompt.
 
-Use **Add another agent** when you want to name a separate participant explicitly, including a worker for **Team**. [Delegation and worktrees](collaboration.md)
+[Delegation and worktrees](collaboration.md)
 
 ### What a selection changes
 
@@ -66,7 +66,7 @@ Open the project first, then choose **Settings → Imports → Import chats**. H
 
 | Source | What you can do |
 | --- | --- |
-| Managed Helios chat | Select a participant and continue its existing native session. |
+| Managed Helios chat | Select an account and model to resume its compatible native session. |
 | Linked Codex chat | Read the original transcript. Reply as the original account when Helios can verify its session, account home, and checkout. |
 | Linked Cursor or Antigravity chat | Read text replay when the CLI advertises both session listing and transcript loading. **Continue in a new Helios session** starts fresh with the retained conversation available as context. |
 
