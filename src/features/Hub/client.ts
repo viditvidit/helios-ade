@@ -12,6 +12,7 @@ import { validateProjects } from "@/shared/hub"
 
 export class HubClient implements WorkspaceRunner {
   models: Model[] = []
+  modelCatalogReady = false
   hosts: HostCatalog = { hosts: [], locations: [] }
   workspace: WorkspaceAccess = this.workspaceAccess()
   private deviceWorkspaces = new Map<string, WorkspaceAccess>()
@@ -179,9 +180,11 @@ export class HubClient implements WorkspaceRunner {
     const catalog = await this.api<Catalog>("/catalog")
     if (catalog.version !== CATALOG_VERSION || !catalog.detection || !Array.isArray(catalog.accounts) || !Array.isArray(catalog.models) || !Array.isArray(catalog.removedAccounts)) {
       this.models = []
+      this.modelCatalogReady = false
       throw new Error("The hub is running an incompatible version. Restart the Helios hub, then choose Detect again.")
     }
     this.models = catalog.models
+    this.modelCatalogReady = true
     return catalog
   }
   private async refreshRuntime() {
@@ -192,7 +195,7 @@ export class HubClient implements WorkspaceRunner {
       const update = await this.api<RuntimeView>(`/runtime?after=${cursor}`)
       const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
       for (const run of update.runs) runs.set(run.id, run)
-      this.runtime = { runs: [...runs.values()], approvals: update.approvals }; this.connectionError = ""
+      this.runtime = { runs: [...runs.values()], approvals: update.approvals, queued: update.queued }; this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
     finally { this.polling = false; for (const listener of this.listeners) listener(this.runtime.runs) }
   }
@@ -200,6 +203,10 @@ export class HubClient implements WorkspaceRunner {
     this.listeners.add(listener)
     if (!this.poll) { void this.refreshRuntime(); this.poll = setInterval(() => void this.refreshRuntime(), 1000) }
     return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearInterval(this.poll); this.poll = undefined } }
+  }
+  queueFollowUp: NonNullable<WorkspaceRunner["queueFollowUp"]> = async (id, runId, prompt) => {
+    await this.api("/runs/queue", { id, runId, prompt })
+    await this.refreshRuntime()
   }
   steer: NonNullable<WorkspaceRunner["steer"]> = async input => { await this.api("/steer", input); await this.refreshRuntime() }
   async stop(threadId: string) { await this.api("/stop", { threadId }); await this.refreshRuntime() }

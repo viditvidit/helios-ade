@@ -36,7 +36,7 @@ type WorkspaceProps = {
   recent: ReactNode
   sidePane: boolean
   sideChats: Session[]
-  createSideChat: (prompt: string, modelId?: string) => void
+  createSideChat: (modelId?: string) => void
   renderSideChat: (chat: Session) => ReactNode
   showWorkbench: () => void
   terminal: boolean

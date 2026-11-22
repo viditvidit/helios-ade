@@ -41,7 +41,7 @@ export class ProviderHistory {
 
   async discover(accountId: unknown, directory?: string): Promise<{ home: string; chats: ImportCandidate[] }> {
     const account = this.account(accountId)
-    const owned = new Set(this.store.db.prepare("SELECT native_id FROM participants p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=?").all(account.id).map(row => row.native_id))
+    const owned = new Set(this.store.db.prepare("SELECT native_id FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=?").all(account.id).map(row => row.native_id))
     if (!isAcp(account)) {
       const home = await realpath(account.home)
       const { conversations } = await this.codex.discover(home)
@@ -72,7 +72,7 @@ export class ProviderHistory {
   async replay(accountId: unknown, cwd: string, nativeId: string): Promise<SourceChat> {
     if (typeof cwd !== "string" || !isAbsolute(cwd) || typeof nativeId !== "string" || !nativeId || nativeId.length > 4096) throw new Error("Invalid ACP source")
     const account = this.account(accountId)
-    if (this.store.db.prepare("SELECT 1 FROM participants WHERE account_id=? AND native_id=?").get(account.id, nativeId)) throw new Error("Open the managed Helios chat for this session")
+    if (this.store.db.prepare("SELECT 1 FROM orchestration_provider_threads WHERE account_id=? AND native_id=?").get(account.id, nativeId)) throw new Error("Open the managed Helios chat for this session")
     const agent = await this.agent(account)
     const turns: SavedTurn[] = []
     let size = 0
@@ -124,7 +124,7 @@ export class ProviderHistory {
             const cwd = await realpath(chat.directory).catch(() => undefined)
             if (!cwd || !(await stat(cwd).catch(() => undefined))?.isDirectory()) return
             const target = targets.find(p => p.directory === cwd)
-            if (target || !projects.some(p => p.directory === cwd)) return { id, host, provider, home: found.home, chat, cwd, target: target?.id }
+            if (target) return { id, host, provider, home: found.home, chat, target: target.id }
           }))
           return rows.flatMap(row => row ? [row] : [])
         }
@@ -133,7 +133,7 @@ export class ProviderHistory {
           if (!mapping) return []
           const cwd = String(mapping.directory)
           const found = await this.runtime.devices!.call<Awaited<ReturnType<ProviderHistory["discover"]>>>(host, "/device/imports/discover", { accountId: remote.accountId, cwd })
-          return found.chats.filter(chat => chat.directory === cwd).map(chat => ({ id, host, provider, home: found.home, chat, cwd, target: project.id }))
+          return found.chats.filter(chat => chat.directory === cwd).map(chat => ({ id, host, provider, home: found.home, chat, target: project.id }))
         }))).flat()
       } catch (error) { warnings.push(`${account.name}: ${String(error instanceof Error ? error.message : error)}`); return [] }
     }))
@@ -142,21 +142,11 @@ export class ProviderHistory {
       if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during history refresh")
       let changed = false
       for (const source of sources.flat().slice(0, 1000)) {
-        const { id: accountId, host, provider, home, chat, cwd, target } = source
-        if (db.prepare("SELECT 1 FROM participants p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=? AND p.native_id=?").get(accountId, chat.nativeId) ||
+        const { id: accountId, host, provider, home, chat, target } = source
+        if (db.prepare("SELECT 1 FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=? AND p.native_id=?").get(accountId, chat.nativeId) ||
           db.prepare("SELECT 1 FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, home, chat.nativeId)) continue
-        let projectId = target
-        if (!projectId) {
-          if (db.prepare("SELECT 1 FROM projects WHERE host_id='local' AND directory=?").get(cwd)) continue
-          projectId = randomUUID()
-          db.prepare("INSERT INTO projects(id,workspace_id,host_id,directory,registration) VALUES (?,?,?,?,'suggested')").run(projectId, randomUUID(), "local", cwd)
-          changed = true
-          continue
-        }
         const id = `${provider}-${provider === "codex" ? identity(host, home, chat.nativeId) : identity(host, accountId, chat.nativeId)}`
-        db.prepare("INSERT INTO threads(id,project_id,data) VALUES (?,?,?)").run(id, projectId, JSON.stringify({
-          id, title: chat.title, mode: "plan", turns: [], files: [], updatedAt: chat.updatedAt,
-        }))
+        this.store.writeThread({ id, title: chat.title, mode: "plan", turns: [], files: [], updatedAt: chat.updatedAt }, target)
         db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id) VALUES (?,?,?,?,?,'',?,?)")
           .run(id, provider, host, home, chat.nativeId, JSON.stringify(chat.gaps), chat.parentNativeId ?? null)
         changed = true

@@ -60,6 +60,7 @@ export class Acp {
       }
     })
   }
+  get connected() { return !this.disconnected }
   get pid() { return this.child.pid }
   private write(message: object) {
     if (this.disconnected) throw new Error("ACP agent disconnected")
