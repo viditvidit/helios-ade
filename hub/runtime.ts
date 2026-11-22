@@ -406,7 +406,11 @@ export class Runtime {
     if (input.computerId ? input.computerId !== "local" : this.executionHosts?.location(input.threadId)) throw new Error("Skill discovery is unavailable for remote execution using a local account")
     return (await this.skillCatalog(account, this.delegatedWorkspace(input.threadId)?.directory ?? projectFolder("local"), true)).map(({ name, description }) => ({ name, description }))
   }
-  start(input: RunRequest, assignment?: Assignment, injectedContext?: string, deviceSideChat = false, parentRunId?: string) {
+  startInteractive(input: RunRequest) {
+    return this.start(input, undefined, undefined, false, undefined, true)
+  }
+
+  start(input: RunRequest, assignment?: Assignment, injectedContext?: string, deviceSideChat = false, parentRunId?: string, allowFolderSwitch = false) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
     if (input.attachments !== undefined) validateChatAttachments(input.attachments)
     if (!input.prompt.trim() && !input.attachments?.length) throw new Error("Enter a prompt or attach a file")
@@ -469,14 +473,22 @@ export class Runtime {
     if ((operation || input.serviceTier) && !this.adapter(account.providerKind).capabilities.nativeChatOperations) throw new Error("This command is unavailable for the selected agent")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
     const previousRuns = [...this.runs.values()].filter(run => run.dispatched && run.threadId === input.threadId).reverse()
-    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, candidate => {
+    const checkout = (run: StoredRun) => run.runtimeHostId || !run.hostId
+      ? run.executionDirectory ?? realpathSync(run.request.directory) : realpathSync(run.request.directory)
+    const selectedRun = allowFolderSwitch && !operation && !delegated && input.participantId && input.computerId !== undefined &&
+      !this.participantWorkspace(input.participantId)
+      ? previousRuns.find(run => run.participantId === input.participantId) : undefined
+    // A normal send can switch folders without changing the participant's native binding.
+    const switchedFolder = selectedRun && selectedRun.accountId === accountId &&
+      selectedRun.hostId === execution?.hostId && selectedRun.runtimeHostId === device?.hostId && checkout(selectedRun) !== physicalDirectory
+    const member = this.participants.resolve(input.threadId, switchedFolder ? undefined : input.participantId, input.modelId, candidate => {
       if (assignment) return candidate.id === input.participantId
       if (this.participantWorkspace(candidate.id)) return false
-      if (source?.archive && candidate.nativeId === source.native_id && (device?.hostId ?? "local") !== source.host) return false
+      if (source?.archive && candidate.nativeId === source.native_id && ((device?.hostId ?? "local") !== source.host ||
+        (source.source_directory && source.source_directory !== physicalDirectory))) return false
       const previous = previousRuns.find(run => run.participantId === candidate.id)
       if (!previous) return true
-      const folder = previous.runtimeHostId || !previous.hostId ? previous.executionDirectory ?? realpathSync(previous.request.directory) : realpathSync(previous.request.directory)
-      return (previous.runtimeHostId ?? "local") === (device?.hostId ?? "local") && folder === physicalDirectory
+      return (previous.runtimeHostId ?? "local") === (device?.hostId ?? "local") && checkout(previous) === physicalDirectory
     }, previousRuns.flatMap(run => run.participantId ? [run.participantId] : []), participantLabel(undefined, account.providerKind))
     if (operation?.kind === "compact" && !member.nativeId) throw new Error("Send a message before compacting this participant’s context")
     if (operation && !device) {
