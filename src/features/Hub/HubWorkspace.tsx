@@ -8,11 +8,9 @@ import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { addProject, desktopForStorage, editProject, loadDesktop } from "../Sessions/workspaceState"
 import type { DesktopState } from "../Sessions/workspaceState"
-import { modelRunsOn } from "@/shared/devices"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { WorkspaceAccessContext } from "./workspaceAccess"
 import { ProjectsSettings } from "@/features/Settings/ProjectsSettings"
-import { usePreferences } from "@/shared/PreferencesProvider"
 import { ProjectSettings } from "./ProjectSettings"
 import { HostSettings } from "./HostSettings"
 import { RemoteImportSettings } from "./RemoteImportSettings"
@@ -36,7 +34,6 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [error, setError] = useState("")
   const [, hostChanged] = useState(0)
   const controls = useRuntimeControls(client)
-  const { preferences } = usePreferences()
 
   useEffect(() => {
     if (!autoConnect) return
@@ -76,7 +73,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
           const checked = client ? await Promise.all(directories.map(directory => client.verifyProjectFolder("local", directory))) : directories
           const [directory, ...others] = checked
           restore(current => {
-            const next = addProject(current, directory, { mode: preferences.defaultMode, modelId: preferences.defaultModel && modelRunsOn(preferences.defaultModel, "local") ? preferences.defaultModel : undefined })
+            const next = addProject(current, directory)
             return editProject(next, directory, project => ({ ...project, folders: [...(project.folders ?? []),
               ...[...new Set(others)].filter(path => path !== directory && !project.folders?.some(folder => folder.hostId === "local" && folder.directory === path))
                 .map(directory => ({ hostId: "local", directory }))] }))

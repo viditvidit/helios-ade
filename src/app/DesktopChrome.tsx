@@ -69,7 +69,7 @@ export function Titlebar({ workspaceKey, computerSelector, project, session, wor
       </IconButton>
       <div className="workspace-location" data-tauri-drag-region={nativeOverlay || undefined}>
         {project && <>
-          <span className="truncate" title={project.directory}>{projectName(project)}</span>
+          <span className="titlebar-project-name" title={project.directory}>{projectName(project)}</span>
           <Icon icon={ArrowRight01Icon} size={14} />
         </>}
         <span ref={titleClip} className="titlebar-chat-title" title={chat?.title} aria-current={chat ? "page" : undefined}><span>{title}</span></span>

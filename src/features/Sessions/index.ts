@@ -1,4 +1,4 @@
-export { RecentSessions, SessionSearch, SessionStatus, SessionTime } from "./SessionList"
+export { SessionSearch, SessionStatus, SessionTime } from "./SessionList"
 export { ThreadMenu } from "./ThreadMenu"
 export type { ThreadAction } from "./ThreadMenu"
 export {
