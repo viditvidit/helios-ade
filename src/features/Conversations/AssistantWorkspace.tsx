@@ -5,7 +5,7 @@ import { useChatScroll } from "./useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import { useToast } from "@/components/ui/toast"
 import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
-import { MessageFiles } from "./MessageText"
+import { MentionComputerName, MessageFiles } from "./MessageText"
 import { SourceImageContext } from "./ChatImage"
 import { PromptMentions } from "./PromptMentions"
 import { nativeCommandPrompt, promptTokens } from "./promptTokens"
@@ -289,11 +289,11 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
-        <ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
+        <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
           planDecision={canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
-            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} />
+            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></MentionComputerName.Provider>
         </SourceImageContext.Provider></MessageFiles.Provider>
         {openDelegation && runner?.delegations && <DelegationResults access={runner.delegations} tasks={childTasks} open={openDelegation} models={runner.models} computerName={delegationComputerName} />}
         {sourceLoading && !session.turns.length && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
