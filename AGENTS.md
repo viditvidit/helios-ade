@@ -36,6 +36,7 @@ Choose an account on the computer that will run the turn. The **hub computer** i
 **Settings → Agents** manages accounts on the selected computer. See [Codex accounts](hub/README.md#accounts-and-source-chats) and [Cursor and Antigravity setup](hub/README.md#cursor-and-antigravity). **Settings → Devices** connects remote computers. It also shows each device’s GitHub CLI account and can authorize HTTPS Git on that device using the local browser. Device-owned credentials and native histories stay on the device; using that device's subscription does not require copying the hub's credentials there. Earlier executor runs retain their original route for recovery. Show which account supplies access and where the work executes before dispatch.
 
 Linked local or SSH source chats retain their original history and provenance. Importing a chat does not transfer its credentials or native session ownership; these chats remain read-only unless exclusive ownership can be established.
+Hide linked, source-only chats from workspace navigation by default. **Settings → General → Show agent-native threads** controls their visibility locally. Chats with Helios-run turns stay visible.
 
 ### Orchestration and parallel work
 

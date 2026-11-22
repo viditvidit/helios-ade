@@ -38,7 +38,7 @@ export function Workbench({ directory, session, edit, workingTree, sideChats, re
   renderSideChat: (chat: Session) => ReactNode
 }) {
   const { preferences } = usePreferences()
-  const tabs = workbenchTabs(session)
+  const tabs = workbenchTabs(session, preferences.showAgentNativeThreads ? undefined : sideChats)
   const hasChanges = workingTreeChangeCount(workingTree.data, session.files) > 0
   const active = activeWorkbenchTab(session, tabs, hasChanges)
   const heading = useRef<HTMLElement>(null)

@@ -66,7 +66,7 @@ For example, you can try a new prompt after a design discussion while keeping th
 
 ## Open linked history
 
-Open the project first, then choose **Settings → Imports → Import chats**. Helios matches readable chats from connected accounts to added projects by their folder or device mapping. Imported chats appear alongside chats started in Helios. For a Codex history source on SSH, you can also choose the source explicitly and link specific chats.
+Open the project first, then choose **Settings → Imports → Import chats**. Helios matches readable chats from connected accounts to added projects by their folder or device mapping. Enable **Settings → General → Show agent-native threads** to browse linked source-only chats in the workspace. Chats with Helios-run turns stay visible. For a Codex history source on SSH, you can also choose the source explicitly and link specific chats.
 
 | Source | What you can do |
 | --- | --- |
@@ -76,6 +76,6 @@ Open the project first, then choose **Settings → Imports → Import chats**. H
 
 If the device or account is unavailable, the link stays associated with its original source. Some linked transcripts can show their last cached copy. Native tool results or attachments may be missing from ACP history. [Discovery and replay implementation](../../hub/providerHistory.ts)
 
-For example, open a project whose local folder you previously used in Cursor, then choose **Import chats**. If the installed CLI can list and replay that session, the linked chat appears next to Helios chats. Open it to read the available transcript. Choose **Continue in a new Helios session** to carry the transcript into a fresh chat, then choose the account and model you want for the first managed turn.
+For example, open a project whose local folder you previously used in Cursor, then choose **Import chats**. If the installed CLI can list and replay that session, enable **Show agent-native threads** and open the linked chat to read its transcript. Choose **Continue in a new Helios session** to carry the transcript into a fresh chat, then choose the account and model you want for the first managed turn.
 
 Next, [delegate work or ask a read-only peer](collaboration.md).

@@ -6,7 +6,10 @@ export type Preferences = {
   theme: "system" | "light" | "dark"
   density: "comfortable" | "compact"
   sidebarVisible: boolean
+  expandedProjects: string[]
+  pinnedChats: string[]
   contextVisible: boolean
+  showAgentNativeThreads: boolean
   sendOn: "ctrlEnter" | "enter"
   defaultMode: Mode
   defaultModel?: string
@@ -23,7 +26,10 @@ const defaults: Preferences = {
   theme: "system",
   density: "comfortable",
   sidebarVisible: true,
+  expandedProjects: [],
+  pinnedChats: [],
   contextVisible: true,
+  showAgentNativeThreads: false,
   sendOn: "ctrlEnter",
   defaultMode: "plan",
   terminalFont: 12,
