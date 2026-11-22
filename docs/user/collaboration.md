@@ -5,7 +5,7 @@ Switch agents in the composer when you want to continue the same chat. Mention a
 ## Delegate a task
 
 1. Send a turn in the parent chat to establish its account and checkout.
-2. Choose a computer with a mapped project folder from the `@` menu. Describe the task and its expected result, then send to review the delegation. Choose an account and model on the mentioned computer and select **Delegate task**. You can also ask the current agent to delegate through its Helios tools.
+2. Choose a different computer with a mapped project folder from the `@` menu. Describe the task and its expected result, then send to review the delegation. Choose an account and model on the mentioned computer and select **Delegate task**. You can also ask the current agent to delegate through its Helios tools.
 3. Use **Open chat** on the task card to follow progress or answer an approval. Use **Stop** to interrupt the child. If it disconnects and its state becomes uncertain, inspect the original run and checkout before choosing **Reconcile**.
 4. When the child settles, the result appears on the task card. Helios queues one follow-up on the parent’s original route, behind user follow-ups. If that route is unavailable or the parent was stopped, resume or discard the held follow-up from the card.
 

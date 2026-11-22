@@ -73,7 +73,7 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 - Keep the composer prompt and dock free of focus rings. Keep common actions within reach and use concise labels. Match the surrounding screen's spacing and controls when changing a feature.
 - Show plans, work details, and results next to the conversation or workspace action they belong to. Keep approvals and pending questions visible until resolved. Preserve drafts, run identity, and workspace selection during navigation and reconnects.
 - Use Settings to manage connections and accounts. Use the title bar and chat controls for computer, workspace, and model selection.
-- Scope provider commands and skill suggestions to the selected agent and its execution route. Offer Antigravity’s native `/plan` when the ACP command list omits it. Use `/side` to open side chats across providers, a computer `@mention` to delegate, and `/` to find Codex skills.
+- Scope provider commands and skill suggestions to the selected agent and its execution route. Offer Antigravity’s native `/plan` when the ACP command list omits it. Use `/side` to open side chats across providers, an `@mention` for a different computer to delegate, and `/` to find provider shortcuts and Codex skills within the prompt.
 
 ## Repository map and READMEs
 

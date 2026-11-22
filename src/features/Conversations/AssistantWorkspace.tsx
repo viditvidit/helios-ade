@@ -1,4 +1,4 @@
-import { modelRunsOn } from "@/shared/devices"
+import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { antigravityPlanCommand } from "@/shared/runtime"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./useChatScroll"
@@ -8,7 +8,7 @@ import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { MessageFiles } from "./MessageText"
 import { SourceImageContext } from "./ChatImage"
 import { PromptMentions } from "./PromptMentions"
-import { promptTokens } from "./promptTokens"
+import { nativeCommandPrompt, promptTokens } from "./promptTokens"
 import { useComposerCommands } from "./useComposerCommands"
 import { DelegationDialog } from "./DelegationDialog"
 import { DelegationResults } from "./DelegationControls"
@@ -112,7 +112,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const [delegation, setDelegation] = useState<{ draft: string; task: string; computerId: string; open: boolean }>()
   const deviceMentions = promptTokens(session.draft).filter(token => token.kind === "device")
   const deviceMention = deviceMentions[0]
-  const allowDelegation = Boolean(runner?.delegations && runner.computers && openDelegation && !childTask && !sideChat && lastTurn)
+  const currentComputerId = commandComputer?.id ?? accountDevice(account ?? "")?.hostId ?? "local"
+  const mentionsCurrentComputer = deviceMentions.some(mention => mention.name === currentComputerId)
+  const prompt = nativeCommandPrompt(session.draft)
+  const allowDelegation = Boolean(runner?.delegations && runner.computers && openDelegation && !childTask && !sideChat && lastTurn && !mentionsCurrentComputer)
   const sideCommand = createSideChat ? {
     name: "side", description: "Open a side chat", select: () => {
       edit({ draft: "" })
@@ -126,7 +129,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const skillComputer = computer?.id
   const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer), [discoverSkills, session.id, skillModel, skillComputer])
   const maySteer = !!runner?.steer && selectedModel?.capabilities?.steer && running && lastTurn?.runState === "running" &&
-    !deviceMention && !session.draft.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
+    !deviceMention && !prompt.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
   const mayQueue = !deviceMention && (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
   const sessionCommands = native && commandModel
     ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
@@ -134,7 +137,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const agentCommands = native && commandModel ? sessionCommands ?? commandModel.capabilities?.commands ?? [] : commands.items
   const providerCommands = commandModel?.providerKind === "antigravity" && !agentCommands.some(command => command.name === antigravityPlanCommand.name)
     ? [antigravityPlanCommand, ...agentCommands] : agentCommands
-  const menuCommands = sideCommand ? [sideCommand, ...providerCommands.filter(command => command.name.toLowerCase() !== "side")] : providerCommands
+  const availableCommands = native ? providerCommands.map(command => ({ ...command, native: true })) : providerCommands
+  const menuCommands = sideCommand ? [sideCommand, ...availableCommands.filter(command => command.name.toLowerCase() !== "side")] : availableCommands
   const queued = session.queued
   const sameTarget = queued?.modelId === memberModel && queued?.computerId === computer?.id &&
     queued?.participantId === selectedId && queued?.agentMode === agentMode
@@ -152,8 +156,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       const after = session.draft.slice(start + token.length)
       const task = (before && /[ \t]$/.test(before) ? before + after.replace(/^[ \t]/, "") : before + after).trim()
       if (!task) { toast("Describe the task to delegate.", true); return }
-      setDelegation({ draft: session.draft, task, computerId, open: true })
-    } else if (canSend) void send(session.draft)
+      setDelegation({ draft: session.draft, task: nativeCommandPrompt(task), computerId, open: true })
+    } else if (canSend) void send(prompt)
     else if (maySteer && !steering && session.draft.trim() && lastTurn && runner?.steer) {
       const draft = session.draft
       setSteering(true)
@@ -161,13 +165,12 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         edit({ draft: "" })
       }, error => toast(String(error), true)).finally(() => setSteering(false))
     } else if (mayQueue && !steering && session.draft.trim() && !queued && lastTurn) {
-      const prompt = session.draft.trim()
       if (!runner?.queueFollowUp) {
-        edit({ draft: "", queued: { prompt, afterTurn: lastTurn.id, modelId: memberModel!, computerId: computer?.id, participantId: selectedId, agentMode } })
+        edit({ draft: "", queued: { prompt: prompt.trim(), afterTurn: lastTurn.id, modelId: memberModel!, computerId: computer?.id, participantId: selectedId, agentMode } })
         return
       }
       setSteering(true)
-      void runner.queueFollowUp(crypto.randomUUID(), lastTurn.id, prompt).then(() => edit({ draft: "" }),
+      void runner.queueFollowUp(crypto.randomUUID(), lastTurn.id, prompt.trim()).then(() => edit({ draft: "" }),
         error => toast(String(error), true)).finally(() => setSteering(false))
     }
   }
@@ -193,9 +196,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     ? "The original session is unavailable. Select another agent to reply."
     : !historyOnlyAcp && runner?.models && !memberModel && session.modelId
       ? "The selected model is unavailable on this computer. Choose a model." : undefined)
-  const draftStatus = deviceMention && !allowDelegation ? "Send a turn in a supported parent chat before delegating." : undefined
+  const draftStatus = mentionsCurrentComputer ? "Choose a different computer to delegate." : deviceMention && !allowDelegation ? "Send a turn in a supported parent chat before delegating." : undefined
   const reviewDelegation = Boolean(deviceMention && allowDelegation)
-  const executionLabel = deviceMention
+  const executionLabel = deviceMention && !mentionsCurrentComputer
     ? `Delegates to ${delegationComputerName?.(deviceMention.name) ?? runner?.computerName?.(deviceMention.name) ?? deviceMention.name}`
     : `${running ? "Running on" : "Runs on"} ${executionHost}`
   const composer = historyOnlyAcp ? <div className="composer-position">
@@ -208,7 +211,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     {controls}
     {delegation && runner && <DelegationDialog key={delegation.draft} runner={runner} directory={directory} threadId={session.id}
       computerId={delegation.computerId} modelId={memberModel && modelRunsOn(memberModel, delegation.computerId) ? memberModel : undefined}
-      task={delegation.task} open={delegation.open}
+      task={delegation.task} open={delegation.open && delegation.computerId !== currentComputerId}
       close={() => setDelegation({ ...delegation, open: false })}
       complete={() => {
         if (session.draft === delegation.draft) edit({ draft: "" })
@@ -228,7 +231,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         else if (commands.submit && !deviceMention) commands.submit()
         else submit()
       }}>
-        <PromptMentions directory={directory} computers={runner?.computers} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
+        <PromptMentions directory={directory} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           commands={menuCommands} loadSkills={commandModel && commandModel?.capabilities?.skills && discoverSkills && skillModel ? loadSkills : undefined}
           autoFocus={sideChat && empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" : "Send a follow-up…"}

@@ -12,9 +12,10 @@ import type { WorkspaceComputer } from "@/shared/hosts"
 type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
   directory: string
   computers?: WorkspaceRunner["computers"]
+  currentComputerId: string
   value: string
   change: (value: string) => void
-  commands?: { name: string; description: string; select?: () => void }[]
+  commands?: { name: string; description: string; native?: boolean; select?: () => void }[]
   loadSkills?: () => Promise<Skill[]>
 }
 
@@ -43,7 +44,7 @@ function workspaceMatches(entries: readonly Entry[], paths: readonly { path: str
   })
 }
 
-export function PromptMentions({ directory, computers, value, change, commands, loadSkills, computerName, onKeyDown, ...props }: Props) {
+export function PromptMentions({ directory, computers, currentComputerId, value, change, commands, loadSkills, computerName, onKeyDown, ...props }: Props) {
   const field = useRef<HTMLDivElement>(null)
   const selectedOption = useRef<HTMLDivElement>(null)
   const nextCaret = useRef<number | null>(null)
@@ -57,7 +58,7 @@ export function PromptMentions({ directory, computers, value, change, commands, 
   const mention = prefix === undefined ? null : /(?:^|\s)@((?:(?:file|folder):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
   const slash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
-  const trigger = mention ?? (commandSlash || loadSkills ? slash : null)
+  const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native) ? slash : null)
   const skillList = skills?.load === loadSkills ? skills : undefined
   const query = mention?.[1] ?? ""
   const filter = /^(device|file|folder):/.exec(query)?.[1]
@@ -72,7 +73,7 @@ export function PromptMentions({ directory, computers, value, change, commands, 
   const showDevices = Boolean(mention && (!filter || filter === "device") && computers)
   const listing = devices?.directory === directory ? devices : undefined
   const matchingDevices = showDevices ? (listing?.entries ?? []).filter(device =>
-    device.name.toLowerCase().includes(needle) || device.id.toLowerCase().includes(needle)).slice(0, 4) : []
+    device.id !== currentComputerId && (device.name.toLowerCase().includes(needle) || device.id.toLowerCase().includes(needle))).slice(0, 4) : []
   const workspaceEntries = (listingFiles.data?.entries ?? []).filter(entry => !entry.ignored).map(entry => ({
     path: folder ? folder + "/" + entry.name : entry.name, directory: entry.directory,
   }))
@@ -81,9 +82,11 @@ export function PromptMentions({ directory, computers, value, change, commands, 
     .filter(entry => filter !== "file" || !entry.directory)
     .slice(0, 8)
   const options: Option[] = [
-    ...(commandSlash ? (commands ?? []).filter(command => command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
+    ...(slash ? (commands ?? []).filter(command => (commandSlash || command.native) &&
+      command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
       label: "/" + command.name, path: "", detail: command.description,
-      icon: <Icon icon={CommandLineIcon} size={14} />, token: "/" + command.name, select: command.select,
+      icon: <Icon icon={command.native ? CubeIcon : CommandLineIcon} size={14} data-mention-kind={command.native ? "skill" : undefined} />,
+      token: (command.native ? "/$" : "/") + command.name, select: command.select,
     })) : []),
     ...matchingDevices.map(device => ({
       label: device.name, path: "", detail: device.available && device.directory ? "Delegate task" : "Device · unavailable for delegation",
@@ -94,7 +97,7 @@ export function PromptMentions({ directory, computers, value, change, commands, 
         .filter(skill => skill.name.toLowerCase().includes((slash?.[1] ?? "").toLowerCase())).slice(0, 12).map(skill => {
         const separator = skill.name.lastIndexOf(":")
         return { label: skill.name.slice(separator + 1), author: separator > 0 ? skill.name.slice(0, separator) : undefined,
-          path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} />, token: "$" + skill.name }
+          path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} data-mention-kind="skill" />, token: "$" + skill.name }
       }) : []),
     ...(mention ? matchingPaths : []).map(({ path, directory }) => ({
       label: path.split("/").at(-1)!, path, detail: directory ? "Folder" : "File",
@@ -152,7 +155,7 @@ export function PromptMentions({ directory, computers, value, change, commands, 
 
   return <>
     {trigger && <div className="prompt-mentions">
-      <div id={id} role="listbox" aria-label={commandSlash ? "Commands and skills" : slash ? "Skills" : "File, folder, and device mentions"}>
+      <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, and device mentions"}>
         {options.map((option, position) => <div
           id={`${id}-${position}`} key={option.token} ref={index === position ? selectedOption : undefined}
           role="option" aria-selected={index === position}
