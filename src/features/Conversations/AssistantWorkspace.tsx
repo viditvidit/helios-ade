@@ -109,8 +109,10 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
   const maySteer = !!runner?.steer && selectedModel?.capabilities?.steer && running && lastTurn?.runState === "running" &&
     !session.draft.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
   const mayQueue = (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
-  const sessionCommands = selectedId ? session.turns.filter(turn =>
-    turn.participantId === selectedId && turn.providerKind === commandModel?.providerKind && turn.commands !== undefined).at(-1)?.commands : undefined
+  const commandBinding = participants.members.find(member => member.id === session.participantId &&
+    member.accountId === accountOf(commandModel?.id) && (member.runtimeHostId ?? "local") === (computer?.id ?? "local"))
+  const sessionCommands = commandBinding ? session.turns.filter(turn =>
+    turn.participantId === commandBinding.id && turn.providerKind === commandModel?.providerKind && turn.commands !== undefined).at(-1)?.commands : undefined
   const menuCommands = native && commandModel ? sessionCommands ?? commandModel.capabilities?.commands ?? [] : commands.items
   const queued = session.queued
   const sameTarget = queued?.modelId === memberModel && queued?.computerId === computer?.id &&
@@ -153,7 +155,9 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
   const controls = (runner?.team || createSideChat) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
     <div className="chat-control-actions">
       {createSideChat && <Button type="button" variant="ghost" size="xs" onClick={() => createSideChat(memberModel ?? models[0]?.id)}>Open side chat</Button>}
-      {runner?.team && <TeamPanel access={runner.team} threadId={session.id} members={participants.members} computerId={teamComputer?.available === false ? undefined : teamComputer?.id ?? (runner.computerFor ? undefined : "local")} />}
+      {runner?.team && <TeamPanel access={runner.team} threadId={session.id} members={participants.members}
+        models={teamComputer ? (runner.models ?? []).filter(model => modelRunsOn(model.id, teamComputer.id)) : accountModels}
+        addWorker={runner.participants ? async input => participants.setMembers(await runner.participants!.add(input)) : undefined} computerId={teamComputer?.available === false ? undefined : teamComputer?.id ?? (runner.computerFor ? undefined : "local")} />}
     </div>
   </div>
 

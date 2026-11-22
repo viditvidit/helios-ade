@@ -457,7 +457,8 @@ export class Runtime {
     const previousRuns = [...this.runs.values()].filter(run => run.dispatched && run.threadId === input.threadId).reverse()
     const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, candidate => {
       if (assignment) return candidate.id === input.participantId
-      if (this.participantWorkspace(candidate.id) || (!input.participantId && source?.archive && candidate.nativeId === source.native_id)) return false
+      if (this.participantWorkspace(candidate.id)) return false
+      if (source?.archive && candidate.nativeId === source.native_id && (device?.hostId ?? "local") !== source.host) return false
       const previous = previousRuns.find(run => run.participantId === candidate.id)
       if (!previous) return true
       const folder = previous.runtimeHostId ? previous.executionDirectory : previous.request.directory
