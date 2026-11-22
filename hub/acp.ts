@@ -1,0 +1,103 @@
+import { spawn } from "node:child_process"
+import { createInterface } from "node:readline"
+
+import type { Approval, ApprovalAnswer } from "../src/shared/runtime.ts"
+
+export type AcpApproval = Pick<Approval, "method" | "details" | "questions" | "options"> & {
+  respond: (input: ApprovalAnswer) => unknown
+}
+
+export type AcpId = number | string
+export type AcpMessage = { method: string; params?: unknown; id?: AcpId }
+export const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
+export const records = (value: unknown) => Array.isArray(value) ? value.map(record) : []
+export const string = (value: unknown) => typeof value === "string" ? value : undefined
+
+export class Acp {
+  private child
+  private requests = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
+  private nextId = 0
+  private disconnected = false
+  private exited: Promise<void>
+  private closing?: Promise<void>
+
+  constructor(binary: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, receive: (message: AcpMessage) => void, handleLine?: (line: string) => boolean) {
+    const secrets = [env.CURSOR_API_KEY, env.GEMINI_API_KEY, env.GOOGLE_API_KEY].filter(
+      (key): key is string => Boolean(key),
+    )
+    const redact = (value: string) => secrets.reduce((result, key) => result.replaceAll(key, "[redacted]"), value)
+    const safePayload = (value: unknown): unknown => !secrets.length || value === undefined ? value :
+      JSON.parse(JSON.stringify(value, (_key, entry: unknown) => typeof entry === "string" ? redact(entry) : entry))
+    this.child = spawn(binary, args, { cwd, env, stdio: "pipe", detached: process.platform !== "win32" })
+    this.child.stderr.resume()
+    this.exited = new Promise(resolve => this.child.once("close", () => resolve()))
+    const disconnect = () => {
+      this.disconnected = true
+      for (const waiter of this.requests.values()) waiter.reject(new Error("ACP agent disconnected"))
+      this.requests.clear()
+    }
+    this.child.on("error", disconnect)
+    this.child.on("exit", disconnect)
+    this.child.stdin.on("error", disconnect)
+    createInterface({ input: this.child.stdout, crlfDelay: Infinity }).on("line", line => {
+      try {
+        if (handleLine?.(line)) return
+        if (line.length > 16 * 1024 * 1024) throw new Error("ACP frame exceeds its size limit")
+        const frame = record(JSON.parse(line))
+        if (typeof frame.method === "string") {
+          receive({ method: frame.method, params: safePayload(frame.params), id: typeof frame.id === "string" || typeof frame.id === "number" ? frame.id : undefined })
+        } else if (typeof frame.id === "number") {
+          const waiter = this.requests.get(frame.id)
+          if (!waiter) return
+          this.requests.delete(frame.id)
+          if (frame.error) waiter.reject(new Error(redact(string(record(frame.error).message) ?? "ACP request failed")))
+          else waiter.resolve(frame.result)
+        }
+      } catch {
+        disconnect()
+        this.signal("SIGTERM")
+      }
+    })
+  }
+  get pid() { return this.child.pid }
+  private write(message: object) {
+    if (this.disconnected) throw new Error("ACP agent disconnected")
+    this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n")
+  }
+  request(method: string, params: object, timeout = 10000): Promise<unknown> {
+    if (this.disconnected) return Promise.reject(new Error("ACP agent disconnected"))
+    const id = ++this.nextId
+    return new Promise((resolve, reject) => {
+      const timer = timeout ? setTimeout(() => {
+        this.requests.delete(id)
+        reject(new Error(`ACP ${method} timed out`))
+      }, timeout) : undefined
+      this.requests.set(id, {
+        resolve: value => { clearTimeout(timer); resolve(value) },
+        reject: error => { clearTimeout(timer); reject(error) },
+      })
+      try { this.write({ id, method, params }) }
+      catch (error) { this.requests.delete(id); clearTimeout(timer); reject(error) }
+    })
+  }
+  notify(method: string, params: object) { this.write({ method, params }) }
+  reply(id: AcpId, result: unknown) { this.write({ id, result }) }
+  reject(id: AcpId) { this.write({ id, error: { code: -32601, message: "Unsupported ACP client request" } }) }
+  private signal(signal: NodeJS.Signals) {
+    const pid = this.pid
+    if (!pid) return
+    try { if (process.platform === "win32") this.child.kill(signal); else process.kill(-pid, signal) }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error }
+  }
+  close() {
+    if (this.closing) return this.closing
+    this.signal("SIGTERM")
+    const timer = setTimeout(() => this.signal("SIGKILL"), 3000)
+    this.closing = this.exited.finally(() => {
+      clearTimeout(timer)
+      if (process.platform !== "win32") this.signal("SIGKILL")
+    })
+    return this.closing
+  }
+}

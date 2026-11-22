@@ -1,0 +1,246 @@
+import { execFile } from "node:child_process"
+import { accessSync, constants } from "node:fs"
+import { homedir } from "node:os"
+import { delimiter, isAbsolute, join } from "node:path"
+import { promisify } from "node:util"
+import { Acp, record, records, string } from "./acp.ts"
+import type { AcpMessage } from "./acp.ts"
+import { antigravityEnvironment, antigravityQuestion, antigravityResume, antigravitySteering, antigravityToolTitle, verifyAntigravityVersion } from "./acpAntigravity.ts"
+import { cursorApproval, cursorItem } from "./acpCursor.ts"
+import type { AcpApproval } from "./acp.ts"
+import type { AccountView, AgentCommand, NativeItem, ProviderCapabilities } from "../src/shared/runtime.ts"
+
+export type AcpAccount = AccountView & { providerKind: "cursor" | "antigravity" }
+export const isAcp = (account: AccountView | undefined): account is AcpAccount =>
+  account?.providerKind === "cursor" || account?.providerKind === "antigravity"
+
+export function acpBinary(account: AcpAccount) {
+  const cursor = account.providerKind === "cursor"
+  const override = account.binary || (cursor ? process.env.HELIOS_CURSOR_BIN : process.env.HELIOS_ANTIGRAVITY_BIN)
+  const names = cursor ? ["agent", "cursor-agent"] : ["agy"]
+  const paths = [...(process.env.PATH ?? "").split(delimiter), join(homedir(), ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+  for (const candidate of override ? [override] : paths.filter(isAbsolute).flatMap(path => names.map(name => join(path, name)))) {
+    if (!isAbsolute(candidate)) continue
+    try { accessSync(candidate, constants.X_OK); return candidate } catch { /* Try the next install location. */ }
+  }
+  throw new Error(override ? "The configured agent executable is unavailable" : `Install ${cursor ? "Cursor CLI" : "Antigravity CLI"} on this computer or set its binary path`)
+}
+
+export function acpEnvironment(account: AcpAccount, credentials: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  for (const name of [
+    "HELIOS_HUB_TOKEN", "HELIOS_CONTEXT_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN",
+    "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_CLOUD_QUOTA_PROJECT",
+  ]) delete env[name]
+  return { ...env, NO_OPEN_BROWSER: "1", ...(account.providerKind === "antigravity" ? antigravityEnvironment(account) : {}), ...credentials }
+}
+
+export async function verifyAcp(account: AcpAccount, binary: string, env: NodeJS.ProcessEnv) {
+  const { stdout } = await promisify(execFile)(binary, ["--version"], { cwd: account.home, env, timeout: 5000, maxBuffer: 64_000 })
+    .catch(() => { throw new Error("Could not check this agent executable. Verify the installation or binary path.") })
+  if (account.providerKind === "antigravity") verifyAntigravityVersion(stdout)
+}
+
+type Choice = { id: string; name: string }
+function choices(value: unknown): Choice[] {
+  return records(value).flatMap(option => Array.isArray(option.options) ? choices(option.options) : (() => {
+    const id = string(option.id) ?? string(option.value) ?? string(option.modelId)
+    return id ? [{ id, name: string(option.name) ?? id }] : []
+  })())
+}
+
+export class AcpAgent {
+  readonly rpc: Acp
+  private account: AcpAccount
+  private init: Record<string, unknown> = {}
+  private session: Record<string, unknown> = {}
+  private config: Record<string, unknown>[] = []
+  private handling = false
+  private replay?: (message: AcpMessage) => void
+  private authInProgress = false
+  private stopping?: ReturnType<typeof setTimeout>
+  sessionId?: string
+  commands: AgentCommand[] = []
+
+  constructor(account: AcpAccount, binary: string, cwd: string, env: NodeJS.ProcessEnv, receive: (message: AcpMessage) => void) {
+    this.account = account
+    this.rpc = new Acp(binary, ["acp"], cwd, env, message => {
+      const params = record(message.params)
+      if (message.method === "session/update") {
+        const update = record(params.update)
+        if (update.sessionUpdate === "available_commands_update") {
+          this.commands = records(update.availableCommands).slice(0, 100).flatMap(command =>
+            typeof command.name === "string" && /^[\w-]{1,80}$/.test(command.name) && command.name !== "logout"
+              ? [{ name: command.name, description: (string(command.description) ?? "").slice(0, 400) }] : [])
+        }
+        if (update.sessionUpdate === "config_option_update") this.config = records(update.configOptions)
+      }
+      if (this.replay && message.id === undefined) this.replay(message)
+      else if (this.handling) receive(message)
+      else if (message.id !== undefined) this.rpc.reject(message.id)
+    }, line => {
+      if (!this.authInProgress || !line.startsWith("Open the following link to authenticate the ACP server: ")) return false
+      void this.rpc.close()
+      return true
+    })
+  }
+
+  async initialize(authMethod?: string) {
+    this.init = record(await this.rpc.request("initialize", {
+      protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "helios", title: "Helios", version: "0.1.0" },
+    }))
+    if (this.init.protocolVersion !== 1) throw new Error("Agent does not support ACP version 1")
+    const advertisedAuth = records(this.init.authMethods).some(method => method.id === authMethod)
+    if (authMethod && !advertisedAuth && this.account.providerKind === "antigravity") {
+      throw new Error("This agent does not offer the selected sign-in method")
+    }
+    if (authMethod && advertisedAuth) {
+      this.authInProgress = true
+      try { await this.rpc.request("authenticate", { methodId: authMethod }) }
+      catch { throw new Error("Check this account’s credentials in Settings → Agents") }
+      finally { this.authInProgress = false }
+    }
+  }
+
+  get canLoadHistory() { return record(this.init.agentCapabilities).loadSession === true }
+
+  async historyPage(cwd?: string, cursor?: string) {
+    const capabilities = record(record(this.init.agentCapabilities).sessionCapabilities)
+    if (!capabilities.list || !this.canLoadHistory) throw new Error("This CLI does not advertise session listing and transcript loading")
+    return record(await this.rpc.request("session/list", { cwd, cursor }))
+  }
+
+  async replayHistory(cwd: string, sessionId: string, receive: (message: AcpMessage) => void) {
+    if (!this.canLoadHistory) throw new Error("This CLI does not advertise transcript loading")
+    this.replay = receive
+    try { await this.rpc.request("session/load", { cwd, sessionId, mcpServers: [] }, 20_000) }
+    finally { this.replay = undefined }
+  }
+
+  async open(cwd: string, mcpServers: object[], nativeId?: string, authMethod?: string) {
+    await this.initialize(authMethod)
+    const params = { cwd, mcpServers }
+    if (nativeId && this.account.providerKind === "cursor" && record(this.init.agentCapabilities).loadSession !== true) {
+      throw new Error("The installed Cursor CLI does not support session loading")
+    }
+    this.session = record(await this.rpc.request(nativeId ? this.account.providerKind === "cursor" ? "session/load" : antigravityResume : "session/new",
+      nativeId ? { ...params, sessionId: nativeId } : params))
+    const returned = string(this.session.sessionId)
+    if ((!nativeId && !returned) || (nativeId && returned && returned !== nativeId)) throw new Error("ACP session identity mismatch")
+    this.sessionId = nativeId ?? returned
+    if (Array.isArray(this.session.configOptions)) this.config = records(this.session.configOptions)
+    return this.sessionId!
+  }
+
+  private option(category: string) { return this.config.find(option => option.category === category || option.id === category) }
+  private async setOption(option: Record<string, unknown>, value: string) {
+    if (option.currentValue === value) return
+    const result = record(await this.rpc.request("session/set_config_option", { sessionId: this.sessionId, configId: option.id, value }))
+    if (Array.isArray(result.configOptions)) this.config = records(result.configOptions)
+  }
+
+  get capabilities(): ProviderCapabilities {
+    const prompt = record(record(this.init.agentCapabilities).promptCapabilities)
+    return {
+      modes: choices(this.option("mode")?.options ?? record(this.session.modes).availableModes), commands: this.commands,
+      steer: this.account.providerKind === "antigravity" && antigravitySteering(record(this.init.agentInfo).version),
+      images: prompt.image === true, audio: prompt.audio === true, embeddedContext: prompt.embeddedContext === true,
+    }
+  }
+
+  get models() {
+    const modelState = record(this.session.models)
+    const option = this.option("model")
+    const current = string(option?.currentValue) ?? string(modelState.currentModelId)
+    const models = choices(option?.options ?? modelState.availableModels)
+    const effort = this.option("thought_level")
+    const reasoningEfforts = choices(effort?.options).map(value => value.id)
+    const entries = models.length ? models : [{ id: current ?? "default", name: current ?? "Default" }]
+    return entries.sort((a, b) => Number(b.id === current) - Number(a.id === current)).map(entry => ({
+      ...entry, reasoningEfforts, defaultReasoningEffort: string(effort?.currentValue),
+    }))
+  }
+
+  async configure(model: string, effort?: string, mode?: string) {
+    const modelOption = this.option("model")
+    const state = record(this.session.models)
+    if (model !== "default" && !this.models.some(entry => entry.id === model)) throw new Error("The selected model is unavailable in this ACP session")
+    if (modelOption && model !== "default") await this.setOption(modelOption, model)
+    else if (state.currentModelId && state.currentModelId !== model && model !== "default") {
+      await this.rpc.request("session/set_model", { sessionId: this.sessionId, modelId: model })
+    }
+    const effortOption = this.option("thought_level")
+    if (effort && effortOption && choices(effortOption.options).some(value => value.id === effort)) await this.setOption(effortOption, effort)
+    const preferred = this.account.providerKind === "cursor" ? ["agent"] : ["default", "supervised"]
+    const selected = mode ?? preferred.find(id => this.capabilities.modes.some(entry => entry.id === id))
+    if (!selected) return
+    if (!this.capabilities.modes.some(entry => entry.id === selected)) throw new Error("The selected agent mode is not available in this session")
+    const modeOption = this.option("mode")
+    if (modeOption) await this.setOption(modeOption, selected)
+    else if (record(this.session.modes).currentModeId !== selected) {
+      await this.rpc.request("session/set_mode", { sessionId: this.sessionId, modeId: selected })
+    }
+  }
+
+  prompt(prompt: object[]) {
+    this.handling = true
+    return this.rpc.request("session/prompt", { sessionId: this.sessionId, prompt }, 0)
+  }
+
+  steer(text: string) {
+    if (!this.capabilities.steer) throw new Error("This agent does not support live follow-ups")
+    return this.rpc.request("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text }] }, 15_000)
+  }
+
+  stop() {
+    this.rpc.notify("session/cancel", { sessionId: this.sessionId })
+    this.stopping = setTimeout(() => void this.rpc.close().catch(() => {}), 10_000)
+  }
+
+  close() {
+    clearTimeout(this.stopping)
+    return this.rpc.close()
+  }
+}
+
+export function acpApproval(message: AcpMessage, cursor: boolean): AcpApproval | undefined {
+  const params = record(message.params)
+  if (cursor) {
+    const extension = cursorApproval(message.method, params)
+    if (extension) return extension
+  }
+  if (message.method !== "session/request_permission") return
+  if (!cursor && string(record(params.toolCall).toolCallId)?.startsWith("interaction_")) return antigravityQuestion(params)
+  const options = records(params.options).flatMap(option => {
+    const id = string(option.optionId), label = string(option.name)
+    return id && label && ["allow_once", "allow_always", "reject_once", "reject_always"].includes(String(option.kind)) ? [{ id, label }] : []
+  })
+  if (!options.length) return
+  return {
+    method: message.method, details: JSON.stringify(params.toolCall, null, 2) ?? "", options,
+    respond: input => ({ outcome: input.decision === "cancel" ? { outcome: "cancelled" } : { outcome: "selected", optionId: input.decision } }),
+  }
+}
+
+export function acpItem(message: AcpMessage, previous: NativeItem | undefined, cursor: boolean): NativeItem | undefined {
+  const params = record(message.params)
+  if (message.method !== "session/update") return cursor ? cursorItem(message.method, params) : undefined
+  const update = record(params.update)
+  const text = string(record(update.content).text)
+  if (text !== undefined && update.sessionUpdate === "agent_message_chunk") {
+    return { id: previous?.type === "agentMessage" ? previous.id : "", type: "agentMessage", text: (previous?.type === "agentMessage" ? previous.text ?? "" : "") + text }
+  }
+  if (text !== undefined && update.sessionUpdate === "agent_thought_chunk") {
+    return { id: previous?.type === "reasoning" ? previous.id : "", type: "reasoning", summary: [(previous?.type === "reasoning" ? previous.summary?.[0] ?? "" : "") + text] }
+  }
+  if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string") return {
+    id: string(update.toolCallId) ?? "", type: "mcpToolCall", tool: cursor ? string(update.title) : antigravityToolTitle(update), status: string(update.status),
+    ...(update.content !== undefined || update.rawOutput !== undefined ? { aggregatedOutput: JSON.stringify(update.content ?? update.rawOutput).slice(0, 32_000) } : {}),
+  }
+  if (update.sessionUpdate === "plan") return {
+    id: "acp-progress", type: "mcpToolCall", tool: "Plan progress",
+    aggregatedOutput: records(update.entries).map(entry => `${entry.status === "completed" ? "[x]" : "[ ]"} ${string(entry.content) ?? ""}`).join("\n"),
+  }
+  if (update.sessionUpdate === "usage_update") return { id: "acp-usage", type: "mcpToolCall", tool: "Usage", aggregatedOutput: JSON.stringify(update, null, 2).slice(0, 8_000) }
+}

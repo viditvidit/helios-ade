@@ -3,10 +3,11 @@ import { spawnSync } from 'node:child_process'
 // Secrets stay in the hub computer's OS vault, never in host records or API responses.
 export class SshPasswords {
   private service: string
-  constructor(hubId: string) { this.service = `app.helios.ssh.${hubId}` }
+  private namespace: string
+  constructor(hubId: string, namespace = "ssh") { this.namespace = namespace; this.service = `app.helios.${namespace}.${hubId}` }
   private run(args: string[], input?: string) {
     const command = process.platform === 'darwin' ? '/usr/bin/security' : 'secret-tool'
-    if (!['darwin', 'linux'].includes(process.platform)) throw new Error('SSH password storage is unavailable on this hub. Use an SSH key instead.')
+    if (!['darwin', 'linux'].includes(process.platform)) throw new Error('Credential storage is unavailable on this hub.')
     const result = spawnSync(command, args, { input, encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024 })
     if (result.error) throw new Error('Could not access the OS credential store. Unlock Keychain on macOS, or enable Secret Service and secret-tool on Linux.')
     return result
@@ -17,7 +18,7 @@ export class SshPasswords {
       : ['lookup', 'service', this.service, 'account', id])
     if (result.status === 0) return result.stdout.replace(/\r?\n$/, '')
     if (process.platform === 'darwin' ? result.status === 44 : result.status === 1 && !result.stderr.trim()) return undefined
-    throw new Error('Could not read the saved SSH password. Unlock the OS credential store and retry.')
+    throw new Error('Could not read the saved credential. Unlock the OS credential store and retry.')
   }
   save(id: string, password: string) {
     if (process.platform === 'darwin') {
@@ -26,16 +27,16 @@ export class SshPasswords {
       const word = (value: string) => '"' + value.replace(/[\\"]/g, '\\$&') + '"'
       this.run(['-i'], `add-generic-password -U -s ${word(this.service)} -a ${word(id)} -X ${Buffer.from(password).toString('hex')}\n`)
     } else {
-      const result = this.run(['store', '--label=Helios SSH password', 'service', this.service, 'account', id], password)
-      if (result.status !== 0) throw new Error('Could not save the SSH password in the OS credential store.')
+      const result = this.run(['store', `--label=Helios ${this.namespace} credential`, 'service', this.service, 'account', id], password)
+      if (result.status !== 0) throw new Error('Could not save the credential in the OS credential store.')
     }
     // security's interactive mode may exit successfully even when its command fails.
-    if (this.read(id) !== password) throw new Error('The OS credential store did not save the SSH password. Unlock it and retry.')
+    if (this.read(id) !== password) throw new Error('The OS credential store did not save the credential. Unlock it and retry.')
   }
   remove(id: string) {
     const result = this.run(process.platform === 'darwin'
       ? ['delete-generic-password', '-s', this.service, '-a', id]
       : ['clear', 'service', this.service, 'account', id])
-    if (result.status !== 0 && !(process.platform === 'darwin' ? result.status === 44 : result.status === 1 && !result.stderr.trim())) throw new Error('Could not remove the saved SSH password from the OS credential store.')
+    if (result.status !== 0 && !(process.platform === 'darwin' ? result.status === 44 : result.status === 1 && !result.stderr.trim())) throw new Error('Could not remove the saved credential from the OS credential store.')
   }
 }

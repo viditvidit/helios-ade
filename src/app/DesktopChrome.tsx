@@ -152,10 +152,17 @@ export function Sidebar({ projects, project, opening, running, connected, remote
         </DropdownMenu.Trigger>
         <MenuContent align="start">
           <DropdownMenu.RadioGroup value={project?.directory ?? ""} onValueChange={selectProject}>
-            {projects.map((item) => <DropdownMenu.RadioItem key={item.directory} value={item.directory} aria-description={item.directory}>
+            {projects.filter(item => item.registration !== "suggested").map((item) => <DropdownMenu.RadioItem key={item.directory} value={item.directory} aria-description={item.directory}>
               <span className="truncate">{projectName(item.directory)}</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
             </DropdownMenu.RadioItem>)}
           </DropdownMenu.RadioGroup>
+          {projects.some(item => item.registration === "suggested") && <DropdownMenu.Group>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Label className="px-2 py-1 text-xs text-muted-foreground">Suggested projects</DropdownMenu.Label>
+            {projects.filter(item => item.registration === "suggested").map(item => <DropdownMenu.Item key={item.directory} onSelect={() => selectProject(item.directory)} aria-description={item.directory}>
+              <span className="min-w-0 flex-1 truncate">{projectName(item.directory)}</span><span>Add</span>
+            </DropdownMenu.Item>)}
+          </DropdownMenu.Group>}
           <DropdownMenu.Separator />
           <DropdownMenu.Item disabled={opening} onSelect={browse}><Icon icon={FolderAddIcon} />Open project…</DropdownMenu.Item>
         </MenuContent>

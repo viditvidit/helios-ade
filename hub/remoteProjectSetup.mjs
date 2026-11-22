@@ -41,7 +41,12 @@ async function setup() {
           await exec('tar', ['--no-same-owner', '-xzf', archive, '-C', checkout])
           await mkdir(join(checkout, '.helios'))
           await writeFile(join(checkout, '.helios', 'copy-source'), copyId)
-        } else await git(['clone', '--', origin, checkout]).catch(() => { throw Error('Clone failed. Check repository access on this device and retry.') })
+        } else await git(['clone', '--', origin, checkout]).catch(error => {
+          if (origin.startsWith('https://github.com/') && /Authentication failed|could not read Username/i.test(error.stderr ?? '')) {
+            throw Error('GitHub authentication failed on this device. Open Settings → Devices, expand the device, and sign in to GitHub.')
+          }
+          throw Error('Clone failed. Check repository access on this device and retry.')
+        })
         // Reserve the destination exclusively before publishing the complete checkout.
         await mkdir(target)
         await rename(checkout, target)

@@ -1,3 +1,4 @@
+import { AcpApprovalCard } from "./AcpApprovalCard"
 import { useState, type FormEvent } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
@@ -53,6 +54,11 @@ function requestFields(details: string): Record<string, unknown> {
 }
 
 export function ApprovalCard({ approval, answer }: { approval: Approval; answer: (body: unknown) => Promise<void> }) {
+  if (approval.providerKind) return <AcpApprovalCard approval={approval} answer={answer} />
+  return <CodexApprovalCard approval={approval} answer={answer} />
+}
+
+function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (body: unknown) => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const fields = requestFields(approval.details)

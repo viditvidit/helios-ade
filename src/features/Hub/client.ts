@@ -201,6 +201,7 @@ export class HubClient implements WorkspaceRunner {
     if (!this.poll) { void this.refreshRuntime(); this.poll = setInterval(() => void this.refreshRuntime(), 1000) }
     return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearInterval(this.poll); this.poll = undefined } }
   }
+  steer: NonNullable<WorkspaceRunner["steer"]> = async input => { await this.api("/steer", input); await this.refreshRuntime() }
   async stop(threadId: string) { await this.api("/stop", { threadId }); await this.refreshRuntime() }
   skills: NonNullable<WorkspaceRunner["skills"]> = async (threadId, modelId, computerId) => {
     await this.queue
@@ -214,7 +215,7 @@ export class HubClient implements WorkspaceRunner {
     const model = this.models.find(model => model.id === modelId)
     const reasoningEffort = resolveReasoningEffort(model, request.reasoningEffort)
     const serviceTier = model?.supportsFast && request.fast !== undefined ? request.fast ? "priority" : "default" : undefined
-    const input = { id: request.turnId, computerId: request.computerId, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation }
+    const input = { id: request.turnId, computerId: request.computerId, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode }
     const view = await this.api<RuntimeView>("/runs", input)
     this.runtime = view
     return new Promise<void>((resolve, reject) => {
@@ -237,6 +238,32 @@ export class HubClient implements WorkspaceRunner {
 
   private revision = 0
   private previous = ""
+  private historyEpoch = 0
+  private historyAdds: { epoch: number; project: SavedProject }[] = []
+
+  refreshHistory(state: DesktopState, accountIds: string[], directory?: string) {
+    const known = this.projectData(state)
+    const knownThreads = new Set(known.flatMap(project => project.sessions.map(thread => thread.id)))
+    const saved = this.save(state)
+    const refresh = saved.then(async () => {
+      const snapshot = await this.api<HubSnapshot & { warnings: string[] }>("/imports/sync", { accountIds, directory, expectedRevision: this.revision })
+      validateProjects(snapshot.projects)
+      const changed = snapshot.projects.flatMap(project => {
+        const sessions = project.sessions.filter(thread => thread.importInfo && !knownThreads.has(thread.id))
+        return sessions.length || !known.some(item => item.id === project.id) ? [{ ...project, sessions }] : []
+      })
+      if (changed.length) {
+        const epoch = ++this.historyEpoch
+        this.historyAdds.push(...changed.map(project => ({ epoch, project })))
+        for (const project of changed) this.identities.set(project.directory, project)
+      }
+      this.revision = snapshot.revision
+      return { projects: changed, warnings: snapshot.warnings }
+    })
+    this.queue = saved.then(() => refresh.then(() => {}, () => {}))
+    return refresh
+  }
+
   private queue: Promise<void> = Promise.resolve()
   private identities = new Map<string, { id: string; workspaceId: string }>()
   private token: string
@@ -264,8 +291,8 @@ export class HubClient implements WorkspaceRunner {
         identity = { id: p.id ?? crypto.randomUUID(), workspaceId: p.workspaceId ?? crypto.randomUUID() }
         this.identities.set(p.directory, identity)
       }
-      return { ...identity, hostId: "local", directory: p.directory, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
+      return { id: identity.id, workspaceId: identity.workspaceId, hostId: "local", directory: p.directory, registration: p.registration, agentDefaults: p.agentDefaults, sessions: p.sessions.map(t => ({
+        id: t.id, title: t.title, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
   }
@@ -295,7 +322,7 @@ export class HubClient implements WorkspaceRunner {
   }
   private restore(snapshot: HubSnapshot, local: DesktopState) {
     for (const project of snapshot.projects) this.identities.set(project.directory, project)
-    const restored: DesktopState = { directory: local.directory ?? snapshot.projects[0]?.directory, projects: snapshot.projects.map(p => {
+    const restored: DesktopState = { directory: snapshot.projects.some(project => project.directory === local.directory && project.registration !== "suggested") ? local.directory : snapshot.projects.find(project => project.registration !== "suggested")?.directory, projects: snapshot.projects.map(p => {
       const view = local.projects.find(v => v.directory === p.directory)
       return { ...p, tabs: view?.tabs.filter(id => p.sessions.some(t => t.id === id)) ?? [], active: view?.active,
         sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, parentThreadId: t.parentThreadId, reasoningEffort: t.reasoningEffort, fast: t.fast, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
@@ -311,13 +338,21 @@ export class HubClient implements WorkspaceRunner {
     return { state: this.restore(snapshot, local), warnings: snapshot.warnings ?? [] }
   }
   save(state: DesktopState) {
+    const captured = this.historyEpoch
     const projects = this.projectData(state)
-    const encoded = JSON.stringify(projects)
     this.queue = this.queue.then(async () => {
+      for (const { project, epoch } of this.historyAdds) {
+        if (epoch <= captured) continue
+        const target = projects.find(item => item.id === project.id)
+        if (!target) { projects.push(project); continue }
+        target.sessions.push(...project.sessions.filter(thread => !target.sessions.some(item => item.id === thread.id)))
+      }
+      const encoded = JSON.stringify(projects)
       if (encoded === this.previous) return
       const snapshot = await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
       this.revision = snapshot.revision
       this.previous = encoded
+      this.historyAdds = this.historyAdds.filter(addition => addition.epoch > captured)
     })
     // A failed queue stays failed: later UI writes cannot overwrite conflicting state.
     return this.queue

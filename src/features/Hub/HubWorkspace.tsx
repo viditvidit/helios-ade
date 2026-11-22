@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Desktop } from "@/app/Desktop"
 import { Badge } from "@/components/ui/badge"
@@ -33,6 +33,8 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [error, setError] = useState("")
   const [, hostChanged] = useState(0)
   const controls = useRuntimeControls(client)
+  const refreshHistory = useMemo(() => client?.refreshHistory.bind(client), [client])
+  const historyKey = controls.catalog.accounts.filter(account => account.identity && !account.error).map(account => account.id).sort().join(",")
 
   useEffect(() => {
     if (!autoConnect) return
@@ -57,10 +59,17 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
 
   if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
 
-  const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
+  const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource} refreshHistory={refreshHistory} historyKey={historyKey}
     runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
     settingsPanels={(state, restore, hostId) => ({
-      project: client && state.directory ? <ProjectSettings key={state.directory} client={client} directory={state.directory} hostId={hostId} /> : <p>Connect your hub to manage project devices.</p>,
+      project: client && state.directory ? <ProjectSettings key={state.directory} client={client} directory={state.directory} hostId={hostId} defaults={state.projects.find(project => project.directory === state.directory)?.agentDefaults}
+        chooseDefault={(id, model) => restore({ ...state, projects: state.projects.map(project => {
+          if (project.directory !== state.directory) return project
+          const agentDefaults = { ...project.agentDefaults }
+          if (model) agentDefaults[id] = model
+          else delete agentDefaults[id]
+          return { ...project, agentDefaults }
+        }) })} /> : <p>Connect your hub to manage project devices.</p>,
       connections: <>
       <div className="settings-card min-w-0 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Helios hub</h3><Badge variant={client ? "success" : "neutral"}>{client ? "Connected" : "Device storage"}</Badge></div>
@@ -79,7 +88,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
       agent: client ? <RuntimeSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage coding agents.</p>,
       devices: client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage remote devices.</p>,
       imports: client ? <>
-        <ImportSettings client={client} accounts={controls.catalog.accounts.filter(a => !a.hostId)} state={state} restore={restore} lock={setBusy} />
+        <ImportSettings client={client} accounts={controls.catalog.accounts.filter(account => account.identity && !account.error)} state={state} restore={restore} lock={setBusy} />
         <RemoteImportSettings client={client} state={state} restore={restore} lock={setBusy} />
       </> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to import conversations.</p>,
     })} />

@@ -22,7 +22,7 @@ export class Imports {
     this.remote = remote
   }
   private account(id: unknown) {
-    const account = this.runtime.accounts().find(account => account.id === id)
+    const account = this.runtime.accounts().find(account => account.id === id && (!account.providerKind || account.providerKind === "codex"))
     if (!account) throw new Error("Select an available Codex connection")
     return account
   }
@@ -31,7 +31,7 @@ export class Imports {
     return new Set(rows.map(row => String(row.native_id)))
   }
   async reconcileManagedLinks() {
-    const accounts = await Promise.all(this.runtime.accounts(true).map(async account => ({
+    const accounts = await Promise.all(this.runtime.accounts(true).filter(account => !account.providerKind || account.providerKind === "codex").map(async account => ({
       id: account.id, home: await realpath(account.home).catch(() => undefined),
     })))
     const db = this.store.db
@@ -74,7 +74,7 @@ export class Imports {
     return history
   }
   private async sourceAccount(home: string) {
-    for (const account of this.runtime.accounts()) {
+    for (const account of this.runtime.accounts().filter(account => !account.providerKind || account.providerKind === "codex")) {
       if (await realpath(account.home).catch(() => undefined) === home) return account
     }
   }
@@ -101,7 +101,7 @@ export class Imports {
     const host = String(source.host)
     const remote = host !== "local"
     const home = String(source.home), nativeId = String(source.native_id), directory = String(source.directory)
-    const account = remote ? this.runtime.devices?.accounts().find(account => account.hostId === host && account.home === home && !account.error) : await this.sourceAccount(home)
+    const account = remote ? this.runtime.devices?.accounts().find(account => account.hostId === host && account.home === home && !account.error && (!account.providerKind || account.providerKind === "codex") && (!account.providerKind || account.providerKind === "codex")) : await this.sourceAccount(home)
     if (!account) throw new Error("Connect the original Codex account in Settings → Agents")
     const history = source.archive ? undefined : remote ? await this.remote!.read(threadId) : await this.history(home, nativeId)
     if (history && "directory" in history && await realpath(String(history.directory)) !== await realpath(directory)) throw new Error("Open the chat in its original project folder to resume it")
@@ -171,7 +171,7 @@ export class Imports {
         if (this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=? AND archive<>''").get(id)) continue
         if (this.store.runtimeTurns().some(run => run.threadId === id)) throw new Error("This chat has managed work; reimport cannot overwrite it")
         let project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
-        if (!project) { project = { id: randomUUID() }; this.store.db.prepare("INSERT INTO projects VALUES (?,?,?,?)").run(project.id, randomUUID(), "local", directory) }
+        if (!project) { project = { id: randomUUID() }; this.store.db.prepare("INSERT INTO projects(id,workspace_id,host_id,directory) VALUES (?,?,?,?)").run(project.id, randomUUID(), "local", directory) }
         const thread = { id, title: history.title, mode: "plan", turns: [], files: [], updatedAt: history.updatedAt }
         this.store.db.prepare("INSERT INTO threads VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,data=excluded.data").run(id, project.id, JSON.stringify(thread))
         this.store.db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET archive=excluded.archive,gaps=excluded.gaps,parent_native_id=excluded.parent_native_id").run(id, "codex", "local", home, history.nativeId, "", "[]", history.parentNativeId ?? null)

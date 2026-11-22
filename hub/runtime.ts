@@ -1,3 +1,4 @@
+import { participantLabel } from "../src/shared/runtime.ts"
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice } from "../src/shared/devices.ts"
@@ -15,13 +16,21 @@ import type { ContextPacket, ParticipantInput } from "../src/shared/participants
 import { randomUUID } from "node:crypto"
 import { Codex } from "./codex.ts"
 import { codexBinary, codexHome } from "./detection.ts"
+import { AcpAgent, acpApproval, acpBinary, acpItem, isAcp } from "./acpAgent.ts"
+import type { AcpAccount } from "./acpAgent.ts"
+import { record, string } from "./acp.ts"
+import { cursorTodos } from "./acpCursor.ts"
+import type { AcpMessage } from "./acp.ts"
+import type { AcpApproval } from "./acp.ts"
+import { acpAttachments } from "./acpAttachments.ts"
+import { AgentSetup } from "./agentSetup.ts"
 import type { Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
 import { activeRun, itemParts, CATALOG_VERSION } from "../src/shared/runtime.ts"
-import type { AccountView, Approval, Catalog, NativeItem, RunRequest, RunView, RuntimeView } from "../src/shared/runtime.ts"
+import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
 type StoredRun = RunView & { injectedContext?: string; deviceSequence?: number; context?: ContextPacket; runtimePid?: number; dispatched?: boolean; request: RunRequest; items: NativeItem[]; goalStatus?: string; goalTurnActive?: boolean }
-type PendingApproval = Approval & { rpcId: string | number; accountId: string }
+type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
 export class Runtime {
   workspaceLocked: (directory: string) => boolean = () => false
   participantWorkspace: (id: string) => string | undefined = () => undefined
@@ -36,12 +45,16 @@ export class Runtime {
   private shuttingDown = false
   private removing = new Set<string>()
   private processes = new Map<string, Promise<Codex>>()
+  private acpRuns = new Map<string, AcpAgent>()
+  private stoppingAcp = new Set<string>()
+  readonly agentSetup: AgentSetup
   private approvals = new Map<string, PendingApproval>()
   private runs = new Map<string, StoredRun>()
   private directory: string
   private store: Store
   private binary = process.env.HELIOS_CODEX_BIN ?? "codex"
   constructor(store: Store, directory: string, hosts?: Hosts, devices?: Devices) {
+    this.agentSetup = new AgentSetup(store, directory)
     this.store = store; this.directory = directory; this.devices = devices; this.executionHosts = hosts
     if (hosts) hosts.lost = id => { for (const run of this.runs.values()) if (run.hostId === id && activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = "SSH connection lost. Reconcile the remote outcome before continuing."; this.persist(run) } }
     // Separate SQLite lock is released by the OS after a crash; no stale PID files.
@@ -57,6 +70,7 @@ export class Runtime {
     this.context = new SharedContext(store)
     for (const row of store.db.prepare("SELECT data FROM runs ORDER BY rowid").all()) {
       const run = JSON.parse(String(row.data)) as StoredRun
+      for (const steer of run.turn.steers ?? []) if (steer.state === "sending") steer.state = "uncertain"
       // Recover plans from native items saved before they were rendered.
       if (!run.runtimeHostId) run.turn.parts = itemParts(run.items)
       const member = this.participants.list(run.threadId).find(p => p.id === run.participantId) ?? this.participants.list(run.threadId)[0]
@@ -105,10 +119,10 @@ export class Runtime {
       this.store.db.exec("COMMIT")
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
   }
-  view(after = 0): RuntimeView { return { runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, context: _context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, ...approval }) => approval) } }
+  view(after = 0): RuntimeView { return { runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, context: _context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
   accounts(includeRemoved = false): AccountView[] {
-    return this.store.db.prepare("SELECT a.id,a.name,s.home FROM accounts a LEFT JOIN account_sources s ON s.account_id=a.id WHERE (? OR a.id NOT IN (SELECT account_id FROM removed_accounts)) ORDER BY s.home IS NULL,a.rowid").all(includeRemoved ? 1 : 0)
-      .map(a => ({ id: String(a.id), name: String(a.name), home: a.home ? String(a.home) : join(this.directory, "accounts", String(a.id)), source: a.home ? "detected" : "managed" }))
+    return this.store.db.prepare("SELECT a.id,a.name,s.home,c.kind,c.binary,c.method,c.project,c.location,c.key_saved FROM accounts a LEFT JOIN account_sources s ON s.account_id=a.id LEFT JOIN agent_accounts c ON c.account_id=a.id WHERE (? OR a.id NOT IN (SELECT account_id FROM removed_accounts)) ORDER BY s.home IS NULL,a.rowid").all(includeRemoved ? 1 : 0)
+      .map(a => ({ id: String(a.id), name: String(a.name), providerKind: a.kind === "cursor" || a.kind === "antigravity" ? a.kind : "codex", binary: a.binary ? String(a.binary) : undefined, authMethod: string(a.method), cloudProject: string(a.project), cloudLocation: string(a.location), keySaved: Boolean(a.key_saved), home: a.home ? String(a.home) : join(this.directory, "accounts", String(a.id)), source: a.home || (a.kind === "cursor" && !a.key_saved) ? "detected" : "managed" }))
   }
   private async detect() {
     // Keep a running process pinned to its executable until the hub restarts.
@@ -119,7 +133,7 @@ export class Runtime {
       detection.binary = this.binary
       const home = codexHome()
       detection.homeFound = Boolean(home)
-      if (home && !this.accounts(true).some(account => {
+      if (home && !this.accounts(true).filter(account => !isAcp(account)).some(account => {
         if (account.home === home) return true
         try { return realpathSync(account.home) === home } catch { return false }
       })) {
@@ -134,11 +148,35 @@ export class Runtime {
     } catch (error) { detection.error = error instanceof Error ? error.message : String(error) }
     return detection
   }
-  addAccount(name: unknown) {
+  async addAccount(name: unknown, kind: unknown = "codex", hostId?: string, key?: unknown) {
+    if (hostId && hostId !== "local") {
+      if (!this.devices) throw new Error("Device-owned agents are unavailable")
+      if (kind !== "codex" && this.devices.connection(hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its agent runtime")
+      return this.devices.call(hostId, "/accounts", { name, kind, key })
+    }
     if (typeof name !== "string" || !name.trim() || name.length > 80) throw new Error("Enter an account name (1–80 characters)")
-    const id = randomUUID(); mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
-    this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
+    if (kind !== "codex" && kind !== "cursor" && kind !== "antigravity") throw new Error("Unknown coding agent")
+    const id = randomUUID()
+    mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
+    this.store.db.exec("BEGIN IMMEDIATE")
+    try {
+      this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
+      if (kind !== "codex") this.agentSetup.add(id, kind, key)
+      this.store.db.exec("COMMIT")
+    } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
     return this.accounts()
+  }
+  async configureAgent(id: string, settings: unknown) {
+    const owner = accountDevice(id)
+    if (owner) return this.devices!.call(owner.hostId, "/accounts/configure", { id: owner.accountId, settings })
+    const account = this.accounts().find(account => account.id === id)
+    if (!isAcp(account)) throw new Error("Select a Cursor or Antigravity account")
+    if (record(settings).action !== "status" && [...this.runs.values()].some(run => run.accountId === id && activeRun(run.state))) throw new Error("Stop or reconcile active work before changing agent setup")
+    const values = record(settings)
+    const changesIdentity = values.apiKey !== undefined || (values.method !== undefined && values.method !== account.authMethod) ||
+      (values.project !== undefined && values.project !== (account.cloudProject ?? "")) || (values.location !== undefined && values.location !== (account.cloudLocation ?? ""))
+    if (changesIdentity && [...this.runs.values()].some(run => run.accountId === id && run.nativeThreadId)) throw new Error("Add a separate account to change credentials for future chats")
+    return this.agentSetup.configure(account, settings)
   }
   async renameAccount(id: unknown, name: unknown) {
     const remote = typeof id === "string" && accountDevice(id)
@@ -152,6 +190,7 @@ export class Runtime {
     const remote = typeof id === "string" && accountDevice(id)
     if (remote) { if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account’s work first"); return this.devices!.call(remote.hostId, "/accounts/remove", { id: remote.accountId }) }
     if (typeof id !== "string" || !this.accounts(true).some(a => a.id === id)) throw new Error("Unknown account")
+    if (this.agentSetup.signingIn(id)) throw new Error("Finish the current sign-in before removing this account")
     if (this.removing.has(id)) throw new Error("Account removal is already in progress")
     if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account's work before removing it")
     // Retain native bindings and credentials; removed accounts require explicit restoration.
@@ -175,7 +214,7 @@ export class Runtime {
   }
   private async process(accountId: string) {
     const account = this.accounts().find(a => a.id === accountId)
-    if (!account) throw new Error("Unknown account")
+    if (!account || isAcp(account)) throw new Error("Unknown Codex account")
     if (account.source === "detected" && realpathSync(account.home) !== account.home) throw new Error("The detected Codex home has moved; restore its original location before continuing")
     let pending = this.processes.get(accountId)
     if (!pending) {
@@ -226,18 +265,43 @@ export class Runtime {
   async catalog(): Promise<Catalog> {
     const remote = this.devices ? this.devices.catalogs() : Promise.resolve([])
     const detection = await this.detect()
+    if (!this.accounts(true).some(account => account.providerKind === "cursor" && account.source === "detected")) {
+      const cursor: AcpAccount = { id: "", name: "Local Cursor", providerKind: "cursor", source: "detected", home: this.directory }
+      let installed = false
+      try { acpBinary(cursor); installed = true } catch { /* Cursor is optional. */ }
+      if (installed) await this.addAccount(cursor.name, cursor.providerKind)
+    }
     const accounts = this.accounts()
-    const models = (await Promise.all(accounts.map(account => this.accountModels(account)))).flat()
+    const models = (await Promise.all(accounts.map(async account => {
+      if (!isAcp(account)) return this.accountModels(account)
+      try {
+        {
+          const { binary, env, cwd } = await this.agentSetup.prepare(account)
+          const agent = new AcpAgent(account, binary, cwd, env, () => {})
+          try {
+            await agent.open(cwd, [], undefined, this.agentSetup.authMethod(account))
+            account.capabilities = agent.capabilities
+            account.identity = "Signed in"
+            return agent.models.map(model => ({ ...model, id: `${account.id}/${model.id}`, provider: account.name, providerKind: account.providerKind, capabilities: agent.capabilities }))
+          } finally { await agent.rpc.close() }
+        }
+      } catch (error) { account.error = String(error); return [] }
+    }))).flat()
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
     return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)], detection,
       removedAccounts: [...this.accounts(true).filter(a => !enabled.has(a.id)), ...catalogs.flatMap(c => c.removedAccounts)] }
   }
-  async login(id: string) {
+  async login(id: string, code?: unknown) {
     const remote = accountDevice(id)
-    if (remote) return this.devices!.call(remote.hostId, "/login", { id: remote.accountId })
+    if (remote) return this.devices!.call(remote.hostId, "/login", { id: remote.accountId, code })
     if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account's work before changing its login")
+    const account = this.accounts().find(account => account.id === id)
+    if (isAcp(account)) return this.agentSetup.login(account, code)
     return (await this.process(id)).request("account/login/start", { type: "chatgptDeviceCode" }) }
+  supportsReadOnly(accountId: string) {
+    return !isAcp(this.accounts(true).find(account => account.id === accountId) ?? this.devices?.accounts().find(account => account.id === accountId))
+  }
   private async readResumableThread(rpc: Codex, nativeId: string, directory: string) {
     const { thread } = await rpc.inspect<{ thread: { id: string; cwd: string; model?: string | null; status: { type: string }; canAcceptDirectInput?: boolean | null } }>(
       "thread/read", { threadId: nativeId }, Date.now() + 5000,
@@ -248,7 +312,7 @@ export class Runtime {
     return thread
   }
   async sourceModel(home: string, nativeId: string, directory: string, modelId?: string) {
-    const account = this.accounts().find(account => realpathSync(account.home) === home)
+    const account = this.accounts().find(account => !isAcp(account) && realpathSync(account.home) === home)
     if (!account) throw new Error("Connect the original Codex account on this device")
     return this.importedModel(account, nativeId, directory, modelId)
   }
@@ -330,9 +394,15 @@ export class Runtime {
       return !canShare && (run.hostId ?? "local") === (execution?.hostId ?? "local") &&
         (run.executionDirectory ?? realpathSync(run.request.directory)) === physicalDirectory
     })) throw new Error("This workspace has active or uncertain work; resolve it first")
-    if (![...this.accounts(), ...(this.devices?.accounts() ?? [])].some(a => a.id === accountId) || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
+    const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
+    if (!account || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
+    if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")
+    if (input.mode === "plan" && isAcp(account)) throw new Error("This agent does not support Helios read-only Plan. Select a native mode instead.")
+    if (isAcp(account) && execution && !device) throw new Error("Cursor and Antigravity require a device-owned agent on remote computers")
+    if (input.agentMode !== undefined && (!isAcp(account) || typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
+    if (isAcp(account) && (operation || input.serviceTier)) throw new Error("This Codex command is unavailable for the selected agent")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
-    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined)
+    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined, participantLabel(undefined, account.providerKind))
     if (!member) throw new Error("Reconnect the original Codex account to resume this chat")
     if (operation?.kind === "compact" && !member.nativeId) throw new Error("Send a message before compacting this participant’s context")
     if (operation && !device) {
@@ -346,10 +416,10 @@ export class Runtime {
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
     const run: StoredRun = { injectedContext, sideChat: sideChat ? true : undefined, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
-      turn: { id: input.id, senderName: assignment?.senderName, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
+      turn: { id: input.id, providerKind: account.providerKind, senderName: assignment?.senderName, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: previousMember.participantName ?? "Codex" } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
-    void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
+    void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
     return this.view()
   }
   private async launch(run: StoredRun, importedNativeId?: string, sourceHome?: string) {
@@ -368,6 +438,8 @@ export class Runtime {
       this.acceptDevice(run.runtimeHostId, result)
       return
     }
+    const account = this.accounts().find(account => account.id === run.accountId)
+    if (isAcp(account)) return this.launchAcp(run, account)
     const rpc = await this.process(run.accountId)
     if (importedNativeId) await this.readResumableThread(rpc, importedNativeId, run.request.directory)
     if (run.state !== "starting") return
@@ -430,6 +502,93 @@ export class Runtime {
     })
     run.nativeTurnId = turn.turn.id
     run.context.delivery = "acknowledged"; run.contextStatus = "delivered"
+    this.persist(run)
+  }
+  private async launchAcp(run: StoredRun, account: AcpAccount) {
+    const { binary, env } = await this.agentSetup.prepare(account)
+    if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
+    const cwd = realpathSync(run.request.directory)
+    const agent = new AcpAgent(account, binary, cwd, env, message => this.receiveAcp(run, agent, message))
+    this.acpRuns.set(run.id, agent)
+    run.runtimePid = agent.rpc.pid
+    const token = randomUUID() + randomUUID()
+    this.contextTokens.set(token, run.participantId!)
+    const mcp = { name: "helios_context", command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
+      env: [{ name: "HELIOS_CONTEXT_TOKEN", value: token }, { name: "HELIOS_CONTEXT_URL", value: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }] }
+    let stopReason: string | undefined
+    let includedContext = false
+    try {
+      const sessionId = await agent.open(cwd, [mcp], run.nativeThreadId, this.agentSetup.authMethod(account))
+      if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
+      run.nativeThreadId = sessionId
+      this.participants.bind(run.participantId!, sessionId)
+      run.context!.nativeId = sessionId
+      run.turn.commands = agent.commands
+      this.persist(run)
+      await agent.configure(run.request.modelId.slice(run.accountId.length + 1), run.request.reasoningEffort, run.request.agentMode)
+      const commandName = /^\/([\w-]+)(?:\s|$)/.exec(run.request.prompt)?.[1]
+      const nativeCommand = Boolean(!run.assignmentId && commandName && (agent.commands.some(command => command.name === commandName) ||
+        (account.providerKind === "antigravity" && commandName === "plan")))
+      const media = nativeCommand ? [] : await acpAttachments(run.request.prompt, cwd, agent.capabilities, account.providerKind === "antigravity")
+      const prompt = nativeCommand ? [{ type: "text", text: run.request.prompt }] : [
+        { type: "text", text: run.context!.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...media,
+      ]
+      if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
+      run.state = "running"; run.dispatched = true
+      this.persist(run)
+      const result = record(await agent.prompt(prompt))
+      includedContext = !nativeCommand
+      stopReason = string(result.stopReason)
+      if (!stopReason) throw new Error("ACP returned no turn outcome")
+    } finally {
+      this.clearApprovals(run.id)
+      this.contextTokens.delete(token)
+      await agent.close()
+      this.acpRuns.delete(run.id)
+      if (run.dispatched) this.stoppingAcp.delete(run.id)
+    }
+    if (run.state !== "running") return
+    if (includedContext) { run.context!.delivery = "acknowledged"; run.contextStatus = "delivered" }
+    run.state = stopReason === "cancelled" ? "interrupted" : stopReason === "refusal" ? "failed" : "completed"
+    if (run.state === "interrupted") run.turn.stopped = true
+    if (run.state === "failed") run.turn.error = "The agent refused this prompt."
+    this.persist(run)
+  }
+  private receiveAcp(run: StoredRun, agent: AcpAgent, message: AcpMessage) {
+    const belongs = record(message.params).sessionId
+    if (run.state !== "running" || (belongs !== undefined && belongs !== run.nativeThreadId)) {
+      if (message.id !== undefined) agent.rpc.reject(message.id)
+      return
+    }
+    const cursor = run.turn.providerKind === "cursor"
+    if (message.id !== undefined) {
+      if (this.stoppingAcp.has(run.id)) { agent.rpc.reject(message.id); return }
+      const pending = acpApproval(message, cursor)
+      if (!pending) { agent.rpc.reject(message.id); return }
+      if ([...this.approvals.values()].some(approval => approval.runId === run.id && approval.rpcId === message.id)) return
+      if (message.method === "cursor/create_plan") {
+        run.items.push({ id: randomUUID(), type: "plan", text: pending.details })
+        run.turn.parts = itemParts(run.items)
+      }
+      const { respond, ...details } = pending
+      const approval: PendingApproval = { ...details, acp: respond, id: randomUUID(), rpcId: message.id, accountId: run.accountId,
+        runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName,
+        providerKind: cursor ? "cursor" : "antigravity" }
+      this.approvals.set(approval.id, approval); this.persist(run, { approval: approval.id })
+      return
+    }
+    const item = cursor && message.method === "cursor/update_todos"
+      ? cursorTodos(record(message.params), run.items.find(item => item.id === "cursor-todos"))
+      : acpItem(message, run.items.at(-1), cursor)
+    if (item) {
+      item.id ||= randomUUID()
+      const index = run.items.findIndex(previous => previous.id === item.id)
+      if (index < 0) run.items.push(item)
+      else run.items[index] = { ...run.items[index], ...Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) }
+      run.turn.parts = itemParts(run.items)
+    }
+    if (!item && run.turn.commands === agent.commands) return
+    run.turn.commands = agent.commands
     this.persist(run)
   }
   private async launchOperation(rpc: Codex, run: StoredRun, operation: NonNullable<RunRequest["operation"]>) {
@@ -510,15 +669,19 @@ export class Runtime {
       run.turn.error = run.goalStatus === "blocked" ? "Codex blocked this goal." : "The goal reached a usage or token limit."
     }
   }
-  async answer(input: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> }) {
+  async answer(input: ApprovalAnswer) {
     const approval = this.approvals.get(input.id)
-    if (!approval) throw new Error("This approval is no longer pending")
+    if (!approval || (approval.providerKind && this.runs.get(approval.runId)?.state !== "running")) throw new Error("This approval is no longer pending")
     let response: unknown
     if (approval.questions) {
-      for (const q of approval.questions) if (!Array.isArray(input.answers?.[q.id]?.answers) || !input.answers![q.id].answers.every(a => typeof a === "string" && a.length <= 100_000)) throw new Error("Answer each question")
+      if (!(approval.providerKind && input.decision === "cancel")) for (const q of approval.questions) {
+        const answers = input.answers?.[q.id]?.answers
+        if (!Array.isArray(answers) || !answers.length || !answers.every(a => typeof a === "string" && a.length <= 100_000)) throw new Error("Answer each question")
+        if (q.options?.some(option => option.id !== undefined) && ((!q.multiple && answers.length !== 1) || new Set(answers).size !== answers.length || answers.some(a => !q.options!.some(option => option.id === a)))) throw new Error("Select the offered answers")
+      }
       response = { answers: input.answers }
     } else {
-      if (!["accept", "decline", "cancel"].includes(input.decision ?? "")) throw new Error("Invalid approval decision")
+      if (!(approval.options ? ["cancel", ...approval.options.map(option => option.id)] : ["accept", "decline", "cancel"]).includes(input.decision ?? "")) throw new Error("Invalid approval decision")
       response = { decision: input.decision }
     }
     const owner = accountDevice(approval.accountId)
@@ -526,10 +689,46 @@ export class Runtime {
       const result = await this.devices!.call<RuntimeView>(owner.hostId, "/device/control", { id: approval.runId, action: "answer", approval: { ...input, id: approval.rpcId } })
       this.approvals.delete(input.id); this.acceptDevice(owner.hostId, result); return this.view()
     }
+    if (approval.acp) {
+      const agent = this.acpRuns.get(approval.runId)
+      const run = this.runs.get(approval.runId)
+      if (!agent || run?.state !== "running" || !this.approvals.delete(input.id)) throw new Error("This approval is no longer pending")
+      this.persist(run, { approvalId: input.id, responding: true })
+      agent.rpc.reply(approval.rpcId, approval.acp(input))
+      return this.view()
+    }
     const rpc = await this.process(approval.accountId)
     if (!this.approvals.delete(input.id)) throw new Error("Approval was already answered")
     this.persist(this.runs.get(approval.runId)!, { approvalId: input.id, responding: true })
     rpc.reply(approval.rpcId, response)
+    return this.view()
+  }
+  async steer(input: SteerRequest) {
+    if (!input || ![input.id, input.runId].every(id => typeof id === "string" && /^[\w-]{1,120}$/.test(id)) ||
+      typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000 || /^\s*\//.test(input.prompt)) throw new Error("Enter a live follow-up without a slash command")
+    const run = this.runs.get(input.runId)
+    const existing = run?.turn.steers?.find(steer => steer.id === input.id)
+    if (existing) {
+      if (existing.prompt !== input.prompt) throw new Error("Follow-up identity reused")
+      return this.view()
+    }
+    if (!run || run.state !== "running" || run.turn.providerKind !== "antigravity") throw new Error("This turn is not accepting live follow-ups")
+    if (run.runtimeHostId) {
+      const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/control", { id: run.id, action: "steer", steer: input })
+      this.acceptDevice(run.runtimeHostId, result)
+      return this.view()
+    }
+    const agent = this.acpRuns.get(run.id)
+    if (!agent?.capabilities.steer || this.stoppingAcp.has(run.id)) throw new Error("This turn is not accepting live follow-ups")
+    if (run.turn.steers?.some(steer => steer.state === "sending")) throw new Error("Wait for the previous live follow-up")
+    const steer: RunSteer = { id: input.id, prompt: input.prompt, state: "sending" }
+    const steers = run.turn.steers ??= []
+    steers.push(steer)
+    this.persist(run)
+    void agent.steer(steer.prompt).then(
+      () => { steer.state = "accepted"; this.persist(run) },
+      () => { steer.state = "uncertain"; this.persist(run) },
+    )
     return this.view()
   }
   async stop(threadId: string, runId?: string) {
@@ -543,7 +742,25 @@ export class Runtime {
       return this.view()
     }
     if (run.state === "uncertain") throw new Error("Reconcile this run first")
-    if (!run.dispatched) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run); return this.view() }
+    const agent = this.acpRuns.get(run.id)
+    if (!run.dispatched) {
+      if (agent) {
+        this.stoppingAcp.add(run.id)
+        await agent.close()
+      }
+      this.stoppingAcp.delete(run.id)
+      run.state = "interrupted"; run.turn.stopped = true; this.persist(run)
+      return this.view()
+    }
+    if (agent) {
+      if (!this.stoppingAcp.has(run.id)) {
+        this.stoppingAcp.add(run.id)
+        agent.stop()
+        this.clearApprovals(run.id)
+        this.persist(run)
+      }
+      return this.view()
+    }
     const rpc = await this.process(run.accountId)
     if (run.request.operation?.kind === "goal") {
       await rpc.request("thread/goal/set", { threadId: run.nativeThreadId, origin: "user", status: "paused" })
@@ -563,10 +780,22 @@ export class Runtime {
       return this.view()
     }
     if (run.runtimePid) {
-      try { process.kill(run.runtimePid, 0); throw new Error("The previous Codex process still exists. Stop it on the hub before reconciling.") }
+      try { process.kill(run.runtimePid, 0); throw new Error("The previous agent process still exists. Stop it on the hub before reconciling.") }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error }
     }
     if (!run.nativeThreadId) { run.state = "failed"; run.turn.error = "Stopped before a native turn could be submitted."; this.persist(run); return this.view() }
+    const account = this.accounts(true).find(account => account.id === run.accountId)
+    if (isAcp(account)) {
+      if (!run.runtimePid || this.acpRuns.has(run.id)) throw new Error("Cannot verify that the original ACP agent has exited")
+      if (process.platform !== "win32") {
+        try { process.kill(-run.runtimePid, 0); throw new Error("The prior ACP process group is still active") }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error }
+      }
+      run.state = "interrupted"; run.turn.stopped = true
+      run.turn.error = "The agent process exited. Inspect workspace changes before continuing."
+      this.persist(run)
+      return this.view()
+    }
     const rpc = await this.process(run.accountId)
     const state = await rpc.request<{ thread: { status: { type: string } } }>("thread/read", { threadId: run.nativeThreadId })
     if (!["idle", "notLoaded"].includes(state.thread.status.type)) throw new Error("Native session is still active or unavailable; cannot release it")
@@ -583,7 +812,7 @@ export class Runtime {
     for (const run of this.runs.values()) if (run.runtimeHostId === hostId && run.dispatched && activeRun(run.state)) {
       const message = `Device unavailable; its agent may still be working. Reconnect to recover its original session. ${error instanceof Error ? error.message : String(error)}`
       if (run.state === "uncertain" && run.turn.error === message) continue
-      run.state = "uncertain"; run.turn.error = message; this.persist(run)
+      run.state = "uncertain"; run.turn.error = message; this.clearApprovals(run.id); this.persist(run)
     }
   }
   acceptDevice(hostId: string, update: RuntimeView) {
@@ -608,6 +837,8 @@ export class Runtime {
   }
   async close() {
     this.shuttingDown = true
+    this.agentSetup.close()
+    await Promise.allSettled([...this.acpRuns.values()].map(agent => agent.close()))
     await Promise.allSettled([...this.processes.values()].map(async rpc => (await rpc).close()))
     this.owner.close()
   }
