@@ -16,6 +16,12 @@ export class DeviceWorkbench {
     store.db.exec('CREATE TABLE IF NOT EXISTS device_terminals(id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL)')
   }
   private target(input: Scope) {
+    const child = this.runtime.delegatedWorkspace(input.threadId)
+    if (child && child.computerId !== "local") {
+      if (input.hostId && input.hostId !== child.computerId) throw new Error("This delegated chat is bound to its recorded computer")
+      return { hostId: child.computerId, directory: child.directory }
+    }
+
     if (input.hostId) return this.devices.location(input.threadId, input.hostId)
     const members = this.runtime.participants.list(input.threadId)
     const member = input.participantId ? members.find(m => m.id === input.participantId) : members[0]
@@ -30,7 +36,7 @@ export class DeviceWorkbench {
   }
   async operation(input: Scope & { id?: string; directory: string; command: string; [key: string]: unknown }) {
     const location = this.target(input)
-    if (input.command === 'project_git_action' && (this.runtime.workspaceActive(input.directory) || this.runtime.workspaceLocked(input.directory) || this.runtime.view().runs.some(run => activeRun(run.state) && run.hostId === location.hostId && run.executionDirectory === location.directory))) throw new Error('Stop or reconcile active workspace work before changing Git state')
+    if (input.command === 'project_git_action' && (this.runtime.workspaceActive(input.directory) || this.runtime.workspaceLocked(input.directory) || this.runtime.workspaceActive(location.directory, false, location.hostId))) throw new Error('Stop or reconcile active workspace work before changing Git state')
     return this.hosts.at(location, input)
   }
   preview(input: Scope & { url: string }) { return this.hosts.preview(this.target(input).hostId, input.url) }

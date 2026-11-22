@@ -7,7 +7,7 @@ Read in order to follow a request from the desktop to the agent, then back into 
 1. [Architecture and execution](architecture.md). Learn where projects, credentials, file operations, and native sessions live.
 2. [Run lifecycle](run-lifecycle.md). Trace the request through admission, dispatch, provider updates, approvals, and recovery on local and SSH routes.
 3. [Context and linked history](context-and-history.md). See how a participant receives context, how the hub matches source chats, and what stays native.
-4. [Workspaces and Team](workspaces-and-team.md). Find where file operations run, how assignments isolate edits, and when patch integration can proceed.
+4. [Workspaces and delegated chats](workspaces-and-team.md). Find where file operations run, how delegated work uses checkout locks, and how legacy patches are recovered.
 5. [Orchestration and SQLite](orchestration-and-storage.md). Read the table relationships, atomic writes, sequence numbers, and migration path with an example you can inspect on a database copy.
 6. [Hub operations](../operations/hub-and-recovery.md). Start the service, preserve its database and artifacts, and work through an uncertain result.
 

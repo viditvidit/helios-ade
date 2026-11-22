@@ -13,13 +13,13 @@ Before launching a provider, the hub checks these boundaries.
 | Boundary | What the hub checks |
 | --- | --- |
 | Submission identity | The same run ID and request digest return the existing runtime view. A changed request with the same ID is rejected. |
-| Account and route | The account must be available on the selected route. Device-owned accounts use their owning device. The remote executor using a local account supports Codex. |
+| Account and route | The account must be available on the selected route. Device-owned accounts use their owning device. New remote work uses an account on the destination computer. |
 | Workspace | The chat must belong to the saved project. The runtime checks for active work in the execution folder, pending remote workspace operations, and Team locks. |
 | Concurrency | Up to three active or uncertain runs per hub. The same participant and ordinary chat turn cannot overlap. Runs in separate worktrees can proceed independently when slots are available. |
 
 Helios can permit overlapping reads in specific cases, such as a read-only side chat or peer turn. The scheduler uses enforceable Plan mode for those checks. Cursor and Antigravity native modes reserve the folder as writers because the provider owns their tool permissions. An uncertain run can continue occupying both a slot and its workspace reservation.
 
-For example, two independent chats with different agents still compete for the same checkout when both want to edit locally. An isolated Team worker has its own execution folder and can be admitted when it has an available slot and the parent chat's ordinary turn has settled. [Admission and adapters](../../hub/runtime.ts) · [Team scheduler](../../hub/team.ts)
+For example, two independent chats with different agents still compete for the same checkout when both want to edit locally. A delegated chat uses the same admission checks. Work on distinct checkouts can overlap when slots are available. [Admission and adapters](../../hub/runtime.ts) · [Delegation scheduler](../../hub/delegations.ts)
 
 ## First dispatch and continuation
 
@@ -63,7 +63,7 @@ For example, if a Cursor turn on **Dev Linux** asks for permission, changing the
 
 A queued follow-up saves the original participant, model, computer, and checkout. The hub checks those again when the preceding work completes. It waits when run capacity is full or a conflicting active run occupies the workspace. Acknowledging the queue entry and admitting its run happen in the same transaction. Stop, failure, uncertainty, or an unavailable original target can hold the follow-up for manual action. Live steering sends to the active run only when the provider and route expose that capability.
 
-Provider-reported child activity is part of the parent run. On normal completion, ACP waits while reported children are still active, so finishing the response text alone does not release the checkout. A Team child created by a lead is a separate managed run with a parent ID. It uses its own participant and follows the Team worktree and review flow. [Queue implementation](../../hub/queuedRuns.ts) · [Team worktree results](workspaces-and-team.md#capture-and-integrate-a-result)
+Provider-reported child activity is part of the parent run. On normal completion, ACP waits while reported children are still active, so finishing the response text alone does not release the checkout. A delegated child has a separate chat, run, and bound route. Its known outcome becomes an attributed result and schedules a parent follow-up. [Queue implementation](../../hub/queuedRuns.ts) · [Team worktree results](workspaces-and-team.md#capture-and-integrate-a-result)
 
 ## Disconnect and recovery
 

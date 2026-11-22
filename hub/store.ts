@@ -14,6 +14,7 @@ export class Conflict extends Error {}
 
 export class Store {
   runtimeTurns: () => RunView[] = () => []
+  retainChild: (id: string) => boolean = () => false
   threadBusy: (id: string) => boolean = () => false
   private owner: DatabaseSync
   readonly db: DatabaseSync
@@ -94,17 +95,23 @@ export class Store {
       const current = this.snapshot()
       if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
       for (const project of current.projects) for (const thread of project.sessions) {
-        if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new Conflict("Resolve team assignments before deleting this chat")
+        if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new Conflict("Resolve delegated work before deleting this chat")
         if (thread.importInfo?.continuation === "resumed" && command.projects.some(p => p.directory !== project.directory && p.sessions.some(t => t.id === thread.id))) throw new Conflict("A resumed Codex chat stays in its original project folder")
       }
       for (const run of this.runtimeTurns()) {
         const nextProject = command.projects.find(p => p.sessions.some(t => t.id === run.threadId))
         const currentProject = current.projects.find(p => p.sessions.some(t => t.id === run.threadId))
-        if (activeRun(run.state) && !nextProject) throw new Conflict("Stop or reconcile active work before deleting its thread")
+        if (activeRun(run.state) && !nextProject && !(this.retainChild(run.threadId) && command.projects.some(p => p.id === currentProject?.id))) throw new Conflict("Stop or reconcile active work before deleting its thread")
         if (nextProject && currentProject && nextProject.directory !== currentProject.directory) throw new Conflict("Native workspace relocation is not supported yet")
       }
       const linked = new Set(this.db.prepare("SELECT thread_id FROM imports").all().map(row => row.thread_id))
       const projects = command.projects.map(project => ({ ...project, sessions: project.sessions.map(thread => linked.has(thread.id) ? { ...thread, turns: [] } : thread) }))
+      for (const project of projects) {
+        const incoming = new Set(project.sessions.map(thread => thread.id))
+        for (const thread of current.projects.find(item => item.id === project.id)?.sessions ?? []) {
+          if (this.retainChild(thread.id) && !incoming.has(thread.id)) project.sessions.push({ ...thread, turns: [] })
+        }
+      }
       const keep = new Set(projects.flatMap(project => project.sessions.map(thread => thread.id)))
       for (const row of this.db.prepare("SELECT id FROM threads").all()) if (!keep.has(String(row.id))) this.orchestration.removeThread(String(row.id))
       const nextProjects = new Set(projects.map(project => project.id))

@@ -12,10 +12,9 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Assignment } from "../src/shared/team.ts"
 import type { Hosts } from "./hosts.ts"
-import { CODEX_VERSION } from "./codex.ts"
 import { Participants } from "./participants.ts"
 import { SharedContext } from "./context.ts"
-import type { Participant, ParticipantInput } from "../src/shared/participants.ts"
+import type { Participant } from "../src/shared/participants.ts"
 import { randomUUID } from "node:crypto"
 import { Codex } from "./codex.ts"
 import { codexBinary, codexHome } from "./detection.ts"
@@ -29,11 +28,17 @@ import { acpAttachments } from "./acpAttachments.ts"
 import { AgentSetup } from "./agentSetup.ts"
 import type { Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
-import { activeRun, itemParts, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { activeRun, antigravityPlanCommand, itemParts, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
 type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
 export class Runtime {
+  delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
+  delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
+  delegationEvidence: (runId: string) => string | undefined = () => undefined
+  processDelegations: () => void = () => {}
+  recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
+
   workspaceLockState: (directory: string) => "busy" | "uncertain" | undefined = () => undefined
   workspaceLocked(directory: string) { return this.workspaceLockState(directory) !== undefined }
   participantWorkspace: (id: string) => string | undefined = () => undefined
@@ -41,7 +46,6 @@ export class Runtime {
   readonly context: SharedContext
   readonly executionHosts?: Hosts
   readonly devices?: Devices
-  private environments = new Set<string>()
   private contextTokens = new Map<string, string>()
   private recovering = true
   private shuttingDown = false
@@ -117,28 +121,20 @@ export class Runtime {
           const { request, checkout } = queued
           if (request.computerId !== "local") {
             const device = accountDevice(request.modelId.split("/")[0])
-            if (device ? this.devices!.connection(device.hostId).status !== "connected" :
-              this.executionHosts?.host(request.computerId!).status !== "connected") throw new Error("The original computer is unavailable.")
+            if (!device) throw new Error("This follow-up used a retired executor route. Send it again with an account on the destination computer.")
+            if (this.devices!.connection(device.hostId).status !== "connected") throw new Error("The original computer is unavailable.")
           }
-          const directory = request.computerId === "local" ? realpathSync(request.directory) :
-            this.devices!.location(request.threadId, request.computerId!).directory
+          const directory = this.delegatedWorkspace(request.threadId)?.directory ?? (request.computerId === "local" ? realpathSync(request.directory) :
+            this.devices!.location(request.threadId, request.computerId!).directory)
           if (directory !== checkout) throw new Error("The original checkout changed. Send a new follow-up to the selected workspace.")
           const participant = this.participants.list(request.threadId).find(member => member.id === request.participantId)
           if (!participant || participant.accountId !== request.modelId.split("/")[0]) throw new Error("The original participant is unavailable.")
           this.start(request)
         })
+        this.processDelegations()
       } catch (error) { process.stderr.write(`Helios could not process queued follow-ups: ${String(error)}\n`) }
     }, 500)
     this.queueTimer.unref()
-  }
-  addParticipant(input: ParticipantInput) {
-    const thread = this.store.db.prepare("SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
-    if (!thread) throw new Error("Save a managed chat before adding participants")
-    if ([...this.runs.values()].some(run => activeRun(run.state) && (run.threadId === input.threadId || realpathSync(run.request.directory) === realpathSync(String(thread.directory))))) throw new Error("Finish, stop or reconcile active work before adding a participant")
-    if (typeof input.modelId !== "string" || ![...this.accounts(), ...(this.devices?.accounts() ?? [])].some(account => input.modelId.startsWith(`${account.id}/`) && input.modelId.length > account.id.length + 1)) throw new Error("Choose a connected account and model")
-    const device = accountDevice(input.modelId.split("/")[0])
-    if (device) this.devices!.location(input.threadId, device.hostId)
-    return this.participants.add(input)
   }
   contextCaller(token: string) {
     const id = this.contextTokens.get(token)
@@ -272,7 +268,6 @@ export class Runtime {
     if (!pending) {
       pending = Codex.verify(this.binary).then(() => new Codex(this.binary, account.home, frame => this.receive(accountId, frame), error => {
         this.processes.delete(accountId)
-        for (const key of this.environments) if (key.startsWith(`${accountId}:`)) this.environments.delete(key)
         for (const run of this.runs.values()) if (run.accountId === accountId && activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = error.message; this.clearApprovals(run.id); this.persist(run) }
       }))
       this.processes.set(accountId, pending)
@@ -288,6 +283,7 @@ export class Runtime {
       const auth = await rpc.inspect<{ account: { email?: string; type: string; planType?: string } | null }>("account/read", {}, deadline)
       if (!auth.account) { account.error = "Sign in to this account"; return available }
       account.identity = auth.account.email ?? auth.account.type
+      account.capabilities = this.adapter(account.providerKind).capabilities
       account.plan = typeof auth.account.planType === "string" ? auth.account.planType : undefined
       let cursor: string | null = null
       const cursors = new Set<string>()
@@ -299,7 +295,7 @@ export class Runtime {
           serviceTiers?: { id: string }[]; additionalSpeedTiers?: string[]; defaultServiceTier?: string
         }[]; nextCursor: string | null } = await rpc.inspect("model/list", { cursor }, deadline)
         for (const model of page.data.filter(m => !m.hidden)) {
-          const entry = { id: `${account.id}/${model.model}`, name: model.displayName, provider: account.name, providerKind: account.providerKind, capabilities: { modes: [], readOnlyPlan: true, nativeChatOperations: true, skills: true },
+          const entry = { id: `${account.id}/${model.model}`, name: model.displayName, provider: account.name, providerKind: account.providerKind, capabilities: this.adapter(account.providerKind).capabilities,
             reasoningEfforts: model.supportedReasoningEfforts?.map(option => option.reasoningEffort),
             defaultReasoningEffort: model.defaultReasoningEffort,
             supportsFast: model.serviceTiers?.some(tier => tier.id === "priority") || model.additionalSpeedTiers?.includes("fast"),
@@ -351,9 +347,6 @@ export class Runtime {
     const account = this.accounts().find(account => account.id === id)
     if (isAcp(account)) return this.agentSetup.login(account, code)
     return (await this.process(id)).request("account/login/start", { type: "chatgptDeviceCode" }) }
-  supportsReadOnly(accountId: string) {
-    return !isAcp(this.accounts(true).find(account => account.id === accountId) ?? this.devices?.accounts().find(account => account.id === accountId))
-  }
   private async readResumableThread(rpc: Codex, nativeId: string, directory: string) {
     const { thread } = await rpc.inspect<{ thread: { id: string; cwd: string; model?: string | null; status: { type: string }; canAcceptDirectInput?: boolean | null } }>(
       "thread/read", { threadId: nativeId }, Date.now() + 5000,
@@ -379,9 +372,13 @@ export class Runtime {
     return (models.find(model => model.id === `${account.id}/${thread.model}`) ?? models[0]).id
   }
   workspaceActive(directory: string, readOnly = false, hostId?: string) {
+    if (this.delegationPreparation(directory, hostId ?? "local")) return true
     if (hostId) return [...this.runs.values()].some(run => activeRun(run.state) && run.hostId === hostId &&
       run.executionDirectory === directory && (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
-    return [...this.runs.values()].some(run => activeRun(run.state) && realpathSync(run.request.directory) === realpathSync(directory) && (!readOnly || run.request.mode !== "plan"))
+    const checkout = realpathSync(directory)
+    return [...this.runs.values()].some(run => activeRun(run.state) && !run.hostId &&
+      (run.executionDirectory ?? realpathSync(run.request.directory)) === checkout &&
+      (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
   }
   async skillCatalog(accountId: string, directory: string, forceReload = false) {
     if (typeof directory !== "string" || !directory.startsWith("/") || !this.accounts().some(account => account.id === accountId)) throw new Error("Select an available Codex account and workspace")
@@ -422,7 +419,6 @@ export class Runtime {
     if (!thread || (!assignment && realpathSync(String(thread.directory)) !== realpathSync(input.directory))) throw new Error("Save this thread in its project before running")
     const sideChat = deviceSideChat || Boolean(JSON.parse(String(thread.data)).parentThreadId)
     const source = this.store.db.prepare("SELECT archive,native_id,host,home FROM imports WHERE thread_id=?").get(input.threadId)
-    if (source && !input.participantId) throw new Error("Select a participant before replying to this chat")
     const accountId = input.modelId.split("/")[0]
     const device = accountDevice(accountId)
     let execution: { hostId: string; directory: string } | undefined
@@ -435,8 +431,15 @@ export class Runtime {
       if (device?.hostId !== accountHost) throw new Error("Select an account on the computer where this turn will run.")
       if (host) execution = this.devices!.location(input.threadId, host.id)
     }
-    const physicalDirectory = execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? input.directory
+    const delegated = this.delegatedWorkspace(input.threadId)
+    if (delegated && delegated.computerId !== (device?.hostId ?? "local")) throw new Error("This delegated chat is bound to its original computer")
+    if (delegated && input.id !== delegated.firstRunId && !this.runs.has(delegated.firstRunId)) throw new Error("Wait for the delegated task to start first")
+    if (delegated && !device && realpathSync(delegated.directory) !== delegated.directory) throw new Error("The delegated workspace moved")
+    const physicalDirectory = delegated?.directory ?? (execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? realpathSync(input.directory))
     if (device && (operation || input.serviceTier || sideChat) && this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
+    const preparation = this.delegationPreparation(physicalDirectory, device?.hostId ?? "local")
+    if (preparation === "uncertain") throw new Error("Reconcile the worktree preparation before starting another turn")
+    if (preparation === "preparing") throw new AdmissionBusyError("A worktree is being prepared for this checkout")
     const conflicts = [...this.runs.values()].filter(run => {
       if (!activeRun(run.state)) return false
       if ((!assignment && !run.assignmentId && run.threadId === input.threadId) || (input.participantId && run.participantId === input.participantId)) return true
@@ -451,24 +454,32 @@ export class Runtime {
     const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
     if (!account || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")
-    if (input.mode === "plan" && isAcp(account)) throw new Error("This agent does not support Helios read-only Plan. Select a native mode instead.")
+    if (input.mode === "plan" && !this.adapter(account.providerKind).capabilities.readOnlyPlan) throw new Error("This agent does not support Helios read-only Plan. Select a native mode instead.")
     if (input.agentMode !== undefined && (!isAcp(account) || typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
-    if (isAcp(account) && (operation || input.serviceTier)) throw new Error("This Codex command is unavailable for the selected agent")
+    if ((operation || input.serviceTier) && !this.adapter(account.providerKind).capabilities.nativeChatOperations) throw new Error("This command is unavailable for the selected agent")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
-    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined, participantLabel(undefined, account.providerKind))
-    if (!member) throw new Error("Reconnect the original Codex account to resume this chat")
+    const previousRuns = [...this.runs.values()].filter(run => run.dispatched && run.threadId === input.threadId).reverse()
+    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, candidate => {
+      if (assignment) return candidate.id === input.participantId
+      if (this.participantWorkspace(candidate.id)) return false
+      if (source?.archive && candidate.nativeId === source.native_id && (device?.hostId ?? "local") !== source.host) return false
+      const previous = previousRuns.find(run => run.participantId === candidate.id)
+      if (!previous) return true
+      const folder = previous.runtimeHostId || !previous.hostId ? previous.executionDirectory ?? realpathSync(previous.request.directory) : realpathSync(previous.request.directory)
+      return (previous.runtimeHostId ?? "local") === (device?.hostId ?? "local") && folder === physicalDirectory
+    }, previousRuns.flatMap(run => run.participantId ? [run.participantId] : []), participantLabel(undefined, account.providerKind))
     if (operation?.kind === "compact" && !member.nativeId) throw new Error("Send a message before compacting this participant’s context")
     if (operation && !device) {
       // Turn overrides persist in Codex. These native commands have no environment parameter.
       const latest = [...this.runs.values()].findLast(run => run.participantId === member.id && run.dispatched)
-      if (latest?.hostId) throw new Error("Send a message on This computer before running this command locally")
+      if (latest?.hostId && !latest.runtimeHostId) throw new Error("Send a message on This computer before running this command locally")
     }
     const originalNativeId = source?.archive && member.nativeId === source.native_id ? member.nativeId : undefined
     if (originalNativeId && (device?.hostId ?? "local") !== source?.host) throw new Error("Select the original session’s computer and account")
     if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
-    const run: StoredRun = { parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+    const run: StoredRun = { parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, providerKind: account.providerKind, senderName: assignment?.senderName, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
@@ -480,6 +491,10 @@ export class Runtime {
     const remoteContext = run.hostId ? JSON.stringify(await this.executionHosts!.call(run.hostId, { command: "context", directory: run.executionDirectory })) : undefined
     run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.executionDirectory ?? run.request.directory, remoteContext)
     if (run.injectedContext) run.context.text = run.injectedContext
+    const evidence = this.delegationEvidence(run.id)
+    if (evidence) run.context.text += `
+Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
+
     if (run.state !== "starting") return
     run.contextStatus = "ready"; this.persist(run)
     if (run.runtimeHostId) {
@@ -502,33 +517,16 @@ export class Runtime {
     if (run.state !== "starting") return
     run.runtimePid = rpc.pid; this.persist(run)
     const model = run.request.modelId.slice(run.accountId.length + 1)
-    const directory = run.hostId ? run.executionDirectory! : run.request.directory
-    let environmentId = "local"
-    if (run.hostId) {
-      const hosts = this.executionHosts!, host = hosts.host(run.hostId)
-      const credentials = await hosts.credentials(host.id)
-      if (credentials.version !== `codex-cli ${CODEX_VERSION}`) throw new Error(`Remote executor requires Codex ${CODEX_VERSION}`)
-      const port = await hosts.tunnel(host.id, host.executorPort)
-      environmentId = `helios-${host.id}`
-      const key = `${run.accountId}:${environmentId}:${port}`
-      if (!this.environments.has(key)) {
-        await rpc.request("environment/add", { environmentId, execServerUrl: `ws://127.0.0.1:${port}`, authBearerToken: credentials.token, connectTimeoutMs: 8000 })
-        await rpc.request("environment/info", { environmentId })
-        this.environments.add(key)
-      }
-      const health = await rpc.request<{status: string}>("environment/status", { environmentId })
-      if (health.status !== "ready") throw new Error("Remote executor unavailable; no local fallback was started")
-    }
-    if (run.state !== "starting") return
+    const directory = run.executionDirectory ?? run.request.directory
     // Loaded native sessions retain their MCP process across turns. Keep its scoped token stable.
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
-      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tools: { helios_context_read: { approval_mode: "approve" }, helios_assign_task: { approval_mode: "approve" }, helios_team_status: { approval_mode: "approve" }, helios_message_peer: { approval_mode: "approve" } } }
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" } } }
     const operation = run.request.operation
     const approvalPolicy = "on-request"
     const settings = { config: { "mcp_servers.helios_context": contextServer,
-      ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: run.request.directory, model,
+      ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
       approvalPolicy, approvalsReviewer: "user", sandbox: run.request.mode === "plan" ? "read-only" : "workspace-write" }
     const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null } }>(
@@ -542,7 +540,7 @@ export class Runtime {
     context.nativeId = run.nativeThreadId
     this.persist(run)
     const tags = operation || run.hostId ? [] : [...run.request.prompt.matchAll(/(?:^|\s)\$([\w.:-]+)/g)].map(match => match[1])
-    const skillInputs = tags.length ? [...new Map((await this.skillCatalog(run.accountId, run.request.directory)).filter(skill => tags.includes(skill.name)).reverse()
+    const skillInputs = tags.length ? [...new Map((await this.skillCatalog(run.accountId, directory)).filter(skill => tags.includes(skill.name)).reverse()
       .map(({ name, path }) => [name, { type: "skill", name, path }])).values()] : []
     if (run.state !== "starting") return
     if (operation) {
@@ -551,7 +549,7 @@ export class Runtime {
     }
     run.state = "running"; run.dispatched = true; this.persist(run)
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
-      environments: [{ environmentId, cwd: directory, runtimeWorkspaceRoots: [directory] }],
+      environments: [{ environmentId: "local", cwd: directory, runtimeWorkspaceRoots: [directory] }],
       threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...skillInputs], model,
       serviceTierForTurn: run.request.serviceTier,
       approvalPolicy, approvalsReviewer: "user",
@@ -565,7 +563,7 @@ export class Runtime {
   private async launchAcp(run: StoredRun, account: AcpAccount) {
     const { binary, env } = await this.agentSetup.prepare(account)
     if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
-    const cwd = realpathSync(run.request.directory)
+    const cwd = realpathSync(run.executionDirectory ?? run.request.directory)
     const agent = new AcpAgent(account, binary, cwd, env, message => this.receiveAcp(run, agent, message))
     this.acpRuns.set(run.id, agent)
     run.runtimePid = agent.rpc.pid
@@ -592,7 +590,7 @@ export class Runtime {
         : undefined)
       const nativeCommand = !run.assignmentId && Boolean(commandName &&
         (advertised?.some(command => command.name === commandName) ||
-          (account.providerKind === "antigravity" && commandName === "plan")))
+          (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
       const media = nativeCommand ? [] : await acpAttachments(run.request.prompt, cwd, agent.capabilities, account.providerKind === "antigravity")
       const prompt = nativeCommand ? [{ type: "text", text: run.request.prompt }] : [
         { type: "text", text: run.context!.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...media,

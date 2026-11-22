@@ -1,20 +1,21 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import type { ComponentProps } from "react"
-import { CommandLineIcon, ComputerIcon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { CommandLineIcon, ComputerIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench/FileTypeIcon"
 import { useProjectRead } from "@/features/Workbench/useProjectRead"
-import { InputGroupTextarea } from "@/components/ui/input-group"
+import { PromptEditor } from "./PromptEditor"
 import { useProjectSearch } from "@/features/Workbench/ProjectSearch"
 import type { Skill, WorkspaceRunner } from "@/shared/runner"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
-type Props = Omit<ComponentProps<typeof InputGroupTextarea>, "onChange" | "value"> & {
+type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
   directory: string
   computers?: WorkspaceRunner["computers"]
+  currentComputerId: string
   value: string
   change: (value: string) => void
-  commands?: { name: string; description: string; select?: () => void }[]
+  commands?: { name: string; description: string; native?: boolean; select?: () => void }[]
   loadSkills?: () => Promise<Skill[]>
 }
 
@@ -43,8 +44,8 @@ function workspaceMatches(entries: readonly Entry[], paths: readonly { path: str
   })
 }
 
-export function PromptMentions({ directory, computers, value, change, commands, loadSkills, onKeyDown, ...props }: Props) {
-  const field = useRef<HTMLTextAreaElement>(null)
+export function PromptMentions({ directory, computers, currentComputerId, value, change, commands, loadSkills, computerName, onKeyDown, ...props }: Props) {
+  const field = useRef<HTMLDivElement>(null)
   const selectedOption = useRef<HTMLDivElement>(null)
   const nextCaret = useRef<number | null>(null)
   const id = useId()
@@ -55,13 +56,13 @@ export function PromptMentions({ directory, computers, value, change, commands, 
   const [skills, setSkills] = useState<{ load: typeof loadSkills; entries?: Skill[]; error?: true }>()
   const prefix = caret === undefined || dismissed ? undefined : value.slice(0, caret)
   const mention = prefix === undefined ? null : /(?:^|\s)@((?:(?:file|folder):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
-  const slash = prefix === undefined || caret !== value.length ? null : /^[ \t]*\/([\w.:-]*)$/.exec(prefix)
-  const skillTag = prefix === undefined || !loadSkills ? null : /(?:^|\s)\$([\w.:-]*)$/.exec(prefix)
-  const trigger = mention ?? slash ?? skillTag
-  const wantSkills = Boolean(skillTag && loadSkills)
+  const slash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
+  const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
+  const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native) ? slash : null)
   const skillList = skills?.load === loadSkills ? skills : undefined
   const query = mention?.[1] ?? ""
   const filter = /^(device|file|folder):/.exec(query)?.[1]
+  const wantSkills = Boolean(slash && loadSkills)
   const quoted = query.slice(filter ? filter.length + 1 : 0).startsWith('"')
   const term = query.slice((filter ? filter.length + 1 : 0) + Number(quoted))
   const needle = term.toLowerCase()
@@ -72,7 +73,7 @@ export function PromptMentions({ directory, computers, value, change, commands, 
   const showDevices = Boolean(mention && (!filter || filter === "device") && computers)
   const listing = devices?.directory === directory ? devices : undefined
   const matchingDevices = showDevices ? (listing?.entries ?? []).filter(device =>
-    device.name.toLowerCase().includes(needle) || device.id.toLowerCase().includes(needle)).slice(0, 4) : []
+    device.id !== currentComputerId && (device.name.toLowerCase().includes(needle) || device.id.toLowerCase().includes(needle))).slice(0, 4) : []
   const workspaceEntries = (listingFiles.data?.entries ?? []).filter(entry => !entry.ignored).map(entry => ({
     path: folder ? folder + "/" + entry.name : entry.name, directory: entry.directory,
   }))
@@ -81,21 +82,23 @@ export function PromptMentions({ directory, computers, value, change, commands, 
     .filter(entry => filter !== "file" || !entry.directory)
     .slice(0, 8)
   const options: Option[] = [
-    ...(slash ? (commands ?? []).filter(command => command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
+    ...(slash ? (commands ?? []).filter(command => (commandSlash || command.native) &&
+      command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
       label: "/" + command.name, path: "", detail: command.description,
-      icon: <Icon icon={CommandLineIcon} size={14} />, token: "/" + command.name, select: command.select,
+      icon: <Icon icon={command.native ? CubeIcon : CommandLineIcon} size={14} data-mention-kind={command.native ? "skill" : undefined} />,
+      token: (command.native ? "/$" : "/") + command.name, select: command.select,
     })) : []),
-    ...(wantSkills ? (skillList?.entries ?? [])
-      .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i)
-        .filter(skill => skill.name.toLowerCase().includes((skillTag?.[1] ?? "").toLowerCase())).slice(0, 12).map(skill => {
-        const separator = skill.name.lastIndexOf(":")
-        return { label: skill.name.slice(separator + 1), author: separator > 0 ? skill.name.slice(0, separator) : undefined,
-          path: "", detail: skill.description, icon: <Icon icon={CommandLineIcon} size={14} />, token: "$" + skill.name }
-      }) : []),
     ...matchingDevices.map(device => ({
-      label: device.name, path: "", detail: device.available ? "Device" : "Device · unavailable",
+      label: device.name, path: "", detail: device.available && device.directory ? "Delegate task" : "Device · unavailable for delegation",
       icon: <Icon icon={ComputerIcon} size={14} />, token: "@device:" + device.id,
     })),
+    ...(wantSkills ? (skillList?.entries ?? [])
+      .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i)
+        .filter(skill => skill.name.toLowerCase().includes((slash?.[1] ?? "").toLowerCase())).slice(0, 12).map(skill => {
+        const separator = skill.name.lastIndexOf(":")
+        return { label: skill.name.slice(separator + 1), author: separator > 0 ? skill.name.slice(0, separator) : undefined,
+          path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} data-mention-kind="skill" />, token: "$" + skill.name }
+      }) : []),
     ...(mention ? matchingPaths : []).map(({ path, directory }) => ({
       label: path.split("/").at(-1)!, path, detail: directory ? "Folder" : "File",
       icon: directory ? <Icon icon={Folder01Icon} size={14} /> : <FileTypeIcon path={path} />,
@@ -127,17 +130,10 @@ export function PromptMentions({ directory, computers, value, change, commands, 
   }, [showDevices, computers, directory])
 
   useLayoutEffect(() => {
-    if (nextCaret.current === null) return
-    field.current?.setSelectionRange(nextCaret.current, nextCaret.current)
-    nextCaret.current = null
-  }, [value])
-
-  useLayoutEffect(() => {
     selectedOption.current?.scrollIntoView({ block: "nearest" })
   }, [index])
 
-  function track(input: HTMLTextAreaElement) {
-    const position = input.selectionStart === input.selectionEnd ? input.selectionStart : undefined
+  function track(position?: number) {
     if (position !== caret) {
       setDismissed(false)
       setActive(0)
@@ -159,7 +155,7 @@ export function PromptMentions({ directory, computers, value, change, commands, 
 
   return <>
     {trigger && <div className="prompt-mentions">
-      <div id={id} role="listbox" aria-label={slash ? "Agent commands" : skillTag ? "Skills" : "File, folder, and device mentions"}>
+      <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, and device mentions"}>
         {options.map((option, position) => <div
           id={`${id}-${position}`} key={option.token} ref={index === position ? selectedOption : undefined}
           role="option" aria-selected={index === position}
@@ -184,25 +180,24 @@ export function PromptMentions({ directory, computers, value, change, commands, 
         {(mention && search.pending) || (browsing && !listingFiles.data && !listingFiles.error) || (showDevices && !listing) || (wantSkills && !skillList) ? "Searching…" : "No matches"}
       </p>}
     </div>}
-    <InputGroupTextarea {...props} ref={field} value={value}
+    <PromptEditor {...props} field={field} nextCaret={nextCaret} value={value} change={change} track={track}
+      computerName={id => listing?.entries?.find(device => device.id === id)?.name ?? computerName?.(id)}
       aria-controls={trigger ? id : undefined}
       aria-activedescendant={trigger && index >= 0 ? `${id}-${index}` : undefined}
-      onChange={event => {
-        track(event.currentTarget)
-        setDismissed(false)
-        setActive(0)
-        change(event.currentTarget.value)
-      }}
-      onSelect={event => track(event.currentTarget)}
-      onBlur={() => setCaret(undefined)}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
         if (trigger && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-          if (event.key === "Escape" || ((event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter") && index >= 0)) {
+          const up = event.code === "ArrowUp" || event.key === "ArrowUp" || event.key === "\uF700"
+          const down = event.code === "ArrowDown" || event.key === "ArrowDown" || event.key === "\uF701"
+          if (up || down) {
+            event.preventDefault()
+            if (index >= 0) setActive((index + (down ? 1 : -1) + options.length) % options.length)
+            return
+          }
+          if (event.key === "Escape" || (event.key === "Enter" && index >= 0)) {
             event.preventDefault()
             if (event.key === "Escape") setDismissed(true)
-            else if (event.key === "Enter") insert(options[index])
-            else setActive((index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length)
+            else insert(options[index])
             return
           }
         }

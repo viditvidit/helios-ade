@@ -19,6 +19,8 @@ import { PreviewShares } from "./previewShares.ts"
 import { DeviceGithub } from "./deviceGithub.ts"
 import { Hosts } from "./hosts.ts"
 import { Team } from "./team.ts"
+import { Delegations } from "./delegations.ts"
+import { modelRunsOn } from "../src/shared/devices.ts"
 import { Runtime } from "./runtime.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
@@ -40,19 +42,28 @@ const runtime = new Runtime(store, directory, hosts, devices)
 const terminals = new HostTerminals(store, hosts)
 const deviceTerminals = new HostTerminals(store, hosts, true)
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
-const team = new Team(store, runtime, directory)
+const team = new Team(store, runtime)
 const deviceService = new DeviceService(store, runtime, directory)
 const deviceRuns = new DeviceRuns(devices, runtime)
-async function teamTool(caller: { threadId: string; participantId?: string; sideChat?: true; id: string }, input: { tool: string; args?: Record<string, unknown> }) {
-  if (input.tool === "helios_team_status") return { participants: runtime.participants.list(caller.threadId), assignments: team.list(caller.threadId) }
-  if (input.tool === "helios_assign_task") return team.assign({ ...input.args, threadId: caller.threadId, leadId: caller.participantId, computerId: runtime.view().runs.find(run => run.id === caller.id)?.hostId ?? "local" } as Parameters<typeof team.assign>[0], caller.id)
-  if (input.tool === "helios_message_peer") return team.message({ ...input.args, threadId: caller.threadId } as Parameters<typeof team.message>[0], { id: caller.participantId!, runId: caller.id })
-  throw new Error("Unknown team tool")
+const delegations = new Delegations(store, runtime, directory)
+async function delegationTool(caller: { threadId: string; id: string }, input: { tool: string; args?: Record<string, unknown> }) {
+  if (input.tool === "helios_delegate_task") {
+    return delegations.start({ ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.start>[0], caller.id)
+  }
+  if (input.tool === "helios_delegation_status") {
+    const mapped = store.db.prepare("SELECT w.host_id AS hostId FROM device_workspaces w JOIN threads t ON w.project_id=t.project_id WHERE t.id=?").all(caller.threadId)
+    const catalog = await runtime.catalog()
+    const targets = [{ id: "local", name: "This computer" }, ...hosts.hosts().filter(host => mapped.some(row => row.hostId === host.id))]
+    return { delegations: delegations.list(caller.threadId), targets: targets.map(target => ({
+      id: target.id, name: target.name, models: catalog.models.filter(model => modelRunsOn(model.id, target.id)).map(model => ({ id: model.id, name: model.name, account: model.provider })),
+    })) }
+  }
+  throw new Error("Unknown delegation tool")
 }
 deviceRuns.handle = async (hostId, runId, path, input) => {
   const caller = runtime.view().runs.find(r => r.id === runId && r.runtimeHostId === hostId && activeRun(r.state))
   if (!caller) throw new Error("Shared context access expired")
-  return path === "read" ? runtime.context.read(caller.threadId, input) : teamTool(caller, input as Parameters<typeof teamTool>[1])
+  return path === "read" ? runtime.context.read(caller.threadId, input) : delegationTool(caller, input as Parameters<typeof delegationTool>[1])
 }
 const remoteImports = new RemoteImports(store, hosts, devices)
 const imports = new Imports(store, runtime, remoteImports)
@@ -87,14 +98,13 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname === "/runtime") {
       const after = Number(url.searchParams.get("after") ?? 0)
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
-      result = runtime.view(after)
+      result = { ...runtime.view(after), delegations: delegations.list() }
     }
     else if (request.method === "GET" && url.pathname === "/hosts/terminal/read") result = terminals.read(url.searchParams.get("id") ?? "", Number(url.searchParams.get("owner")), Number(url.searchParams.get("after")))
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(url.searchParams.get("directory") ?? "")
     else if (request.method === "GET" && url.pathname === "/hosts") result = hosts.catalog()
     else if (request.method === "GET" && url.pathname === "/team") result = team.list(url.searchParams.get("threadId") ?? "")
-    else if (request.method === "GET" && url.pathname === "/participants") result = runtime.participants.list(url.searchParams.get("threadId") ?? "")
     else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
     else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
@@ -105,7 +115,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/context/team", "/team/action", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -178,19 +188,18 @@ const server = createServer(async (request, response) => {
             if (!location) throw new Error("Remote preview host unavailable")
             result = await hosts.preview(location.hostId, input.url); break
           }
-          case "/team/message": result = team.message(input); break
-          case "/team/assign": result = team.assign(input); break
+          case "/delegations": result = delegations.start(input); break
+          case "/delegations/action": result = await delegations.action(input.id, input.action); break
           case "/team/action": result = await team.action(input.id, input.action); break
           case "/context/team": {
             const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
-            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "team", input) : await teamTool(caller, input)
+            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "team", input) : await delegationTool(caller, input)
             break
           }
           case "/context/read": {
             const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
             result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "read", input) : await runtime.context.read(caller.threadId, input); break
           }
-          case "/participants": result = runtime.addParticipant(input); break
           case "/workspace": result = store.save(input); break
           case "/accounts": result = await runtime.addAccount(input.name, input.kind, input.hostId, input.key); break
           case "/imports/sync": result = await history.sync(input); break

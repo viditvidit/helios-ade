@@ -1,0 +1,34 @@
+import type { SavedThread } from "./hub.js"
+import type { RunState } from "./runtime.js"
+
+export type DelegationInput = {
+  id: string
+  threadId: string
+  prompt: string
+  computerId?: string
+  modelId?: string
+  worktree?: boolean
+}
+
+export type DelegationView = {
+  id: string
+  parentThreadId: string
+  projectDirectory: string
+  child: SavedThread
+  computerId: string
+  directory: string
+  worktree: boolean
+  base?: string
+  state: RunState | "queued" | "preparing"
+  error?: string
+  result?: string
+  continuation?: "ready" | "held" | "sent" | "discarded"
+  continuationError?: string
+}
+
+export type DelegationAction = "stop" | "reconcile" | "resume" | "discard"
+export type DelegationAccess = {
+  views: () => DelegationView[]
+  start: (input: DelegationInput) => Promise<DelegationView>
+  action: (id: string, action: DelegationAction) => Promise<unknown>
+}
