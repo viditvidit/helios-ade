@@ -1,20 +1,13 @@
 # Helios
 
-Helios is a desktop workspace for working with coding agents. Open a project, keep
-its chats and drafts together, and inspect files, changes, terminals, and previews
-alongside the conversation. Connect the Helios hub to run Codex with an existing or
-separate account and continue a chat across turns.
+Helios is a desktop workspace for working with coding agents. Open a project, keep its chats and drafts together, and inspect files, changes, terminals, and previews alongside the conversation. Connect the Helios hub to run Codex, Cursor, or Antigravity with the account and checkout you select.
 
 ## What Helios can do
 
-- Organize projects and chats, switch between Plan and Build, and respond to
-  approvals and questions as work runs.
-- Open existing Codex chats from your computer or a connected SSH computer.
-  Linked chats show the original history.
-- Give a shared chat several agent participants. Assign work in isolated
-  worktrees and review the resulting patches before integrating them.
-- Link a project to checkouts on other computers and choose where an agent
-  works. Each device can use its own Codex account.
+- Organize projects and chats, switch between Plan and Build, and respond to approvals and questions as work runs.
+- Open linked agent history from your computer or a connected SSH computer when the provider can list and load it. Verified Codex chats can resume their original session.
+- Give a shared chat several agent participants. Assign work in isolated worktrees and review the resulting patches before integrating them.
+- Link a project to checkouts on other computers and choose where an agent works. Each device can use its own Codex account.
 
 ## How the project is organized
 
@@ -22,11 +15,9 @@ separate account and continue a chat across turns.
 | --- | --- |
 | [`src`](src/README.md) | React renderer, workspace shell, and user-facing features. |
 | [`src-tauri`](src-tauri/README.md) | Native desktop window, local files and Git, terminals, and preview webviews. |
-| [`hub`](hub/README.md) | Loopback service for persistent chat state, Codex accounts and runs, and connected devices. |
+| [`hub`](hub/README.md) | Loopback service for persistent chat state, agent accounts and runs, and connected devices. |
 
-The renderer uses Tauri commands for local workbench operations. For managed chats,
-it sends turns to the hub, which runs Codex and returns messages, activity, and
-approval requests. Drafts and layout preferences stay in the renderer's storage.
+The renderer uses Tauri commands for local workbench operations. For managed chats, it sends turns to the hub, which runs the selected agent and returns messages, activity, and approval requests. Drafts and layout preferences stay in the renderer’s storage.
 
 ## Run Helios locally
 
@@ -37,16 +28,13 @@ npm ci
 npm run tauri dev
 ```
 
-Tauri development mode starts and connects to the local hub on port 1421. Stop any
-manually started hub on that port before launching it. The desktop can keep drafts
-even if an agent account is unavailable. See the [hub guide](hub/README.md) for the
-required Codex version, account setup, and standalone hub instructions.
+Tauri development mode starts and connects to the local hub on port 1421. Stop any manually started hub on that port before launching it. The desktop can keep drafts even if an agent account is unavailable. See the [hub guide](hub/README.md) for the required Codex version, account setup, and standalone hub instructions.
 
-Build the renderer with `npm run build` or a native desktop package with
-`npm run tauri build`.
+Build the renderer with `npm run build` or a native desktop package with `npm run tauri build`.
 
 ## Read more
 
+- [Helios documentation](docs/README.md)
 - [Feature guide and cross-device preview examples](features.md)
 - [Work on a project across computers](docs/device-workspaces.md)
 - [Helios terminology](GLOSSARY.md)
@@ -60,20 +48,8 @@ MIT License
 
 Copyright (c) 2019 - 2022 Tauri Programme within The Commons Conservancy
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

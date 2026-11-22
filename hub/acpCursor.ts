@@ -26,7 +26,7 @@ export function cursorApproval(method: string, params: Record<string, unknown>):
 
 export function cursorItem(method: string, params: Record<string, unknown>): NativeItem | undefined {
   if (method === "cursor/task") return {
-    id: string(params.toolCallId) ?? randomUUID(), type: "mcpToolCall", tool: string(params.description) ?? "Cursor subagent",
+    id: string(params.toolCallId) ?? randomUUID(), type: "mcpToolCall", childAgent: true, tool: string(params.description) ?? "Cursor subagent",
     aggregatedOutput: string(params.prompt), status: typeof params.durationMs === "number" ? "completed" : "running",
   }
   if (method === "cursor/generate_image") return {

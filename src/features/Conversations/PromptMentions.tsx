@@ -14,7 +14,7 @@ type Props = Omit<ComponentProps<typeof InputGroupTextarea>, "onChange" | "value
   computers?: WorkspaceRunner["computers"]
   value: string
   change: (value: string) => void
-  commands?: { name: string; description: string; select: () => void }[]
+  commands?: { name: string; description: string; select?: () => void }[]
   loadSkills?: () => Promise<Skill[]>
 }
 
@@ -58,7 +58,7 @@ export function PromptMentions({ directory, computers, value, change, commands, 
   const slash = prefix === undefined || caret !== value.length ? null : /^[ \t]*\/([\w.:-]*)$/.exec(prefix)
   const skillTag = prefix === undefined || !loadSkills ? null : /(?:^|\s)\$([\w.:-]*)$/.exec(prefix)
   const trigger = mention ?? slash ?? skillTag
-  const wantSkills = Boolean((skillTag || slash) && loadSkills)
+  const wantSkills = Boolean(skillTag && loadSkills)
   const skillList = skills?.load === loadSkills ? skills : undefined
   const query = mention?.[1] ?? ""
   const filter = /^(device|file|folder):/.exec(query)?.[1]
@@ -81,13 +81,13 @@ export function PromptMentions({ directory, computers, value, change, commands, 
     .filter(entry => filter !== "file" || !entry.directory)
     .slice(0, 8)
   const options: Option[] = [
-    ...(slash ? (commands ?? []).filter(command => command.name.startsWith(slash[1].toLowerCase())).map(command => ({
+    ...(slash ? (commands ?? []).filter(command => command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
       label: "/" + command.name, path: "", detail: command.description,
       icon: <Icon icon={CommandLineIcon} size={14} />, token: "/" + command.name, select: command.select,
     })) : []),
     ...(wantSkills ? (skillList?.entries ?? [])
       .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i)
-      .filter(skill => skill.name.toLowerCase().includes((skillTag?.[1] ?? slash?.[1] ?? "").toLowerCase())).slice(0, 12).map(skill => {
+        .filter(skill => skill.name.toLowerCase().includes((skillTag?.[1] ?? "").toLowerCase())).slice(0, 12).map(skill => {
         const separator = skill.name.lastIndexOf(":")
         return { label: skill.name.slice(separator + 1), author: separator > 0 ? skill.name.slice(0, separator) : undefined,
           path: "", detail: skill.description, icon: <Icon icon={CommandLineIcon} size={14} />, token: "$" + skill.name }
@@ -159,7 +159,7 @@ export function PromptMentions({ directory, computers, value, change, commands, 
 
   return <>
     {trigger && <div className="prompt-mentions">
-      <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : skillTag ? "Skills" : "File, folder, and device mentions"}>
+      <div id={id} role="listbox" aria-label={slash ? "Agent commands" : skillTag ? "Skills" : "File, folder, and device mentions"}>
         {options.map((option, position) => <div
           id={`${id}-${position}`} key={option.token} ref={index === position ? selectedOption : undefined}
           role="option" aria-selected={index === position}

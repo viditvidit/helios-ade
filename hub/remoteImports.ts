@@ -76,7 +76,7 @@ export class RemoteImports {
         const id=`codex-${createHash('sha256').update(`${source.hostId}\0${source.home}\0${chat.nativeId}`).digest('hex')}`
         if(this.store.runtimeTurns().some(run=>run.threadId===id))throw new Error("This native chat already has managed work")
         const thread={id,title:chat.title,mode:"plan",turns:[],files:[],updatedAt:chat.updatedAt}
-        db.prepare("INSERT INTO threads VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,data=excluded.data").run(id,input.projectId,JSON.stringify(thread))
+        this.store.writeThread({ ...thread, mode: "plan" }, input.projectId)
         db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id) VALUES (?,?,?,?,?,'',?,?) ON CONFLICT(thread_id) DO UPDATE SET gaps=excluded.gaps,parent_native_id=excluded.parent_native_id").run(id,"codex",source.hostId,source.home,chat.nativeId,JSON.stringify(chat.gaps),chat.parentNativeId??null)
       }
       const snapshot=this.store.snapshot();validateProjects(snapshot.projects)

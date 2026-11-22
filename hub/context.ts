@@ -32,7 +32,7 @@ export class SharedContext {
   seed(threadId: string, participant: Participant, excluded: Set<string>, completed: SavedTurn[] = []) {
     const thread = this.store.db.prepare("SELECT data FROM threads WHERE id=?").get(threadId)
     if (!thread) throw new Error("Save this chat before preparing context")
-    const turns: SavedTurn[] = JSON.parse(String(thread.data)).turns
+    const turns = this.store.orchestration.history(threadId)
     const history = [...turns.filter(turn => !excluded.has(turn.id)), ...completed].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))
     for (const turn of history) this.record(threadId, { ...turn, participantName: turn.participantName ?? participant.name }, turn.participantId ?? participant.id)
   }
@@ -50,11 +50,11 @@ export class SharedContext {
       JOIN threads parent ON parent.id=json_extract(child.data, '$.parentThreadId') AND parent.project_id=child.project_id
       WHERE child.id=?`).get(threadId)
   }
-  private async parentHistory(id: string, saved: SavedTurn[]) {
+  private async parentHistory(id: string) {
     const linked = this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(id)
     const source = linked ? await this.readSource?.(id).catch(() => undefined) : undefined
     const runs = this.store.runtimeTurns().filter(run => run.threadId === id).map(run => run.turn)
-    const turns = new Map([...saved, ...(source?.turns ?? []), ...this.items(id).map(item => item.turn), ...runs].map(turn => [turn.id, turn]))
+    const turns = new Map([...this.store.orchestration.history(id), ...(source?.turns ?? []), ...this.items(id).map(item => item.turn), ...runs].map(turn => [turn.id, turn]))
     return { turns: [...turns.values()], gaps: source?.gaps ?? (linked && !source ? ["The original Codex transcript is unavailable."] : []) }
   }
   async prepare(threadId: string, participant: Participant, cursor: number, directory: string, remoteSnapshot?: string): Promise<ContextPacket> {
@@ -80,8 +80,8 @@ export class SharedContext {
     const parent = this.parent(threadId)
     let parentNote = ""
     if (parent) {
-      const { title, turns } = JSON.parse(String(parent.data)) as { title: string; turns: SavedTurn[] }
-      const history = !participant.nativeId ? await this.parentHistory(String(parent.id), turns) : undefined
+      const { title } = JSON.parse(String(parent.data)) as { title: string }
+      const history = !participant.nativeId ? await this.parentHistory(String(parent.id)) : undefined
       const recent = history?.turns.slice(-3).map(turn => JSON.stringify({
         participant: turn.participantName ?? "Codex", user: turn.prompt.slice(0, 500),
         response: turn.parts.flatMap(part => part.type === "text" && part.phase !== "reasoning" ? [part.text] : []).join("\n").slice(0, 600),
@@ -114,7 +114,7 @@ export class SharedContext {
       if (typeof input.sourceThreadId !== "string") throw new Error("Use a source chat identity")
       const parent = this.parent(threadId)
       if (parent?.id === input.sourceThreadId) {
-        const history = await this.parentHistory(input.sourceThreadId, JSON.parse(String(parent.data)).turns)
+        const history = await this.parentHistory(input.sourceThreadId)
         gaps = history.gaps
         items = history.turns.map((turn, index) => ({ id: turn.id, sequence: index + 1, turn }))
       } else {
