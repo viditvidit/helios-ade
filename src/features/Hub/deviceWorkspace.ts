@@ -1,16 +1,18 @@
+import { terminalFolderKey } from "./workspaceAccess"
 import type { WorkspaceAccess } from '@/shared/hosts'
 import type { HubClient } from './client'
 
-export function deviceWorkspace(client: HubClient, scope: { threadId: string; participantId?: string; modelId?: string; hostId?: string }, hostId: string, identity: string): WorkspaceAccess {
+export function deviceWorkspace(client: HubClient, scope: { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string }, hostId: string, identity: string): WorkspaceAccess {
   const polls = new Map<string, { owner: number; timer: ReturnType<typeof setInterval> }>()
-  const terminalId = (id: unknown) => `${id}_${scope.hostId ? `checkout_${hostId}` : scope.participantId ?? hostId}`
+  const folderKey = scope.projectFolder && terminalFolderKey(scope.projectFolder)
+  const terminalId = async (id: unknown) => `${id}_${scope.hostId ? `checkout_${hostId}${folderKey ? "-" + await folderKey : ""}` : scope.participantId ?? hostId}`
   return {
     id: identity,
     remote: () => true,
     label: () => client.hosts.hosts.find(h => h.id === hostId)?.name ?? 'Device unavailable',
     preview: url => client.api('/devices/preview', { ...scope, url }),
     async invoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
-      const sessionId = terminalId(args.sessionId)
+      const sessionId = command.startsWith("terminal_") ? await terminalId(args.sessionId) : ""
       if (command === 'terminal_attach') {
         const old = polls.get(sessionId); if (old) clearInterval(old.timer)
         const owner = Number(args.owner), output = args.output as { onmessage: (event: unknown) => void }

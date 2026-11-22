@@ -24,7 +24,7 @@ function DeviceSettingsSection({ title, icon, open, onOpenChange, children }: {
       <span className="min-w-0 flex-1 text-sm font-medium">{title}</span>
       <Icon icon={ArrowDown01Icon} className="shrink-0 group-data-[state=open]:rotate-180" />
     </CollapsibleTrigger>
-    <CollapsibleContent className="border-t p-4">{children}</CollapsibleContent>
+    <CollapsibleContent className="border-t border-border p-4">{children}</CollapsibleContent>
   </Collapsible>
 }
 
@@ -33,11 +33,19 @@ export function HostSettings({client,changed,devices,onDevicesChange}:{client:Hu
   const [pending,setPending]=useState(''),[sshPort,setSshPort]=useState('22')
   const [name,setName]=useState(''),[target,setTarget]=useState(''),[node,setNode]=useState(''),[codex,setCodex]=useState(''),[tokenFile,setTokenFile]=useState(''),[port,setPort]=useState('4222')
   const [editing,setEditing]=useState(''),[formOpen,setFormOpen]=useState(false),[newPassword,setNewPassword]=useState('')
+  const [checking, setChecking] = useState(true)
   async function refreshDevices() {
     const [hosts, devices] = await Promise.all([client.refreshHosts(), client.api<DeviceCatalog>('/devices')])
     setCatalog(hosts); onDevicesChange(devices); changed()
   }
-  useEffect(()=>{void refreshDevices().catch(e=>setError(String(e)))},[client])
+  useEffect(() => {
+    let live = true
+    void Promise.all([client.refreshHosts(), client.api<DeviceCatalog>("/devices?check=1", undefined, AbortSignal.timeout(120_000))])
+      .then(([hosts, devices]) => { if (live) { setCatalog(hosts); onDevicesChange(devices) } })
+      .catch(error => { if (live) setError(String(error)) })
+      .finally(() => { if (live) setChecking(false) })
+    return () => { live = false }
+  }, [client, onDevicesChange])
   function resetHostForm() {
     setEditing('');setName('');setTarget('');setNode('');setCodex('');setTokenFile('');setNewPassword('');setSshPort('22');setPort('4222');setFormOpen(false)
   }
@@ -55,9 +63,10 @@ export function HostSettings({client,changed,devices,onDevicesChange}:{client:Hu
     finally {setBusy(false)}
   }
   return <section className="flex min-w-0 flex-col gap-4">
-    <section className="min-w-0" aria-label="Connected devices">
+    <section className="min-w-0" aria-label="Connected devices" aria-busy={checking}>
     <h3 className="font-medium">Connected devices</h3><p className="mt-1 text-sm text-muted-foreground">Connect a Linux computer over SSH to use its own coding agents and accounts. Each device keeps its sessions; Helios brings their work into one chat.</p>
-    <div className="settings-card mt-4 flex flex-col divide-y">{catalog.hosts.map(host=><HostDeviceRow client={client} changed={changed} devices={devices} onDevicesChange={onDevicesChange} key={host.id} host={host} busy={busy} pending={pending} action={action} edit={()=>{setEditing(host.id);setName(host.name);setTarget(host.target);setNode(host.node);setCodex(host.codex);setSshPort(String(host.sshPort??22));setPort(String(host.executorPort));setTokenFile(host.tokenFile??'');setNewPassword('');setFormOpen(true)}} />)}</div>
+    {checking && <p className="mt-3 text-sm text-muted-foreground" role="status">Checking connections…</p>}
+    <div className="settings-card mt-4 flex flex-col divide-y divide-border">{catalog.hosts.map(host=><HostDeviceRow client={client} changed={changed} devices={devices} onDevicesChange={onDevicesChange} key={host.id} host={host} busy={busy || checking} pending={pending} action={action} edit={()=>{setEditing(host.id);setName(host.name);setTarget(host.target);setNode(host.node);setCodex(host.codex);setSshPort(String(host.sshPort??22));setPort(String(host.executorPort));setTokenFile(host.tokenFile??'');setNewPassword('');setFormOpen(true)}} />)}</div>
     </section>
     <DeviceSettingsSection title={editing?'Edit SSH host':'Add SSH host'} icon={Add01Icon} open={formOpen} onOpenChange={setFormOpen}><form className="flex flex-col gap-4" onSubmit={e=>{e.preventDefault();void saveHost()}}>
       <FieldGroup className="gap-4">

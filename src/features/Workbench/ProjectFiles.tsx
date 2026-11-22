@@ -26,8 +26,8 @@ const FileMarkdown = lazy(() => import("./FileSource").then(({ FileMarkdown }) =
 
 type FileList = { entries: { name: string; directory: boolean; ignored?: boolean }[]; truncated: boolean }
 
-export function ProjectFile({ directory, path, revision, staged, refreshKey }: {
-  directory: string; path: string; revision?: FileRevision; staged?: true; refreshKey: number
+export function ProjectFile({ directory, path, revision, staged, refreshKey, fragment, openFile }: {
+  directory: string; path: string; revision?: FileRevision; staged?: true; refreshKey: number; fragment?: string; openFile: (path: string, fragment?: string) => void
 }) {
   const image = isImagePath(path) && !staged
   const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image ? undefined : directory, path, { staged: staged && revision?.stage === "staged" }, refreshKey)
@@ -66,7 +66,7 @@ export function ProjectFile({ directory, path, revision, staged, refreshKey }: {
         : data.text === null ? <p className="inspector-note">Text preview is unavailable for this file.</p>
         : !data.text ? <p className="inspector-note">Empty file.</p>
         : <Suspense fallback={loading}>{showPreview
-            ? <FileMarkdown text={data.text} />
+            ? <FileMarkdown text={data.text} path={path} fragment={fragment} openFile={openFile} />
             : <FileSource text={data.text} grammar={type.grammar} wrap={wrap} match={match} />}
           </Suspense>}
       {!showDiff && data?.truncated && <p className="inspector-note">Showing the first 128 KB.</p>}

@@ -69,7 +69,7 @@ export function Titlebar({ workspaceKey, computerSelector, project, session, wor
       </IconButton>
       <div className="workspace-location" data-tauri-drag-region={nativeOverlay || undefined}>
         {project && <>
-          <span className="truncate" title={project.directory}>{projectName(project.directory)}</span>
+          <span className="truncate" title={project.directory}>{projectName(project)}</span>
           <Icon icon={ArrowRight01Icon} size={14} />
         </>}
         <span ref={titleClip} className="titlebar-chat-title" title={chat?.title} aria-current={chat ? "page" : undefined}><span>{title}</span></span>
@@ -144,16 +144,16 @@ export function Sidebar({ projects, project, opening, running, connected, remote
     <div className="project-navigation no-scrollbar">
       {projects.length > 0 && <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild>
-          <Button variant="outline" className="project-picker" aria-label={project ? "Switch project, " + projectName(project.directory) : "Choose project"}>
+          <Button variant="outline" className="project-picker" aria-label={project ? "Switch project, " + projectName(project) : "Choose project"}>
             <Icon icon={Folder01Icon} />
-            <span className="truncate">{project ? projectName(project.directory) : "Choose project"}</span>
+            <span className="truncate">{project ? projectName(project) : "Choose project"}</span>
             <Icon icon={ArrowDown01Icon} className="ml-auto" />
           </Button>
         </DropdownMenu.Trigger>
         <MenuContent align="start">
           <DropdownMenu.RadioGroup value={project?.directory ?? ""} onValueChange={selectProject}>
             {projects.map((item) => <DropdownMenu.RadioItem key={item.directory} value={item.directory} aria-description={item.directory}>
-              <span className="truncate">{projectName(item.directory)}</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
+              <span className="truncate">{projectName(item)}</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
             </DropdownMenu.RadioItem>)}
           </DropdownMenu.RadioGroup>
           <DropdownMenu.Separator />

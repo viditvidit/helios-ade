@@ -24,7 +24,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
   const checking=check?.state==='checking'
   const updating=pending===`${host.id}:/hosts/update`
   const working=pending.startsWith(`${host.id}:`)
-  const status=updating?'Updating Codex':working?'Connecting':host.updateRequired?'Update required':host.status==='connected'?'SSH connected':host.status==='unchecked'?'Not checked':'Needs attention'
+  const status=updating?'Updating Codex':working?'Connecting':host.updateRequired?'Update required':device?.status==='unavailable'?'Device unavailable':host.status==='connected'?'SSH connected':host.status==='unchecked'?'Not checked':'Needs attention'
   return <Collapsible className="min-w-0">
     <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-3 text-left">
       <DeviceIcon kind={device?.kind} className="size-4 shrink-0 text-muted-foreground" />
@@ -34,7 +34,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
         </span>
         <span className="mt-1 wrap-anywhere text-xs text-muted-foreground">GitHub · {github.status}</span>
       </span>
-      {working&&<Spinner />}<Badge variant={host.status==='connected'&&!working?'success':'neutral'}>{status}</Badge>
+      {working&&<Spinner />}<Badge variant={host.status==='connected'&&!working&&device?.status!=='unavailable'?'success':'neutral'}>{status}</Badge>
       <Icon icon={ArrowDown01Icon} className="shrink-0 transition-transform group-data-[state=open]:rotate-180" />
     </CollapsibleTrigger>
     <CollapsibleContent className="px-3 pb-3">
