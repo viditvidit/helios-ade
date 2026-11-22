@@ -400,6 +400,9 @@ body { -webkit-user-select: none; user-select: none; }
 .composer-input:focus { outline: none; }
 .composer-input[data-empty]::before { content: attr(data-placeholder); color: var(--muted-foreground); pointer-events: none; }
 .prompt-token-label { color: var(--file-mention); }
+[data-mention-kind="folder"] { color: var(--folder-mention); }
+[data-mention-kind="device"] { color: var(--device-mention); }
+[data-mention-kind="skill"] { color: var(--skill-mention); }
 .prompt-token-label > :is(svg, img) { display: inline-block; margin-inline-end: 4px; vertical-align: -0.125em; }
 .composer-toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 7px 6px 12px; }
 .composer-toolbar .composer-select { min-width: 0; padding-inline: 6px; border-color: transparent; background: transparent; border-radius: var(--radius-sm); font-weight: 400; }

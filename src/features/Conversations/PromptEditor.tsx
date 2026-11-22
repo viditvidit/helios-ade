@@ -7,12 +7,14 @@ import { promptTokens, type PromptToken } from "./promptTokens"
 function editorText(root: Node, tokenRange?: (start: number, end: number) => void, offset = 0): string {
   let text = ""
   let afterBlock = false
+  let tokenEnd = -1
   for (const node of root.childNodes) {
     if (node instanceof HTMLElement && node.hasAttribute("data-token")) {
       if (afterBlock) text += "\n"
       const token = node.dataset.token!
       tokenRange?.(offset + text.length, offset + text.length + token.length)
       text += token
+      tokenEnd = text.length
     } else if (node instanceof HTMLDivElement || node instanceof HTMLParagraphElement) {
       if (text || afterBlock) text += "\n"
       text += editorText(node, tokenRange, offset + text.length)
@@ -20,7 +22,12 @@ function editorText(root: Node, tokenRange?: (start: number, end: number) => voi
       if (afterBlock) text += "\n"
       if (node instanceof HTMLBRElement) {
         if (node.nextSibling) text += "\n"
-      } else text += node.textContent ?? ""
+      } else {
+        const content = node.textContent ?? ""
+        // Preserve the boundary when typing directly after an inline mention.
+        if (text.length === tokenEnd && /^\S/.test(content)) text += " "
+        text += content
+      }
     }
     afterBlock = node instanceof HTMLDivElement || node instanceof HTMLParagraphElement
   }
