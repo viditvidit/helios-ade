@@ -1,6 +1,6 @@
 # One project on multiple computers
 
-Helios keeps one logical project and shared chat in the hub. Each connected computer has its own checkout. A device-owned account keeps its credentials and native agent sessions on that device.
+Helios keeps one logical project and shared chat in the hub. A project can have several folders on any connected computer, including folders from different repositories. A device-owned account keeps its credentials and native agent sessions on that device.
 
 | Computer | Example checkout | Account |
 | --- | --- | --- |
@@ -8,7 +8,7 @@ Helios keeps one logical project and shared chat in the hub. Each connected comp
 | Linux development machine | `/home/you/projects/my-app` | That machine's Codex login |
 | Linux build machine | `/srv/projects/my-app` | That machine's Codex login |
 
-These are separate folders for the same repository, not a shared filesystem. Helios can clone the repository when you add a device. Later edits stay in each checkout. Use Git to share committed work, or review and integrate a worker's captured changes through the team workflow. Switching the workspace view does not move an existing native session.
+Use folders from the same repository to share changes through Git. You can also attach separate repositories, such as a local frontend and a remote backend. Helios can set up a checkout of the original repository on a device. Later edits stay in each checkout. Use Git to share committed work, or review and integrate a worker's captured changes through the team workflow. Switching the workspace view does not move an existing native session.
 
 [User guide](user/README.md) · [Execution ownership](internals/architecture.md)
 
@@ -17,7 +17,7 @@ These are separate folders for the same repository, not a shared filesystem. Hel
 1. Open the local checkout as a Helios project.
 2. Give each remote Linux computer Git access to the project’s SSH or HTTPS origin. Install Git, Python 3 for terminals, and a Node installation that supports `fetch` and `AbortSignal.timeout`.
 3. Establish SSH access from the hub computer, including accepting the machine's host key. In **Settings → Devices**, add the SSH host or SSH alias and connect it. Helios installs its device service. For a device-owned account, choose that device in **Settings → Agents** and configure the provider there. [Provider setup](user/accounts-and-models.md#connect-the-account-on-the-right-computer)
-4. Open the Settings tab named for the project, choose a connected device, and click **Add device**. Alternatively, select the project in **Settings → Devices** and click **Add project**. The suggested folder is `~/Projects/<project-name>`. Helios uses a matching checkout in place or clones the repository’s default branch into a new folder. Repeat for additional computers, mapping each to the same Helios project.
+4. In **Settings → Projects**, edit the project and open **Computers**. Choose a computer and add an existing folder. To reuse or clone the original repository on another computer, enable **Set up a checkout of the original project**. Repeat for every folder you want to work on.
 5. In the shared chat, select the computer in the titlebar and choose its account and model in the composer. The account label includes the device name. Mention the device with `@` after sending a turn in the parent chat. Send the task to review and confirm the linked chat on that device. Select a separate worktree if the task needs an isolated checkout.
 
 New remote turns use a device-owned account. Earlier **Use local account** runs can be inspected, stopped, or reconciled using their original route.
@@ -28,11 +28,11 @@ For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to se
 
 ## Use the titlebar computer selector
 
-The computer selector appears immediately before the branch control. It lists all saved computers and shows the project’s linked folder where available. Switching to a device filters the project list. If the current project has no checkout there, select a project or add one.
+The computer selector appears immediately before the branch control. It lists saved computers and shows the project’s registered folders. Switching to a device filters the project list. If the current project has no checkout there, select a project or add one.
 
 - **Follow active agent**: inspect the selected participant's execution workspace, including its worker worktree when present.
-- **This computer**: inspect the original local project checkout.
-- **A named computer**: inspect the project's mapped checkout on that computer.
+- **This computer**: choose the original project folder or an additional local folder.
+- **A named computer**: choose a registered folder on that computer.
 - **Manage devices…**: open Settings directly to Devices.
 
 The selection changes files, diffs, branch operations, terminals, and preview routing. A named computer also sets the execution target for the next turn, using its account setting in Devices. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist.

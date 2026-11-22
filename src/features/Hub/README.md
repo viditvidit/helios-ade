@@ -8,8 +8,8 @@ This feature supplies the connection, agent, import, device, and project panels 
 
 The runtime client looks up enabled Codex skills for the composer and sends native goal, compaction, and review requests through the ordinary run queue. Fast uses the selected model’s advertised service tier. The runtime client also supplies saved ACP command lists for the selected account, chat, and checkout when switching agents.
 
-The project settings panel can watch app ports and show the receiving address for a preview on a linked computer. [Preview tunnel usage](../../../features.md#preview-tunnels-for-cross-device-testing)
+[ProjectSettings](ProjectSettings.tsx) groups registered folders by computer. Its **Add folders** form accepts folders from several computers in one operation. The Computers tab can watch app ports and show the receiving address for a preview on a linked computer. [Preview tunnel usage](../../../features.md#preview-tunnels-for-cross-device-testing)
 
-Project Settings stores an account-qualified default model per computer in the hub snapshot. **Import chats** links provider history to added projects. The provider stays responsible for its source history.
+[ProjectAgentDefaults](ProjectAgentDefaults.tsx) stores an account-qualified default model per computer in the hub snapshot. The workspace client routes files, terminals, skills, and runs to the chosen folder. Imports checks available history when Settings opens. **Import chats** links that history to registered projects. The provider stays responsible for its source history.
 
 The model catalog loads independently of saved chats. The composer checks model availability after the hub returns its first compatible catalog.

@@ -1,5 +1,7 @@
 # Settings
 
-[SettingsPage](SettingsPage.tsx) renders the desktop settings and selects which panel to show. It edits preferences such as theme, layout, composer shortcuts, terminal appearance, and browser defaults through the shared preferences provider.
+[SettingsPage](SettingsPage.tsx) displays app preferences and the panels provided by the [Hub feature](../Hub/README.md). It shares the workspace title bar color, and the project sidebar retains its width when you return to the workspace. Devices, Connections, and Imports mount when Settings opens and keep their results while the user changes tabs. The Appearance control uses icons for System, Light, and Dark.
 
-The desktop shell opens and closes Settings. The [Hub feature](../Hub/README.md) supplies panels that need a live connection, including accounts, imports, and devices.
+[ProjectsSettings](ProjectsSettings.tsx) lists registered projects. Open a project to find folders grouped by computer. Choose **Add folders** to register paths on one or more computers. In **Agents**, select a computer, then choose an account and model or inherit the app default. Editing the display name keeps the project identity. Removing a registration hides the project and keeps its folders and saved chats.
+
+The [settings sections](sections.ts) also supply destinations for the command palette, which shows matching commands above chats. Type a page name or a theme to navigate or change appearance.
