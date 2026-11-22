@@ -44,11 +44,12 @@ export class Participants {
     this.store.db.prepare("INSERT INTO participants(id,thread_id,name,account_id,model_id) VALUES (?,?,?,?,?)").run(input.id, input.threadId, input.name.trim(), accountId, input.modelId)
     return this.list(input.threadId)
   }
-  resolve(threadId: string, id: string | undefined, modelId: string, matchAccount = false, defaultName = "Codex") {
+  resolve(threadId: string, id: string | undefined, modelId: string, eligible: (member: Participant) => boolean, preferred: readonly string[], defaultName: string) {
     const members = this.list(threadId)
-    const member = id ? members.find(p => p.id === id) : matchAccount ? members.find(p => p.accountId === modelId.split("/")[0]) : members[0]
-    if (id && !member) throw new Error("Participant is unavailable. Reload the chat and select a participant.")
-    if (member && member.accountId !== modelId.split("/")[0]) throw new Error("This participant uses another account. Add or select a participant for that account.")
+    const candidates = members.filter(member => member.accountId === modelId.split("/")[0] && eligible(member))
+    const member = id ? candidates.find(member => member.id === id) :
+      preferred.map(id => candidates.find(member => member.id === id)).find(Boolean) ?? candidates[0]
+    if (id && !member) throw new Error("The saved agent session is unavailable for this account and checkout.")
     if (member) return member
     let name = defaultName
     for (let index = 2; members.some(p => p.name.toLowerCase() === name.toLowerCase()); index++) name = `${defaultName} ${index}`

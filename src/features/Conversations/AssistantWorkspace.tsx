@@ -3,15 +3,13 @@ import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon
 import { useChatScroll } from "./useChatScroll"
 import { useCallback, useContext, useEffect, useState } from "react"
 import { useToast } from "@/components/ui/toast"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import type { Participant } from "@/shared/participants"
 import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { MessageFiles } from "./MessageText"
 import { SourceImageContext } from "./ChatImage"
 import { PromptMentions } from "./PromptMentions"
 import { useComposerCommands } from "./useComposerCommands"
 import { TeamPanel } from "./TeamPanel"
-import { ParticipantPicker, useParticipants } from "./ParticipantPicker"
+import { useParticipants } from "./useParticipants"
 import type { ReactNode } from "react"
 import { HeliosMark } from "@/components/HeliosMark"
 import { Button } from "@/components/ui/button"
@@ -75,50 +73,23 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
   const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
   const { scroller, transcript, footer, atLatest, atTop, unread, latest, events } = useChatScroll(session.id, empty, reply)
   const participants = useParticipants(runner?.participants, session.id, running)
-  const accountHost = computer?.kind === "device" ? computer.id : undefined
   const accountModels = (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
-  const members = participants.members.filter(member => !computer || member.runtimeHostId === accountHost)
   const toast = useToast()
-  const [handoff, setHandoff] = useState<{ modelId: string; candidates: Participant[] }>()
   const accountOf = (modelId?: string) => modelId?.split("/")[0]
   const account = accountOf(session.modelId)
   const historyOnlyAcp = sourceOnly && session.importInfo?.providerKind !== undefined && session.importInfo.providerKind !== "codex"
   const originalSelected = sourceOnly && !historyOnlyAcp && !session.participantId && (!account || account === sourceAccountId)
-  const matching = members.filter(member => member.accountId === account)
-  const member = members.find(member => member.id === session.participantId && (!account || member.accountId === account)) ??
-    (!originalSelected && matching.length === 1 ? matching[0] : undefined)
-  const selectedId = member?.id
+  const selectedId = session.participantId ?? session.turns.filter(turn => turn.participantId).at(-1)?.participantId
   const models = accountModels
-  const selectedModel = models.find(model => model.id === session.modelId) ??
-    (!session.modelId && !originalSelected ? models.find(model => model.id === member?.modelId) : undefined)
+  const selectedModel = models.find(model => model.id === session.modelId)
   const memberModel = selectedModel?.id
-  useEffect(() => {
-    if (originalSelected || historyOnlyAcp || running || participants.loading || participants.error || !runner?.participants || !selectedId) return
-    if (session.participantId !== selectedId || (!session.modelId && memberModel)) edit({ participantId: selectedId, modelId: session.modelId ?? memberModel })
-  }, [originalSelected, historyOnlyAcp, running, participants.loading, participants.error, runner, selectedId, memberModel, session.participantId, session.modelId, edit])
-  const executionHost = runner?.remoteExecutionHost?.(directory, session.id, selectedId, memberModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId)?.id : undefined), computer) ?? "This computer"
-  const originalAvailable = Boolean(sourceAccountId && accountModels.some(model => accountOf(model.id) === sourceAccountId) && runner?.resumeSource)
-  const participantReady = !historyOnlyAcp && (originalSelected ? originalAvailable :
-    !runner?.participants || (!participants.loading && !participants.error && !!memberModel && (Boolean(selectedId) || matching.length === 0)))
-  async function chooseModel(modelId: string, candidate?: Participant) {
+  const executionHost = runner?.remoteExecutionHost?.(directory, session.id, session.participantId, memberModel, computer) ?? "This computer"
+  const originalAvailable = Boolean(sourceAccountId && models.some(model => accountOf(model.id) === sourceAccountId) && runner?.resumeSource)
+  const participantReady = !historyOnlyAcp && (originalSelected ? originalAvailable : !runner?.participants || Boolean(memberModel))
+  function chooseModel(modelId: string) {
     const target = accountOf(modelId)
-    const candidates = members.filter(member => member.accountId === target)
-    if (!candidate && candidates.length > 1 && !candidates.some(member => member.id === selectedId)) {
-      setHandoff({ modelId, candidates })
-      return
-    }
-    const current = candidate ?? candidates.find(member => member.id === selectedId) ?? candidates[0]
-    let participantId = current?.id
-    if (!participantId && session.importInfo && target !== sourceAccountId && runner?.participants) {
-      const id = crypto.randomUUID()
-      const label = models.find(model => model.id === modelId)?.provider ?? "Agent"
-      const names = new Set(members.map(member => member.name.toLowerCase()))
-      let name = label
-      for (let suffix = 2; names.has(name.toLowerCase()); suffix++) name = `${label} ${suffix}`
-      try { participants.setMembers(await runner.participants.add({ id, threadId: session.id, name, modelId })); participantId = id }
-      catch (error) { toast(String(error), true); return }
-    }
-    edit({ modelId, participantId, ...(target !== account ? { agentMode: undefined, reasoningEffort: undefined, fast: undefined } : {}) })
+    edit({ modelId, ...(target !== account ?
+      { participantId: undefined, agentMode: undefined, reasoningEffort: undefined, fast: undefined } : {}) })
   }
   const native = selectedModel?.providerKind === "cursor" || selectedModel?.providerKind === "antigravity"
   const nativeModes = selectedModel?.capabilities?.modes ?? []
@@ -179,18 +150,14 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
     </div>
   </header>
 
-  const controls = (runner?.participants || runner?.team || createSideChat) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
-    {runner?.participants && <ParticipantPicker access={runner.participants} threadId={session.id} members={members} selected={selectedId} models={accountModels}
-      disabled={running || updatingFiles || participants.loading || Boolean(participants.error)} added={participants.setMembers}
-      chooseOriginal={sourceOnly ? () => edit({ participantId: undefined, modelId: undefined }) : undefined}
-      choose={member => edit({ participantId: member.id, modelId: member.modelId, agentMode: undefined })} />}
+  const controls = (runner?.team || createSideChat) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
     <div className="chat-control-actions">
       {createSideChat && <Button type="button" variant="ghost" size="xs" onClick={() => createSideChat(memberModel ?? models[0]?.id)}>Open side chat</Button>}
-      {runner?.team && <TeamPanel access={runner.team} threadId={session.id} members={participants.members} computerId={teamComputer?.available === false ? undefined : teamComputer?.id ?? (runner.computerFor ? undefined : member?.runtimeHostId ?? "local")} />}
+      {runner?.team && <TeamPanel access={runner.team} threadId={session.id} members={participants.members} computerId={teamComputer?.available === false ? undefined : teamComputer?.id ?? (runner.computerFor ? undefined : "local")} />}
     </div>
   </div>
 
-  const blocked = runner?.modelCatalogReady !== false && !participants.loading && !sourceLoading && !loading && (originalSelected && !originalAvailable
+  const blocked = runner?.modelCatalogReady !== false && !sourceLoading && !loading && (originalSelected && !originalAvailable
     ? "The original session is unavailable. Select another agent to reply."
     : !historyOnlyAcp && runner?.participants && !memberModel && session.modelId
       ? "The selected model is unavailable on this computer. Choose a model." : undefined)
@@ -199,12 +166,6 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
   </div> : <div className="composer-position">
     {runtimeRequests}
     {blocked && <p role="status" className="mb-2 text-xs text-muted-foreground">{blocked}</p>}
-    {participants.error && <Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry agent connection</Button>}
-    <Dialog open={Boolean(handoff)} onOpenChange={open => { if (!open) setHandoff(undefined) }}>
-      <DialogContent><DialogHeader><DialogTitle>Choose a participant</DialogTitle></DialogHeader>
-        {handoff?.candidates.map(member => <Button key={member.id} variant="outline" onClick={() => { void chooseModel(handoff.modelId, member); setHandoff(undefined) }}>{member.name}</Button>)}
-      </DialogContent>
-    </Dialog>
     {controls}
     <div className="chat-composer">
       {queued && <div className="flex items-center gap-2 px-3 pt-2 text-xs">
@@ -245,7 +206,7 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
           </Select>}
           <ModelPicker inline models={models} model={memberModel} disabled={running}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
-            label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) void chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
+            label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
           <span className="composer-execution" title={`Execution on ${executionHost}`}>
             <Icon icon={ComputerTerminal01Icon} size={14} /><span className="truncate">{running ? "Running on" : "Runs on"} {executionHost}</span>
           </span>

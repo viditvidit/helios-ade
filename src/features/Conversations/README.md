@@ -14,8 +14,8 @@ Live turns show the current Codex tool activity or a reasoning summary heading w
 
 Linked local Codex chats offer the original account’s models before the first reply. The reply resumes the original native thread and keeps its earlier messages visible. Local side chats use the same composer in the workbench.
 
-Use **Add another agent** to choose an account and model. The composer shows an agent picker when there are multiple choices for the next message. Use **Team** to assign work and review results. [Sessions](../Sessions/README.md) owns saved chat state. The [hub](../../../hub/README.md) owns managed runs, approvals, and native agent sessions.
+Choose an account and model in the composer. Use **Team** to assign work and review results. [Sessions](../Sessions/README.md) owns saved chat state. The [hub](../../../hub/README.md) owns managed runs, approvals, and native agent sessions.
 
-The model picker groups connected accounts by provider. Selecting a model from another account either selects its participant or binds one on the next turn. Prior native sessions remain attached to their participants. Composer command feedback uses toasts, and pending approvals remain beside the conversation.
+The model picker groups connected accounts by provider. The next turn resumes the selected account’s compatible native session or creates a binding for the current checkout. Composer command feedback uses toasts, and pending approvals remain beside the conversation.
 
 On the hub runner, queued follow-ups survive a reload or restart. A held follow-up can be resumed or discarded from the conversation. Its model, participant, computer, and checkout are recorded when it is queued.

@@ -42,15 +42,14 @@ export class HubClient implements WorkspaceRunner {
     if (!projectId) throw new Error("Save this project in the hub before adding a device.")
     return this.api("/devices/setup-project", { projectId, hostId, directory: destination }, AbortSignal.timeout(190_000))
   }
-  remoteExecutionHost = (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
+  remoteExecutionHost = (_directory: string, threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
     const runs = this.runtime.runs.filter(run => run.threadId === threadId && (!participantId || run.participantId === participantId))
     const current = this.runtime.runs.find(run => run.threadId === threadId && activeRun(run.state) && !run.assignmentId)
     if (!current && computer) return computer.kind === "local" ? undefined : computer.name
     const last = runs.at(-1)
     const recorded = current ?? (participantId || !modelId ? last : runs.filter(run => run.accountId === modelId.split("/")[0]).at(-1))
     const account = modelId?.split("/")[0] ?? last?.accountId ?? this.models[0]?.id.split("/")[0]
-    const hostId = recorded ? recorded.hostId ?? recorded.runtimeHostId :
-      accountDevice(account ?? "")?.hostId ?? this.hosts.locations.find(location => location.localDirectory === directory)?.hostId
+    const hostId = current ? current.hostId ?? current.runtimeHostId : accountDevice(account ?? recorded?.accountId ?? "")?.hostId
     return hostId ? this.hosts.hosts.find(host => host.id === hostId)?.name ?? "Remote computer" : undefined
   }
   computerFor: NonNullable<WorkspaceRunner["computerFor"]> = async (directory, threadId, participantId, modelId) => {
@@ -59,8 +58,7 @@ export class HubClient implements WorkspaceRunner {
     const last = runs.at(-1)
     const recorded = current ?? (participantId || !modelId ? last : runs.filter(run => run.accountId === modelId.split("/")[0]).at(-1))
     const account = modelId?.split("/")[0] ?? last?.accountId ?? this.models[0]?.id.split("/")[0]
-    const hostId = recorded ? recorded.hostId ?? recorded.runtimeHostId :
-      accountDevice(account ?? "")?.hostId ?? this.hosts.locations.find(location => location.localDirectory === directory)?.hostId
+    const hostId = current ? current.hostId ?? current.runtimeHostId : accountDevice(account ?? recorded?.accountId ?? "")?.hostId
     const computers = await this.computers(directory)
     const target = computers.find(computer => computer.id === (hostId ?? "local"))
     if (!target) throw new Error("The parent agent’s computer is unavailable.")

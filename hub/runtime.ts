@@ -421,7 +421,6 @@ export class Runtime {
     if (!thread || (!assignment && realpathSync(String(thread.directory)) !== realpathSync(input.directory))) throw new Error("Save this thread in its project before running")
     const sideChat = deviceSideChat || Boolean(JSON.parse(String(thread.data)).parentThreadId)
     const source = this.store.db.prepare("SELECT archive,native_id,host,home FROM imports WHERE thread_id=?").get(input.threadId)
-    if (source && !input.participantId) throw new Error("Select a participant before replying to this chat")
     const accountId = input.modelId.split("/")[0]
     const device = accountDevice(accountId)
     let execution: { hostId: string; directory: string } | undefined
@@ -453,13 +452,20 @@ export class Runtime {
     if (input.agentMode !== undefined && (!isAcp(account) || typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
     if (isAcp(account) && (operation || input.serviceTier)) throw new Error("This Codex command is unavailable for the selected agent")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
-    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, input.computerId !== undefined, participantLabel(undefined, account.providerKind))
-    if (!member) throw new Error("Reconnect the original Codex account to resume this chat")
+    const previousRuns = [...this.runs.values()].filter(run => run.dispatched && run.threadId === input.threadId).reverse()
+    const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, candidate => {
+      if (assignment) return candidate.id === input.participantId
+      if (this.participantWorkspace(candidate.id) || (!input.participantId && source?.archive && candidate.nativeId === source.native_id)) return false
+      const previous = previousRuns.find(run => run.participantId === candidate.id)
+      if (!previous) return true
+      const folder = previous.runtimeHostId ? previous.executionDirectory : previous.request.directory
+      return (previous.runtimeHostId ?? "local") === (device?.hostId ?? "local") && folder === physicalDirectory
+    }, previousRuns.flatMap(run => run.participantId ? [run.participantId] : []), participantLabel(undefined, account.providerKind))
     if (operation?.kind === "compact" && !member.nativeId) throw new Error("Send a message before compacting this participant’s context")
     if (operation && !device) {
       // Turn overrides persist in Codex. These native commands have no environment parameter.
       const latest = [...this.runs.values()].findLast(run => run.participantId === member.id && run.dispatched)
-      if (latest?.hostId) throw new Error("Send a message on This computer before running this command locally")
+      if (latest?.hostId && !latest.runtimeHostId) throw new Error("Send a message on This computer before running this command locally")
     }
     const originalNativeId = source?.archive && member.nativeId === source.native_id ? member.nativeId : undefined
     if (originalNativeId && (device?.hostId ?? "local") !== source?.host) throw new Error("Select the original session’s computer and account")
