@@ -26,15 +26,14 @@ Make switching seamless at the workspace level while preserving execution owners
 
 ### Bring subscriptions on either computer
 
-Account ownership and execution location are separate choices. The **hub computer** is the machine running the coordinating Helios hub; a **device** is a connected remote machine. The current modes are:
+Choose an account on the computer that will run the turn. The **hub computer** is the machine running the coordinating Helios hub; a **device** is a connected remote machine. The current modes are:
 
 | Mode | Account and native session live on | Files and commands live on |
 | --- | --- | --- |
 | Local account, local work | Hub computer | Local project checkout |
 | Device-owned account | Remote device, using its own provider account | Device's mapped checkout or worker worktree |
-| **Use local account** on a device | Hub computer, using its selected Codex account | Remote checkout through a compatible Codex executor |
 
-**Settings → Agents** manages accounts on the selected computer. See [Codex accounts](hub/README.md#accounts-and-source-chats) and [Cursor and Antigravity setup](hub/README.md#cursor-and-antigravity). **Settings → Devices** connects remote computers and chooses their account mode. It also shows each device’s GitHub CLI account and can authorize HTTPS Git on that device using the local browser. Device-owned credentials and native histories stay on the device; using that device's subscription does not require copying the hub's credentials there. **Use local account** requires the remote `codex exec-server` setup described in the [hub guide](hub/README.md). Show which account supplies access and where the work executes before dispatch.
+**Settings → Agents** manages accounts on the selected computer. See [Codex accounts](hub/README.md#accounts-and-source-chats) and [Cursor and Antigravity setup](hub/README.md#cursor-and-antigravity). **Settings → Devices** connects remote computers. It also shows each device’s GitHub CLI account and can authorize HTTPS Git on that device using the local browser. Device-owned credentials and native histories stay on the device; using that device's subscription does not require copying the hub's credentials there. Earlier executor runs retain their original route for recovery. Show which account supplies access and where the work executes before dispatch.
 
 Linked local or SSH source chats retain their original history and provenance. Importing a chat does not transfer its credentials or native session ownership; these chats remain read-only unless exclusive ownership can be established.
 
@@ -44,7 +43,7 @@ Independent chats can run alongside one another. Within a shared chat, the first
 
 The current scheduler admits up to three active or uncertain runs per hub, protects a participant from overlapping runs, and prevents conflicting writers in the same workspace. Contributor assignments wait for an ordinary active turn in their chat to finish, then eligible workers can run in parallel in isolated worktrees. Parallelism means separate execution workspaces, not several agents editing the same checkout unchecked.
 
-Local workers, device-owned workers, and **Use local account** remote workers support isolated contributor worktrees and reviewed integration. Preserve the account and execution ownership of each path and surface unavailable devices. Team assignments use the selected or followed computer as the integration destination. Repeat assignments and peer questions use the worker's recorded computer and worktree.
+Local and device-owned workers support isolated contributor worktrees and reviewed integration. Preserve the account and execution ownership of each path and surface unavailable devices. Team assignments use the selected or followed computer as the integration destination. Repeat assignments and peer questions use the worker's recorded computer and worktree.
 
 Completed worker changes are captured for **Review result**. **Integrate reviewed changes** applies the approved patch to the index of a clean destination at the recorded base revision. Diverged destinations require manual integration, with the worker checkout retained. Keep assignments, approvals, results, and durable run receipts attached to the chat so reconnecting resumes observation of the original work rather than launching it again.
 

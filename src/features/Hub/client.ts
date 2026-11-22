@@ -25,14 +25,13 @@ export class HubClient implements WorkspaceRunner {
     const [devices] = await Promise.all([this.api<DeviceCatalog>("/devices"), this.refreshHosts()])
     const result: WorkspaceComputer[] = [{ id: "local", name: "This computer", directory, kind: "local", available: true }]
     for (const host of this.hosts.hosts) {
-      if (!host.accountSource) throw new Error("Restart the Helios hub to select a computer for execution.")
       const projects: NonNullable<WorkspaceComputer["projects"]> = {}
       for (const [local, identity] of this.identities) {
         const location = devices.workspaces.find(l => l.projectId === identity.id && l.hostId === host.id)
-        if (location) projects[local] = { directory: location.directory, kind: host.accountSource === "local" ? "executor" : "device" }
+        if (location) projects[local] = { directory: location.directory, kind: "device" }
       }
       const checkout = projects[directory]
-      result.push({ id: host.id, name: host.name, available: host.status === "connected",
+      result.push({ id: host.id, name: host.name, available: devices.devices.some(device => device.hostId === host.id && device.status === "connected"),
         kind: checkout?.kind ?? "device", directory: checkout?.directory ?? "", projects })
     }
     return result

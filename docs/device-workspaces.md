@@ -1,6 +1,6 @@
 # One project on multiple computers
 
-Helios keeps one logical project and shared chat in the hub. Each connected computer has its own checkout. A device-owned account keeps its credentials and native agent sessions on that device. With **Use local account**, the Codex account and native session stay on the hub and the remote executor works in the device's checkout.
+Helios keeps one logical project and shared chat in the hub. Each connected computer has its own checkout. A device-owned account keeps its credentials and native agent sessions on that device.
 
 | Computer | Example checkout | Account |
 | --- | --- | --- |
@@ -16,11 +16,11 @@ These are separate folders for the same repository, not a shared filesystem. Hel
 
 1. Open the local checkout as a Helios project.
 2. Give each remote Linux computer Git access to the project’s SSH or HTTPS origin. Install Git, Python 3 for terminals, and a Node installation that supports `fetch` and `AbortSignal.timeout`.
-3. Establish SSH access from the hub computer, including accepting the machine's host key. In **Settings → Devices**, add the SSH host or SSH alias and connect it. Helios installs its device service. For a device-owned account, choose that device in **Settings → Agents** and configure the provider there. For the Codex executor route, see the [hub guide](../hub/README.md#connected-computers). [Provider setup](user/accounts-and-models.md#connect-the-account-on-the-right-computer)
+3. Establish SSH access from the hub computer, including accepting the machine's host key. In **Settings → Devices**, add the SSH host or SSH alias and connect it. Helios installs its device service. For a device-owned account, choose that device in **Settings → Agents** and configure the provider there. [Provider setup](user/accounts-and-models.md#connect-the-account-on-the-right-computer)
 4. Open the Settings tab named for the project, choose a connected device, and click **Add device**. Alternatively, select the project in **Settings → Devices** and click **Add project**. The suggested folder is `~/Projects/<project-name>`. Helios uses a matching checkout in place or clones the repository’s default branch into a new folder. Repeat for additional computers, mapping each to the same Helios project.
 5. In the shared chat, select the computer in the titlebar and choose its account and model in the composer. The account label includes the device name. When you assign an isolated task through **Team**, the worker receives a contributor worktree.
 
-**Use local account** keeps the native session on the hub and uses the remote computer for execution. It requires a compatible Codex executor. Choose the device's account for independent subscriptions and native histories.
+New remote turns use a device-owned account. Earlier **Use local account** runs can be inspected, stopped, or reconciled using their original route.
 
 ## Sign in to GitHub on a device
 

@@ -52,7 +52,6 @@ Expand a device in **Settings → Devices** to see its active GitHub CLI account
 | --- | --- | --- |
 | Your local subscription and checkout | **This computer** and a local account | The hub computer holds the provider login and native session. The agent reads and runs commands in the selected checkout, including on follow-ups. |
 | The remote computer’s subscription | The named device and its device-owned account | The device holds its own login, native session, and checkout. Device-owned workers can use isolated worktrees. |
-| Your local subscription on remote files | **Use local account** in the device’s agent settings, configure its compatible Codex executor, then select that device | The native session and credentials stay on the hub computer. Commands and edits use the remote checkout. Team can prepare isolated contributor worktrees and integrate reviewed changes through the device service. The Codex account and native session stay on the hub. |
 
 Choose **Follow active agent** to send follow-ups to the participant’s computer and inspect its actual folder, including a worker worktree. Selecting a named computer changes the workbench and the target for the next turn. Earlier runs keep their recorded location. After a device reboot, use **Check connection** or **Retry check** to reconnect to its saved state. [Routing and reconnection](hub/README.md#connected-computers)
 

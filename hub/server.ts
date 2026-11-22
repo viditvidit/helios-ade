@@ -123,7 +123,7 @@ const server = createServer(async (request, response) => {
           case "/devices/connect": result = await devices.connect(input.hostId); break
           case "/devices/setup-project":
             result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory)
-            if (input.useDeviceAccount === true) hosts.accountSource(input.hostId, "device")
+            hosts.accountSource(input.hostId, "device")
             break
           case "/devices/bind":
             result = await devices.bind(input.projectId, input.hostId, input.directory)

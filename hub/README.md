@@ -5,7 +5,7 @@ The hub is Helios's authenticated loopback service. It persists shared project a
 ```text
 Desktop → Hub → Codex app-server
               → Cursor or Antigravity ACP
-              → SSH executor or device-owned hub
+              → device-owned hub over SSH
 ```
 
 ## Run the hub
@@ -47,7 +47,7 @@ In **Settings → Agents**, choose the computer that owns the checkout. Helios d
 
 Add an Antigravity account and choose **Install or update Antigravity**, or select an existing Antigravity CLI 1.5.12 or later. A checksum-verified release is activated after version and ACP validation. An explicit binary path or `HELIOS_ANTIGRAVITY_BIN` takes precedence over the managed runtime. Antigravity uses a private profile per account. Google account sign-in accepts the code from the browser. Enterprise and Agent Platform settings use the selected Google Cloud project and location. API keys are stored in Keychain or Linux Secret Service. Agent Platform can also use the host's Application Default Credentials.
 
-Device-owned SSH hosts run the same adapters locally. Reconnect older hosts in **Settings → Devices** to update their device hub before adding agents. The local-account SSH executor uses the Codex protocol.
+Device-owned SSH hosts run the same adapters locally. Reconnect older hosts in **Settings → Devices** to update their device hub before adding agents.
 
 ## Runs, participants, and recovery
 
@@ -76,12 +76,11 @@ See [Work on a project across computers](../docs/device-workspaces.md) for setup
 
 [Device GitHub sign-in](deviceGithub.ts) uses the saved SSH connection to run GitHub CLI under the device’s SSH user. The hub returns the account name or one-time verification code to Settings. GitHub CLI stores credentials and configures HTTPS Git on the device.
 
-- **Device-owned account.** In **Settings → Devices**, connect an existing Linux SSH host with a trusted host key. Helios packages its hub as JavaScript and runs it on the device with Git, compatible Codex, and a Node installation that supports `fetch` and `AbortSignal.timeout`. Python 3 is used for terminals and for SQLite when the device's Node lacks native SQLite. Device account credentials and native sessions stay on the device.
-- **Local account with remote execution.** Choose **Use local account** in the device's agent settings to keep the native session on the hub. Start the compatible executor on the remote machine with `codex exec-server --listen ws://127.0.0.1:4222` and configure its loopback port in Helios. If it uses capability-token authentication, set the remote token file path. The hub reads the token into memory for the connection.
-- **Routing.** A project mapping selects a checkout on each computer. Choosing a computer in the title bar selects the workbench target and the execution location for the next turn. **Follow active agent** sends the resolved computer ID for the next turn, including for SSH executors using a local account. For a device-owned account, Helios uses a participant tied to that device. Earlier runs keep their recorded locations. An unavailable device surfaces an error.
+- **Device-owned account.** In **Settings → Devices**, connect an existing Linux SSH host with a trusted host key. Helios packages its hub as JavaScript and runs it on the device with Git and a Node installation that supports `fetch` and `AbortSignal.timeout`. Python 3 is used for terminals and for SQLite when the device's Node lacks native SQLite. Device account credentials and native sessions stay on the device.
+- **Earlier executor runs.** Their original route remains available for inspection, Stop, and reconciliation. Select an account on the destination computer to send a new remote turn.
+- **Routing.** A project mapping selects a checkout on each computer. Choosing a computer in the title bar selects the workbench target and the execution location for the next turn. **Follow active agent** sends the resolved computer ID for the next turn. For a device-owned account, Helios uses a participant tied to that device. Earlier runs keep their recorded locations. An unavailable device surfaces an error.
 - **Reconnection.** The device service keeps running after SSH disconnects. After a device reboot, use **Check connection** on the host or **Retry check** for its agent runtime. Helios reuses the device's state under `~/.helios/devices/<coordinator-hub-id>/data`. Updates install a content-addressed release after active and uncertain work has been resolved. The coordinator reconnects to recorded run receipts on restart. Inspect interrupted Git and terminal operations before reconciling or restarting them. The hub stores saved SSH passwords in macOS Keychain or Linux Secret Service.
 
-For Codex prompts, the hub sends the resolved checkout and its execution environment on every turn. A turn that runs on the hub or a device-owned hub selects that process's `local` environment. **Use local account** on a device selects the registered SSH executor.
 
 ## Project preview tunnels
 

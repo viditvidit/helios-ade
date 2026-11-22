@@ -8,6 +8,11 @@ const input = JSON.parse(Buffer.from(process.argv[1], 'base64').toString('utf8')
 const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,maxBuffer:8*1024*1024,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',LC_ALL:'C'}})).stdout
 const git = (args) => run('git',['-c','core.hooksPath=/dev/null',...args],input.directory)
 async function main() {
+  if (input.command === 'health') {
+    if (process.platform !== 'linux') throw Error('This workspace adapter supports Linux devices')
+    await run('git', ['--version'])
+    return {}
+  }
   if(input.command==='probe') {
     if(process.platform!=='linux') throw Error('This workspace adapter supports Linux devices')
     const version=(await run(input.codex,['--version'])).trim()

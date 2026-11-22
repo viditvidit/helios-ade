@@ -298,7 +298,7 @@ export class Runtime {
           serviceTiers?: { id: string }[]; additionalSpeedTiers?: string[]; defaultServiceTier?: string
         }[]; nextCursor: string | null } = await rpc.inspect("model/list", { cursor }, deadline)
         for (const model of page.data.filter(m => !m.hidden)) {
-          const entry = { id: `${account.id}/${model.model}`, name: model.displayName, provider: account.name,
+          const entry = { id: `${account.id}/${model.model}`, name: model.displayName, provider: account.name, providerKind: account.providerKind, capabilities: { modes: [], readOnlyPlan: true, nativeChatOperations: true, skills: true },
             reasoningEfforts: model.supportedReasoningEfforts?.map(option => option.reasoningEffort),
             defaultReasoningEffort: model.defaultReasoningEffort,
             supportsFast: model.serviceTiers?.some(tier => tier.id === "priority") || model.additionalSpeedTiers?.includes("fast"),
@@ -426,16 +426,15 @@ export class Runtime {
     const device = accountDevice(accountId)
     let execution: { hostId: string; directory: string } | undefined
     if (input.computerId === undefined) {
-      execution = device ? this.devices!.location(input.threadId, device.hostId) : this.executionHosts?.location(input.threadId)
+      execution = device ? this.devices!.location(input.threadId, device.hostId) : undefined
     } else {
       const host = input.computerId === "local" ? undefined : this.executionHosts?.host(input.computerId)
       if (input.computerId !== "local" && !host) throw new Error("Selected computer unavailable")
-      const accountHost = host?.accountSource === "device" ? host.id : undefined
-      if (device?.hostId !== accountHost) throw new Error("The selected account does not match this computer’s configuration. Refresh Devices and select its account.")
+      const accountHost = host?.id
+      if (device?.hostId !== accountHost) throw new Error("Select an account on the computer where this turn will run.")
       if (host) execution = this.devices!.location(input.threadId, host.id)
     }
     const physicalDirectory = execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? input.directory
-    if (operation && execution && !device) throw new Error("This chat command needs local execution or a device-owned account")
     if (device && (operation || input.serviceTier || sideChat) && this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
     const conflicts = [...this.runs.values()].filter(run => {
       if (!activeRun(run.state)) return false
@@ -451,7 +450,6 @@ export class Runtime {
     if (!account || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")
     if (input.mode === "plan" && isAcp(account)) throw new Error("This agent does not support Helios read-only Plan. Select a native mode instead.")
-    if (isAcp(account) && execution && !device) throw new Error("Cursor and Antigravity require a device-owned agent on remote computers")
     if (input.agentMode !== undefined && (!isAcp(account) || typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
     if (isAcp(account) && (operation || input.serviceTier)) throw new Error("This Codex command is unavailable for the selected agent")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
