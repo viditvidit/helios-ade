@@ -1,3 +1,4 @@
+import type { TerminalRoutes } from "@/features/Terminal/TerminalPane"
 import { projectVisible, type ProjectFolder } from "@/shared/hub"
 import { localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { open } from "@tauri-apps/plugin-dialog"
@@ -82,6 +83,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [projectDialog, setProjectDialog] = useState<{ action: "rename" | "folders" | "delete"; directory: string; trigger: HTMLElement }>()
   const [folderRefresh, setFolderRefresh] = useState(0)
   const folderSave = useRef<{ directory: string; folders: ProjectFolder[]; resolve: () => void; reject: (error: unknown) => void }>(undefined)
+  const terminalRoutes = useRef(new Map<string, TerminalRoutes>())
   const [terminalDocks, setTerminalDocks] = useState<ReadonlySet<string>>(new Set())
   const [opening, setOpening] = useState(false)
   const [folderError, setFolderError] = useState("")
@@ -163,6 +165,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
   const terminal = activeId ? terminalDocks.has(activeId) : false
+  const routes = useMemo(() => activeId ? terminalRoutes.current.get(activeId) ?? new Map() : new Map(), [activeId])
+  useEffect(() => { if (activeId) terminalRoutes.current.set(activeId, routes) }, [activeId, routes])
   const inheritedWorkspace = useWorkspaceAccess()
   const offlineWorkspace = useMemo(() => selectedFolder && directory && selectedHostId === "local"
     ? localFolderAccess(inheritedWorkspace, directory, selectedFolder) : undefined, [inheritedWorkspace, directory, selectedFolder, selectedHostId])
@@ -469,6 +473,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     inflight.current.get(id)?.abort()
     inflight.current.delete(id)
     setRunning(new Set(inflight.current.keys()))
+    const shells = [...terminalRoutes.current.get(id)?.values() ?? []].flatMap(group => group.shells)
+    terminalRoutes.current.delete(id)
     setTerminalDocks((docks) => new Set([...docks].filter((sessionId) => sessionId !== id)))
     setDesktop((state) => editProject(state, directory, (current) => deleteSession(current, id)))
     setChatDialog(undefined)
@@ -476,7 +482,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (isTauri()) {
       const target = desktop.projects.find((project) => project.directory === directory)?.sessions.find((session) => session.id === id)
       const browserTabs = target ? workbenchTabs(target).filter((tab) => tab.kind === "browser") : []
-      void Promise.allSettled([...browserTabs.map((tab) => discardBrowser(tab.id)), invoke("terminal_discard", { sessionId: id })]).then((results) => {
+      void Promise.allSettled([...browserTabs.map((tab) => discardBrowser(tab.id)), ...shells.map(shell => shell.close?.()), invoke("terminal_discard", { sessionId: id })]).then((results) => {
         if (results.some((result) => result.status === "rejected")) setCleanupError(true)
       })
     }
@@ -706,7 +712,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session.id)}
                       loading={connecting || opening || source.loading}
-                      sidePane={sidePane} terminal={terminal} workingTree={workingTree}
+                      sidePane={sidePane} terminal={terminal} terminalRoutes={routes} workingTree={workingTree}
                        workbenchReview={reviewChat && reviewWorkspace ? { files: reviewChat.files, workspace: reviewWorkspace, workingTree: reviewTree } : undefined}
                       sideChats={relatedChats}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}

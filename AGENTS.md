@@ -71,6 +71,7 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 ## UI rules
 
 - Reuse Helios's components, theme tokens, and patterns, including established uses of gradients, shadows, and borders. Check that new UI works in light and dark themes and that focused, active, and disabled controls are distinguishable.
+- Keep terminal tabs scoped to the chat and checkout. Switching tabs or hiding the dock preserves the shell.
 - Keep the composer prompt and dock free of focus rings. Keep common actions within reach and use concise labels. Match the surrounding screen's spacing and controls when changing a feature.
 - Give icon controls accessible names. Use visible labels or inline descriptions for information people need.
 - Show plans, work details, and results next to the conversation or workspace action they belong to. Keep approvals and pending questions visible until resolved. Preserve drafts, run identity, and workspace selection during navigation and reconnects.

@@ -44,7 +44,7 @@ type TitlebarProps = {
 
 export function Titlebar({ workspaceKey, computerSelector, project, session, workingTree, running, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, onSideChatAction, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
   const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
-  const title = chat?.title ?? (project ? "Sessions" : "Workspace")
+  const title = chat?.title ?? (session ? "New session" : project ? "Sessions" : "Workspace")
   const titleClip = useRef<HTMLSpanElement>(null)
 
   useLayoutEffect(() => {

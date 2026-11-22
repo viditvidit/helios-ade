@@ -11,3 +11,5 @@ Attached chats open in their parent’s workbench when the parent is available i
 ## Side chats
 
 Side chats store their Helios parent ID in the same project. They open in the parent’s workbench. Linked Codex side chats continue to resolve their parent by source identity. Deleting a parent preserves its Helios side chats as separate sessions.
+
+Spotlight groups commands above chats and shows keyboard shortcuts below the results.
