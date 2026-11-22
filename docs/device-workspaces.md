@@ -33,6 +33,7 @@ The computer selector appears immediately before the branch control. It lists sa
 - **Follow active agent**: inspect the selected participant's execution workspace, including its worker worktree when present.
 - **This computer**: choose the original project folder or an additional local folder.
 - **A named computer**: choose a registered folder on that computer.
+  Sending a follow-up from another folder on the same computer uses a participant for that checkout. Returning to the original folder resumes its saved native session when compatible.
 - **Manage devices…**: open Settings directly to Devices.
 
 The selection changes files, diffs, branch operations, terminals, and preview routing. A named computer also sets the execution target for the next turn, using its account setting in Devices. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist.
