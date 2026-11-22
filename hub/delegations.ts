@@ -126,12 +126,12 @@ export class Delegations {
     return this.view(task)
   }
 
-  private checkout(threadId: string, computerId: string, localDirectory: string) {
-    if (computerId === "local") return realpathSync(localDirectory)
+  private checkout(threadId: string, computerId: string, localDirectory: string, folder?: string) {
+    if (computerId === "local") return realpathSync(folder === undefined ? localDirectory : this.store.threadFolder(threadId, "local", folder))
     const device = this.runtime.devices?.connection(computerId)
     if (device?.status !== "connected") throw new Error("The selected computer is unavailable")
     if (device.catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect the selected computer to update its agent service")
-    return this.runtime.devices!.location(threadId, computerId).directory
+    return this.runtime.devices!.location(threadId, computerId, folder).directory
   }
 
   private finish(task: Delegation, result: string) {
@@ -183,7 +183,7 @@ export class Delegations {
       if (parent?.state === "uncertain") throw new Error("Reconcile the originating turn first")
       if ((!parent || parent.stopRequested || parent.state !== "completed") && !task.resumeApproved) throw new Error("The originating turn did not complete")
       const { computerId, directory } = task.parent
-      if (this.checkout(task.parentThreadId, computerId!, directory) !== task.parentDirectory) throw new Error("The parent checkout changed")
+      if (this.checkout(task.parentThreadId, computerId!, directory, task.parent.projectFolder) !== task.parentDirectory) throw new Error("The parent checkout changed")
       this.runtime.start({ ...task.parent, prompt: "The delegated task has settled. Review its result and continue the original request if appropriate." })
       task.continuation = "sent"
       task.continuationError = undefined

@@ -8,7 +8,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { activeRun } from "../src/shared/runtime.ts"
 import type { RunView } from "../src/shared/runtime.ts"
 import { validateProjects } from "../src/shared/hub.ts"
-import type { HubCommand, HubSnapshot, SavedProject } from "../src/shared/hub.ts"
+import type { HubCommand, HubSnapshot, ProjectFolder, SavedProject } from "../src/shared/hub.ts"
 
 export class Conflict extends Error {}
 
@@ -39,9 +39,12 @@ export class Store {
       PRAGMA user_version=1;`)
     OrchestrationStore.threadColumns(db)
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "parent_native_id")) this.db.exec("ALTER TABLE imports ADD COLUMN parent_native_id TEXT")
+    if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "source_directory")) this.db.exec("ALTER TABLE imports ADD COLUMN source_directory TEXT")
     const fields = this.db.prepare("PRAGMA table_info(projects)").all()
     if (!fields.some(row => row.name === "registration")) this.db.exec("ALTER TABLE projects ADD COLUMN registration TEXT")
     if (!fields.some(row => row.name === "agent_defaults")) this.db.exec("ALTER TABLE projects ADD COLUMN agent_defaults TEXT")
+    if (!fields.some(row => row.name === "name")) this.db.exec("ALTER TABLE projects ADD COLUMN name TEXT")
+    if (!fields.some(row => row.name === "folders")) this.db.exec("ALTER TABLE projects ADD COLUMN folders TEXT")
     this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('hub_id',?)").run(randomUUID())
     this.hubId = String(this.db.prepare("SELECT value FROM metadata WHERE key='hub_id'").get()!.value)
   }
@@ -54,14 +57,16 @@ export class Store {
     const revision = Number((this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS revision FROM events").get()!).revision)
     const projects = this.db.prepare("SELECT * FROM projects ORDER BY rowid").all().map(row => ({
       id: String(row.id), workspaceId: String(row.workspace_id), hostId: String(row.host_id), directory: String(row.directory),
-      registration: row.registration === "suggested" ? "suggested" as const : "added" as const,
+      registration: row.registration === "removed" ? "removed" as const : row.registration === "suggested" ? "suggested" as const : "added" as const,
+      name: row.name ? String(row.name) : undefined,
+      folders: row.folders ? JSON.parse(String(row.folders)) : undefined,
       agentDefaults: row.agent_defaults ? JSON.parse(String(row.agent_defaults)) : undefined,
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
     for (const p of projects) for (const thread of p.sessions) {
-      const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home,archive,provider FROM imports WHERE thread_id=?").get(thread.id)
+      const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home,archive,provider,source_directory FROM imports WHERE thread_id=?").get(thread.id)
       if (imported) {
-        thread.importInfo = { providerKind: String(imported.provider), sourceHost: String(imported.host), sourceHome: String(imported.home), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: imported.archive ? "resumed" : "history-only" }
+        thread.importInfo = { providerKind: String(imported.provider), sourceHost: String(imported.host), sourceHome: String(imported.home), ...(imported.source_directory ? { sourceDirectory: String(imported.source_directory) } : {}), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: imported.archive ? "resumed" : "history-only" }
         if (imported.host !== "local") { const host = this.db.prepare("SELECT data FROM hosts WHERE id=?").get(imported.host); thread.importInfo.sourceName = host ? JSON.parse(String(host.data)).name : "Unavailable source" }
         thread.turns = []
       }
@@ -80,6 +85,23 @@ export class Store {
       AND NOT EXISTS(SELECT 1 FROM device_workspaces w WHERE w.project_id=p.id)
       THEN 'suggested' ELSE 'added' END WHERE registration IS NULL`)
   }
+  projectFolders(projectId: string, hostId: string): string[] {
+    const project = this.db.prepare("SELECT directory,folders FROM projects WHERE id=?").get(projectId)
+    if (!project) return []
+    const registered = (JSON.parse(String(project.folders ?? "[]")) as ProjectFolder[])
+      .filter(folder => folder.hostId === hostId).map(folder => folder.directory)
+    const origin = hostId === "local" ? project.directory :
+      this.db.prepare("SELECT directory FROM device_workspaces WHERE project_id=? AND host_id=?").get(projectId, hostId)?.directory
+    return [...new Set(origin ? [String(origin), ...registered] : registered)]
+  }
+
+  threadFolder(threadId: string, hostId: string, selected?: string) {
+    const row = this.db.prepare("SELECT project_id FROM threads WHERE id=?").get(threadId)
+    const folders = row ? this.projectFolders(String(row.project_id), hostId) : []
+    if (selected !== undefined ? !folders.includes(selected) : !folders.length) throw new Error("Choose an available project folder on the selected computer")
+    return selected ?? folders[0]
+  }
+
   save(command: HubCommand): HubSnapshot {
     if (!command || typeof command.id !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(command.id) || !Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) throw new Error("Invalid command")
     validateProjects(command.projects)
@@ -116,12 +138,12 @@ export class Store {
       for (const row of this.db.prepare("SELECT id FROM threads").all()) if (!keep.has(String(row.id))) this.orchestration.removeThread(String(row.id))
       const nextProjects = new Set(projects.map(project => project.id))
       for (const row of this.db.prepare("SELECT id FROM projects").all()) if (!nextProjects.has(String(row.id))) this.db.prepare("DELETE FROM projects WHERE id=?").run(row.id)
-      const project = this.db.prepare(`INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults) VALUES (?,?,?,?,?,?)
+      const project = this.db.prepare(`INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults,name,folders) VALUES (?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id,host_id=excluded.host_id,directory=excluded.directory,
-        registration=excluded.registration,agent_defaults=excluded.agent_defaults`)
+        registration=excluded.registration,agent_defaults=excluded.agent_defaults,name=excluded.name,folders=excluded.folders`)
       const runIds = new Set(this.runtimeTurns().map(run => run.id))
       for (const p of projects) {
-        project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? current.projects.find(old => old.id === p.id)?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null)
+        project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? current.projects.find(old => old.id === p.id)?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null, p.name ?? null, p.folders?.length ? JSON.stringify(p.folders) : null)
         for (const t of p.sessions) this.writeThread({ ...t, turns: t.turns.filter(turn => !runIds.has(turn.id)) }, p.id)
       }
       this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(projects), Date.now())

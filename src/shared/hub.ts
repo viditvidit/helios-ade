@@ -2,7 +2,16 @@ import type { Change, Mode, TranscriptPart } from "./runner.js"
 
 export type SavedTurn = { steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; startedAt?: number; error?: string; stopped?: true }
 export type SavedThread = { agentMode?: string; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
-export type ProjectPreferences = { registration?: "added" | "suggested"; agentDefaults?: Record<string, string> }
+export type ProjectFolder = { hostId: string; directory: string }
+export type ProjectPreferences = {
+  registration?: "added" | "suggested" | "removed"
+  name?: string
+  folders?: ProjectFolder[]
+  agentDefaults?: Record<string, string>
+}
+export function projectVisible(project: ProjectPreferences) {
+  return project.registration === undefined || project.registration === "added"
+}
 export type SavedProject = ProjectPreferences & { id: string; workspaceId: string; hostId: string; directory: string; sessions: SavedThread[] }
 export type HubSnapshot = { hubId: string; revision: number; projects: SavedProject[] }
 export type HubCommand = { id: string; expectedRevision: number; projects: SavedProject[] }
@@ -24,7 +33,21 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
   for (const input of array(value)) {
     const p = object(input); id(p.id); id(p.workspaceId); string(p.hostId); string(p.directory)
     if (p.hostId !== "local" || !String(p.directory).startsWith("/")) throw new Error("Only absolute local workspace paths are supported")
-    if (p.registration !== undefined && p.registration !== "added" && p.registration !== "suggested") throw new Error("Invalid project registration")
+    if (p.registration !== undefined && p.registration !== "added" && p.registration !== "suggested" && p.registration !== "removed") throw new Error("Invalid project registration")
+    if (p.name !== undefined && (typeof p.name !== "string" || !p.name.trim() || p.name.length > 120)) throw new Error("Invalid project name")
+    if (p.folders !== undefined) {
+      const folders = array(p.folders)
+      if (folders.length > 64) throw new Error("A project can have up to 64 additional folders")
+      const seen = new Set<string>()
+      for (const item of folders) {
+        const { hostId, directory } = object(item)
+        if (typeof hostId !== "string" || !/^[\w-]{1,120}$/.test(hostId) ||
+            typeof directory !== "string" || !directory.startsWith("/") || directory.includes("\0")) throw new Error("Invalid project folder")
+        const key = hostId + "\0" + directory
+        if (seen.has(key) || (hostId === "local" && directory === p.directory)) throw new Error("Duplicate project folder")
+        seen.add(key)
+      }
+    }
     if (p.agentDefaults !== undefined) for (const [computer, model] of Object.entries(object(p.agentDefaults))) {
       if (!/^[\w-]{1,120}$/.test(computer) || typeof model !== "string" || !/^[\w:-]+\/.+$/.test(model) || model.length > 8192) throw new Error("Invalid project agent default")
     }

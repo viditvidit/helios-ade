@@ -104,13 +104,17 @@ export class ProviderHistory {
     } finally { await agent.close() }
   }
 
-  async sync(input: { accountIds: string[]; directory?: string; expectedRevision: number }) {
-    if (!Number.isSafeInteger(input.expectedRevision) || !Array.isArray(input.accountIds) || input.accountIds.length > 32 ||
+  private async scan(input: { accountIds: string[]; directory?: string }) {
+    if (!Array.isArray(input.accountIds) || input.accountIds.length > 32 ||
       input.accountIds.some(id => typeof id !== "string") || (input.directory !== undefined && (typeof input.directory !== "string" || !isAbsolute(input.directory)))) throw new Error("Invalid history refresh")
-    const db = this.store.db
-    const projects = this.store.snapshot().projects
-    const targets = projects.filter(project => project.registration !== "suggested" && (!input.directory || project.directory === input.directory))
+    const targets = this.store.db.prepare("SELECT id,directory FROM projects WHERE registration IS NULL OR registration='added'").all()
+      .filter(project => !input.directory || project.directory === input.directory)
+      .map(project => ({ id: String(project.id), directory: String(project.directory) }))
     const warnings: string[] = []
+    const localFolders = new Map<string, string>()
+    for (const target of targets) for (const path of this.store.projectFolders(target.id, "local")) {
+      if (!localFolders.has(path)) localFolders.set(path, target.id)
+    }
     const sources = await Promise.all([...new Set(input.accountIds)].map(async id => {
       const remote = accountDevice(id)
       const account = remote ? this.runtime.devices?.accounts().find(row => row.id === id) : this.runtime.accounts().find(row => row.id === id)
@@ -123,32 +127,49 @@ export class ProviderHistory {
           const rows = await Promise.all(found.chats.map(async chat => {
             const cwd = await realpath(chat.directory).catch(() => undefined)
             if (!cwd || !(await stat(cwd).catch(() => undefined))?.isDirectory()) return
-            const target = targets.find(p => p.directory === cwd)
-            if (target) return { id, host, provider, home: found.home, chat, target: target.id }
+            const target = localFolders.get(cwd)
+            if (target) return { id, host, provider, home: found.home, chat: { ...chat, directory: cwd }, target }
           }))
           return rows.flatMap(row => row ? [row] : [])
         }
-        return (await Promise.all(targets.map(async project => {
-          const mapping = db.prepare("SELECT directory FROM device_workspaces WHERE project_id=? AND host_id=?").get(project.id, host)
-          if (!mapping) return []
-          const cwd = String(mapping.directory)
+        const remoteFolders = new Map<string, string>()
+        for (const target of targets) for (const path of this.store.projectFolders(target.id, host)) {
+          if (!remoteFolders.has(path)) remoteFolders.set(path, target.id)
+        }
+        return (await Promise.all([...remoteFolders].map(async ([cwd, target]) => {
           const found = await this.runtime.devices!.call<Awaited<ReturnType<ProviderHistory["discover"]>>>(host, "/device/imports/discover", { accountId: remote.accountId, cwd })
-          return found.chats.filter(chat => chat.directory === cwd).map(chat => ({ id, host, provider, home: found.home, chat, target: project.id }))
+          return found.chats.filter(chat => chat.directory === cwd).map(chat => ({ id, host, provider, home: found.home, chat, target }))
         }))).flat()
       } catch (error) { warnings.push(`${account.name}: ${String(error instanceof Error ? error.message : error)}`); return [] }
     }))
+    const db = this.store.db
+    const candidates = sources.flat().filter(({ id, host, provider, home, chat }) =>
+      !db.prepare("SELECT 1 FROM orchestration_provider_threads WHERE account_id=? AND native_id=?").get(id, chat.nativeId) &&
+      !db.prepare("SELECT 1 FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, home, chat.nativeId))
+    return { candidates, warnings }
+  }
+
+  async preview(input: { accountIds: string[]; directory?: string }) {
+    const { candidates, warnings } = await this.scan(input)
+    return { count: candidates.length, warnings }
+  }
+
+  async sync(input: { accountIds: string[]; directory?: string; expectedRevision: number }) {
+    if (!Number.isSafeInteger(input.expectedRevision)) throw new Error("Invalid history revision")
+    const { candidates, warnings } = await this.scan(input)
+    const db = this.store.db
     db.exec("BEGIN IMMEDIATE")
     try {
       if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during history refresh")
       let changed = false
-      for (const source of sources.flat().slice(0, 1000)) {
+      for (const source of candidates.slice(0, 1000)) {
         const { id: accountId, host, provider, home, chat, target } = source
         if (db.prepare("SELECT 1 FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=? AND p.native_id=?").get(accountId, chat.nativeId) ||
           db.prepare("SELECT 1 FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, home, chat.nativeId)) continue
         const id = `${provider}-${provider === "codex" ? identity(host, home, chat.nativeId) : identity(host, accountId, chat.nativeId)}`
         this.store.writeThread({ id, title: chat.title, mode: "plan", turns: [], files: [], updatedAt: chat.updatedAt }, target)
-        db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id) VALUES (?,?,?,?,?,'',?,?)")
-          .run(id, provider, host, home, chat.nativeId, JSON.stringify(chat.gaps), chat.parentNativeId ?? null)
+        db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id,source_directory) VALUES (?,?,?,?,?,'',?,?,?)")
+          .run(id, provider, host, home, chat.nativeId, JSON.stringify(chat.gaps), chat.parentNativeId ?? null, chat.directory)
         changed = true
       }
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
@@ -168,9 +189,7 @@ export class ProviderHistory {
       const account = (remote ? this.runtime.devices?.accounts() ?? [] : this.runtime.accounts()).find(account =>
         account.providerKind === provider && account.home === home && (account.hostId ?? "local") === host)
       if (!account) throw new Error("Connect this chat’s source account")
-      const mapping = remote ? this.store.db.prepare("SELECT directory FROM device_workspaces WHERE project_id=? AND host_id=?").get(row.project_id, host) : row
-      if (!mapping) throw new Error("Map the original source checkout first")
-      const cwd = String(mapping.directory)
+      const cwd = row.source_directory ? String(row.source_directory) : this.store.threadFolder(id, String(host))
       const transcript = remote ? await this.runtime.devices!.call<SourceChat>(String(host), "/device/imports/read", { accountId: accountDevice(account.id)!.accountId, cwd, nativeId }) :
         await this.replay(account.id, cwd, String(nativeId))
       const artifact = this.store.putArtifact(Buffer.from(JSON.stringify(transcript)))
