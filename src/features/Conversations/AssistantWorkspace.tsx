@@ -1,6 +1,6 @@
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { antigravityPlanCommand } from "@/shared/runtime"
-import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, PlusSignIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, GitPullRequestIcon, PlusSignIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import { useToast } from "@/components/ui/toast"
@@ -42,6 +42,7 @@ type Props = {
   openDelegation?: (id: string) => void
   delegationComputerName?: (id: string) => string
   directory: string
+  projectSelector?: ReactNode
   branch?: string
   session: Session
   runner?: WorkspaceRunner
@@ -66,7 +67,7 @@ type Props = {
   isSideChat?: boolean
 }
 
-export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
+export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
@@ -190,9 +191,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
 
   const identity = <header className="thread-heading">
     <HeliosMark cubesOnly size={88} loading={loading || running} monochrome={sideChat} />
-    <h1>{sideChat ? "Side chat" : "Start a session"}</h1>
+    <h1>{sideChat ? "Side chat" : <>What do you want to build in {projectSelector ?? projectName(directory)}?</>}</h1>
     <div className="session-metadata">
-      <span title={computer?.directory || directory}><Icon icon={Folder01Icon} size={15} />{projectName(computer?.directory || directory)}</span>
       {branch && <WorkspaceBranch branch={branch} />}
       <span><Icon icon={ComputerTerminal01Icon} size={14} />{workspaceAccess.label(directory)}</span>
     </div>
@@ -230,7 +230,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       restoreFocus={() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus()} />}
     <div className="chat-composer">
       {queued && <div className="flex items-center gap-2 px-3 pt-2 text-xs">
-        <span className="flex-1 truncate" title={queued.prompt}>Queued · {queued.prompt}</span>
+        <span className="flex-1 truncate">Queued · {queued.prompt}</span>
         {!running && <Button type="button" size="xs" variant="ghost" onClick={() => edit({ draft: queued.prompt, queued: undefined })}>Restore to composer</Button>}
         <Button type="button" size="xs" variant="ghost" onClick={() => edit({ queued: undefined })}>Remove</Button>
       </div>}
@@ -288,10 +288,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           }} />
         <InputGroupAddon align="block-end" className="composer-toolbar" role="group" aria-label="Prompt controls">
           <InputGroupButton type="button" className="composer-attach" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
-            aria-label="Attach files" title="Attach files" onClick={() => picker.current?.click()}><Icon icon={PlusSignIcon} /></InputGroupButton>
+            aria-label="Attach files" onClick={() => picker.current?.click()}><Icon icon={PlusSignIcon} /></InputGroupButton>
           {native ? <Select value={agentMode ?? "__default"} disabled={running}
             onValueChange={value => edit({ mode: "build", agentMode: value === "__default" ? undefined : value })}>
-            <SelectTrigger size="sm" className="composer-select" aria-label="Native mode and permissions" title="Uses the provider’s permissions"><SelectValue /></SelectTrigger>
+            <SelectTrigger size="sm" className="composer-select" aria-label="Native mode and permissions"><SelectValue /></SelectTrigger>
             <SelectContent position="popper"><SelectItem value="__default">Provider default</SelectItem>
               {nativeModes.map(mode => <SelectItem key={mode.id} value={mode.id}>{mode.name} · Native</SelectItem>)}
             </SelectContent>
@@ -301,13 +301,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           </Select>}
           {!native && <Select value={session.mode === "plan" ? "ask" : session.permission ?? "ask"} disabled={running || session.mode === "plan" || !commandModel}
             onValueChange={permission => edit({ permission: permission as CodexPermission })}>
-            <SelectTrigger size="sm" className="composer-select" aria-label="Codex permissions" title={session.mode === "plan" ? "Read-only Plan uses Ask permissions" : "Codex permissions"}>
+            <SelectTrigger size="sm" className="composer-select" aria-label="Codex permissions" aria-description={session.mode === "plan" ? "Read-only Plan uses Ask permissions" : undefined}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper"><SelectGroup>
-              <SelectItem value="ask" title="Use workspace access and ask before going outside it">Ask</SelectItem>
-              <SelectItem value="auto" title="Use workspace access without prompting for escalation">Auto (sandboxed)</SelectItem>
-              <SelectItem value="full" title="Run without workspace or network sandboxing">Full access</SelectItem>
+              <SelectItem value="ask" aria-description="Use workspace access and ask before going outside it">Ask</SelectItem>
+              <SelectItem value="auto" aria-description="Use workspace access without prompting for escalation">Auto (sandboxed)</SelectItem>
+              <SelectItem value="full" aria-description="Run without workspace or network sandboxing">Full access</SelectItem>
             </SelectGroup></SelectContent>
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
@@ -317,9 +317,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
           {running
-            ? <InputGroupButton className="composer-action" size="icon-sm" variant="default" aria-label="Stop turn" title="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>
+            ? <InputGroupButton className="composer-action" size="icon-sm" variant="default" aria-label="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>
             : <InputGroupButton className="composer-action" size="icon-sm" variant="default" type="submit" disabled={!canSend}
-                title={deviceMention ? "Review delegation" : runner ? "Send prompt" : "Runner disconnected"} aria-label={deviceMention ? "Review delegation" : "Send prompt"}><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
+                aria-label={deviceMention ? "Review delegation" : "Send prompt"} aria-description={!runner ? "Runner disconnected" : undefined}><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
         </InputGroupAddon>
       </form>
     </div>

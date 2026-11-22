@@ -100,7 +100,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
   const shortcuts = [
     ["Open settings", modifier, ","],
     ["Open project", modifier, "Shift", "O"],
-    ["New session", modifier, "T"],
+    ["New session", modifier, "N"],
     ["Open command palette", modifier, "K"],
     ["Toggle left sidebar", modifier, "B"],
     ["Toggle right sidebar", modifier, modifier === "⌘" ? "⌥" : "Alt", "B"],
@@ -146,7 +146,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 <SettingRow title="Theme" description="System follows your operating system appearance.">
                   <RadioGroup.Root className="settings-theme" aria-label="Theme" orientation="horizontal" value={prefs.theme}
                     onValueChange={(theme) => update({ theme: theme as typeof prefs.theme })}>
-                    {themes.map(({ value, label, icon }) => <RadioGroup.Item key={value} value={value} aria-label={label} title={label}>
+                    {themes.map(({ value, label, icon }) => <RadioGroup.Item key={value} value={value} aria-label={label}>
                       <Icon icon={icon} size={16} />
                     </RadioGroup.Item>)}
                   </RadioGroup.Root>

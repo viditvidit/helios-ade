@@ -1,14 +1,16 @@
-import { projectVisible } from "@/shared/hub"
+import { projectVisible, type ProjectFolder } from "@/shared/hub"
 import { localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { open } from "@tauri-apps/plugin-dialog"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Alert02Icon } from "@hugeicons/core-free-icons"
 import { useDefaultLayout } from "react-resizable-panels"
+import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { useSourceChat } from "@/features/Hub/useSourceChat"
 import { SideChatPane } from "@/features/Hub/SideChatPane"
+import { ProjectFoldersDialog, type ProjectFolderClient } from "@/features/Hub/ProjectFoldersDialog"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
@@ -16,11 +18,13 @@ import { Label } from "@/components/ui/label"
 import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { SettingsPage, type SettingsPanels } from "@/features/Settings/SettingsPage"
+import { ProjectRenameDialog } from "@/features/Settings/ProjectRenameDialog"
 import type { SettingsSection } from "@/features/Settings/sections"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
 import { closeBrowser, discardBrowser, useWorkingTree, workingTreeChangeCount } from "@/features/Workbench"
-import { Sidebar, Titlebar } from "./DesktopChrome"
+import { Titlebar } from "./DesktopChrome"
+import { ProjectSidebar } from "./ProjectSidebar"
 import { ComputerSelector } from "./ComputerSelector"
 import type { WorkspaceComputer } from "@/shared/hosts"
 import type { ChatOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
@@ -32,7 +36,7 @@ import {
   addProject, addSession, closeSession, deleteSession, editProject, editSession, loadDesktop,
   openSession, saveDesktop, SessionSearch, sideChatParent, uid, workbenchTabs,
 } from "@/features/Sessions"
-import type { Project, Session, ThreadAction, Turn } from "@/features/Sessions"
+import { projectName, type Project, type Session, type ThreadAction, type Turn } from "@/features/Sessions"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { activeRun } from "@/shared/runtime"
 import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, selectWorkbenchTab, workbenchTabOrder } from "@/features/Sessions/workspaceState"
@@ -49,11 +53,14 @@ function chatVisible(chat: Session, showAgentNativeThreads: boolean) {
   return showAgentNativeThreads || !chat.importInfo || chat.turns.some(turn => !turn.id.startsWith("import-"))
 }
 
-export function Desktop({ runner, initialState, persistence, settingsPanels, runtimeRequests, readSource, connecting = false }: {
+type SaveProjectFolders = (directory: string, folders: ProjectFolder[]) => Promise<void>
+
+export function Desktop({ runner, initialState, persistence, projectFolderClient, settingsPanels, runtimeRequests, readSource, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void> }
-  settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, hostId?: string) => SettingsPanels
+  projectFolderClient?: ProjectFolderClient
+  settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, hostId?: string) => SettingsPanels
   runtimeRequests?: (threadId: string) => ReactNode
   readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
@@ -72,6 +79,9 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const mainRef = useRef<HTMLElement>(null)
   const [chatDialog, setChatDialog] = useState<{ kind: "rename" | "delete"; directory: string; id: string; title: string }>()
   const [chatName, setChatName] = useState("")
+  const [projectDialog, setProjectDialog] = useState<{ action: "rename" | "folders" | "delete"; directory: string; trigger: HTMLElement }>()
+  const [folderRefresh, setFolderRefresh] = useState(0)
+  const folderSave = useRef<{ directory: string; folders: ProjectFolder[]; resolve: () => void; reject: (error: unknown) => void }>(undefined)
   const [terminalDocks, setTerminalDocks] = useState<ReadonlySet<string>>(new Set())
   const [opening, setOpening] = useState(false)
   const [folderError, setFolderError] = useState("")
@@ -108,7 +118,9 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const [followRetry, setFollowRetry] = useState(0)
   const [reviewChatId, setReviewChatId] = useState<string>()
   const remote = selectedComputer && selectedComputer.kind !== "local"
-  const visibleProjects = desktop.projects.filter(p => projectVisible(p) && (!remote || selectedComputer.projects?.[p.directory]))
+  const registeredProjects = desktop.projects.filter(projectVisible)
+  const visibleProjects = remote ? registeredProjects.filter(p => selectedComputer.projects?.[p.directory]) : registeredProjects
+  const dialogProject = registeredProjects.find(p => p.directory === projectDialog?.directory)
   const project = visibleProjects.find(item => item.directory === desktop.directory)
   const chatProject = useMemo(() => project && (showAgentNativeThreads ? project : {
     ...project, sessions: project.sessions.filter(chat => chatVisible(chat, false)),
@@ -130,7 +142,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
       })
     }).catch(error => { if (!cancelled) setFolderError(String(error)) })
     return () => { cancelled = true }
-  }, [runner, settingsOpen, selectedHostId, selectedFolder, desktop.directory, projectFolders])
+  }, [runner, settingsOpen, selectedHostId, selectedFolder, desktop.directory, projectFolders, folderRefresh])
   const directory = project?.directory
   const visibleSelection = chatProject?.sessions.find(chat => chat.id === project?.active)
   const drafting = Boolean(chatProject && (desktop.draftDirectory === directory || !chatProject.sessions.length ||
@@ -244,23 +256,37 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   }, [activeId, directory, draft])
 
   useEffect(() => {
+    // The dialog confirms folders only after this snapshot reaches its storage owner.
+    const pending = folderSave.current
+    const receipt = pending && desktop.projects.some(project => project.directory === pending.directory && project.folders === pending.folders)
+      ? pending : undefined
+    if (receipt) folderSave.current = undefined
+
     function save() {
       function saveDevice(hubConnected: boolean, hubError = "") {
         try {
           saveDesktop(desktop, hubConnected)
           setStorageError(hubError)
+          if (!persistence) receipt?.resolve()
         } catch (error) {
           const deviceError = error instanceof DOMException && error.name === "QuotaExceededError"
             ? hubConnected ? "Chats are saved in the hub, but device storage is full. Reduce unsent drafts to save local drafts and layout." : "Device storage is full. Connect to the hub to save chats outside device storage."
             : `Couldn’t save the device workspace: ${String(error)}`
           setStorageError([hubError, deviceError].filter(Boolean).join(" "))
+          if (!persistence) receipt?.reject(error)
         }
       }
       // Compact the device copy only after the hub accepts the complete transcript.
-      if (persistence) void persistence.save(desktop).then(() => saveDevice(true), error => saveDevice(false, String(error)))
+      if (persistence) void persistence.save(desktop).then(() => {
+        saveDevice(true)
+        receipt?.resolve()
+      }, error => {
+        saveDevice(false, String(error))
+        receipt?.reject(error)
+      })
       else saveDevice(false)
     }
-    if (!running.size) return save()
+    if (receipt || !running.size) return save()
     // ponytail: batch local writes while the runner is streaming.
     const timer = window.setTimeout(save, 250)
     window.addEventListener("pagehide", save, { once: true })
@@ -269,6 +295,11 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
       window.removeEventListener("pagehide", save)
     }
   }, [desktop, running.size, persistence])
+
+  const saveProjectFolders: SaveProjectFolders = (directory, folders) => new Promise<void>((resolve, reject) => {
+    folderSave.current = { directory, folders, resolve: () => { setFolderRefresh(value => value + 1); resolve() }, reject }
+    setDesktop(state => editProject(state, directory, project => ({ ...project, folders })))
+  })
 
   const browse = useCallback(async () => {
     if (remote) { setSettingsSection(desktop.directory ? "project" : "devices"); setSettingsOpen(true); return }
@@ -343,7 +374,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
       )) {
         event.preventDefault()
         toggleTerminal()
-      } else if (!event.shiftKey && key === "t") {
+      } else if (!event.shiftKey && key === "n") {
         event.preventDefault()
         newSession()
       }
@@ -354,6 +385,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 
   function selectSession(id: string, target = project) {
     if (target) {
+      if (!canOpenProject(target)) return
       const chat = target.sessions.find(chat => chat.id === id)
       if (!chat || !chatVisible(chat, showAgentNativeThreads)) return
       const parent = sideChatParent(target, chat)
@@ -363,6 +395,15 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
         openInWorkbench ? openChat(current, id, target.directory === directory && hasChanges) : openSession(current, id)))
     }
     setSettingsOpen(false)
+  }
+
+  function canOpenProject(target: Project) {
+    if (remote && !selectedComputer.projects?.[target.directory]) {
+      setFolderError(`${projectName(target)} has no folder on ${selectedComputer.name}. Choose This computer in the title bar to open it.`)
+      return false
+    }
+    setFolderError("")
+    return true
   }
 
   function createSideChat(modelId?: string) {
@@ -387,9 +428,9 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     return chat ? () => selectSession(chat.id, target) : undefined
   }
 
-  function closeTab(id: string) {
-    if (directory) setDesktop((state) => editProject(state, directory, (project) => closeSession(project, id)))
-    const target = project?.sessions.find((session) => session.id === id)
+  function closeTab(id: string, owner: Project) {
+    setDesktop(state => editProject(state, owner.directory, project => closeSession(project, id)))
+    const target = owner.sessions.find(session => session.id === id)
     if (target && isTauri()) {
       workbenchTabs(target).forEach((tab) => {
         if (tab.kind === "browser") void closeBrowser(tab.id).catch(() => {})
@@ -397,21 +438,21 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     }
   }
 
-  function chatAction(id: string, kind: ThreadAction, trigger: HTMLElement) {
-    const target = project?.sessions.find((chat) => chat.id === id)
-    if (!directory || !target) return
+  function chatAction(id: string, kind: ThreadAction, trigger: HTMLElement, owner = project) {
+    const target = owner?.sessions.find(chat => chat.id === id)
+    if (!owner || !target) return
     if (kind === "delete" && runner?.delegations?.views().some(task => task.child.id === id)) {
       setFolderError("Close a delegated chat to leave its result linked from the parent.")
       return
     }
     if (kind === "close") {
-      closeTab(id)
+      closeTab(id, owner)
       requestAnimationFrame(() => { if (!trigger.isConnected) mainRef.current?.focus() })
       return
     }
     chatReturnFocus.current = trigger
     setChatName(target.title)
-    setChatDialog({ kind, directory, id, title: target.title })
+    setChatDialog({ kind, directory: owner.directory, id, title: target.title })
   }
 
   function confirmChatAction() {
@@ -630,10 +671,12 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
           className={settingsOpen ? "absolute inset-0 invisible" : undefined} inert={settingsOpen}>
           {sidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
-              <Sidebar projects={visibleProjects} project={chatProject && { ...chatProject, active: session?.id }} opening={opening} browse={browse}
-                remoteHost={chat => directory ? runner?.remoteExecutionHost?.(directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined) : undefined}
-                connected={Boolean(runner)} running={running} search={openSearch}
-                selectProject={directory => { setDesktop(state => addProject({ ...state, draftDirectory: undefined }, directory)); setSettingsOpen(false) }}
+              <ProjectSidebar projects={showAgentNativeThreads ? registeredProjects : registeredProjects.map(item => ({
+                ...item, sessions: item.sessions.filter(chat => chatVisible(chat, false)),
+              }))} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
+                remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
+                connected={Boolean(runner)} running={running}
+                onProjectAction={(project, action, trigger) => setProjectDialog({ action, directory: project.directory, trigger })}
                 selectSession={selectSession} addSession={newSession} onChatAction={chatAction} openSettings={() => openSettings()} />
             </ResizablePanel>
             <ResizeHandle aria-label="Resize project sidebar" />
@@ -644,6 +687,15 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                 {!settingsOpen && workspaceAlerts}
                 {settingsOpen ? null : session && directory
                   ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={sideComputer} openDelegation={selectSession} delegationComputerName={id => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id} directory={directory} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
+                      projectSelector={<DropdownMenu.Root modal={false}>
+                        <DropdownMenu.Trigger asChild><button type="button" className="session-start-project" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>
+                        <DropdownMenu.Portal><DropdownMenu.Content className="workspace-menu" data-slot="workspace-menu" align="center" sideOffset={5}>
+                          {visibleProjects.map(item => <DropdownMenu.Item key={item.directory} onSelect={() => {
+                            if (!canOpenProject(item)) return
+                            setDesktop(state => ({ ...state, directory: item.directory, draftDirectory: item.directory }))
+                          }}>{projectName(item)}</DropdownMenu.Item>)}
+                        </DropdownMenu.Content></DropdownMenu.Portal>
+                      </DropdownMenu.Root>}
                       openAgentSettings={() => { setSettingsSection("agent"); setSettingsOpen(true) }}
                       continueSource={session.importInfo?.providerKind && session.importInfo.providerKind !== "codex" ? () => {
                         const id = uid()
@@ -699,7 +751,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
         </ResizableGroup>
         {settingsOpen && <main ref={mainRef} tabIndex={-1} className="main">
           {workspaceAlerts}
-          <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, selectedHostId)} />
+          <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, selectedHostId)} />
         </main>}
       </div>
       <SessionSearch project={chatProject} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setSettingsOpen(false); selectSession(id) }} openSettings={section => {
@@ -716,6 +768,39 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
         if (trigger?.isConnected) trigger.focus()
         else mainRef.current?.focus()
       }} />
+      {dialogProject && projectDialog?.action === "folders" && <ProjectFoldersDialog project={dialogProject} client={projectFolderClient}
+        update={folders => saveProjectFolders(dialogProject.directory, folders)} close={() => setProjectDialog(undefined)}
+        returnFocus={projectDialog.trigger} onCheckoutAdded={() => setFolderRefresh(value => value + 1)} />}
+      {dialogProject && projectDialog?.action === "rename" && <ProjectRenameDialog project={dialogProject} returnFocus={projectDialog.trigger}
+        update={name => setDesktop(state => editProject(state, dialogProject.directory, project => ({ ...project, name })))}
+        close={() => setProjectDialog(undefined)} />}
+      <Dialog open={Boolean(dialogProject && projectDialog?.action === "delete")} onOpenChange={open => { if (!open) setProjectDialog(undefined) }}>
+        <DialogContent onCloseAutoFocus={event => {
+          event.preventDefault()
+          if (projectDialog?.trigger.isConnected) projectDialog.trigger.focus()
+          else mainRef.current?.focus()
+        }}>
+          <DialogHeader>
+            <DialogTitle>Delete {dialogProject ? projectName(dialogProject) : "project"}?</DialogTitle>
+            <DialogDescription>This permanently deletes the project and its saved Helios chats. Project folders and their files stay on their computers.</DialogDescription>
+            {dialogProject?.sessions.some(chat => running.has(chat.id)) && <p className="text-sm text-muted-foreground">Stop the project’s active sessions before deleting it.</p>}
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setProjectDialog(undefined)}>Cancel</Button>
+            <Button variant="destructive" disabled={dialogProject?.sessions.some(chat => running.has(chat.id))} onClick={() => {
+              if (!dialogProject) return
+              setDesktop(state => {
+                const newDrafts = { ...state.newDrafts }
+                delete newDrafts[dialogProject.directory]
+                return { ...state, projects: state.projects.filter(item => item.directory !== dialogProject.directory), newDrafts,
+                  directory: state.directory === dialogProject.directory ? undefined : state.directory,
+                  draftDirectory: state.draftDirectory === dialogProject.directory ? undefined : state.draftDirectory }
+              })
+              setProjectDialog(undefined)
+            }}>Delete project</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={Boolean(chatDialog)} onOpenChange={(open) => { if (!open) setChatDialog(undefined) }}>
         <DialogContent showCloseButton={false} aria-describedby={chatDialog?.kind === "rename" ? undefined : "delete-chat-description"} onCloseAutoFocus={(event) => {
           event.preventDefault()

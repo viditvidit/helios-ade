@@ -1,12 +1,15 @@
 import { useRef } from "react"
 import type { ReactElement } from "react"
 import { ContextMenu } from "radix-ui"
+import { Cancel01Icon, Delete02Icon, Edit03Icon, PinIcon } from "@hugeicons/core-free-icons"
+import { Icon } from "@/components/ui/icon"
 
 export type ThreadAction = "rename" | "delete" | "close"
 
-export function ThreadMenu({ children, closeable, onAction }: {
+export function ThreadMenu({ children, closeable, pin, onAction }: {
   children: ReactElement
   closeable: boolean
+  pin?: { pinned: boolean; toggle: () => void }
   onAction: (action: ThreadAction, trigger: HTMLElement) => void
 }) {
   const trigger = useRef<HTMLSpanElement>(null)
@@ -26,9 +29,10 @@ export function ThreadMenu({ children, closeable, onAction }: {
     }}>{children}</ContextMenu.Trigger>
     <ContextMenu.Portal>
       <ContextMenu.Content data-slot="thread-menu" className="thread-menu">
-        <ContextMenu.Item onSelect={() => choose("rename")}>Rename</ContextMenu.Item>
-        {closeable && <ContextMenu.Item onSelect={() => choose("close")}>Close session</ContextMenu.Item>}
-        <ContextMenu.Item onSelect={() => choose("delete")}>Delete session…</ContextMenu.Item>
+        {pin && <ContextMenu.Item onSelect={pin.toggle}><Icon icon={PinIcon} />{pin.pinned ? "Unpin chat" : "Pin chat"}</ContextMenu.Item>}
+        <ContextMenu.Item onSelect={() => choose("rename")}><Icon icon={Edit03Icon} />Rename</ContextMenu.Item>
+        {closeable && <ContextMenu.Item onSelect={() => choose("close")}><Icon icon={Cancel01Icon} />Close session</ContextMenu.Item>}
+        <ContextMenu.Item onSelect={() => choose("delete")} className="text-destructive"><Icon icon={Delete02Icon} />Delete session…</ContextMenu.Item>
       </ContextMenu.Content>
     </ContextMenu.Portal>
   </ContextMenu.Root>
