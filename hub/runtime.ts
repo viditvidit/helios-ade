@@ -526,11 +526,11 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     const context = run.context!
     const attachments = attachmentInputs(this.store, run.request.attachments, "codex")
     const rpc = await this.process(run.accountId)
-    if (importedNativeId) await this.readResumableThread(rpc, importedNativeId, run.request.directory)
+    const directory = run.executionDirectory ?? run.request.directory
+    if (importedNativeId) await this.readResumableThread(rpc, importedNativeId, directory)
     if (run.state !== "starting") return
     run.runtimePid = rpc.pid; this.persist(run)
     const model = run.request.modelId.slice(run.accountId.length + 1)
-    const directory = run.executionDirectory ?? run.request.directory
     // Loaded native sessions retain their MCP process across turns. Keep its scoped token stable.
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)

@@ -162,7 +162,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
       directory: delegated.directory, kind: delegated.computerId === "local" ? "local" : "device", available: delegated.computerId === "local",
     }
     : selectedComputer && directory ? { ...selectedComputer, ...(!selectedFolder && selectedComputer.projects?.[directory]),
-      directory: selectedFolder ?? (selectedComputer.kind === "local" ? directory : selectedComputer.projects?.[directory]?.directory ?? ""), projectFolder: selectedFolder } : selectedComputer ??
+      directory: selectedFolder ?? (selectedComputer.kind === "local" ? directory : selectedComputer.projects?.[directory]?.directory ?? ""), projectDirectory: directory, projectFolder: selectedFolder } : selectedComputer ??
     (localSource && !session?.participantId && directory ? { id: "local", name: "This computer", kind: "local", directory, available: true } : undefined)
   const workspace = runner?.workspaceFor?.(session?.id ?? "", session?.participantId ?? session?.turns.at(-1)?.participantId, session?.modelId, computer) ?? offlineWorkspace ?? inheritedWorkspace
   const parentParticipant = session?.participantId ?? session?.turns.at(-1)?.participantId
