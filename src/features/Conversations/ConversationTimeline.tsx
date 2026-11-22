@@ -1,3 +1,4 @@
+import { participantLabel } from "@/shared/runtime"
 import { Fragment, memo, useContext, useMemo } from "react"
 import { AlertCircleIcon, CommandLineIcon } from "@hugeicons/core-free-icons"
 import type { ComponentProps, ReactNode } from "react"
@@ -7,6 +8,7 @@ import { SourcePrompt } from "./SourcePrompt"
 import { ChatImage } from "./ChatImage"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ActivityRow } from "@/components/ui/activity-row"
+import { Button } from "@/components/ui/button"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Icon } from "@/components/ui/icon"
@@ -32,9 +34,9 @@ function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "too
     </div>
 }
 
-function turnActivity({ contextStatus, parts }: Turn) {
+function turnActivity({ contextStatus, parts, runState }: Turn) {
   if (contextStatus === "preparing") return "Preparing shared context…"
-  if (contextStatus === "ready") return "Connecting participant…"
+  if (contextStatus === "ready" && runState !== "running") return "Connecting participant…"
   const tool = parts.slice().reverse().find(part => part.type === "tool" && part.status === "inProgress")
   if (tool?.type === "tool") return tool.activity ?? `Running ${tool.name}…`
   const last = parts.at(-1)
@@ -84,19 +86,23 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   </Message>
 })
 
-export function ConversationTimeline({ turns, running, sourceChat, planDecision, agent = "codex", monochrome = false }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
+export function ConversationTimeline({ turns, running, sourceChat, planDecision, editFrom, agent = "codex", monochrome = false }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string) => void; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
   return (
     <section aria-label="Conversation" className="thread-messages">
       {turns.map((turn, index) => {
         const active = turn.runState ? ["starting", "running"].includes(turn.runState) : running && index === turns.length - 1
         const hasResponse = turn.parts.length > 0 || active || turn.stopped || turn.error
         return <Fragment key={turn.id}>
-          {turn.handoffFrom && <p className="text-center text-xs text-muted-foreground">Handoff · {turn.handoffFrom} → {turn.participantName ?? "Codex"}</p>}
-          {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {turn.participantName ?? "Codex"} · Peer message</p>}
+          {turn.handoffFrom && <p className="text-center text-xs text-muted-foreground">Handoff · {turn.handoffFrom} → {participantLabel(turn.participantName, turn.providerKind)}</p>}
+          {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
           <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} />
+          {editFrom && <div className="flex justify-end"><Button size="xs" variant="ghost" onClick={() => editFrom(turn.id)}>Edit from here</Button></div>}
           {hasResponse && <Message>
             <MessageContent>
-              <div className="agent-identity">{agent && <AgentIcon agent={agent} compact />}<span>{turn.participantName ?? "Codex"}</span><SessionTime timestamp={turn.startedAt} trailing /></div>
+              <div className="agent-identity">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span>{participantLabel(turn.participantName, turn.providerKind)}</span><SessionTime timestamp={turn.startedAt} trailing /></div>
+              {!!turn.steers?.length && <ul className="space-y-1 rounded-md border p-2 text-xs">
+                {turn.steers.map(steer => <li key={steer.id}><span className="font-medium">{steer.state === "accepted" ? "Live follow-up" : steer.state === "sending" ? "Sending follow-up" : "Follow-up delivery uncertain"}</span><p className="whitespace-pre-wrap wrap-anywhere">{steer.prompt}</p></li>)}
+              </ul>}
               <ResponseParts parts={turn.parts} planDecision={index === turns.length - 1 ? planDecision : undefined} />
               {active && <div className="flex min-w-0 items-start gap-1 text-sm text-muted-foreground" role="status">
                 <span className="shrink-0"><HeliosMark cubesOnly size={22} decorative loading monochrome={monochrome} /></span>

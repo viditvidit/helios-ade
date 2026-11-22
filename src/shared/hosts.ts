@@ -5,3 +5,9 @@ export type HostCatalog = { pending?: {id:string;directory:string}[]; hosts: Hos
 export type WorkspaceComputer = { id: string; name: string; directory: string; projects?: Record<string, { directory: string; kind: "device" | "executor" }>; kind: "local" | "device" | "executor"; available: boolean }
 export type WorkspaceAccess = { id?: string; remote(directory: string): boolean; invoke<T>(command: string, args: Record<string, unknown>): Promise<T>; preview(url: string, directory: string): Promise<string>; label(directory: string): string }
 export type PreviewShare = { id: string; directory: string; hostId: string; source: "local" | "device"; port: number; receiverPort: number; state: "waiting" | "ready" | "failed"; error?: string }
+
+export type DeviceGithubAuth =
+  | { state: "missing" | "signedOut" }
+  | { state: "signedIn"; login: string }
+  | { state: "pending"; code?: string }
+  | { state: "error"; message: string }

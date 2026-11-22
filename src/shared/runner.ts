@@ -1,9 +1,9 @@
 export type Mode = "plan" | "build"
 
-export type Model = { id: string; name: string; provider?: string; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }
+export type Model = { id: string; name: string; provider?: string; providerKind?: import("./runtime.js").ProviderKind; capabilities?: import("./runtime.js").ProviderCapabilities; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }
 export type Skill = { name: string; description: string }
 export type ChatOperation = { kind: "compact" | "goal" } | { kind: "review"; baseBranch?: string }
-export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation) => Promise<void>
+export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation, keepDraft?: boolean) => Promise<void>
 
 export function resolveReasoningEffort(model?: Model, preferred?: string) {
   return preferred && model?.reasoningEfforts?.includes(preferred) ? preferred : model?.defaultReasoningEffort
@@ -32,11 +32,12 @@ export interface WorkspaceRunner {
   participants?: import("./participants.js").ParticipantAccess
   resumeSource?: (threadId: string, modelId?: string) => Promise<import("./imports.js").SourceContinuation>
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
+  steer?: (request: import("./runtime.js").SteerRequest) => Promise<void>
   stop?: (threadId: string) => Promise<void>
   skills?: (threadId: string, modelId: string, computerId?: string) => Promise<Skill[]>
   models?: readonly Model[]
   run(
-    request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; operation?: ChatOperation },
+    request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; fast?: boolean; operation?: ChatOperation },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }

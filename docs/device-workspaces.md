@@ -20,6 +20,16 @@ These are separate folders for the same repository, not a shared filesystem. Hel
 
 **Use local account** keeps the native session on the hub and uses the remote computer for execution. It requires a compatible Codex executor. Choose the device's account for independent subscriptions and native histories.
 
+## Sign in to GitHub on a device
+
+For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to
+see its active GitHub CLI account. Install GitHub CLI (`gh`) on the device if
+Helios reports that it is missing. Choose **Sign in to GitHub**, copy the
+one-time code, and enter it on the GitHub page Helios opens in your local
+browser. The login and Git credential helper are configured on the remote
+device. If you signed in outside Helios and Git still needs credentials, run
+`gh auth setup-git --hostname github.com` as the same SSH user.
+
 ## Use the titlebar computer selector
 
 The computer selector appears immediately before the branch control. It lists all saved computers and shows the project’s linked folder where available. Switching to a device filters the project list. If the current project has no checkout there, select a project or add one.

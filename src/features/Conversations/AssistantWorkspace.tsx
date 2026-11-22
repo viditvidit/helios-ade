@@ -1,7 +1,10 @@
 import { accountDevice } from "@/shared/devices"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./useChatScroll"
-import { useCallback, useContext, useEffect } from "react"
+import { useCallback, useContext, useEffect, useRef, useState } from "react"
+import { useToast } from "@/components/ui/toast"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import type { Participant } from "@/shared/participants"
 import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { MessageFiles } from "./MessageText"
 import { SourceImageContext } from "./ChatImage"
@@ -39,6 +42,8 @@ type Props = {
   runner?: WorkspaceRunner
   running: boolean
   loading: boolean
+  openAgentSettings?: () => void
+  continueSource?: () => void
   sourceAccountId?: string
   sourceImage?: (path: string) => Promise<string>
   sourceError?: string
@@ -50,13 +55,14 @@ type Props = {
   recent: ReactNode
   edit: (update: Partial<Session>) => void
   send: SendPrompt
+  editFrom?: (turnId: string) => void
   stop: () => void
   reviewChanges: () => void
   createSideChat?: (prompt: string, modelId?: string) => void
   isSideChat?: boolean
 }
 
-export function AssistantWorkspace({ computer, teamComputer = computer, directory, branch, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, stop, reviewChanges, createSideChat, isSideChat }: Props) {
+export function AssistantWorkspace({ computer, teamComputer = computer, directory, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
@@ -70,33 +76,89 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
   const { scroller, transcript, footer, atLatest, atTop, unread, latest, events } = useChatScroll(session.id, empty, reply)
   const participants = useParticipants(runner?.participants, session.id, running)
   const accountHost = computer?.kind === "device" ? computer.id : undefined
-  const accountModels = (runner?.models ?? []).filter(model => !computer || accountDevice(model.id.split("/")[0])?.hostId === accountHost)
+  const accountModels = (runner?.models ?? []).filter(model => !computer || accountDevice(model.id.split("/")[0])?.hostId === accountHost).filter(model => computer?.kind !== "executor" || !model.providerKind || model.providerKind === "codex")
   const members = participants.members.filter(member => !computer || member.runtimeHostId === accountHost)
-  const originalSelected = sourceOnly && !session.participantId
-  const member = members.find(member => member.id === session.participantId) ?? (session.importInfo ? undefined : members[0])
+  const toast = useToast()
+  const [handoff, setHandoff] = useState<{ modelId: string; candidates: Participant[] }>()
+  const accountOf = (modelId?: string) => modelId?.split("/")[0]
+  const account = accountOf(session.modelId)
+  const historyOnlyAcp = sourceOnly && session.importInfo?.providerKind !== undefined && session.importInfo.providerKind !== "codex"
+  const originalSelected = sourceOnly && !historyOnlyAcp && !session.participantId && (!account || account === sourceAccountId)
+  const matching = members.filter(member => member.accountId === account)
+  const member = members.find(member => member.id === session.participantId && (!account || member.accountId === account)) ??
+    (!originalSelected && matching.length === 1 ? matching[0] : undefined)
   const selectedId = member?.id
-  const modelAccount = originalSelected ? sourceAccountId : member?.accountId
-  const models = modelAccount ? accountModels.filter(model => model.id.startsWith(`${modelAccount}/`)) : session.importInfo ? [] : accountModels
-  const selectedModel = models.find(model => model.id === session.modelId) ?? (originalSelected ? undefined : models.find(model => model.id === member?.modelId) ?? models[0])
+  const models = accountModels
+  const selectedModel = models.find(model => model.id === session.modelId) ??
+    (!session.modelId && !originalSelected ? models.find(model => model.id === member?.modelId) : undefined)
   const memberModel = selectedModel?.id
   useEffect(() => {
-    if (originalSelected || running || participants.loading || participants.error || !runner?.participants || !memberModel) return
-    if (session.participantId !== selectedId || session.modelId !== memberModel) edit({ participantId: selectedId, modelId: memberModel })
-  }, [originalSelected, running, participants.loading, participants.error, runner, selectedId, memberModel, session.participantId, session.modelId, edit])
-  const executionHost = runner?.remoteExecutionHost?.(directory, session.id, selectedId, memberModel ?? (originalSelected ? models[0]?.id : undefined), computer) ?? "This computer"
-  const originalAvailable = Boolean(sourceAccountId && accountModels.some(model => model.id.startsWith(`${sourceAccountId}/`)) && runner?.resumeSource)
-  const participantReady = originalSelected ? originalAvailable :
-    (!session.importInfo || Boolean(member)) && (!runner?.participants || (!participants.loading && !participants.error && !!memberModel && session.modelId === memberModel && session.participantId === selectedId))
+    if (originalSelected || historyOnlyAcp || running || participants.loading || participants.error || !runner?.participants || !selectedId) return
+    if (session.participantId !== selectedId || (!session.modelId && memberModel)) edit({ participantId: selectedId, modelId: session.modelId ?? memberModel })
+  }, [originalSelected, historyOnlyAcp, running, participants.loading, participants.error, runner, selectedId, memberModel, session.participantId, session.modelId, edit])
+  const executionHost = runner?.remoteExecutionHost?.(directory, session.id, selectedId, memberModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId)?.id : undefined), computer) ?? "This computer"
+  const originalAvailable = Boolean(sourceAccountId && accountModels.some(model => accountOf(model.id) === sourceAccountId) && runner?.resumeSource)
+  const participantReady = !historyOnlyAcp && (originalSelected ? originalAvailable :
+    !runner?.participants || (!participants.loading && !participants.error && !!memberModel && (Boolean(selectedId) || matching.length === 0)))
+  async function chooseModel(modelId: string, candidate?: Participant) {
+    const target = accountOf(modelId)
+    const candidates = members.filter(member => member.accountId === target)
+    if (!candidate && candidates.length > 1 && !candidates.some(member => member.id === selectedId)) {
+      setHandoff({ modelId, candidates })
+      return
+    }
+    const current = candidate ?? candidates.find(member => member.id === selectedId) ?? candidates[0]
+    let participantId = current?.id
+    if (!participantId && session.importInfo && target !== sourceAccountId && runner?.participants) {
+      const id = crypto.randomUUID()
+      const label = models.find(model => model.id === modelId)?.provider ?? "Agent"
+      const names = new Set(members.map(member => member.name.toLowerCase()))
+      let name = label
+      for (let suffix = 2; names.has(name.toLowerCase()); suffix++) name = `${label} ${suffix}`
+      try { participants.setMembers(await runner.participants.add({ id, threadId: session.id, name, modelId })); participantId = id }
+      catch (error) { toast(String(error), true); return }
+    }
+    edit({ modelId, participantId, ...(target !== account ? { agentMode: undefined, reasoningEffort: undefined, fast: undefined } : {}) })
+  }
+  const native = selectedModel?.providerKind === "cursor" || selectedModel?.providerKind === "antigravity"
+  const nativeModes = selectedModel?.capabilities?.modes ?? []
+  const agentMode = nativeModes.some(mode => mode.id === session.agentMode) ? session.agentMode : undefined
   const canRun = !!runner && participantReady && !running && !updatingFiles
   const sideChat = Boolean(isSideChat || session.parentThreadId)
   const commands = useComposerCommands({ session, model: selectedModel, hasModels: models.length > 0, canRun, running, edit, send,
     createSideChat: createSideChat && (prompt => createSideChat(prompt, memberModel ?? models[0]?.id)),
-    nativeCommands: Boolean(runner?.skills) && computer?.kind !== "executor" })
-  const canSend = Boolean(commands.submit) || (canRun && !!session.draft.trim())
+    nativeCommands: !native && Boolean(runner?.skills) && computer?.kind !== "executor" })
+  const canSend = (!native && Boolean(commands.submit)) || (canRun && !!session.draft.trim())
   const discoverSkills = runner?.skills
   const skillModel = memberModel ?? models[0]?.id
   const skillComputer = computer?.id
   const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer), [discoverSkills, session.id, skillModel, skillComputer])
+  const [steering, setSteering] = useState(false)
+  const maySteer = !!runner?.steer && selectedModel?.capabilities?.steer && running && lastTurn?.runState === "running" &&
+    !session.draft.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
+  const mayQueue = native && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
+  const agentCommands = session.turns.filter(turn => turn.participantId === selectedId && turn.providerKind === selectedModel?.providerKind).at(-1)?.commands ?? selectedModel?.capabilities?.commands ?? []
+  const commandMatches = native && /^\/[\w-]*$/.test(session.draft) ? agentCommands.filter(command => command.name.startsWith(session.draft.slice(1))) : []
+  const queued = session.queued
+  const sameTarget = queued?.modelId === memberModel && queued?.computerId === computer?.id &&
+    queued?.participantId === selectedId && queued?.agentMode === agentMode
+  useEffect(() => {
+    if (!queued || queued.held || !sameTarget || !participantReady || updatingFiles || running || lastTurn?.id !== queued.afterTurn || lastTurn.runState !== "completed") return
+    edit({ queued: undefined })
+    void send(queued.prompt, undefined, undefined, true)
+  }, [queued, sameTarget, participantReady, updatingFiles, running, lastTurn, edit, send])
+  function submit() {
+    if (canSend) void send(session.draft)
+    else if (maySteer && !steering && session.draft.trim() && lastTurn && runner?.steer) {
+      const draft = session.draft
+      setSteering(true)
+      void runner.steer({ id: crypto.randomUUID(), runId: lastTurn.id, prompt: draft.trim() }).then(() => {
+        edit({ draft: "" })
+      }, error => toast(String(error), true)).finally(() => setSteering(false))
+    } else if (mayQueue && !steering && session.draft.trim() && !queued && lastTurn) edit({
+      draft: "", queued: { prompt: session.draft.trim(), afterTurn: lastTurn.id, modelId: memberModel!, computerId: computer?.id, participantId: selectedId, agentMode },
+    })
+  }
 
   const identity = <header className="thread-heading">
     <HeliosMark cubesOnly size={88} loading={loading || running} monochrome={sideChat} />
@@ -112,54 +174,77 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
     {runner?.participants && <ParticipantPicker access={runner.participants} threadId={session.id} members={members} selected={selectedId} models={accountModels}
       disabled={running || updatingFiles || participants.loading || Boolean(participants.error)} added={participants.setMembers}
       chooseOriginal={sourceOnly ? () => edit({ participantId: undefined, modelId: undefined }) : undefined}
-      choose={member => edit({ participantId: member.id, modelId: member.modelId })} />}
+      choose={member => edit({ participantId: member.id, modelId: member.modelId, agentMode: undefined })} />}
     {runner?.team && <div className="chat-control-actions"><TeamPanel access={runner.team} threadId={session.id} members={participants.members} computerId={teamComputer?.available === false ? undefined : teamComputer?.id ?? (runner.computerFor ? undefined : member?.runtimeHostId ?? "local")} /></div>}
   </div>
 
-  const composer = <div className="composer-position">
-    {commands.notice && <p role={commands.notice.error ? "alert" : "status"} className={commands.notice.error ? "mb-2 text-xs text-destructive" : "sr-only"}>{commands.notice.text}</p>}
-    {participants.loading && <p role="status" className="mb-2 text-xs text-muted-foreground">Loading participants…</p>}
-    {participants.error && <p role="alert" className="mb-2 text-sm text-destructive">
-      {participants.error}<Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry</Button>
-    </p>}
-    {originalSelected && !originalAvailable ? <p className="mb-2 text-xs text-muted-foreground">The original session is unavailable for this computer and account. Choose another participant to reply.</p> : !originalSelected && runner?.participants && !participants.loading && !models.length && <p className="mb-2 text-xs text-muted-foreground">No models available for the selected account. Check its connection in Settings → Agents.</p>}
+  const blocked = participants.error || (originalSelected && !originalAvailable ? "The original session is unavailable. Select another agent to reply." :
+    !historyOnlyAcp && runner?.participants && !participants.loading && !memberModel && session.modelId ? "The selected model is unavailable on this computer. Choose a model." : undefined)
+  const shown = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (blocked && shown.current !== blocked) toast(blocked, true)
+    shown.current = blocked
+  }, [blocked, toast])
+  const composer = historyOnlyAcp ? <div className="composer-position">
+    <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
+  </div> : <div className="composer-position">
     {runtimeRequests}
+    {participants.error && <Button type="button" variant="outline" size="xs" onClick={participants.retry}>Retry agent connection</Button>}
+    <Dialog open={Boolean(handoff)} onOpenChange={open => { if (!open) setHandoff(undefined) }}>
+      <DialogContent><DialogHeader><DialogTitle>Choose a participant</DialogTitle></DialogHeader>
+        {handoff?.candidates.map(member => <Button key={member.id} variant="outline" onClick={() => { void chooseModel(handoff.modelId, member); setHandoff(undefined) }}>{member.name}</Button>)}
+      </DialogContent>
+    </Dialog>
     {controls}
     <div className="chat-composer">
+      {queued && <div className="flex items-center gap-2 px-3 pt-2 text-xs">
+        <span className="flex-1 truncate" title={queued.prompt}>Queued · {queued.prompt}</span>
+        {!running && <Button type="button" size="xs" variant="ghost" onClick={() => edit({ draft: queued.prompt, queued: undefined })}>Restore to composer</Button>}
+        <Button type="button" size="xs" variant="ghost" onClick={() => edit({ queued: undefined })}>Remove</Button>
+      </div>}
+      {!!commandMatches.length && <div className="flex flex-wrap gap-1 px-3 pt-2" aria-label="Available agent commands">
+        {commandMatches.slice(0, 12).map(command => <Button key={command.name} type="button" size="xs" variant="ghost" title={command.description}
+          onClick={() => edit({ draft: `/${command.name} ` })}>/{command.name}</Button>)}
+      </div>}
       <form aria-label="Prompt composer" onSubmit={(event) => {
         event.preventDefault()
-        if (commands.submit) commands.submit()
-        else if (canSend) void send(session.draft)
+        if (!native && commands.submit) commands.submit()
+        else submit()
       }}>
         <PromptMentions directory={directory} computers={runner?.computers} rows={2} aria-label="Prompt"
-          commands={commands.items} loadSkills={discoverSkills && skillModel && computer?.kind !== "executor" ? loadSkills : undefined}
+          commands={commands.items} loadSkills={!native && discoverSkills && skillModel && computer?.kind !== "executor" ? loadSkills : undefined}
           autoFocus={sideChat && empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" : "Send a follow-up…"}
-          className="composer-input" value={session.draft}
-          change={(draft) => { commands.clearNotice(); edit({ draft }) }}
+          className="composer-input" value={session.draft} readOnly={steering}
+          change={draft => edit({ draft })}
           onKeyDown={(event) => {
             const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
             if (event.key !== "Enter" || event.shiftKey || event.altKey || composing) return
             const modified = event.metaKey || event.ctrlKey
             if (preferences.sendOn === "ctrlEnter" ? !modified : modified) return
-            if (!canSend) return
+            if (!canSend && !(mayQueue && !queued && session.draft.trim())) return
             event.preventDefault()
             event.currentTarget.form?.requestSubmit()
           }} />
         <InputGroupAddon align="block-end" className="composer-toolbar" role="group" aria-label="Prompt controls">
-          <Select value={session.mode} disabled={running} onValueChange={(mode) => edit({ mode: mode as Mode })}>
+          {native ? <Select value={agentMode ?? "__default"} disabled={running}
+            onValueChange={value => edit({ mode: "build", agentMode: value === "__default" ? undefined : value })}>
+            <SelectTrigger size="sm" className="composer-select" aria-label="Native agent mode" title="Uses the provider’s permissions"><SelectValue /></SelectTrigger>
+            <SelectContent position="popper"><SelectItem value="__default">Provider default</SelectItem>
+              {nativeModes.map(mode => <SelectItem key={mode.id} value={mode.id}>{mode.name} · Native</SelectItem>)}
+            </SelectContent>
+          </Select> : <Select value={session.mode} disabled={running} onValueChange={mode => edit({ mode: mode as Mode, agentMode: undefined })}>
             <SelectTrigger size="sm" className="composer-select" aria-label="Agent mode"><SelectValue /></SelectTrigger>
-            <SelectContent position="popper"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
-          </Select>
+            <SelectContent position="popper"><SelectGroup><SelectItem value="plan">Read-only Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
+          </Select>}
           <ModelPicker inline models={models} model={memberModel} disabled={running}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             openPicker={commands.picker} closePicker={commands.closePicker}
-            label="Select model" choose={(modelId) => {
-              if (modelId !== session.modelId) edit({ modelId })
-            }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
+            label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) void chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
           <span className="composer-execution" title={`Execution on ${executionHost}`}>
             <Icon icon={ComputerTerminal01Icon} size={14} /><span className="truncate">{running ? "Running on" : "Runs on"} {executionHost}</span>
           </span>
+          {mayQueue && (maySteer || !queued) && <Button size="xs" type="submit" variant="ghost" disabled={steering || !session.draft.trim()}>{maySteer ? "Send live" : "Queue"}</Button>}
           {running
             ? <InputGroupButton className="composer-action" size="icon-sm" variant="default" aria-label="Stop turn" title="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>
             : <InputGroupButton className="composer-action" size="icon-sm" variant="default" type="submit" disabled={!canSend}
@@ -167,7 +252,6 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
         </InputGroupAddon>
       </form>
     </div>
-    {!runner && <p className="composer-meta">Runner disconnected</p>}
   </div>
 
   if (empty) return <div className="session-start">
@@ -178,14 +262,14 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
     </div>
   </div>
 
-  const canDecide = runner && participantReady && !running && lastTurn && !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
+  const canDecide = runner && !native && participantReady && !running && lastTurn && !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
   const ready = sessionStatus(session, running).tone === "success"
   return <div className="assistant-thread">
     <div className="conversation-viewport" data-fade-top={!atTop || undefined}>
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
-        <ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)} monochrome={sideChat}
+        <ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
           planDecision={canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}

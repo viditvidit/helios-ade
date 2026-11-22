@@ -19,7 +19,7 @@ export function useSourceChat(session: Session | undefined, read: import("@/shar
       controller = new AbortController()
       setResult(previous => previous?.id === chatId ? { ...previous, loading: true, error: "" } : { id: chatId, turns: [], loading: true, error: "" })
       try {
-        if (!read) throw new Error("Connect to the hub to read this Codex chat.")
+        if (!read) throw new Error("Connect to the hub to read this linked chat.")
         const { turns, readImage, accountId } = await read(chatId, controller.signal)
         if (request === version) setResult(previous => ({ id: chatId,
           turns: previous?.id === chatId && JSON.stringify(previous.turns) === JSON.stringify(turns) ? previous.turns : turns,

@@ -25,6 +25,8 @@ type WorkspaceProps = {
   runner?: WorkspaceRunner
   running: boolean
   loading: boolean
+  openAgentSettings?: () => void
+  continueSource?: () => void
   sourceAccountId?: string
   sourceImage?: (path: string) => Promise<string>
   sourceError?: string
@@ -42,12 +44,13 @@ type WorkspaceProps = {
   workbenchReview?: { files: Session["files"]; workspace: ReturnType<typeof useWorkspaceAccess>; workingTree: WorkingTree }
   edit: (update: SessionEdit) => void
   send: SendPrompt
+  editFrom: (turnId: string) => void
   stop: () => void
   closeTerminal: () => void
   showChanges: () => void
 }
 
-export function Workspace({ computer, teamComputer, directory, session, runner, running, loading, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, teamComputer, directory, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
@@ -71,10 +74,10 @@ export function Workspace({ computer, teamComputer, directory, session, runner, 
           <ResizablePanel id="chat" minSize={sidePane ? "38%" : 0}>
             <div className="chat-pane">
               <AssistantWorkspace computer={computer} teamComputer={teamComputer} directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
-                sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
+                openAgentSettings={openAgentSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}
-                runtimeRequests={runtimeRequests} recent={recent} edit={edit} send={send} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} />
+                runtimeRequests={runtimeRequests} recent={recent} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} />
             </div>
           </ResizablePanel>
           {sidePane && <>

@@ -29,19 +29,25 @@ export class Store {
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       PRAGMA user_version=1;`)
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "parent_native_id")) this.db.exec("ALTER TABLE imports ADD COLUMN parent_native_id TEXT")
+    const fields = this.db.prepare("PRAGMA table_info(projects)").all()
+    if (!fields.some(row => row.name === "registration")) this.db.exec("ALTER TABLE projects ADD COLUMN registration TEXT")
+    if (!fields.some(row => row.name === "agent_defaults")) this.db.exec("ALTER TABLE projects ADD COLUMN agent_defaults TEXT")
     this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('hub_id',?)").run(randomUUID())
     this.hubId = String(this.db.prepare("SELECT value FROM metadata WHERE key='hub_id'").get()!.value)
   }
   snapshot(): HubSnapshot {
+    this.classifyProjects()
     const revision = Number((this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS revision FROM events").get()!).revision)
     const projects = this.db.prepare("SELECT * FROM projects ORDER BY rowid").all().map(row => ({
       id: String(row.id), workspaceId: String(row.workspace_id), hostId: String(row.host_id), directory: String(row.directory),
+      registration: row.registration === "suggested" ? "suggested" as const : "added" as const,
+      agentDefaults: row.agent_defaults ? JSON.parse(String(row.agent_defaults)) : undefined,
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
     for (const p of projects) for (const thread of p.sessions) {
-      const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home,archive FROM imports WHERE thread_id=?").get(thread.id)
+      const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home,archive,provider FROM imports WHERE thread_id=?").get(thread.id)
       if (imported) {
-        thread.importInfo = { sourceHost: String(imported.host), sourceHome: String(imported.home), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: imported.archive ? "resumed" : "history-only" }
+        thread.importInfo = { providerKind: String(imported.provider), sourceHost: String(imported.host), sourceHome: String(imported.home), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: imported.archive ? "resumed" : "history-only" }
         if (imported.host !== "local") { const host = this.db.prepare("SELECT data FROM hosts WHERE id=?").get(imported.host); thread.importInfo.sourceName = host ? JSON.parse(String(host.data)).name : "Unavailable source" }
         thread.turns = []
       }
@@ -50,6 +56,17 @@ export class Store {
       thread.turns = [...thread.turns.filter((t: { id: string }) => !ids.has(t.id)), ...runs.map(r => r.turn)]
     }
     return { hubId: this.hubId, revision, projects }
+  }
+  private classifyProjects() {
+    const tables = new Set(this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name))
+    if (!tables.has("device_workspaces") || !tables.has("runs")) return
+    this.db.exec(`UPDATE projects AS p SET registration = CASE WHEN
+      (SELECT e.kind FROM events e, json_each(e.payload) item
+        WHERE e.kind IN ('workspace.saved','codex.linked') AND json_extract(item.value,'$.id')=p.id ORDER BY e.sequence LIMIT 1)='codex.linked'
+      AND NOT EXISTS(SELECT 1 FROM threads t LEFT JOIN imports i ON i.thread_id=t.id
+        WHERE t.project_id=p.id AND (i.thread_id IS NULL OR i.archive<>'' OR EXISTS(SELECT 1 FROM runs r WHERE r.thread_id=t.id)))
+      AND NOT EXISTS(SELECT 1 FROM device_workspaces w WHERE w.project_id=p.id)
+      THEN 'suggested' ELSE 'added' END WHERE registration IS NULL`)
   }
   save(command: HubCommand): HubSnapshot {
     if (!command || typeof command.id !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(command.id) || !Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) throw new Error("Invalid command")
@@ -78,10 +95,10 @@ export class Store {
       const linked = new Set(this.db.prepare("SELECT thread_id FROM imports").all().map(row => row.thread_id))
       const projects = command.projects.map(project => ({ ...project, sessions: project.sessions.map(thread => linked.has(thread.id) ? { ...thread, turns: [] } : thread) }))
       this.db.exec("DELETE FROM threads; DELETE FROM projects;")
-      const project = this.db.prepare("INSERT INTO projects VALUES (?,?,?,?)")
+      const project = this.db.prepare("INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults) VALUES (?,?,?,?,?,?)")
       const thread = this.db.prepare("INSERT INTO threads VALUES (?,?,?)")
       for (const p of projects) {
-        project.run(p.id, p.workspaceId, p.hostId, p.directory)
+        project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? current.projects.find(old => old.id === p.id)?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null)
         for (const t of p.sessions) thread.run(t.id, p.id, JSON.stringify({ ...t, turns: t.turns.filter(turn => !this.runtimeTurns().some(run => run.id === turn.id)) }))
       }
       this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(projects), Date.now())

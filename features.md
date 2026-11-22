@@ -1,12 +1,12 @@
 # Using Helios
 
-Helios lets several coding agents work on one project across your computer and connected Linux machines. A **project** groups checkouts and chats. A **participant** is an agent in a chat with a particular account, model, native session, and working folder. The computer selector tells you which checkout you are inspecting. Managed execution currently uses Codex. [Glossary](GLOSSARY.md)
+Helios lets several coding agents work on one project across your computer and connected Linux machines. A **project** groups checkouts and chats. A **participant** is an agent in a chat with a particular account, model, native session, and working folder. The computer selector tells you which checkout you are inspecting. Managed execution supports Codex, Cursor, and Antigravity. [Glossary](GLOSSARY.md)
 
 ## First session
 
 1. Start the desktop with `npm run tauri dev` after completing the development setup. Tauri starts the local hub. For a separately started hub, open **Settings → Connections** and enter its token. [Setup](README.md#run-helios-locally)
-2. In **Settings → Agents**, select **Local Codex** to reuse the login on the hub computer. For another subscription, choose **Add a separate account**, **Sign in**, and then **Check sign-in**. Each additional managed account has its own Codex home. **Detect again** refreshes discovery. [Accounts](hub/README.md#accounts-and-source-chats)
-3. Choose **Open project**, select a folder, and start a chat. Select the account’s model and, when offered, reasoning effort. Send a prompt in **Plan** to inspect the project or **Build** to allow workspace edits. Open the workbench to inspect the resulting changes.
+2. In **Settings → Agents**, select **Local Codex** to reuse the login on the hub computer. For another subscription, choose **Add a separate account**, **Sign in**, and then **Check sign-in**. Each additional managed account has its own Codex home. **Detect again** refreshes discovery. For Cursor, use the detected CLI login or add an API-key account. For Antigravity, add an account, install or select its CLI, and complete sign-in on the selected computer. [Codex accounts](hub/README.md#accounts-and-source-chats) · [Cursor and Antigravity setup](hub/README.md#cursor-and-antigravity)
+3. Choose **Open project**, select a folder, and start a chat. Select the account’s model and, when offered, reasoning effort. With Codex, choose **Read-only Plan** to inspect the project or **Build** to allow workspace edits. With Cursor or Antigravity, use the provider’s available modes and review prompts. Open the workbench to inspect the resulting changes.
 
 ## Chats, handoffs, and review
 
@@ -15,9 +15,9 @@ Helios lets several coding agents work on one project across your computer and c
 | Project and chat navigation | Open the project sidebar and choose an active or recent session. Use the session menu to rename, close, or delete it. | Returning to a managed chat resumes the selected participant’s native conversation. The hub stores shared chat state. The desktop keeps drafts and layout preferences locally. |
 | Prompt references | Type `@` in the composer and choose a file, folder, or device. | The picker uses the current project and linked computers to help identify the target in the prompt. Use the titlebar computer selector to change execution location. |
 | Model and effort | Open the model picker and adjust the reasoning effort slider. Type `/fast` to toggle Fast when the selected model offers it. | The chat retains its chosen effort across model changes. Fast uses the model's advertised service tier. |
-| Commands and skills | Type `/` to choose a command or `$` to tag an enabled Codex skill. | The composer supports model, reasoning, Fast, Plan, goal, compact, review, and side-chat commands. Skill discovery uses the selected account and checkout. [Command details](src/features/Conversations/README.md) |
-| Side chats | Type `/side` to open a side chat in the workbench. Text after the command fills its draft. | The side chat has its own participant and native session, can retrieve parent context, and follows the parent’s computer. Plan and Build are available. Conflicting workspace writes cannot run concurrently. |
-| Plan decisions | Open a proposed plan in the chat. Choose **Yes, implement** to proceed or **No, request changes** to send feedback. | Planning uses a read-only sandbox. Implementation uses Build mode and the selected participant’s workspace. |
+| Commands and skills | Type `/` to choose a command or `$` to tag an enabled Codex skill. | Available commands depend on the selected provider and model. Codex skill discovery uses the selected account and checkout. [Command details](src/features/Conversations/README.md) |
+| Side chats | Type `/side` to open a side chat in the workbench. Text after the command fills its draft. | The side chat has its own participant and native session, can retrieve parent context, and follows the parent’s computer. Available modes follow the selected provider. Conflicting workspace writes cannot run concurrently. |
+| Plan and Ask | With Codex, choose **Read-only Plan** and review the proposed plan in chat. Use Cursor’s **Plan · Native** or **Ask · Native**, or Antigravity’s `/plan`, when offered. | Codex Read-only Plan enforces a read-only sandbox. Cursor and Antigravity use the provider’s permissions and reserve the workspace for writing even during native planning or Ask. |
 | Run activity and approvals | Expand **Work details** or individual tool activity. Answer pending questions and respond to approval cards in the chat. | Requests belong to the originating run. Command and file approvals show the requested operation. **Stop** interrupts active work. |
 | Account handoff | Use **Add participant** in the composer, give the participant a name, and select an account and model. Choose that participant before sending the next turn. | Each participant resumes its own session and receives attributed context from the chat, including recent turns and a Git summary. Several participants can share a subscription. |
 | Lead and worker assignments | Add a fresh worker participant. In **Team**, choose **Assign task**, select the worker, and describe the deliverable. You can also ask the lead to assign work and inspect status. | The first participant leads the chat. Assignments queue behind an ordinary active turn in that chat. Eligible workers run concurrently in separate worktrees. The hub admits up to three active or uncertain runs and blocks conflicting writes. |
@@ -45,13 +45,15 @@ Helios lets several coding agents work on one project across your computer and c
 
 In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. In the settings tab named for your project, choose **Add device** and its destination folder. Helios reuses a matching checkout, clones the origin, or copies an originless project once. Later edits belong to each checkout. Use Git or reviewed worker patches to exchange changes. [Device setup](docs/device-workspaces.md)
 
+Expand a device in **Settings → Devices** to see its active GitHub CLI account. **Sign in to GitHub** shows a one-time code and opens the verification page in your computer’s browser. After authorization, Helios configures GitHub HTTPS credentials on the device.
+
 | To run with | Choose | Where the work happens |
 | --- | --- | --- |
-| Your local subscription and checkout | **This computer** and a local account | The hub computer holds the Codex login, native session, and checkout. |
+| Your local subscription and checkout | **This computer** and a local account | The hub computer holds the provider login, native session, and checkout. |
 | The remote computer’s subscription | The named device and its device-owned account | The device holds its own login, native session, and checkout. Device-owned workers can use isolated worktrees. |
 | Your local subscription on remote files | **Use local account** in the device’s agent settings, configure its compatible Codex executor, then select that device | The native session and credentials stay on the hub computer. Commands and edits use the remote checkout. Team can prepare isolated contributor worktrees and integrate reviewed changes through the device service. The Codex account and native session stay on the hub. |
 
-Choose **Follow active agent** to inspect a participant’s actual folder, including a worker worktree. Selecting a named computer changes the workbench and the target for the next turn. Earlier runs keep their recorded location. After a device reboot, use **Check connection** or **Retry check** to reconnect to its saved state. [Routing and reconnection](hub/README.md#connected-computers)
+Choose **Follow active agent** to send follow-ups to the participant’s computer and inspect its actual folder, including a worker worktree. Selecting a named computer changes the workbench and the target for the next turn. Earlier runs keep their recorded location. After a device reboot, use **Check connection** or **Retry check** to reconnect to its saved state. [Routing and reconnection](hub/README.md#connected-computers)
 
 ## Preview tunnels for cross-device testing
 

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Store } from './store.ts'
+import type { SteerRequest } from '../src/shared/runtime.ts'
 import type { Runtime } from './runtime.ts'
 import type { DeviceRun, DevicePoll } from '../src/shared/devices.ts'
 import { captureWorkspace, clean, git, integrateWorkspace, prepareWorkspace } from './teamWorkspace.ts'
@@ -51,7 +52,7 @@ export class DeviceService {
       if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
       const project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
       const projectId = project ? String(project.id) : randomUUID()
-      if (!project) this.store.db.prepare('INSERT INTO projects VALUES (?,?,?,?)').run(projectId, randomUUID(), 'local', directory)
+      if (!project) this.store.db.prepare('INSERT INTO projects(id,workspace_id,host_id,directory) VALUES (?,?,?,?)').run(projectId, randomUUID(), 'local', directory)
       if (!existing) this.store.db.prepare('INSERT INTO threads VALUES (?,?,?)').run(threadId, projectId, JSON.stringify({ id: threadId, title: input.participantName, mode: input.request.mode, turns: [], files: [] }))
       if (!member) {
         this.runtime.participants.add({ id: input.request.participantId!, threadId, name: input.participantName, modelId: input.request.modelId })
@@ -86,10 +87,10 @@ export class DeviceService {
     this.store.db.prepare('UPDATE device_context SET response=? WHERE id=? AND response IS NULL').run(JSON.stringify(input), input.id)
     return {}
   }
-  async control(input: { id: string; action: string; approval?: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> } }) {
-    if (!/^[\w-]{1,120}$/.test(input.id) || !['stop', 'reconcile', 'answer'].includes(input.action)) throw new Error('Invalid device action')
+  async control(input: { id: string; action: string; steer?: SteerRequest; approval?: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> } }) {
+    if (!/^[\w-]{1,120}$/.test(input.id) || !['stop', 'reconcile', 'answer', 'steer'].includes(input.action)) throw new Error('Invalid device action')
     if (!this.owns(input.id)) {
-      if (input.action === 'answer') throw new Error('Unknown delegated run')
+      if (input.action === 'answer' || input.action === 'steer') throw new Error('Unknown delegated run')
       this.store.db.prepare('INSERT OR IGNORE INTO device_rejected VALUES (?)').run(input.id)
       return { missing: true, runtime: this.runtime.view() }
     }
@@ -97,6 +98,7 @@ export class DeviceService {
     if (!run) return { missing: true, runtime: this.runtime.view() }
     if (input.action === 'stop') return this.runtime.stop(run.threadId, run.id)
     if (input.action === 'reconcile') return run.state === 'uncertain' ? this.runtime.reconcile(run.id) : this.runtime.view()
+    if (input.action === 'steer' && input.steer?.runId === run.id) return this.runtime.steer(input.steer)
     if (input.action === 'answer' && input.approval && this.runtime.view().approvals.some(a => a.id === input.approval!.id && a.runId === run.id)) return this.runtime.answer(input.approval)
     throw new Error('Invalid device action')
   }

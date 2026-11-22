@@ -3,7 +3,13 @@
 [`index.ts`](index.ts) exposes [AssistantWorkspace](AssistantWorkspace.tsx), the
 chat composer and transcript view. It renders the selected session's turns,
 submits prompts through the app's callbacks, and shows progress, tool activity,
-attachments, and proposed plans in context.
+attachments, and proposed plans in context. ACP chats show the provider's
+advertised modes and commands. Supported `@file:` mentions can carry native
+attachments. Cursor plan approval and agent questions appear in the chat.
+Antigravity supports live follow-ups when advertised. A queued follow-up
+sends after a successful turn and stays queued after Stop.
+**Edit from here** opens a fresh chat with the retained conversation and the
+earlier prompt as a draft.
 The composer’s model picker includes a stepped reasoning effort slider for models
 that support it. Chats keep the selected effort when switching models. A model
 that cannot use the saved effort uses its own default until the user chooses a
@@ -47,4 +53,9 @@ Use **Add another agent** to choose an account and model. The composer shows an
 agent picker when there are multiple choices for the next message. Use **Team**
 to assign work and review results. [Sessions](../Sessions/README.md) owns
 saved chat state. The [hub](../../../hub/README.md) owns managed runs, approvals,
-and native Codex sessions.
+and native agent sessions.
+
+The model picker groups connected accounts by provider. Selecting a model from
+another account either selects its participant or binds one on the next turn.
+Prior native sessions remain attached to their participants. Composer command
+feedback uses toasts, and pending approvals remain beside the conversation.

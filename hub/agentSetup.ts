@@ -1,0 +1,261 @@
+import { randomUUID } from "node:crypto"
+import { spawn } from "node:child_process"
+import type { ChildProcessWithoutNullStreams } from "node:child_process"
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { isAbsolute, join } from "node:path"
+import { createInterface } from "node:readline"
+import { Acp, record, string } from "./acp.ts"
+import { acpBinary, acpEnvironment, verifyAcp } from "./acpAgent.ts"
+import type { AcpAccount } from "./acpAgent.ts"
+import { installAntigravity } from "./antigravityInstall.ts"
+import { SshPasswords } from "./sshPasswords.ts"
+import type { Store } from "./store.ts"
+
+const methods = ["oauth-personal", "oauth-business", "gemini-api-key", "agent-platform"]
+type Login = { child: ChildProcessWithoutNullStreams; done: Promise<number | null>; url: URL; needsCode: boolean }
+type InstallStatus = { state: "installing" | "installed" | "failed"; version?: string; error?: string }
+
+export class AgentSetup {
+  private vault: SshPasswords
+  private logins = new Map<string, Login | null>()
+  private enterprise = new Map<string, { url?: URL; rpc?: Acp; result?: Promise<boolean> }>()
+  private installation?: InstallStatus
+  private installAbort?: AbortController
+  private releases: string
+
+  private store: Store
+  constructor(store: Store, directory: string) {
+    this.store = store
+    this.vault = new SshPasswords(store.hubId, "agent")
+    this.releases = join(directory, "runtimes", "antigravity")
+    store.db.exec(`CREATE TABLE IF NOT EXISTS agent_accounts(
+      account_id TEXT PRIMARY KEY REFERENCES accounts(id), kind TEXT NOT NULL, binary TEXT,
+      method TEXT NOT NULL DEFAULT 'oauth-personal', project TEXT, location TEXT, key_saved INTEGER NOT NULL DEFAULT 0
+    )`)
+  }
+
+  add(id: string, kind: AcpAccount["providerKind"], key: unknown) {
+    if (kind === "cursor" && !key && this.store.db.prepare("SELECT 1 FROM agent_accounts WHERE kind='cursor' AND key_saved=0").get()) {
+      throw new Error("This computer already has a Cursor CLI login. Restore it or add an account with an API key.")
+    }
+    if (key !== undefined && (kind !== "cursor" || !validKey(key))) throw new Error("Enter a valid Cursor API key")
+    if (typeof key === "string" && key) this.vault.save(id, key)
+    this.store.db.prepare("INSERT INTO agent_accounts(account_id,kind,key_saved) VALUES (?,?,?)").run(id, kind, key ? 1 : 0)
+  }
+
+  private settings(account: AcpAccount) {
+    return this.store.db.prepare("SELECT method,project,location,key_saved FROM agent_accounts WHERE account_id=?").get(account.id)!
+  }
+
+  authMethod(account: AcpAccount) {
+    if (account.providerKind === "cursor") return "cursor_login"
+    return String(this.settings(account).method)
+  }
+
+  async prepare(account: AcpAccount) {
+    const settings = this.settings(account)
+    const authMethod = String(settings.method)
+    const usesKey = account.providerKind === "cursor" || authMethod === "gemini-api-key" || authMethod === "agent-platform"
+    const key = usesKey && settings.key_saved ? this.vault.read(account.id) : undefined
+    if (usesKey && settings.key_saved && !key) throw new Error("The saved agent key is unavailable")
+    const credentials: NodeJS.ProcessEnv = {}
+    let binary = account.binary
+    if (account.providerKind === "cursor" && key) credentials.CURSOR_API_KEY = key
+    if (account.providerKind === "antigravity") {
+      if (!binary && !process.env.HELIOS_ANTIGRAVITY_BIN) {
+        const active = await this.activeRelease()
+        if (active) binary = join(active, process.platform === "win32" ? "agy.exe" : "antigravity")
+      }
+      const profile = join(account.home, "antigravity-acp")
+      await mkdir(profile, { recursive: true, mode: 0o700 })
+      const next = join(profile, `settings-${randomUUID()}.tmp`)
+      try {
+        await writeFile(next, JSON.stringify({
+          auth: { type: authMethod }, gcp: { project: settings.project ?? undefined, location: settings.location ?? undefined },
+        }), { mode: 0o600, flag: "wx" })
+        await rename(next, join(profile, "settings.json"))
+      } finally { await rm(next, { force: true }) }
+      if (authMethod === "gemini-api-key") {
+        if (!key) throw new Error("Add a Gemini API key in account setup")
+        credentials.GEMINI_API_KEY = key
+      }
+      if (authMethod === "agent-platform" && key) credentials.GOOGLE_API_KEY = key
+      if (authMethod === "agent-platform" && !key) credentials.GOOGLE_APPLICATION_CREDENTIALS = process.env.GOOGLE_APPLICATION_CREDENTIALS
+    }
+    const executable = acpBinary({ ...account, binary })
+    const env = acpEnvironment(account, credentials)
+    const cwd = join(account.home, "catalog")
+    await mkdir(cwd, { recursive: true, mode: 0o700 })
+    await verifyAcp(account, executable, env)
+    return { binary: executable, env, cwd }
+  }
+
+  private async activeRelease() {
+    const active = await readFile(join(this.releases, "active"), "utf8").catch(error => {
+      if (error.code === "ENOENT") return ""
+      throw error
+    })
+    if (/^[a-f0-9]{128}$/.test(active)) return join(this.releases, active)
+  }
+
+  async configure(account: AcpAccount, input: unknown) {
+    const settings = record(input)
+    if (settings.action === "status") {
+      if (this.installation) return { installation: this.installation }
+      const active = await this.activeRelease()
+      if (!active) return {}
+      const version = await readFile(join(active, "version"), "utf8")
+      return { installation: { state: "installed", version } }
+    }
+    if (this.logins.has(account.id) || this.enterprise.has(account.id)) throw new Error("Finish the current agent sign-in before changing setup")
+    if (settings.action === "install" && account.providerKind === "antigravity") {
+      if (this.installation?.state === "installing") return { installation: this.installation }
+      const controller = new AbortController()
+      this.installAbort = controller
+      this.installation = { state: "installing" }
+      void installAntigravity(this.releases, AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60_000)]))
+        .then(version => { this.installation = { state: "installed", version } },
+          () => { this.installation = { state: "failed", error: "Antigravity installation failed. Check network access and disk space, then retry." } })
+      return { installation: this.installation }
+    }
+    const binary = string(settings.binary)?.trim()
+    if (settings.binary !== undefined && (binary === undefined || (binary && (!isAbsolute(binary) || binary.length > 4096)))) throw new Error("Enter an absolute executable path")
+    const previous = this.settings(account)
+    const method = string(settings.method) ?? String(previous.method)
+    if (!methods.includes(method)) throw new Error("Unsupported Antigravity sign-in method")
+    const project = string(settings.project)?.trim() ?? String(previous.project ?? "")
+    const location = string(settings.location)?.trim() ?? String(previous.location ?? "")
+    if (project.length > 160 || location.length > 160 || (account.providerKind === "antigravity" && method === "oauth-business" && (!project || !location))) throw new Error("Enter a GCP project and location")
+    const key = settings.apiKey
+    if (key !== undefined && !validKey(key)) throw new Error("Enter a valid API key")
+    if (typeof key === "string") this.vault.save(account.id, key)
+    const keySaved = key ? 1 : method === previous.method ? previous.key_saved : 0
+    this.store.db.prepare("UPDATE agent_accounts SET binary=?,method=?,project=?,location=?,key_saved=? WHERE account_id=?")
+      .run(binary === undefined ? account.binary ?? null : binary || null, method, project, location, keySaved, account.id)
+    return {}
+  }
+
+  async login(account: AcpAccount, code: unknown) {
+    if (code !== undefined) {
+      const enterprise = this.enterprise.get(account.id)
+      if (enterprise?.url && enterprise.result) {
+        const callback = typeof code === "string" && code.length <= 8192 ? parseUrl(code.trim()) : undefined
+        const target = parseUrl(enterprise.url.searchParams.get("redirect_uri") ?? "")
+        if (!callback || !target || callback.origin !== target.origin || callback.pathname !== target.pathname ||
+          callback.username || callback.password || !callback.searchParams.get("code") ||
+          callback.searchParams.get("state") !== enterprise.url.searchParams.get("state")) throw new Error("Paste the final Gemini Enterprise callback address")
+        const response = await fetch(callback, { redirect: "manual", signal: AbortSignal.timeout(10_000) })
+        await response.body?.cancel()
+        if (response.status >= 400 || !await enterprise.result) throw new Error("Gemini Enterprise could not complete sign-in")
+        return { connected: true }
+      }
+      const pending = this.logins.get(account.id)
+      if (!pending?.needsCode || typeof code !== "string") throw new Error("Start Antigravity sign-in first")
+      const submitted = code.trim()
+      const url = parseUrl(submitted)
+      if (!/^[\w./~-]{1,2048}$/.test(submitted) && !(url?.origin === "https://antigravity.google" && url.pathname === "/oauth-callback" &&
+        url.searchParams.get("state") === pending.url.searchParams.get("state") && url.searchParams.get("code") && !/\s/.test(submitted) && submitted.length < 8192)) throw new Error("Enter the code shown on the Antigravity page")
+      pending.child.stdin.end(submitted + "\n")
+      if (await pending.done !== 0) throw new Error("Antigravity could not complete sign-in")
+      return { connected: true }
+    }
+    const existing = this.logins.get(account.id)
+    if (existing) return { verificationUrl: existing.url.href, needsCode: existing.needsCode }
+    if (this.logins.has(account.id)) throw new Error("Sign-in is starting")
+    const settings = this.settings(account)
+    if (settings.key_saved && (account.providerKind === "cursor" || settings.method === "gemini-api-key" || settings.method === "agent-platform")) return { connected: true }
+    const personal = account.providerKind === "antigravity"
+    if (personal && settings.method === "oauth-business") return this.loginEnterprise(account)
+    if (personal && settings.method === "agent-platform") return { connected: true }
+    if (personal && settings.method === "gemini-api-key") throw new Error("Add a Gemini API key in account setup")
+    this.logins.set(account.id, null)
+    try {
+      const { binary, cwd, env } = await this.prepare(account)
+      delete env.DISPLAY
+      delete env.WAYLAND_DISPLAY
+      const child = spawn(binary, personal ? ["acp", "--login"] : ["login"], { cwd, env: { ...env, NO_OPEN_BROWSER: "1" }, stdio: "pipe" })
+      child.stdin.on("error", () => {})
+      const lifetime = setTimeout(() => child.kill("SIGKILL"), 10 * 60_000)
+      const done = new Promise<number | null>(resolve => {
+        child.once("error", () => resolve(null))
+        child.once("close", resolve)
+      }).finally(() => { clearTimeout(lifetime); this.logins.delete(account.id) })
+      const url = await new Promise<URL>((resolve, reject) => {
+        const timer = setTimeout(() => { child.kill(); reject(new Error("Agent sign-in did not return a browser address")) }, 15_000)
+        for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on("line", line => {
+          for (const match of line.matchAll(/https:\/\/[^\s"'<>]+/g)) {
+            const url = parseUrl(match[0])
+            if (!url || url.username || url.password) continue
+            if (personal ? url.origin !== "https://accounts.google.com" || url.searchParams.get("redirect_uri") !== "https://antigravity.google/oauth-callback" :
+              !["cursor.com", "www.cursor.com", "cursor.sh"].includes(url.hostname)) continue
+            clearTimeout(timer); resolve(url)
+          }
+        })
+        void done.then(() => { clearTimeout(timer); reject(new Error("Agent sign-in ended before returning a browser address")) })
+      })
+      this.logins.set(account.id, { child, done, url, needsCode: personal })
+      void done.then(() => { if (this.logins.get(account.id)?.child === child) this.logins.delete(account.id) })
+      return { verificationUrl: url.href, needsCode: personal }
+    } catch (error) { this.logins.delete(account.id); throw error }
+  }
+
+  private async loginEnterprise(account: AcpAccount) {
+    const existing = this.enterprise.get(account.id)
+    if (existing?.url) return { verificationUrl: existing.url.href, needsCode: false, loopback: true }
+    if (existing) throw new Error("Sign-in is starting")
+    const pending: { url?: URL; rpc?: Acp; result?: Promise<boolean> } = {}
+    this.enterprise.set(account.id, pending)
+    try {
+      const { binary, cwd, env } = await this.prepare(account)
+      delete env.DISPLAY
+      delete env.WAYLAND_DISPLAY
+      env.BROWSER = "/usr/bin/false"
+      const rpc = new Acp(binary, ["acp"], cwd, env, message => { if (message.id !== undefined) rpc.reject(message.id) }, line => {
+        const prefix = "Open the following link to authenticate the ACP server: "
+        if (!line.startsWith(prefix)) return false
+        const url = parseUrl(line.slice(prefix.length).trim())
+        if (url?.origin !== "https://accounts.google.com" || !url.searchParams.get("state") || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/$/.test(url.searchParams.get("redirect_uri") ?? "")) return false
+        pending.url = url
+        return true
+      })
+      pending.rpc = rpc
+      const initialized = record(await rpc.request("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "helios", version: "0.1.0" } }))
+      if (initialized.protocolVersion !== 1) throw new Error("Antigravity ACP version is unsupported")
+      const auth = rpc.request("authenticate", { methodId: "oauth-business" }, 10 * 60_000)
+      const complete = auth.then(() => true, () => false).finally(async () => {
+        this.enterprise.delete(account.id)
+        await rpc.close().catch(() => {})
+      })
+      pending.result = complete
+      for (let check = 0; check < 60 && this.enterprise.has(account.id) && !pending.url; check++) {
+        await new Promise(resolve => setTimeout(resolve, 250))
+      }
+      if (pending.url) return { verificationUrl: pending.url.href, needsCode: false, loopback: true }
+      if (this.enterprise.has(account.id)) { await rpc.close(); throw new Error("Gemini Enterprise did not return a sign-in address") }
+      if (await complete) return { connected: true }
+      throw new Error("Gemini Enterprise sign-in failed")
+    } catch (error) {
+      this.enterprise.delete(account.id)
+      await pending.rpc?.close()
+      throw error
+    }
+  }
+
+  signingIn(id: string) { return this.logins.has(id) || this.enterprise.has(id) }
+
+  active() { return this.installation?.state === "installing" || this.logins.size > 0 || this.enterprise.size > 0 }
+
+  close() {
+    this.installAbort?.abort()
+    for (const login of this.logins.values()) login?.child.kill()
+    for (const login of this.enterprise.values()) void login.rpc?.close()
+  }
+}
+
+function parseUrl(text: string) {
+  try { return new URL(text) } catch { return undefined }
+}
+
+function validKey(key: unknown): key is string {
+  return typeof key === "string" && /^\S{1,8192}$/.test(key)
+}
