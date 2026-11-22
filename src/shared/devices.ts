@@ -10,6 +10,10 @@ export type DevicePoll = { runtime: RuntimeView; requests: { id: string; runId: 
 export type DeviceConnection = Device & { port: number; token: string; catalog?: Catalog }
 // Account IDs carry the runtime owner; selecting a model can never silently select another device.
 export const deviceAccount = (hostId: string, accountId: string) => `device:${hostId}:${accountId}`
+export function modelRunsOn(modelId: string, computerId: string) {
+  return (accountDevice(modelId.split("/")[0])?.hostId ?? "local") === computerId
+}
+
 export function accountDevice(id: string) {
   const match = /^device:([\w-]+):([\w-]+)$/.exec(id)
   return match ? { hostId: match[1], accountId: match[2] } : undefined

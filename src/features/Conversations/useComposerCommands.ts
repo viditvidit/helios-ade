@@ -24,20 +24,19 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
   const toast = useToast()
   const setNotice = ({ text, error }: { text: string; error?: boolean }) => toast(text, error)
   const match = /^\s*\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(session.draft)
-  const codex = model && (model.providerKind === undefined || model.providerKind === "codex")
-  const available = codex ? commands.filter(({ name }) => {
+  const available = model ? commands.filter(({ name }) => {
     if (name === "fast") return model.supportsFast
-    if (name === "plan") return true
+    if (name === "plan") return model.capabilities?.readOnlyPlan
     return nativeCommands
   }) : []
-  const command = codex && commands.find(entry => entry.name === match?.[1].toLowerCase())
+  const command = available.find(entry => entry.name === match?.[1].toLowerCase())
 
   function unavailable(name: CommandName) {
     if (running) return "Finish or stop the current turn first."
     if (name === "fast" && !model?.supportsFast) return "This model does not offer Fast mode."
     if (name === "goal" || name === "compact" || name === "review") {
       if (!nativeCommands) return "Use local execution or a device-owned account."
-      if (!canRun) return "Select an available Codex participant and wait for workspace operations to finish."
+      if (!canRun) return "Select an available agent and wait for workspace operations to finish."
       if (name === "compact" && !session.turns.length && !session.importInfo) return "Send a message before compacting context."
     }
   }
@@ -63,7 +62,7 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
       }
       case "plan":
         if (args) {
-          if (!canRun) { setNotice({ text: "Select an available Codex participant before sending a plan prompt.", error: true }); return }
+          if (!canRun) { setNotice({ text: "Select an available agent before sending a plan prompt.", error: true }); return }
           edit({ draft: "" })
           void send(args, "plan")
         } else {

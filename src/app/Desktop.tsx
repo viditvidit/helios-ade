@@ -30,7 +30,7 @@ import {
   openSession, RecentSessions, saveDesktop, SessionSearch, sideChatParent, uid, workbenchTabs,
 } from "@/features/Sessions"
 import type { Project, Session, ThreadAction, Turn } from "@/features/Sessions"
-import { accountDevice } from "@/shared/devices"
+import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { activeRun } from "@/shared/runtime"
 import { activeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab, workbenchTabOrder } from "@/features/Sessions/workspaceState"
 import type { DesktopState } from "@/features/Sessions/workspaceState"
@@ -216,8 +216,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   }, [desktop, running.size, persistence])
 
   const compatibleDefault = runner?.models?.some(model => model.id === defaultModel &&
-    accountDevice(model.id.split("/")[0])?.hostId === (selectedComputer?.kind === "device" ? selectedHostId : undefined) &&
-    (selectedComputer?.kind !== "executor" || !model.providerKind || model.providerKind === "codex")) ? defaultModel : undefined
+    modelRunsOn(model.id, selectedHostId ?? "local")) ? defaultModel : undefined
 
   const browse = useCallback(async () => {
     if (remote) { setSettingsSection(desktop.directory ? "project" : "devices"); setSettingsOpen(true); return }

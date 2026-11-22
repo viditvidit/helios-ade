@@ -13,7 +13,6 @@ flowchart TD
     L["Local Codex, Cursor, or Antigravity"]
     D["Hub service on Linux"]
     R["Device-owned checkout and agent"]
-    X["Codex executor on Linux"]
 
     UI -->|"Local files, Git, and terminals"| T
     UI -->|"Chats, runs, and remote workbench requests"| H
@@ -21,7 +20,6 @@ flowchart TD
     H -->|"Provider protocol"| L
     H -->|"Authenticated requests over SSH"| D
     D --> R
-    L -->|"Codex remote execution"| X
 ```
 
 ## Ownership
@@ -57,7 +55,7 @@ The workbench uses Tauri for local files, Git, and terminals. It sends device wo
 
 [Detailed run lifecycle](run-lifecycle.md)
 
-## Example · Three ways to work on the same repository
+## Example · Work on the same repository
 
 Suppose the project maps to `/Users/you/Dev/shop` on a Mac and `/home/you/shop` on Linux.
 
@@ -65,7 +63,6 @@ Suppose the project maps to `/Users/you/Dev/shop` on a Mac and `/home/you/shop` 
 | --- | --- | --- |
 | **This computer** with Cursor | On the Mac, in the selected Cursor profile. | In `/Users/you/Dev/shop`. |
 | **Linux** with its own agent account | On Linux, in the device-owned provider profile. | In `/home/you/shop`. |
-| **Linux → Use local account** with Codex | On the Mac, in the selected Codex account. | In `/home/you/shop` through the Codex executor. |
 
 If Linux is unreachable, Helios reports that the selected computer is unavailable and keeps Linux as the execution target. [Device setup and routing](../device-workspaces.md)
 

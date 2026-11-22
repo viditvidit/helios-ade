@@ -11,7 +11,7 @@ export function participantLabel(name?: string, provider?: ProviderKind) {
 
 export type AgentMode = { id: string; name: string }
 export type AgentCommand = { name: string; description: string }
-export type ProviderCapabilities = { modes: AgentMode[]; commands?: AgentCommand[]; steer?: boolean; images?: boolean; audio?: boolean; embeddedContext?: boolean }
+export type ProviderCapabilities = { readOnlyPlan?: boolean; nativeChatOperations?: boolean; skills?: boolean; modes: AgentMode[]; commands?: AgentCommand[]; steer?: boolean; images?: boolean; audio?: boolean; embeddedContext?: boolean }
 export type SteerRequest = { id: string; runId: string; prompt: string }
 export type RunSteer = { id: string; prompt: string; state: "sending" | "accepted" | "uncertain" }
 export type ApprovalAnswer = { id: string; decision?: string; answers?: Record<string, { answers: string[] }> }

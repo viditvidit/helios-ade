@@ -1,5 +1,5 @@
 import { ModelPicker } from "@/components/ModelPicker"
-import { accountDevice } from "@/shared/devices"
+import { modelRunsOn } from "@/shared/devices"
 import { PreviewTunnels } from './PreviewTunnels'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -35,8 +35,7 @@ export function ProjectSettings({ client, directory, hostId, defaults, chooseDef
   const [defaultComputer, setDefaultComputer] = useState(hostId ?? "local")
   const computer = rows.find(row => row.id === defaultComputer && row.directory) ?? rows.find(row => row.id === "local")
   const computerId = computer?.id ?? "local"
-  const models = client.models.filter(model => accountDevice(model.id.split("/")[0])?.hostId === (computer?.kind === "device" ? computerId : undefined) &&
-    (computer?.kind !== "executor" || !model.providerKind || model.providerKind === "codex"))
+  const models = client.models.filter(model => modelRunsOn(model.id, computerId))
   return <><section className="settings-card space-y-3 p-4">
     <h3 className="font-medium">Default agent and model</h3>
     <Select value={computerId} onValueChange={setDefaultComputer}>

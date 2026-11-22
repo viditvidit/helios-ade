@@ -1,4 +1,4 @@
-import { accountDevice } from "@/shared/devices"
+import { modelRunsOn } from "@/shared/devices"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./useChatScroll"
 import { useCallback, useContext, useEffect, useState } from "react"
@@ -76,7 +76,7 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
   const { scroller, transcript, footer, atLatest, atTop, unread, latest, events } = useChatScroll(session.id, empty, reply)
   const participants = useParticipants(runner?.participants, session.id, running)
   const accountHost = computer?.kind === "device" ? computer.id : undefined
-  const accountModels = (runner?.models ?? []).filter(model => !computer || accountDevice(model.id.split("/")[0])?.hostId === accountHost).filter(model => computer?.kind !== "executor" || !model.providerKind || model.providerKind === "codex")
+  const accountModels = (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const members = participants.members.filter(member => !computer || member.runtimeHostId === accountHost)
   const toast = useToast()
   const [handoff, setHandoff] = useState<{ modelId: string; candidates: Participant[] }>()
@@ -128,7 +128,7 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
   const commandModel = computer?.available === false ? undefined :
     selectedModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId) : undefined)
   const commands = useComposerCommands({ session, model: commandModel, canRun, running, edit, send,
-    nativeCommands: Boolean(runner?.skills) && computer?.kind !== "executor" })
+    nativeCommands: Boolean(commandModel?.capabilities?.nativeChatOperations) })
   const canSend = Boolean(commands.submit) || (canRun && !!session.draft.trim())
   const discoverSkills = runner?.skills
   const skillModel = commandModel?.id
@@ -218,7 +218,7 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
         else submit()
       }}>
         <PromptMentions directory={directory} computers={runner?.computers} rows={2} aria-label="Prompt"
-          commands={menuCommands} loadSkills={commandModel && !native && discoverSkills && skillModel && computer?.kind !== "executor" ? loadSkills : undefined}
+          commands={menuCommands} loadSkills={commandModel && commandModel?.capabilities?.skills && discoverSkills && skillModel ? loadSkills : undefined}
           autoFocus={sideChat && empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" : "Send a follow-up…"}
           className="composer-input" value={session.draft} readOnly={steering}
