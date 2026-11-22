@@ -23,7 +23,7 @@ function TextAttachment({ file, read }: { file: ChatAttachment; read?: Workspace
   }, [open, read, file.hash])
 
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button type="button" size="sm" variant="ghost" title={file.name} disabled={!read} className="min-w-0 justify-start">
+    <DialogTrigger asChild><Button type="button" size="sm" variant="ghost" disabled={!read} className="min-w-0 justify-start">
       <FileTypeIcon path={file.name} /><span className="truncate">{file.name}</span>
     </Button></DialogTrigger>
     <DialogContent aria-describedby={undefined} className="sm:max-w-[min(92vw,56rem)]">
@@ -42,7 +42,7 @@ export function ChatAttachments({ files, read, remove }: {
   return <ul aria-label="Attachments" className={`flex flex-wrap items-center gap-2 ${remove ? "px-3 pt-2" : "justify-end"}`}>
     {files.map((file, index) => <li key={file.hash + ":" + index} className="relative flex min-w-0 max-w-full items-center rounded-lg border bg-card">
       {file.mimeType === "text/plain" ? <TextAttachment file={file} read={read} />
-        : <div className="grid h-18 w-24 max-w-full place-items-center" title={file.name}>
+        : <div className="grid h-18 w-24 max-w-full place-items-center">
           <ChatImage source={file.hash} alt={file.name} attachment={file.mimeType} readAttachment={read} thumbnail expandable />
         </div>}
       {remove && <Button type="button" size="icon-xs" variant="outline" className={file.mimeType === "text/plain" ? "mr-1" : "absolute right-1 top-1"}

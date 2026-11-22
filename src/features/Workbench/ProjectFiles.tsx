@@ -45,7 +45,7 @@ export function ProjectFile({ directory, path, revision, staged, refreshKey, fra
 
   return <>
     <div className="inspector-toolbar file-toolbar">
-      <FileTypeIcon path={path} /><span className="truncate" title={path}>{path}</span>
+      <FileTypeIcon path={path} /><span className="truncate">{path}</span>
       {revision && <Button type="button" variant="ghost" size="xs" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>}
       {markdown && !showDiff && <Button type="button" variant="ghost" size="xs" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>}
       <Button type="button" variant="ghost" size="xs" aria-pressed={!showPreview && wrap} disabled={!searchText} onClick={() => {
@@ -175,11 +175,11 @@ export function ProjectFiles({ directory, openFile, onRefresh }: { directory: st
   return <div className="workbench-list-pane">
     <div className="workbench-list-header">
     <div className="inspector-toolbar" aria-busy={expanding}>
-      <span className="flex-1 truncate" title={directory}>{projectName(directory)}</span>
-      <IconButton label="Expand all folders" tooltip={false} size="icon-xs" disabled={expanding || searching} onClick={() => void expandFolders()}>
+      <span className="flex-1 truncate">{projectName(directory)}</span>
+      <IconButton label="Expand all folders" size="icon-xs" disabled={expanding || searching} onClick={() => void expandFolders()}>
         <Icon icon={ArrowDownDoubleIcon} />
       </IconButton>
-      <IconButton label="Collapse all folders" tooltip={false} size="icon-xs" disabled={searching || (!expanded.size && !expanding)}
+      <IconButton label="Collapse all folders" size="icon-xs" disabled={searching || (!expanded.size && !expanding)}
         onClick={() => { cancelExpansion(); setAnimateFolders(false); setExpanded(new Set()) }}>
         <Icon icon={ArrowUpDoubleIcon} />
       </IconButton>
@@ -202,8 +202,8 @@ export function ProjectFiles({ directory, openFile, onRefresh }: { directory: st
               <Button variant="ghost" className="inspector-row file-search-result" size="sm" onClick={() => openFile(path)}>
                 <FileTypeIcon path={path} />
                 <span>
-                  <span className="truncate" title={path}>{path}{line === null ? "" : `:${line}`}</span>
-                  {excerpt && <span className="truncate" title={excerpt}>{excerpt}</span>}
+                  <span className="truncate">{path}{line === null ? "" : `:${line}`}</span>
+                  {excerpt && <span className="truncate">{excerpt}</span>}
                 </span>
               </Button>
             </li>)}

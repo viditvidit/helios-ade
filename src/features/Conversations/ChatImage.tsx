@@ -62,7 +62,7 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
     </Dialog> : image
   }
   const label = local && !current ? `Loading ${alt}…` : `Image unavailable: ${alt}`
-  return <span className={thumbnail ? "px-1 text-center text-xs text-muted-foreground" : "text-xs text-muted-foreground"} title={label}>
+  return <span className={thumbnail ? "px-1 text-center text-xs text-muted-foreground" : "text-xs text-muted-foreground"}>
     {thumbnail ? <><span aria-hidden="true">{local && !current ? "Loading…" : "Unavailable"}</span><span className="sr-only">{label}</span></> : label}
   </span>
 }

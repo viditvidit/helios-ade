@@ -117,17 +117,17 @@ export function Workbench({ directory, session, edit, workingTree, sideChats, re
           const url = tab.kind === "browser" ? browserAddresses[tab.id] ?? (preferences.browserRemember ? tab.url : undefined) : undefined
           const title = tab.kind === "browser" && tab.id === session.id ? "Preview" : tabTitle(tab.kind === "browser" ? { ...tab, url } : tab, sideChats)
           return <div className="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
-            <TabsTrigger value={tab.id} title={title} aria-description={tab.kind === "file" ? tab.path : url} aria-keyshortcuts="Delete"
+            <TabsTrigger value={tab.id} aria-description={tab.kind === "file" ? tab.path : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
               {tab.kind === "file" ? <FileTypeIcon path={tab.path} /> : <Icon icon={tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" ? Note01Icon : Globe02Icon} size={14} />}
               <span className="truncate">{title}</span>
             </TabsTrigger>
-            <IconButton className="workbench-tab-close" label={`Close ${title}`} tooltip={false} size="icon-xs" tabIndex={-1}
+            <IconButton className="workbench-tab-close" label={`Close ${title}`} size="icon-xs" tabIndex={-1}
               onClick={(event) => close(tab, active === tab.id || event.currentTarget === document.activeElement)}><Icon icon={Cancel01Icon} size={13} /></IconButton>
           </div>
         })}
       </TabsList>
-      <IconButton label="New browser tab" tooltip={false} className="workbench-add" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} /></IconButton>
+      <IconButton label="New browser tab" className="workbench-add" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} /></IconButton>
     </header>
     {closeError && <p className="inspector-note" role="alert">{closeError}</p>}
     {hasChanges && <TabsContent value="changes" className="workbench-view" forceMount>

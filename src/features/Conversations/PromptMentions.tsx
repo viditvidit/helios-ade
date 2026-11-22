@@ -159,7 +159,7 @@ export function PromptMentions({ directory, computers, currentComputerId, value,
         {options.map((option, position) => <div
           id={`${id}-${position}`} key={option.token} ref={index === position ? selectedOption : undefined}
           role="option" aria-selected={index === position}
-          title={option.path || [option.label, option.author, option.detail].filter(Boolean).join("\n")} onPointerDown={event => event.preventDefault()}
+          aria-description={option.path || undefined} onPointerDown={event => event.preventDefault()}
           onMouseEnter={() => setActive(position)} onClick={() => insert(option)}>
           {option.icon}
           <span className="prompt-mention-label">

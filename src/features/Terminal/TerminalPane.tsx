@@ -194,7 +194,7 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
       <header className="pane-heading terminal-heading">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="pane-title shrink-0"><Icon icon={ComputerTerminal01Icon} />Terminal</span>
-          <span className="terminal-directory truncate" title={directory}>{label(directory)} · {projectName(directory)}</span>
+          <span className="terminal-directory truncate">{label(directory)} · {projectName(directory)}</span>
         </div>
         <div className="flex min-w-0 items-center gap-1">
           {status && <span className="truncate px-1 text-xs text-muted-foreground" role="status">{status}</span>}
