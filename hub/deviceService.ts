@@ -109,7 +109,7 @@ export class DeviceService {
     if (input.action === 'answer' && input.approval && this.runtime.view().approvals.some(a => a.id === input.approval!.id && a.runId === run.id)) return this.runtime.answer(input.approval)
     throw new Error('Invalid device action')
   }
-  async workspace(input: { id?: string; command: string; directory: string; workerId?: string; workspace?: string; base?: string; patch?: string }) {
+  async workspace(input: { id?: string; command: string; directory: string; workerId?: string; workspace?: string; base?: string; patch?: string; worktreeBranch?: boolean }) {
     if (typeof input.directory !== 'string' || !input.directory.startsWith('/')) throw new Error('Use an absolute device workspace path')
     const directory = await realpath(input.directory)
     if (input.command === 'verify') return { directory }
@@ -117,7 +117,7 @@ export class DeviceService {
     this.locks.add(directory)
     try { return await this.operate(input, directory) } finally { this.locks.delete(directory) }
   }
-  private async operate(input: { id?: string; command: string; directory: string; workerId?: string; workspace?: string; base?: string; patch?: string }, directory: string): Promise<unknown> {
+  private async operate(input: { id?: string; command: string; directory: string; workerId?: string; workspace?: string; base?: string; patch?: string; worktreeBranch?: boolean }, directory: string): Promise<unknown> {
     if (input.command === 'reconcile' && typeof input.id === 'string') {
       if (this.runtime.workspaceActive(directory)) throw new Error('Resolve active device work first')
       this.store.db.prepare("UPDATE device_operations SET result=? WHERE id=? AND directory=? AND result IS NULL").run(JSON.stringify({ inspected: true }), input.id, directory)
@@ -148,7 +148,7 @@ export class DeviceService {
       if (input.workspace) {
         if (input.workspace !== workspace) throw new Error('Worker workspace identity changed')
         await clean(workspace); await git(workspace, ['merge', '--ff-only', base]); result = { workspace, base }
-      } else result = await prepareWorkspace(directory, join(this.directory, 'contributors'), input.workerId!)
+      } else result = await prepareWorkspace(directory, join(this.directory, 'contributors'), input.workerId!, input.worktreeBranch === true)
     } else { await integrateWorkspace(directory, input.patch!); result = { integrated: true } }
     this.store.db.prepare('UPDATE device_operations SET result=? WHERE id=?').run(JSON.stringify(result), input.id!)
     return result

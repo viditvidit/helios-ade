@@ -73,7 +73,7 @@ export function HostSettings({client,changed,devices,onDevicesChange}:{client:Hu
         <CollapsibleTrigger asChild><Button type="button" size="xs" variant="ghost">Advanced settings</Button></CollapsibleTrigger>
         <CollapsibleContent className="pt-3">
           <FieldGroup className="gap-4">
-            {[['Node executable',node,setNode],['Codex executable',codex,setCodex],['Codex executor port',port,setPort],['Executor token file (optional)',tokenFile,setTokenFile]].map(([label,value,set],i)=><Field key={String(label)}><FieldLabel htmlFor={`ssh-advanced-${i}`}>{String(label)}</FieldLabel><Input id={`ssh-advanced-${i}`} value={String(value)} disabled={busy} placeholder={i<2?'Auto-detect':undefined} onChange={e=>(set as (s:string)=>void)(e.target.value)} /></Field>)}
+            {[['Node executable',node,setNode],['Codex executable',codex,setCodex],...(catalog.hosts.find(host => host.id === editing)?.accountSource === 'local' ? [['Legacy executor port',port,setPort],['Legacy executor token file',tokenFile,setTokenFile]] : [])].map(([label,value,set],i)=><Field key={String(label)}><FieldLabel htmlFor={`ssh-advanced-${i}`}>{String(label)}</FieldLabel><Input id={`ssh-advanced-${i}`} value={String(value)} disabled={busy} placeholder={i<2?'Auto-detect':undefined} onChange={e=>(set as (s:string)=>void)(e.target.value)} /></Field>)}
           </FieldGroup>
           <p className="mt-3 text-xs text-muted-foreground">Helios uses the device’s existing Node and Codex installations. Their Node version does not need to match this computer. For compute-only work using a local account, start codex exec-server --listen ws://127.0.0.1:4222. SSH host keys must already be trusted.</p>
         </CollapsibleContent>
