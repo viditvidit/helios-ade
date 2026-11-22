@@ -18,8 +18,14 @@ export class DeviceService {
       CREATE TABLE IF NOT EXISTS device_admissions(id TEXT PRIMARY KEY,digest TEXT NOT NULL,input TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS device_context(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,path TEXT NOT NULL,input TEXT NOT NULL,expires INTEGER NOT NULL,response TEXT);
       CREATE TABLE IF NOT EXISTS device_operations(id TEXT PRIMARY KEY,directory TEXT NOT NULL,digest TEXT NOT NULL,result TEXT);`)
-    const locked = runtime.workspaceLocked
-    runtime.workspaceLocked = directory => locked(directory) || this.locks.has(directory) || Boolean(store.db.prepare('SELECT 1 FROM device_operations WHERE directory=? AND result IS NULL').get(directory))
+    const lockState = runtime.workspaceLockState
+    runtime.workspaceLockState = directory => {
+      const inherited = lockState(directory)
+      if (inherited === "uncertain") return inherited
+      if (this.locks.has(directory)) return "busy"
+      if (store.db.prepare('SELECT 1 FROM device_operations WHERE directory=? AND result IS NULL').get(directory)) return "uncertain"
+      return inherited
+    }
   }
   busy() { return this.locks.size > 0 || Boolean(this.store.db.prepare("SELECT 1 FROM device_operations WHERE result IS NULL").get()) }
   owns(runId: string) { return Boolean(this.store.db.prepare('SELECT 1 FROM device_admissions WHERE id=?').get(runId)) }

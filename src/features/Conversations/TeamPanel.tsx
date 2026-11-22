@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { UserMultipleIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
+import { ModelPicker } from "@/components/ModelPicker"
 import { Icon } from "@/components/ui/icon"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -9,14 +10,19 @@ import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import type { TeamAccess, Assignment } from "@/shared/team"
-import type { Participant } from "@/shared/participants"
+import type { Model } from "@/shared/runner"
+import type { Participant, ParticipantInput } from "@/shared/participants"
 
-export function TeamPanel({ access, threadId, members, computerId }: { access: TeamAccess; threadId: string; members: Participant[]; computerId?: string }) {
+export function TeamPanel({ access, threadId, members, computerId, models, addWorker }: { access: TeamAccess; threadId: string; members: Participant[]; computerId?: string; models: readonly Model[]; addWorker?: (input: ParticipantInput) => Promise<void> }) {
   const [open, setOpen] = useState(false)
   const [assignments, setAssignments] = useState<Assignment[]>([])
   const [kind, setKind] = useState("task")
   const targetUnavailable = kind === "task" && !computerId
   const [worker, setWorker] = useState("")
+  const [workerModel, setWorkerModel] = useState<string>()
+  const modelId = models.some(model => model.id === workerModel) ? workerModel : undefined
+  const eligibleWorkers = members.slice(1).filter(member => !member.nativeId ||
+    assignments.some(assignment => assignment.workerId === member.id && !assignment.senderId))
   const [prompt, setPrompt] = useState("")
   const [commandId, setCommandId] = useState(() => crypto.randomUUID())
   const [busy, setBusy] = useState(false)
@@ -38,6 +44,16 @@ export function TeamPanel({ access, threadId, members, computerId }: { access: T
   async function action(id: string, action: "cancel" | "review" | "integrate" | "reconcile") {
     setBusy(true); setError("")
     try { const next = await access.action(id, action); setAssignments(next.assignments); if (next.patch !== undefined) setReview({ id, patch: next.patch }); else setReview(undefined) }
+    catch (error) { setError(error instanceof Error ? error.message : String(error)) }
+    finally { setBusy(false) }
+  }
+  async function createWorker() {
+    if (!addWorker || !modelId || !members[0]) return
+    setBusy(true); setError("")
+    const id = crypto.randomUUID()
+    let name = "Worker"
+    for (let suffix = 2; members.some(member => member.name.toLowerCase() === name.toLowerCase()); suffix++) name = `Worker ${suffix}`
+    try { await addWorker({ id, threadId, name, modelId }); setWorker(id); setCommandId(crypto.randomUUID()) }
     catch (error) { setError(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
   }
@@ -63,9 +79,13 @@ export function TeamPanel({ access, threadId, members, computerId }: { access: T
         <Label htmlFor="team-worker">{kind === "peer" ? "Recipient" : "Worker"}</Label>
         <Select value={worker} disabled={busy} onValueChange={value => { setWorker(value); setCommandId(crypto.randomUUID()) }}>
           <SelectTrigger id="team-worker" className="w-full"><SelectValue placeholder="Select a participant" /></SelectTrigger>
-          <SelectContent>{(kind === "peer" ? members : members.slice(1)).map(member => <SelectItem key={member.id} value={member.id}>{member.name}</SelectItem>)}</SelectContent>
+          <SelectContent>{(kind === "peer" ? members : eligibleWorkers).map(member => <SelectItem key={member.id} value={member.id}>{member.name}</SelectItem>)}</SelectContent>
         </Select>
-        {members.length < 2 && <p className="text-xs text-muted-foreground">Add a participant from the composer to assign work.</p>}
+        {kind === "task" && addWorker && members[0] && <div className="flex flex-wrap items-center gap-2">
+          <ModelPicker models={models} model={modelId} disabled={busy} label="Choose worker model" choose={setWorkerModel} />
+          <Button type="button" size="xs" variant="outline" disabled={busy || !modelId} onClick={() => void createWorker()}>Add worker</Button>
+        </div>}
+        {kind === "task" && !members[0] && <p className="text-xs text-muted-foreground">Send a turn to establish the lead before adding a worker.</p>}
         <Label htmlFor="team-objective">Assignment</Label>
         <Textarea id="team-objective" value={prompt} maxLength={100000} disabled={busy} placeholder="Describe the task, constraints and expected result…" onChange={event => { setPrompt(event.target.value); setCommandId(crypto.randomUUID()) }} />
         <div className="flex justify-end"><Button size="sm" disabled={busy || !worker || !prompt.trim() || targetUnavailable}>{busy && <Spinner />}{kind === "peer" ? "Send message" : "Assign task"}</Button></div>
