@@ -40,13 +40,17 @@ For the login example, a good first Codex message is “Apply Cursor's fix to to
 | Mode or control | Behavior |
 | --- | --- |
 | Codex **Read-only Plan** | Uses Helios's read-only sandbox. The agent can inspect the project and propose changes. |
-| Codex **Build** | Allows edits in the selected workspace. Respond to command and file approvals when requested. |
+| Codex **Build · Ask** | Allows workspace edits and asks before escalating outside the sandbox. This is the default. |
+| Codex **Build · Auto (sandboxed)** | Allows workspace edits. Actions requiring escalation are denied without an approval prompt. |
+| Codex **Build · Full access** | Runs with the agent account's file and network access without the workspace sandbox. |
 | Cursor and Antigravity native modes | Use the modes and permissions advertised by the connected CLI. They hold the workspace write lock even when the label describes planning or questions. |
 | **Reasoning effort** and **Fast** | Appear when supported by the selected model. An unsupported composer command gives feedback in a toast. |
 
 Cursor and Antigravity show provider-supplied labels such as **Plan · Native** when those modes are advertised. Read the in-chat approval or question to see what the agent needs. For example, Cursor can pause for a plan decision and continue on the original run when you respond. A toast reports brief feedback such as an unsupported `/fast` command. Pending requests remain in the conversation.
 
 Type `@` to find project files, folders, and other computers. Type `/` at the start of the prompt for commands and enabled Codex skills. Type `/` inside a prompt to add a Codex skill or an advertised Cursor or Antigravity shortcut. Enter `/side` to start a side chat. Commands and file attachments depend on the agent and route. [Composer reference](../../src/features/Conversations/README.md)
+
+**New session** opens a local draft. The chat appears in the sidebar when you send the first message. You can type and paste Markdown, or use **Attach files** to choose files. Paste and drop accept the same supported files. Click images and text attachments in the conversation to open them. Images require support from the selected agent.
 
 ## Send a follow-up while work runs
 
