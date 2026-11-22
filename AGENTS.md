@@ -39,7 +39,7 @@ Linked local or SSH source chats retain their original history and provenance. I
 
 ### Orchestration and parallel work
 
-Delegate bounded work through **Delegate** or the context bridge. Each delegation creates a linked chat with its own account, native session, run receipt, and checkout. Use the selected checkout or an explicit Git worktree. Transfer code with Git before delegating work that depends on changes from another computer.
+Delegate bounded work through a computer `@mention` in the composer or the context bridge. Each delegation creates a linked chat with its own account, native session, run receipt, and checkout. Use the selected checkout or an explicit Git worktree. Transfer code with Git before delegating work that depends on changes from another computer.
 
 The hub admits up to three active or uncertain runs and prevents conflicting writers in the same workspace. Reconnect observes existing work. A settled child adds an attributed result and queues one continuation on the saved parent route. Hold continuation if the route or originating run needs attention.
 
@@ -73,7 +73,7 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 - Keep common actions within reach and use concise labels. Match the surrounding screen's spacing and controls when changing a feature.
 - Show plans, work details, and results next to the conversation or workspace action they belong to. Keep approvals and pending questions visible until resolved. Preserve drafts, run identity, and workspace selection during navigation and reconnects.
 - Use Settings to manage connections and accounts. Use the title bar and chat controls for computer, workspace, and model selection.
-- Scope slash suggestions to the selected agent and its execution route. Use chat controls for Helios workspace actions and `$` for Codex skills.
+- Scope provider commands and skill suggestions to the selected agent and its execution route. Use `/side` to open side chats across providers, a computer `@mention` to delegate, and `/`, `@`, or `$` to find Codex skills.
 
 ## Repository map and READMEs
 
