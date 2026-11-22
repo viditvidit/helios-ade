@@ -72,9 +72,12 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 
 - Reuse Helios's components, theme tokens, and patterns, including established uses of gradients, shadows, and borders. Check that new UI works in light and dark themes and that focused, active, and disabled controls are distinguishable.
 - Keep the composer prompt and dock free of focus rings. Keep common actions within reach and use concise labels. Match the surrounding screen's spacing and controls when changing a feature.
+- Give icon controls accessible names. Use visible labels or inline descriptions for information people need.
 - Show plans, work details, and results next to the conversation or workspace action they belong to. Keep approvals and pending questions visible until resolved. Preserve drafts, run identity, and workspace selection during navigation and reconnects.
 - Use Settings to manage connections, accounts, and project registrations. Load Devices, Connections, and Imports once per Settings visit. Use the title bar and chat controls for computer, workspace, and model selection.
 - Preserve the project sidebar width when opening Settings. The workspace and Settings share the title bar surface.
+- Expanding or collapsing a sidebar project preserves the active chat. Deleting a project requires confirmation and leaves its folders on their computers.
+- List all registered projects in the sidebar. Keep groups collapsed by default and remember open groups and chat pins on the device. Put rename and folder actions in the project's three-dot menu and share the dialogs with project settings.
 - Keep unsent new-session drafts in the renderer's local view state. Register the chat with the hub when the user sends the first turn. Send attachments through the hub artifact store and honor the selected agent's media capabilities.
 - Scope provider commands and skill suggestions to the selected agent and its execution route. Offer Antigravity’s native `/plan` when the ACP command list omits it. Use `/side` to open side chats across providers, an `@mention` for a different computer to delegate, and `/` to find provider shortcuts and Codex skills within the prompt.
 

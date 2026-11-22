@@ -28,7 +28,7 @@ For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to se
 
 ## Use the titlebar computer selector
 
-The computer selector appears immediately before the branch control. It lists saved computers and shows the project’s registered folders. Switching to a device filters the project list. If the current project has no checkout there, select a project or add one.
+The computer selector appears immediately before the branch control. It lists saved computers and shows the project’s registered folders. The sidebar lists every registered project. To open a project on the selected device, first add or set up a folder there, or choose **This computer** in the title bar.
 
 - **Follow active agent**: inspect the selected participant's execution workspace, including its worker worktree when present.
 - **This computer**: choose the original project folder or an additional local folder.
