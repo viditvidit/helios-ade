@@ -1,0 +1,67 @@
+import type { AcpAccount, AcpAgent } from "./acpAgent.ts"
+import type { Codex } from "./codex.ts"
+import type { StoredRun } from "./orchestrationStore.ts"
+import type { AccountView } from "../src/shared/runtime.ts"
+import type { Participant } from "../src/shared/participants.ts"
+import { isAcp } from "./acpAgent.ts"
+
+type Start = { run: StoredRun; member: Participant; account: AccountView; importedNativeId?: string }
+
+type ProviderRunAdapter = {
+  start: (target: Start) => Promise<void>
+  stop: (run: StoredRun) => Promise<void>
+  verifyInactive: (run: StoredRun) => Promise<string>
+}
+
+type RuntimeHooks = {
+  startCodex: (target: Start) => Promise<void>
+  startAcp: (run: StoredRun, account: AcpAccount) => Promise<void>
+  codex: (accountId: string) => Promise<Codex>
+  acp: (runId: string) => AcpAgent | undefined
+  stopAcp: (run: StoredRun, agent: AcpAgent) => void
+}
+
+export function providerRuns(hooks: RuntimeHooks) {
+  const codex: ProviderRunAdapter = {
+    start: hooks.startCodex,
+    async stop(run) {
+      const rpc = await hooks.codex(run.accountId)
+      if (run.request.operation?.kind === "goal") {
+        await rpc.request("thread/goal/set", { threadId: run.nativeThreadId, origin: "user", status: "paused" })
+        if (!run.goalTurnActive) return
+      }
+      if (!run.nativeTurnId) throw new Error("Turn is still starting; retry Stop shortly")
+      await rpc.request("turn/interrupt", { threadId: run.nativeThreadId, turnId: run.nativeTurnId })
+    },
+    async verifyInactive(run) {
+      const rpc = await hooks.codex(run.accountId)
+      const state = await rpc.request<{ thread: { status: { type: string } } }>("thread/read", { threadId: run.nativeThreadId })
+      if (!["idle", "notLoaded"].includes(state.thread.status.type)) throw new Error("Native session is still active or unavailable; cannot release it")
+      if (run.request.operation?.kind === "goal") {
+        const { goal } = await rpc.request<{ goal: { status: string } | null }>("thread/goal/get", { threadId: run.nativeThreadId })
+        if (goal?.status === "active") throw new Error("The native goal is still active. Pause it in Codex before reconciling.")
+      }
+      return "Native session is inactive. Inspect workspace changes before continuing."
+    },
+  }
+  const acp: ProviderRunAdapter = {
+    start({ run, account }) {
+      if (!isAcp(account)) throw new Error("The selected ACP account is unavailable")
+      return hooks.startAcp(run, account)
+    },
+    async stop(run) {
+      const agent = hooks.acp(run.id)
+      if (!agent) throw new Error("The ACP agent is unavailable. Reconcile this turn before continuing.")
+      hooks.stopAcp(run, agent)
+    },
+    async verifyInactive(run) {
+      if (!run.runtimePid || hooks.acp(run.id)) throw new Error("Cannot verify that the original ACP agent has exited")
+      if (process.platform !== "win32") {
+        try { process.kill(-run.runtimePid, 0); throw new Error("The prior ACP process group is still active") }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error }
+      }
+      return "The agent process exited. Inspect workspace changes before continuing."
+    },
+  }
+  return (provider: StoredRun["turn"]["providerKind"]) => provider === "cursor" || provider === "antigravity" ? acp : codex
+}

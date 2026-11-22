@@ -40,6 +40,7 @@ class PythonDatabase {
     if (response.error) throw new Error(response.error)
     return response.result
   }
+  get isTransaction() { return Boolean(this.call('in_transaction')) }
   exec(sql: string) { this.call('exec', sql) }
   prepare(sql: string) {
     return {
@@ -63,3 +64,14 @@ function implementation(): typeof NativeDatabase {
 }
 export const DatabaseSync = implementation()
 export type DatabaseSync = NativeDatabase
+
+export function sqliteSnapshot(source: string, destination: string) {
+  if ((DatabaseSync as unknown) === PythonDatabase) {
+    const result = spawnSync("python3", [bridge, "snapshot", source, destination], { timeout: 300_000, stdio: "ignore" })
+    if (result.status !== 0 || result.error) throw new Error("Could not create a consistent device SQLite snapshot")
+    return
+  }
+  const db = new DatabaseSync(source, { readOnly: true })
+  try { db.prepare("VACUUM INTO ?").run(destination) }
+  finally { db.close() }
+}

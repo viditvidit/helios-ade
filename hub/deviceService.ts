@@ -25,6 +25,7 @@ export class DeviceService {
   owns(runId: string) { return Boolean(this.store.db.prepare('SELECT 1 FROM device_admissions WHERE id=?').get(runId)) }
   async admit(input: DeviceRun) {
     if (!input || typeof input.context !== 'string' || input.context.length > 2_000_000 || typeof input.coordinatorId !== 'string' || !/^[\w-]{1,120}$/.test(input.request?.id) || !/^[\w-]{1,120}$/.test(input.request?.participantId ?? '') || typeof input.participantName !== 'string' || !input.participantName.trim() || input.participantName.length > 80) throw new Error('Invalid device run')
+    if (input.parentRunId !== undefined && !/^[\w-]{1,120}$/.test(input.parentRunId)) throw new Error('Invalid parent run')
     if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')
     const old = this.store.db.prepare('SELECT digest FROM device_admissions WHERE id=?').get(input.request.id)
@@ -53,7 +54,7 @@ export class DeviceService {
       const project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
       const projectId = project ? String(project.id) : randomUUID()
       if (!project) this.store.db.prepare('INSERT INTO projects(id,workspace_id,host_id,directory) VALUES (?,?,?,?)').run(projectId, randomUUID(), 'local', directory)
-      if (!existing) this.store.db.prepare('INSERT INTO threads VALUES (?,?,?)').run(threadId, projectId, JSON.stringify({ id: threadId, title: input.participantName, mode: input.request.mode, turns: [], files: [] }))
+      if (!existing) this.store.writeThread({ id: threadId, title: input.participantName, mode: input.request.mode, turns: [], files: [] }, projectId)
       if (!member) {
         this.runtime.participants.add({ id: input.request.participantId!, threadId, name: input.participantName, modelId: input.request.modelId })
         if (input.nativeId) this.runtime.participants.bind(input.request.participantId!, input.nativeId)
@@ -62,7 +63,7 @@ export class DeviceService {
       this.store.db.exec('COMMIT')
     } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
     // The admission is durable before Runtime can launch anything. An interrupted admission is never retried automatically.
-    return this.runtime.start({ ...input.request, threadId }, undefined, input.context, input.sideChat === true)
+    return this.runtime.start({ ...input.request, threadId }, undefined, input.context, input.sideChat === true, input.parentRunId)
   }
   poll(after: number): DevicePoll {
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid device cursor')

@@ -32,9 +32,11 @@ export interface WorkspaceRunner {
   participants?: import("./participants.js").ParticipantAccess
   resumeSource?: (threadId: string, modelId?: string) => Promise<import("./imports.js").SourceContinuation>
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
+  queueFollowUp?: (id: string, runId: string, prompt: string) => Promise<void>
   steer?: (request: import("./runtime.js").SteerRequest) => Promise<void>
   stop?: (threadId: string) => Promise<void>
   skills?: (threadId: string, modelId: string, computerId?: string) => Promise<Skill[]>
+  modelCatalogReady?: boolean
   models?: readonly Model[]
   run(
     request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; fast?: boolean; operation?: ChatOperation },

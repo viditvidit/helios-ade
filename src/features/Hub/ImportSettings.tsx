@@ -21,9 +21,9 @@ export function ImportSettings({ client, accounts, state, restore, lock }: {
   return <section className="settings-card space-y-3 p-4" aria-busy={busy}>
     <div className="flex justify-between gap-2">
       <h3 className="font-medium">Agent chat history</h3>
-      <Button variant="outline" size="sm" disabled={busy || !accounts.length} onClick={() => void refresh()}>{busy && <Spinner />}Refresh chats</Button>
+      <Button variant="outline" size="sm" disabled={busy || !accounts.length} onClick={() => void refresh()}>{busy && <Spinner />}Import chats</Button>
     </div>
-    <p className="text-sm text-muted-foreground">Helios links readable chats to added projects. ACP chat history requires session listing and transcript loading from the installed agent.</p>
+    <p className="text-sm text-muted-foreground">Import chats links readable history to projects you have added. ACP chat history requires session listing and transcript loading from the installed agent.</p>
     {!!warnings.length && <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
   </section>
 }

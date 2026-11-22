@@ -1,4 +1,7 @@
-import { DatabaseSync } from "./database.ts"
+import type { DatabaseSync } from "./database.ts"
+import { openOrchestrationDatabase } from "./orchestrationDatabase.ts"
+import { OrchestrationStore } from "./orchestrationStore.ts"
+import type { SavedThread } from "../src/shared/hub.ts"
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs"
 import { join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
@@ -12,14 +15,19 @@ export class Conflict extends Error {}
 export class Store {
   runtimeTurns: () => RunView[] = () => []
   threadBusy: (id: string) => boolean = () => false
+  private owner: DatabaseSync
   readonly db: DatabaseSync
+  readonly orchestration: OrchestrationStore
   readonly artifacts: string
   readonly hubId: string
   constructor(directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     this.artifacts = join(directory, "artifacts")
     mkdirSync(this.artifacts, { recursive: true, mode: 0o700 })
-    this.db = new DatabaseSync(join(directory, "state.sqlite"))
+    const { owner, db } = openOrchestrationDatabase(directory, bytes => this.putArtifact(bytes))
+    this.owner = owner
+    this.db = db
+    this.orchestration = new OrchestrationStore(db, bytes => this.putArtifact(bytes))
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, workspace_id TEXT UNIQUE NOT NULL, host_id TEXT NOT NULL, directory TEXT NOT NULL, UNIQUE(host_id,directory));
       CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL);
@@ -28,6 +36,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS imports(thread_id TEXT PRIMARY KEY,provider TEXT NOT NULL,host TEXT NOT NULL,home TEXT NOT NULL,native_id TEXT NOT NULL,archive TEXT NOT NULL,gaps TEXT NOT NULL, UNIQUE(provider,host,home,native_id));
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       PRAGMA user_version=1;`)
+    OrchestrationStore.threadColumns(db)
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "parent_native_id")) this.db.exec("ALTER TABLE imports ADD COLUMN parent_native_id TEXT")
     const fields = this.db.prepare("PRAGMA table_info(projects)").all()
     if (!fields.some(row => row.name === "registration")) this.db.exec("ALTER TABLE projects ADD COLUMN registration TEXT")
@@ -35,6 +44,10 @@ export class Store {
     this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('hub_id',?)").run(randomUUID())
     this.hubId = String(this.db.prepare("SELECT value FROM metadata WHERE key='hub_id'").get()!.value)
   }
+  close() { try { this.db.close() } finally { this.owner.close() } }
+
+  writeThread(thread: SavedThread, projectId: string) { this.orchestration.writeThread(thread, projectId) }
+
   snapshot(): HubSnapshot {
     this.classifyProjects()
     const revision = Number((this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS revision FROM events").get()!).revision)
@@ -51,9 +64,7 @@ export class Store {
         if (imported.host !== "local") { const host = this.db.prepare("SELECT data FROM hosts WHERE id=?").get(imported.host); thread.importInfo.sourceName = host ? JSON.parse(String(host.data)).name : "Unavailable source" }
         thread.turns = []
       }
-      const runs = this.runtimeTurns().filter(r => r.threadId === thread.id)
-      const ids = new Set(runs.map(r => r.id))
-      thread.turns = [...thread.turns.filter((t: { id: string }) => !ids.has(t.id)), ...runs.map(r => r.turn)]
+      thread.turns = [...(imported ? [] : this.orchestration.history(thread.id)), ...this.orchestration.history(thread.id, true)]
     }
     return { hubId: this.hubId, revision, projects }
   }
@@ -94,12 +105,17 @@ export class Store {
       }
       const linked = new Set(this.db.prepare("SELECT thread_id FROM imports").all().map(row => row.thread_id))
       const projects = command.projects.map(project => ({ ...project, sessions: project.sessions.map(thread => linked.has(thread.id) ? { ...thread, turns: [] } : thread) }))
-      this.db.exec("DELETE FROM threads; DELETE FROM projects;")
-      const project = this.db.prepare("INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults) VALUES (?,?,?,?,?,?)")
-      const thread = this.db.prepare("INSERT INTO threads VALUES (?,?,?)")
+      const keep = new Set(projects.flatMap(project => project.sessions.map(thread => thread.id)))
+      for (const row of this.db.prepare("SELECT id FROM threads").all()) if (!keep.has(String(row.id))) this.orchestration.removeThread(String(row.id))
+      const nextProjects = new Set(projects.map(project => project.id))
+      for (const row of this.db.prepare("SELECT id FROM projects").all()) if (!nextProjects.has(String(row.id))) this.db.prepare("DELETE FROM projects WHERE id=?").run(row.id)
+      const project = this.db.prepare(`INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults) VALUES (?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id,host_id=excluded.host_id,directory=excluded.directory,
+        registration=excluded.registration,agent_defaults=excluded.agent_defaults`)
+      const runIds = new Set(this.runtimeTurns().map(run => run.id))
       for (const p of projects) {
         project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? current.projects.find(old => old.id === p.id)?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null)
-        for (const t of p.sessions) thread.run(t.id, p.id, JSON.stringify({ ...t, turns: t.turns.filter(turn => !this.runtimeTurns().some(run => run.id === turn.id)) }))
+        for (const t of p.sessions) this.writeThread({ ...t, turns: t.turns.filter(turn => !runIds.has(turn.id)) }, p.id)
       }
       this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(projects), Date.now())
       const result = this.snapshot()

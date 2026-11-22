@@ -49,7 +49,7 @@ try {
     if (input.codex) env.HELIOS_CODEX_BIN = input.codex
     const child = spawn(process.execPath, [join(release, 'hub/server.js'), '--data-dir', join(root, 'data')], { detached: true, stdio: ['ignore', log.fd, log.fd], env })
     child.unref(); await log.close()
-    for (let n = 0; n < 100; n++) {
+    for (let n = 0; n < 450; n++) {
       await new Promise(r => setTimeout(r, 100))
       config = JSON.parse(await readFile(join(root, 'connection.json'), 'utf8'))
       if (!config.port) continue
