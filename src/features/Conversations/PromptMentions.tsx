@@ -9,7 +9,7 @@ import { useProjectSearch } from "@/features/Workbench/ProjectSearch"
 import type { Skill, WorkspaceRunner } from "@/shared/runner"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
-type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
+type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "onPasteFiles" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
   directory: string
   computers?: WorkspaceRunner["computers"]
   currentComputerId: string
