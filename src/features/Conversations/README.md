@@ -14,7 +14,7 @@ Live turns show the current Codex tool activity or a reasoning summary heading w
 
 Linked local Codex chats offer the original account’s models before the first reply. The reply resumes the original native thread and keeps its earlier messages visible. Local side chats use the same composer in the workbench.
 
-Choose an account and model in the composer. Use **Team** to assign work and review results. [Sessions](../Sessions/README.md) owns saved chat state. The [hub](../../../hub/README.md) owns managed runs, approvals, and native agent sessions.
+Choose an account and model in the composer. **Delegate** opens a linked child chat on the selected computer. The parent shows its result and whether its continuation is held. Use **Team** to assign work and review results. [Sessions](../Sessions/README.md) owns saved chat state. The [hub](../../../hub/README.md) owns managed runs, approvals, and native agent sessions.
 
 The model picker groups connected accounts by provider. The next turn resumes the selected account’s compatible native session or creates a binding for the current checkout. Composer command feedback uses toasts, and pending approvals remain beside the conversation.
 

@@ -66,9 +66,13 @@ Sending the same run ID with the same request returns the existing receipt. Disp
 
 Handoff labels use the previous dispatched turn’s recorded provider and participant. The hub also corrects legacy provider labels when loading saved turns.
 
-The hub binds a native session to the composer’s selected account and checkout. Returning to a compatible route resumes the saved session. A handoff carries up to 24,000 characters of attributed context from the same project, including recent turns and a summary of Git changes. The scoped [context bridge](contextMcp.ts) can read original messages and tool output while a run is active. It also exposes the lead's assignment and team-status operations and addressed peer messages. Received context is recorded as evidence alongside the current request. Existing managed sessions retain their native identity when the hub creates their default participant.
+The hub binds a native session to the composer’s selected account and checkout. Returning to a compatible route resumes the saved session. A handoff carries up to 24,000 characters of attributed context from the same project, including recent turns and a summary of Git changes. The scoped [context bridge](contextMcp.ts) can read original messages and tool output while a run is active. It also exposes delegated task launch and status. Received context is recorded as evidence alongside the current request. Existing managed sessions retain their native identity when the hub creates their default participant.
 
 Use **Team** to assign work to a worker or send an addressed read-only peer message. Repeat assignments and peer messages use the worker's recorded execution computer and worktree. Native chat commands leave shared context pending for a subsequent ordinary turn. The scheduler permits up to three active runs and protects workspaces against concurrent writers. Worker assignments use isolated worktrees where supported. **Review result** shows the captured patch, including untracked and binary files. **Integrate reviewed changes** applies the patch to the index of a clean destination at the captured base revision. If the destination diverged, the worker checkout remains available for manual integration.
+
+## Delegated chats
+
+[Delegations](delegations.ts) saves a linked child chat and its launch receipt before starting it through normal run admission. The child uses the selected checkout or an explicitly requested worktree. On settlement the hub records the result and a continuation intent together. The continuation uses the parent’s saved account and checkout. It waits behind user follow-ups and stays held when its saved route needs attention. [Delegation guide](../docs/user/collaboration.md)
 
 ## Connected computers
 

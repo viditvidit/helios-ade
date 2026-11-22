@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 const execute = promisify(execFile)
@@ -10,13 +10,13 @@ export async function git(directory: string, args: string[], env: NodeJS.Process
 export async function clean(directory: string) {
   if ((await git(directory, ["status", "--porcelain"])).trim()) throw new Error("Commit or stash changes in the project before assigning or integrating work")
 }
-export async function prepareWorkspace(directory: string, root: string, id: string) {
+export async function prepareWorkspace(directory: string, root: string, id: string, branch = false) {
   await clean(directory)
   const base = (await git(directory, ["rev-parse", "HEAD"])).trim()
   await mkdir(root, { recursive: true })
   const workspace = join(root, id)
-  await git(directory, ["worktree", "add", "--detach", workspace, base])
-  return { workspace, base }
+  await git(directory, ["worktree", "add", ...(branch ? ["-b", `helios/${id}`] : ["--detach"]), workspace, base])
+  return { workspace: branch ? await realpath(workspace) : workspace, base }
 }
 export async function captureWorkspace(workspace: string, base: string) {
   const temporary = await mkdtemp(join(tmpdir(), "helios-result-"))

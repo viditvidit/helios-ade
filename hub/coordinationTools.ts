@@ -1,7 +1,21 @@
-export const assignTool = {
-  name: "helios_assign_task", description: "As this chat's lead, assign a bounded task to an existing worker in an isolated workspace. Returns a durable receipt; do not wait in a loop. Use helios_team_status for results. Integration requires user review in Team.",
-  inputSchema: { type: "object", properties: { id: { type: "string", description: "Stable command ID for retries" }, workerId: { type: "string" }, prompt: { type: "string" }, mode: { type: "string", enum: ["plan", "build"] } }, required: ["id", "workerId", "prompt", "mode"], additionalProperties: false },
+export const delegateTool = {
+  name: "helios_delegate_task",
+  description: "Start a linked chat for a bounded task in this project. It returns a receipt immediately. End your turn if you need the result; Helios will resume this chat when the child settles. The target checkout must already contain any code the child needs.",
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["id", "prompt"],
+    properties: {
+      id: { type: "string", description: "Stable request ID for retries" },
+      prompt: { type: "string" },
+      computerId: { type: "string", description: "Mapped computer ID; defaults to the current computer" },
+      modelId: { type: "string", description: "Account-qualified model ID on the target computer; defaults to the current model" },
+      worktree: { type: "boolean", description: "Use a dedicated Git worktree when requested" },
+    },
+  },
 }
-export const statusTool = { name: "helios_team_status", description: "Read the chat's participants and assignment results. No agent is launched.", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } }
 
-export const peerTool = { name: "helios_message_peer", description: "Send an explicitly addressed, read-only question to another participant. Returns a durable receipt; replies appear in shared context. Follow-ups are bounded to three hops and twelve messages. Do not poll in a loop or use this for code-writing assignments.", inputSchema: { type: "object", properties: { id: { type: "string", description: "Stable message ID for retries" }, recipientId: { type: "string" }, prompt: { type: "string" } }, required: ["id", "recipientId", "prompt"], additionalProperties: false } }
+export const delegationStatusTool = {
+  name: "helios_delegation_status",
+  description: "Read this chat’s delegations and available targets. No agent is launched. Do not poll in a loop.",
+  annotations: { readOnlyHint: true },
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+}

@@ -25,9 +25,11 @@ export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] }
 
 export interface WorkspaceRunner {
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
+  computerName?: (id: string) => string | undefined
   computers?: (directory: string) => Promise<import("./hosts.js").WorkspaceComputer[]>
   computerFor?: (directory: string, threadId: string, participantId?: string, modelId?: string) => Promise<import("./hosts.js").WorkspaceComputer>
   workspaceFor?: (threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./hosts.js").WorkspaceAccess
+  delegations?: import("./delegation.js").DelegationAccess
   team?: import("./team.js").TeamAccess
   participants?: import("./participants.js").ParticipantAccess
   resumeSource?: (threadId: string, modelId?: string) => Promise<import("./imports.js").SourceContinuation>
