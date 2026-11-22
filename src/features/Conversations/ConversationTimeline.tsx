@@ -6,6 +6,7 @@ import { PlanMessage, proposedPlans } from "./PlanView"
 import { MessageFiles, MessageText, messageAttachments } from "./MessageText"
 import { SourcePrompt } from "./SourcePrompt"
 import { ChatImage } from "./ChatImage"
+import { ChatAttachments } from "./ChatAttachments"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ActivityRow } from "@/components/ui/activity-row"
 import { Button } from "@/components/ui/button"
@@ -16,7 +17,7 @@ import { Message, MessageContent } from "@/components/ui/message"
 import { AgentIcon } from "@/components/AgentIcon"
 import { HeliosMark } from "@/components/HeliosMark"
 import { SessionTime } from "@/features/Sessions"
-import type { TranscriptPart } from "@/shared/runner"
+import type { TranscriptPart, WorkspaceRunner } from "@/shared/runner"
 import type { Turn } from "@/features/Sessions"
 
 function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "tool" }>) {
@@ -69,14 +70,15 @@ function ResponseParts({ parts, planDecision }: { parts: TranscriptPart[]; planD
   </Collapsible> : <Fragment key={index}>{group.parts.map((part, i) => part.type === "text" && <PlanMessage key={i} text={part.text} decision={part === decisionPart ? planDecision : undefined} />)}</Fragment>)
 }
 
-const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceChat }: { turn: Turn; previousParts?: TranscriptPart[]; sourceChat: boolean }) {
+const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceChat, readAttachment }: { turn: Turn; previousParts?: TranscriptPart[]; sourceChat: boolean; readAttachment?: WorkspaceRunner["readAttachment"] }) {
   const files = useContext(MessageFiles)
-  const { body, images } = useMemo(() => messageAttachments(turn.prompt, sourceChat ? turn.images : undefined, sourceChat), [turn.prompt, turn.images, sourceChat])
+  const { body, images } = useMemo(() => messageAttachments(turn.prompt, turn.images, sourceChat), [turn.prompt, turn.images, sourceChat])
   return <Message align="end">
     <MessageContent>
+      {turn.attachments && <ChatAttachments files={turn.attachments} read={readAttachment} />}
       {images.length > 0 && <ul aria-label="Image attachments" className="flex flex-wrap justify-end gap-2">
         {images.map(({ source, alt }, index) => <li key={index} className="grid h-18 w-24 max-w-full place-items-center overflow-hidden rounded-lg border bg-card">
-          <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail />
+          <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail expandable />
         </li>)}
       </ul>}
       {body.trim() && <Bubble align="end" variant="muted"><BubbleContent>
@@ -86,7 +88,7 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   </Message>
 })
 
-export function ConversationTimeline({ turns, running, sourceChat, planDecision, editFrom, agent = "codex", monochrome = false }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string) => void; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
+export function ConversationTimeline({ turns, running, sourceChat, planDecision, editFrom, readAttachment, agent = "codex", monochrome = false }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string) => void; readAttachment?: WorkspaceRunner["readAttachment"]; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
   return (
     <section aria-label="Conversation" className="thread-messages">
       {turns.map((turn, index) => {
@@ -95,7 +97,7 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision,
         return <Fragment key={turn.id}>
           {turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {index > 0 && <AgentIcon agent={turns[index - 1].providerKind ?? "codex"} size={12} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
           {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
-          <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} />
+          <PromptMessage turn={turn} previousParts={turns[index - 1]?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} readAttachment={readAttachment} />
           {editFrom && <div className="flex justify-end"><Button size="xs" variant="ghost" onClick={() => editFrom(turn.id)}>Edit from here</Button></div>}
           {hasResponse && <Message>
             <MessageContent>

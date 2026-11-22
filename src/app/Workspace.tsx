@@ -35,10 +35,9 @@ type WorkspaceProps = {
   sourceLoading?: boolean
   retrySource?: () => void
   runtimeRequests?: ReactNode
-  recent: ReactNode
   sidePane: boolean
   sideChats: Session[]
-  createSideChat: (modelId?: string) => void
+  createSideChat?: (modelId?: string) => void
   renderSideChat: (chat: Session) => ReactNode
   showWorkbench: () => void
   terminal: boolean
@@ -52,7 +51,7 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
@@ -79,7 +78,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
                 openAgentSettings={openAgentSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}
-                runtimeRequests={runtimeRequests} recent={recent} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} />
+                runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} />
             </div>
           </ResizablePanel>
           {sidePane && <>

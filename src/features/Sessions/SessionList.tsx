@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react"
 import { settingsSections, type SettingsSection } from "@/features/Settings/sections"
-import { BubbleChatIcon, CheckmarkCircle02Icon, Search01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { ArtificialIntelligence04Icon, BubbleChatIcon, CheckmarkCircle02Icon, ComputerIcon, Download04Icon, Folder01Icon, GlobalIcon, Link01Icon, Moon02Icon, Search01Icon, Settings01Icon, Sun01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Command as CommandPrimitive, defaultFilter } from "cmdk"
 import { Icon } from "@/components/ui/icon"
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
-import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import { projectName, recentSessions, sessionStatus, sideChatParent } from "./workspaceState"
+import { projectName, recentSessions, sessionStatus } from "./workspaceState"
 import type { Project, Session } from "./workspaceState"
 
 export function SessionTime({ timestamp, trailing = false, tooltip = true }: { timestamp?: number; trailing?: boolean; tooltip?: boolean }) {
@@ -26,28 +25,9 @@ export function SessionStatus({ session, running, dotOnly = false }: { session: 
   </span>
 }
 
-export function RecentSessions({ project, running, select, search }: {
-  project: Project
-  running: ReadonlySet<string>
-  select: (id: string) => void
-  search: () => void
-}) {
-  const recent = recentSessions(project.sessions).filter(session => !sideChatParent(project, session) && (session.id !== project.active || session.turns.length > 0)).slice(0, 5)
-  if (!recent.length) return null
-  return <section className="recent-sessions" aria-label="Recent sessions">
-    <header>
-      <h2>Recent sessions</h2>
-      <IconButton label="Search sessions" onClick={search}><Icon icon={Search01Icon} /></IconButton>
-    </header>
-    <ul>{recent.map((session) => <li key={session.id}>
-      <button type="button" className="recent-session" onClick={() => select(session.id)}>
-        <span className="recent-session-name truncate" title={session.title}>{session.title}</span>
-        <SessionStatus session={session} running={running.has(session.id)} />
-        <span className="recent-session-time"><SessionTime timestamp={session.updatedAt} /></span>
-      </button>
-    </li>)}</ul>
-  </section>
-}
+const settingsIcons = { general: Settings01Icon, agent: ArtificialIntelligence04Icon, devices: ComputerIcon,
+  connections: Link01Icon, imports: Download04Icon, browser: GlobalIcon, project: Folder01Icon }
+const themeIcons = { light: Sun01Icon, dark: Moon02Icon, system: ComputerIcon }
 
 // cmdk ranks groups by their best match, so reserve the upper half for commands.
 function spotlightFilter(value: string, search: string, keywords?: string[]) {
@@ -89,12 +69,13 @@ export function SessionSearch({ project, open, onOpenChange, select, restoreFocu
         <CommandGroup heading="Commands">
           {settingsSections.filter(section => query.trim() || section.id === "general" || section.id === "project").map(section =>
             <CommandItem key={section.id} value={section.id === "general" ? "command:Open Settings" : "command:Open " + section.title}
-              keywords={["settings", section.title]} onSelect={() => { close(); openSettings(section.id) }}>
+              className="gap-2 [&>svg[data-slot=icon]]:text-muted-foreground" keywords={["settings", section.title]} onSelect={() => { close(); openSettings(section.id) }}>
+              <Icon icon={settingsIcons[section.id]} />
               {section.id === "general" ? "Open Settings" : "Open " + section.title}
             </CommandItem>)}
           {query.trim() && (["light", "dark", "system"] as const).map(theme =>
             <CommandItem key={theme} value={`command:Switch to ${theme} mode`} keywords={["theme", "appearance"]}
-              onSelect={() => { update({ theme }); close() }}>Switch to {theme} mode</CommandItem>)}
+              onSelect={() => { update({ theme }); close() }}><Icon icon={themeIcons[theme]} />Switch to {theme} mode</CommandItem>)}
         </CommandGroup>
         <CommandGroup heading="Chats" className="p-0 **:[[cmdk-group-heading]]:px-3 **:[[cmdk-group-heading]]:pt-1 **:[[cmdk-group-heading]]:pb-2 **:[[cmdk-group-heading]]:font-normal">
           {recentSessions(project?.sessions ?? []).map((session) => <CommandItem key={session.id}

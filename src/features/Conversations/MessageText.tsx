@@ -123,7 +123,7 @@ export function messageAttachments(text: string, embedded: string[] = [], source
 function MarkdownImage({ source, alt }: { source?: string; alt: string }) {
   const files = useContext(MessageFiles)
   const path = source && filePath(source)
-  if (path || isRasterImageData(source)) return <ChatImage directory={files?.directory} source={path || source!} alt={alt} />
+  if (path || isRasterImageData(source)) return <ChatImage directory={files?.directory} source={path || source!} alt={alt} expandable />
   return <span>{alt}</span>
 }
 

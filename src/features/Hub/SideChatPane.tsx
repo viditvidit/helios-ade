@@ -17,7 +17,6 @@ export function SideChatPane({ session, read, targetPending, targetError, retryT
       {retryTarget && <Button size="xs" variant="outline" onClick={retryTarget}>Retry</Button>}
     </div>}
     <AssistantWorkspace {...workspace} isSideChat updatingFiles={workspace.updatingFiles || Boolean(targetPending)} session={source.session!} loading={source.loading || Boolean(targetPending)}
-      sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
-      recent={null} />
+      sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry} />
   </section>
 }

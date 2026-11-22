@@ -1,6 +1,8 @@
-import type { Change, Mode, TranscriptPart } from "@/shared/runner"
+import type { Change, CodexPermission, Mode, TranscriptPart } from "@/shared/runner"
+import type { ChatAttachment } from "@/shared/chatAttachments"
 
 export type Turn = {
+  pendingAdmission?: true
   providerKind?: import("@/shared/runtime").ProviderKind
   commands?: import("@/shared/runtime").AgentCommand[]
   steers?: import("@/shared/runtime").RunSteer[]
@@ -13,6 +15,7 @@ export type Turn = {
   prompt: string
   parts: TranscriptPart[]
   images?: string[]
+  attachments?: ChatAttachment[]
   startedAt?: number
   error?: string
   stopped?: true
@@ -34,7 +37,9 @@ export type Session = {
   title: string
   dismissedPlanTurnId?: string
   draft: string
+  draftAttachments?: ChatAttachment[]
   mode: Mode
+  permission?: CodexPermission
   modelId?: string
   reasoningEffort?: string
   agentMode?: string
@@ -64,7 +69,8 @@ export function sessionStatus(session: Session, running: boolean) {
 }
 
 export function recentSessions(sessions: Session[]) {
-  return [...sessions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+  return sessions.filter(session => session.title !== "New session" || session.turns.length || session.draft || session.importInfo || session.participantId)
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
 }
 
 export function workbenchTabs(session: Session): WorkbenchTab[] {
@@ -121,7 +127,7 @@ export type Project = import("@/shared/hub").ProjectPreferences & {
   active?: string
 }
 
-export type DesktopState = { projects: Project[]; directory?: string }
+export type DesktopState = { projects: Project[]; directory?: string; draftDirectory?: string; newDrafts?: Record<string, Session> }
 
 export function sideChatParent(project: Project | undefined, chat: Session | undefined) {
   if (chat?.parentThreadId) return project?.sessions.find(parent => parent.id === chat.parentThreadId)
@@ -173,18 +179,21 @@ export function projectName(project: string | Pick<Project, "directory" | "name"
   return directory.split(/[\\/]/).filter(Boolean).at(-1) ?? directory
 }
 
-export function addProject(state: DesktopState, directory: string, defaults: Pick<Session, "mode" | "modelId">): DesktopState {
+export function addProject(state: DesktopState, directory: string): DesktopState {
   if (state.projects.some((project) => project.directory === directory)) return editProject({ ...state, directory }, directory, project => ({ ...project, registration: "added" }))
-  return { ...state, directory, projects: [...state.projects, addSession({ id: uid(), workspaceId: uid(), directory, registration: "added", sessions: [], tabs: [] }, uid(), defaults)] }
+  return { ...state, directory, projects: [...state.projects, { id: uid(), workspaceId: uid(), directory, registration: "added", sessions: [], tabs: [] }] }
 }
 
 export function editProject(state: DesktopState, directory: string, edit: (project: Project) => Project): DesktopState {
   return { ...state, projects: state.projects.map((project) => project.directory === directory ? edit(project) : project) }
 }
 
+export function newSessionDraft(id: string, defaults: Pick<Session, "mode" | "modelId">): Session {
+  return { id, title: "New session", draft: "", ...defaults, turns: [], files: [] }
+}
+
 export function addSession(project: Project, id: string, defaults: Pick<Session, "mode" | "modelId">): Project {
-  const session: Session = { id, title: "New session", draft: "", ...defaults, turns: [], files: [], updatedAt: Date.now() }
-  return { ...project, sessions: [session, ...project.sessions], tabs: [...project.tabs, id], active: id }
+  return openSession({ ...project, sessions: [{ ...newSessionDraft(id, defaults), updatedAt: Date.now() }, ...project.sessions] }, id)
 }
 
 export function openSession(project: Project, id: string): Project {

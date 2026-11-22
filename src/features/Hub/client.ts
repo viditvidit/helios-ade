@@ -217,6 +217,22 @@ export class HubClient implements WorkspaceRunner {
     if (!response.ok) throw new Error(result.error ?? `Hub returned ${response.status}`)
     return result as T
   }
+  uploadAttachment: NonNullable<WorkspaceRunner["uploadAttachment"]> = async (file, name, mimeType) => {
+    const response = await fetch("http://127.0.0.1:1421/artifacts", {
+      method: "POST", headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/octet-stream" },
+      body: file, signal: AbortSignal.timeout(30_000),
+    })
+    if (!response.ok) throw new Error(`Couldn’t attach ${name} (HTTP ${response.status}).`)
+    const { hash } = await response.json()
+    return { hash, name, mimeType, size: file.size }
+  }
+  readAttachment = async (hash: string) => {
+    const response = await fetch(`http://127.0.0.1:1421/artifacts/${encodeURIComponent(hash)}`, {
+      headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(30_000),
+    })
+    if (!response.ok) throw new Error("Attachment is unavailable.")
+    return response.blob()
+  }
   readSource: import("@/shared/imports").ReadSourceChat = async (id, signal) => {
     const result = await this.api<import("@/shared/imports").SourceChat>(`/imports/read?id=${encodeURIComponent(id)}`, undefined, signal ?? null)
     return {...result, readImage: (path: string) => this.api<string>("/imports/remote/image",{id,path})}
@@ -271,9 +287,9 @@ export class HubClient implements WorkspaceRunner {
   }
   steer: NonNullable<WorkspaceRunner["steer"]> = async input => { await this.api("/steer", input); await this.refreshRuntime() }
   async stop(threadId: string) { await this.api("/stop", { threadId }); await this.refreshRuntime() }
-  skills: NonNullable<WorkspaceRunner["skills"]> = async (threadId, modelId, computerId, projectFolder) => {
+  skills: NonNullable<WorkspaceRunner["skills"]> = async (threadId, modelId, computerId, projectFolder, projectDirectory) => {
     await this.queue
-    return this.api("/skills", { threadId, modelId, computerId, projectFolder })
+    return this.api("/skills", { threadId, modelId, computerId, projectFolder, projectDirectory })
   }
   run: WorkspaceRunner["run"] = async (request, options) => {
     await this.queue
@@ -283,7 +299,7 @@ export class HubClient implements WorkspaceRunner {
     const model = this.models.find(model => model.id === modelId)
     const reasoningEffort = resolveReasoningEffort(model, request.reasoningEffort)
     const serviceTier = model?.supportsFast && request.fast !== undefined ? request.fast ? "priority" : "default" : undefined
-    const input = { id: request.turnId, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode }
+    const input = { id: request.turnId, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
     const view = await this.api<RuntimeView>("/runs", input)
     this.runtime = { ...this.runtime, ...view }
     return new Promise<void>((resolve, reject) => {
@@ -369,7 +385,7 @@ export class HubClient implements WorkspaceRunner {
         this.identities.set(p.directory, identity)
       }
       return { id: identity.id, workspaceId: identity.workspaceId, hostId: "local", directory: p.directory, registration: p.registration, name: p.name, folders: p.folders, agentDefaults: p.agentDefaults, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
+        id: t.id, title: t.title, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
   }
@@ -399,10 +415,10 @@ export class HubClient implements WorkspaceRunner {
   }
   private restore(snapshot: HubSnapshot, local: DesktopState) {
     for (const project of snapshot.projects) this.rememberProject(project)
-    const restored: DesktopState = { directory: snapshot.projects.some(project => project.directory === local.directory && projectVisible(project)) ? local.directory : snapshot.projects.find(project => projectVisible(project))?.directory, projects: snapshot.projects.map(p => {
+    const restored: DesktopState = { ...local, directory: snapshot.projects.some(project => project.directory === local.directory && projectVisible(project)) ? local.directory : snapshot.projects.find(project => projectVisible(project))?.directory, projects: snapshot.projects.map(p => {
       const view = local.projects.find(v => v.directory === p.directory)
       return { ...p, tabs: view?.tabs.filter(id => p.sessions.some(t => t.id === id)) ?? [], active: view?.active,
-        sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, parentThreadId: t.parentThreadId, reasoningEffort: t.reasoningEffort, fast: t.fast, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
+        sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, parentThreadId: t.parentThreadId, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
     }) }
     this.previous = JSON.stringify(this.projectData(restored))
     return restored
