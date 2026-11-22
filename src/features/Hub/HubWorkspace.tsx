@@ -58,9 +58,9 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
 
   if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
 
-  const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
+  const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
-    settingsPanels={(state, restore, hostId) => ({
+    settingsPanels={(state, restore, saveFolders, hostId) => ({
       project: <ProjectsSettings projects={state.projects} computerNames={project => {
         const hosts = new Set([
           ...(project.folders ?? []).map(folder => folder.hostId),
@@ -84,7 +84,10 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
           changes.registration === "removed" && current.directory === directory ? { ...current, directory: undefined } : current,
           directory, project => ({ ...project, ...changes })))}
         renderProject={project => <ProjectSettings key={project.directory} client={client} project={project} hostId={hostId}
-          update={async changes => { restore(current => editProject(current, project.directory, target => ({ ...target, ...changes }))) }} />} />,
+          update={async changes => {
+            if (changes.folders) await saveFolders(project.directory, changes.folders)
+            else restore(current => editProject(current, project.directory, target => ({ ...target, ...changes })))
+          }} />} />,
       connections: <>
       <div className="settings-card min-w-0 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Helios hub</h3><HubConnectionStatus client={client} /></div>

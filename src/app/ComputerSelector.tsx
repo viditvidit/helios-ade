@@ -48,7 +48,7 @@ export function ComputerSelector({ directory, label, selected, list, onSelect }:
         <DropdownMenu.RadioItem value="follow"><span>Follow active agent</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>
         {options.map(computer => <DropdownMenu.RadioItem key={value(computer)} value={value(computer)} disabled={pending}>
           <Icon icon={ComputerIcon} />
-          <span className="computer-menu-location"><span>{computer.name}{!computer.available && " · Unavailable"}</span><small title={computer.directory}>{computer.directory || "Project not added"}</small></span>
+          <span className="computer-menu-location"><span>{computer.name}{!computer.available && " · Unavailable"}</span><small>{computer.directory || "Project not added"}</small></span>
           <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
         </DropdownMenu.RadioItem>)}
       </DropdownMenu.RadioGroup>

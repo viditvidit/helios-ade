@@ -8,18 +8,18 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { projectName, recentSessions, sessionStatus } from "./workspaceState"
 import type { Project, Session } from "./workspaceState"
 
-export function SessionTime({ timestamp, trailing = false, tooltip = true }: { timestamp?: number; trailing?: boolean; tooltip?: boolean }) {
+export function SessionTime({ timestamp, trailing = false }: { timestamp?: number; trailing?: boolean }) {
   if (timestamp == null || !Number.isFinite(timestamp)) return null
   const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000))
   const age = minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
   const date = new Date(timestamp)
   if (Number.isNaN(date.getTime())) return null
-  return <time className="session-time" dateTime={date.toISOString()} title={tooltip ? date.toLocaleString() : undefined}>{age}{trailing && age !== "Now" ? " ago" : ""}</time>
+  return <time className="session-time" dateTime={date.toISOString()}>{age}{trailing && age !== "Now" ? " ago" : ""}</time>
 }
 
 export function SessionStatus({ session, running, dotOnly = false }: { session: Session; running: boolean; dotOnly?: boolean }) {
   const { label, tone } = sessionStatus(session, running)
-  return <span className="session-status" data-tone={tone} title={label}>
+  return <span className="session-status" data-tone={tone}>
     {!dotOnly && label === "Complete" ? <Icon icon={CheckmarkCircle02Icon} size={15} /> : <span className="status-dot" aria-hidden="true" />}
     <span className={dotOnly ? "sr-only" : undefined}>{label}</span>
   </span>
@@ -84,7 +84,7 @@ export function SessionSearch({ project, open, onOpenChange, select, restoreFocu
             <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-foreground/5 text-muted-foreground">
               <Icon icon={BubbleChatIcon} />
             </span>
-            <span className="min-w-0 flex-1 truncate" title={session.title}>{session.title}</span>
+            <span className="min-w-0 flex-1 truncate">{session.title}</span>
             <SessionTime timestamp={session.updatedAt} />
             {project?.active === session.id && <span className="text-muted-foreground"><Icon icon={Tick02Icon} /><span className="sr-only">Current session</span></span>}
           </CommandItem>)}
