@@ -6,6 +6,8 @@ import type { Store } from "./store.ts"
 
 type Queued = QueuedRun & { afterRunId: string; request: RunRequest; checkout: string }
 
+export class AdmissionBusyError extends Error {}
+
 export class QueuedRuns {
   private store: Store
   constructor(store: Store) { this.store = store }
@@ -86,7 +88,9 @@ export class QueuedRuns {
       }
       if ([...runs.values()].some(run => run.threadId === row.threadId && activeRun(run.state))) continue
       try { start(row) }
-      catch (error) { this.transaction(() => this.set(row, "held", error instanceof Error ? error.message : String(error))) }
+      catch (error) {
+        if (!(error instanceof AdmissionBusyError)) this.transaction(() => this.set(row, "held", error instanceof Error ? error.message : String(error)))
+      }
     }
   }
 

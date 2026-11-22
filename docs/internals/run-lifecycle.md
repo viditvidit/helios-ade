@@ -61,7 +61,7 @@ For example, if a Cursor turn on **Dev Linux** asks for permission, changing the
 
 ## Queued follow-ups and child work
 
-A queued follow-up saves the original participant, model, computer, and checkout. The hub checks those again when the preceding work completes. Acknowledging the queue entry and admitting its run happen in the same transaction. Stop, failure, uncertainty, or an unavailable original target can hold the follow-up for manual action. Live steering sends to the active run only when the provider and route expose that capability.
+A queued follow-up saves the original participant, model, computer, and checkout. The hub checks those again when the preceding work completes. It waits when run capacity is full or a conflicting active run occupies the workspace. Acknowledging the queue entry and admitting its run happen in the same transaction. Stop, failure, uncertainty, or an unavailable original target can hold the follow-up for manual action. Live steering sends to the active run only when the provider and route expose that capability.
 
 Provider-reported child activity is part of the parent run. On normal completion, ACP waits while reported children are still active, so finishing the response text alone does not release the checkout. A Team child created by a lead is a separate managed run with a parent ID. It uses its own participant and follows the Team worktree and review flow. [Queue implementation](../../hub/queuedRuns.ts) · [Team worktree results](workspaces-and-team.md#capture-and-integrate-a-result)
 

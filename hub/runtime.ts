@@ -5,7 +5,7 @@ import { accountDevice } from "../src/shared/devices.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
 import { createHash } from "node:crypto"
 import { providerRuns } from "./providerRuns.ts"
-import { QueuedRuns } from "./queuedRuns.ts"
+import { AdmissionBusyError, QueuedRuns } from "./queuedRuns.ts"
 import { isProviderChild, OrchestrationStore, type StoredRun } from "./orchestrationStore.ts"
 import { mkdirSync, realpathSync } from "node:fs"
 import { join } from "node:path"
@@ -416,7 +416,7 @@ export class Runtime {
     if (this.shuttingDown) throw new Error("Hub is shutting down")
     const previous = this.runs.get(input.id)
     if (previous) { if (this.store.orchestration.receipt(input.id) !== this.runDigest(input)) throw new Error("Run identity reused"); return this.view() }
-    if ([...this.runs.values()].filter(r => activeRun(r.state)).length >= 3) throw new Error("Three runs are already active or awaiting reconciliation")
+    if ([...this.runs.values()].filter(r => activeRun(r.state)).length >= 3) throw new AdmissionBusyError("Three runs are already active or awaiting reconciliation")
     const thread = this.store.db.prepare("SELECT p.directory,t.data FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || (!assignment && realpathSync(String(thread.directory)) !== realpathSync(input.directory))) throw new Error("Save this thread in its project before running")
     const sideChat = deviceSideChat || Boolean(JSON.parse(String(thread.data)).parentThreadId)
@@ -437,14 +437,16 @@ export class Runtime {
     const physicalDirectory = execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? input.directory
     if (operation && execution && !device) throw new Error("This chat command needs local execution or a device-owned account")
     if (device && (operation || input.serviceTier || sideChat) && this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
-    if ((!assignment && this.workspaceLocked(input.directory)) || [...this.runs.values()].some(run => {
+    const conflicts = [...this.runs.values()].filter(run => {
       if (!activeRun(run.state)) return false
       if ((!assignment && !run.assignmentId && run.threadId === input.threadId) || (input.participantId && run.participantId === input.participantId)) return true
       const canShare = input.mode === "plan" && run.request.mode === "plan" &&
         (sideChat || run.sideChat ? run.state !== "uncertain" : assignment?.senderId || injectedContext)
       return !canShare && (run.hostId ?? "local") === (execution?.hostId ?? "local") &&
         (run.executionDirectory ?? realpathSync(run.request.directory)) === physicalDirectory
-    })) throw new Error("This workspace has active or uncertain work; resolve it first")
+    })
+    if ((!assignment && this.workspaceLocked(input.directory)) || conflicts.some(run => run.state === "uncertain")) throw new Error("This workspace has active or uncertain work; resolve it first")
+    if (conflicts.length) throw new AdmissionBusyError("This workspace has active or uncertain work; resolve it first")
     const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
     if (!account || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")
