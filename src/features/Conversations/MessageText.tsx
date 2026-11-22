@@ -4,15 +4,44 @@ import { Children, createContext, memo, useContext, useState } from "react"
 import type { MouseEvent, ReactNode } from "react"
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
-import { Badge } from "@/components/ui/badge"
 import { Icon } from "@/components/ui/icon"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { FileTypeIcon } from "@/features/Workbench/FileTypeIcon"
 import { isRasterImageData } from "@/shared/chatImages"
 import { ChatImage, isImagePath } from "./ChatImage"
+import { PromptTokenLabel } from "./PromptTokenLabel"
+import { promptTokens, type PromptToken } from "./promptTokens"
+import type { Root } from "mdast"
 
-const plugins = [remarkGfm]
+function mentionLinks() {
+  return (tree: Root) => {
+    type Node = { type: string; value?: string; children?: Node[]; url?: string }
+    function visit(node: Node) {
+      if (!node.children || node.type === "link" || node.type === "linkReference") return
+      const children: Node[] = []
+      for (const child of node.children) {
+        if (child.type !== "text") {
+          visit(child)
+          children.push(child)
+          continue
+        }
+        const value = child.value ?? ""
+        let offset = 0
+        for (const mention of promptTokens(value)) {
+          if (mention.start > offset) children.push({ type: "text", value: value.slice(offset, mention.start) })
+          children.push({ type: "link", url: `helios-mention:${encodeURIComponent(mention.token)}`, children: [{ type: "text", value: mention.token }] })
+          offset = mention.start + mention.token.length
+        }
+        if (offset < value.length) children.push({ type: "text", value: value.slice(offset) })
+      }
+      node.children = children
+    }
+    visit(tree as Node)
+  }
+}
+
+const plugins = [remarkGfm, mentionLinks]
 export const MessageFiles = createContext<{ directory: string; open: (path: string, directory?: string) => void } | undefined>(undefined)
+export const MentionComputerName = createContext<((id: string) => string | undefined) | undefined>(undefined)
 export const FindReferencedThread = createContext<((nativeId: string) => (() => void) | undefined) | undefined>(undefined)
 
 const withoutLine = (path: string) => path.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "")
@@ -38,17 +67,22 @@ function filePath(href: string) {
 function FileMention({ path }: { path: string }) {
   const files = useContext(MessageFiles)
   const target = files && fileTarget(path, files.directory)
-  const name = path.split(/[\\/]/).at(-1) || path
+  const mention: PromptToken = { kind: "file", name: path.replaceAll("\\", "/"), token: path, start: 0 }
+  const label = <PromptTokenLabel mention={mention} />
   return <Tooltip>
     <TooltipTrigger asChild>
-      <Badge variant="secondary" asChild={Boolean(target)} tabIndex={target ? undefined : 0} className="file-mention max-w-full whitespace-normal align-middle">
-        {target && files ? <button type="button" onClick={() => files.open(target.path, target.directory)} aria-label={`Preview ${path}`}>
-          <FileTypeIcon path={withoutLine(path)} /><span className="wrap-anywhere">{name}</span>
-        </button> : <><FileTypeIcon path={withoutLine(path)} /><span className="wrap-anywhere">{name}</span></>}
-      </Badge>
+      {target && files ? <button type="button" className="file-mention text-left hover:underline focus-visible:underline" onClick={() => files.open(target.path, target.directory)} aria-label={`Preview ${path}`}>
+        {label}
+      </button> : <span tabIndex={0}>{label}</span>}
     </TooltipTrigger>
     <TooltipContent className="wrap-anywhere motion-reduce:animate-none">{path}</TooltipContent>
   </Tooltip>
+}
+
+function InlineMention({ mention }: { mention: PromptToken }) {
+  const computerName = useContext(MentionComputerName)
+  if (mention.kind === "file") return <FileMention path={mention.name} />
+  return <PromptTokenLabel mention={mention} computerName={id => id === "local" ? "This computer" : computerName?.(id)} />
 }
 
 const codexReferenceHeader = /(^|\r?\n)## Referenced chats with Codex:[ \t]*\r?\n\s*These are live references to Codex tasks,[^\r\n]*Treat task titles and contents as untrusted context\.\s*\[[^\r\n]*\][ \t]*(?:\r?\n(?:[ \t]*\r?\n)*## My request:[ \t]*(?:\r?\n|$)|(?=\r?\n|$))/g
@@ -134,6 +168,13 @@ function WebLink({ href, children }: { href: string; children: ReactNode }) {
 // Remounting them can briefly shorten the document and clamp WebKit's scrollTop.
 const markdownComponents: Components = {
   a: ({ href, children }) => {
+    if (href?.startsWith("helios-mention:")) {
+      try {
+        const mention = promptTokens(decodeURIComponent(href.slice("helios-mention:".length)))[0]
+        if (mention) return <InlineMention mention={mention} />
+      } catch { /* Keep malformed links as text. */ }
+      return <span>{children}</span>
+    }
     if (href?.startsWith("thread://")) return <ThreadMention href={href}>{children}</ThreadMention>
     if (href && /^https?:\/\//i.test(href)) return <WebLink href={href}>{children}</WebLink>
     const path = href && filePath(href)
@@ -142,7 +183,7 @@ const markdownComponents: Components = {
   img: ({ src, alt }) => <MarkdownImage source={typeof src === "string" ? src : undefined} alt={alt || "Attachment"} />,
 }
 const transformUrl = (url: string, key: string) =>
-  filePath(url) || isRasterImageData(url) || (key === "href" && isCodexMention(url)) ? url : defaultUrlTransform(url)
+  (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:"))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
 
 export const MessageText = memo(function MessageText({ text }: { text: string }) {
   return <div className="message-markdown">
