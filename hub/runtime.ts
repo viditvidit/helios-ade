@@ -25,6 +25,9 @@ import { cursorTodos } from "./acpCursor.ts"
 import type { AcpMessage } from "./acp.ts"
 import type { AcpApproval } from "./acp.ts"
 import { acpAttachments } from "./acpAttachments.ts"
+import { attachmentInputs, readChatAttachment } from "./chatAttachments.ts"
+import { validateChatAttachments } from "../src/shared/chatAttachments.ts"
+import { codexPermissions } from "../src/shared/runner.ts"
 import { AgentSetup } from "./agentSetup.ts"
 import type { Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
@@ -387,28 +390,33 @@ export class Runtime {
     const result = await rpc.inspect<{ data: { cwd: string; skills: { name: string; description: string; path: string; enabled: boolean }[] }[] }>("skills/list", { cwds: [cwd], forceReload }, Date.now() + 15_000)
     return result.data.find(entry => entry.cwd === cwd)?.skills.filter(skill => skill.enabled) ?? []
   }
-  async skills(input: { threadId: string; modelId: string; computerId?: string; projectFolder?: string }) {
+  async skills(input: { threadId: string; modelId: string; computerId?: string; projectFolder?: string; projectDirectory?: string }) {
     if (typeof input.threadId !== "string" || typeof input.modelId !== "string") throw new Error("Select a chat and model")
-    const project = this.store.db.prepare("SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
-    if (!project) throw new Error("Save the chat before loading skills")
+    const project = this.store.db.prepare("SELECT project_id AS id FROM threads WHERE id=?").get(input.threadId)
+      ?? (typeof input.projectDirectory === "string" ? this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=? AND COALESCE(registration,'added')='added'").get(input.projectDirectory) : undefined)
+    if (!project) throw new Error("Open a registered project before loading skills")
+    const projectFolder = (hostId: string) => this.store.projectFolder(String(project.id), hostId, input.projectFolder)
     const account = input.modelId.split("/")[0]
     const device = accountDevice(account)
     if (device) {
       if (input.computerId && input.computerId !== device.hostId) throw new Error("Select the computer that owns this account")
       if (this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
-      const { directory } = this.devices!.location(input.threadId, device.hostId, input.projectFolder)
-      return this.devices!.call<import("../src/shared/runner.ts").Skill[]>(device.hostId, "/device/skills", { accountId: device.accountId, directory })
+      return this.devices!.call<import("../src/shared/runner.ts").Skill[]>(device.hostId, "/device/skills", { accountId: device.accountId, directory: projectFolder(device.hostId) })
     }
     if (input.computerId ? input.computerId !== "local" : this.executionHosts?.location(input.threadId)) throw new Error("Skill discovery is unavailable for remote execution using a local account")
-    return (await this.skillCatalog(account, this.delegatedWorkspace(input.threadId)?.directory ?? this.store.threadFolder(input.threadId, "local", input.projectFolder), true)).map(({ name, description }) => ({ name, description }))
+    return (await this.skillCatalog(account, this.delegatedWorkspace(input.threadId)?.directory ?? projectFolder("local"), true)).map(({ name, description }) => ({ name, description }))
   }
   start(input: RunRequest, assignment?: Assignment, injectedContext?: string, deviceSideChat = false, parentRunId?: string) {
-    if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
+    if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
+    if (input.attachments !== undefined) validateChatAttachments(input.attachments)
+    if (!input.prompt.trim() && !input.attachments?.length) throw new Error("Enter a prompt or attach a file")
+    if (input.permission !== undefined && (!codexPermissions.includes(input.permission) || input.mode !== "build" || assignment || input.operation)) throw new Error("Invalid Codex permission")
     if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
     if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
     if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) throw new Error("Invalid project folder")
     const operation = input.operation
     if (operation !== undefined && (!operation || !["compact", "review", "goal"].includes(operation.kind) || assignment)) throw new Error("Invalid chat command")
+    if (input.attachments?.length && (operation || assignment)) throw new Error("Send attachments in a regular message")
     if (operation?.kind === "goal" && input.prompt.length > 4000) throw new Error("Keep the goal within 4,000 characters")
     if (operation?.kind === "review" && operation.baseBranch !== undefined && (typeof operation.baseBranch !== "string" || !/^[^\s\x00-\x1f]{1,255}$/.test(operation.baseBranch))) throw new Error("Enter a valid base branch")
     if (this.executionHosts?.pending().some(p=>p.directory===input.directory)) throw new Error("Reconcile the remote workspace operation before starting another turn")
@@ -437,7 +445,7 @@ export class Runtime {
     if (delegated && input.id !== delegated.firstRunId && !this.runs.has(delegated.firstRunId)) throw new Error("Wait for the delegated task to start first")
     if (delegated && !device && realpathSync(delegated.directory) !== delegated.directory) throw new Error("The delegated workspace moved")
     const physicalDirectory = delegated?.directory ?? (execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? realpathSync(input.projectFolder === undefined ? input.directory : this.store.threadFolder(input.threadId, "local", input.projectFolder)))
-    if (device && (operation || input.serviceTier || sideChat) && this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
+    if (device && (operation || input.serviceTier || sideChat || input.permission || input.attachments?.length) && this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
     const preparation = this.delegationPreparation(physicalDirectory, device?.hostId ?? "local")
     if (preparation === "uncertain") throw new Error("Reconcile the worktree preparation before starting another turn")
     if (preparation === "preparing") throw new AdmissionBusyError("A worktree is being prepared for this checkout")
@@ -454,6 +462,7 @@ export class Runtime {
     if (lock === "busy" || conflicts.length) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
     const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
     if (!account || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
+    if (input.permission && isAcp(account)) throw new Error("Choose a permission mode supported by this agent")
     if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")
     if (input.mode === "plan" && !this.adapter(account.providerKind).capabilities.readOnlyPlan) throw new Error("This agent does not support Helios read-only Plan. Select a native mode instead.")
     if (input.agentMode !== undefined && (!isAcp(account) || typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
@@ -482,7 +491,7 @@ export class Runtime {
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
     const run: StoredRun = { parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
-      turn: { id: input.id, providerKind: account.providerKind, senderName: assignment?.senderName, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
+      turn: { id: input.id, providerKind: account.providerKind, senderName: assignment?.senderName, prompt: input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
     void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
@@ -502,6 +511,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     if (run.runtimeHostId) {
       const device = accountDevice(run.accountId)!
       const input: DeviceRun = { parentRunId: run.parentRunId, coordinatorId: this.store.hubId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
+        attachmentData: run.request.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")),
         request: { ...run.request, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)
       const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/runs", input)
@@ -514,6 +524,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
   }
   private async launchCodex(run: StoredRun, member: Participant, importedNativeId?: string) {
     const context = run.context!
+    const attachments = attachmentInputs(this.store, run.request.attachments, "codex")
     const rpc = await this.process(run.accountId)
     if (importedNativeId) await this.readResumableThread(rpc, importedNativeId, run.request.directory)
     if (run.state !== "starting") return
@@ -526,11 +537,14 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
       env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" } } }
     const operation = run.request.operation
-    const approvalPolicy = "on-request"
+    const plan = run.request.mode === "plan"
+    const full = run.request.permission === "full"
+    const approvalPolicy = run.request.permission === "auto" || full ? "never" : "on-request"
+    const sandbox = plan ? "read-only" : full ? "danger-full-access" : "workspace-write"
     const settings = { config: { "mcp_servers.helios_context": contextServer,
       ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
-      approvalPolicy, approvalsReviewer: "user", sandbox: run.request.mode === "plan" ? "read-only" : "workspace-write" }
+      approvalPolicy, approvalsReviewer: "user", sandbox }
     const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null } }>(
       run.nativeThreadId ? "thread/resume" : "thread/start",
       run.nativeThreadId ? { ...settings, threadId: run.nativeThreadId, excludeTurns: true } : { ...settings, ephemeral: false },
@@ -552,11 +566,11 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     run.state = "running"; run.dispatched = true; this.persist(run)
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
       environments: [{ environmentId: "local", cwd: directory, runtimeWorkspaceRoots: [directory] }],
-      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...skillInputs], model,
+      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...attachments, ...skillInputs], model,
       serviceTierForTurn: run.request.serviceTier,
       approvalPolicy, approvalsReviewer: "user",
-      sandboxPolicy: run.request.mode === "plan" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", writableRoots: [directory], networkAccess: false },
-      collaborationMode: { mode: run.request.mode === "plan" ? "plan" : "default", settings: { model, reasoning_effort: run.request.reasoningEffort, developer_instructions: null } },
+      sandboxPolicy: plan ? { type: "readOnly", networkAccess: false } : full ? { type: "dangerFullAccess" } : { type: "workspaceWrite", writableRoots: [directory], networkAccess: false },
+      collaborationMode: { mode: plan ? "plan" : "default", settings: { model, reasoning_effort: run.request.reasoningEffort, developer_instructions: null } },
     })
     run.nativeTurnId = turn.turn.id
     context.delivery = "acknowledged"; run.contextStatus = "delivered"
@@ -593,9 +607,11 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       const nativeCommand = !run.assignmentId && Boolean(commandName &&
         (advertised?.some(command => command.name === commandName) ||
           (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
+      if (nativeCommand && run.request.attachments?.length) throw new Error("Send attachments in a regular message")
+      const attachments = attachmentInputs(this.store, run.request.attachments, "acp", agent.capabilities.images === true)
       const media = nativeCommand ? [] : await acpAttachments(run.request.prompt, cwd, agent.capabilities, account.providerKind === "antigravity")
       const prompt = nativeCommand ? [{ type: "text", text: run.request.prompt }] : [
-        { type: "text", text: run.context!.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...media,
+        { type: "text", text: run.context!.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...attachments, ...media,
       ]
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.state = "running"; run.dispatched = true
@@ -712,6 +728,8 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       if (item) item.aggregatedOutput = (item.aggregatedOutput ?? "") + p.delta
     } else if (["item/started", "item/completed"].includes(frame.method ?? "") && p.item) {
       const item = { status: frame.method === "item/started" ? "inProgress" : "completed", ...p.item as NativeItem }
+      // The turn already records the user prompt and artifact references.
+      if (item.type === "userMessage") return
       const index = run.items.findIndex(i => i.id === item.id)
       if (index < 0) run.items.push(item); else run.items[index] = item
     } else if (frame.method === "turn/completed") {
