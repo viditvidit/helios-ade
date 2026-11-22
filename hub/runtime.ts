@@ -34,6 +34,11 @@ import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, RunReq
 
 type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
 export class Runtime {
+  delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
+  delegationEvidence: (runId: string) => string | undefined = () => undefined
+  processDelegations: () => void = () => {}
+  recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
+
   workspaceLockState: (directory: string) => "busy" | "uncertain" | undefined = () => undefined
   workspaceLocked(directory: string) { return this.workspaceLockState(directory) !== undefined }
   participantWorkspace: (id: string) => string | undefined = () => undefined
@@ -120,13 +125,14 @@ export class Runtime {
             if (device ? this.devices!.connection(device.hostId).status !== "connected" :
               this.executionHosts?.host(request.computerId!).status !== "connected") throw new Error("The original computer is unavailable.")
           }
-          const directory = request.computerId === "local" ? realpathSync(request.directory) :
-            this.devices!.location(request.threadId, request.computerId!).directory
+          const directory = this.delegatedWorkspace(request.threadId)?.directory ?? (request.computerId === "local" ? realpathSync(request.directory) :
+            this.devices!.location(request.threadId, request.computerId!).directory)
           if (directory !== checkout) throw new Error("The original checkout changed. Send a new follow-up to the selected workspace.")
           const participant = this.participants.list(request.threadId).find(member => member.id === request.participantId)
           if (!participant || participant.accountId !== request.modelId.split("/")[0]) throw new Error("The original participant is unavailable.")
           this.start(request)
         })
+        this.processDelegations()
       } catch (error) { process.stderr.write(`Helios could not process queued follow-ups: ${String(error)}\n`) }
     }, 500)
     this.queueTimer.unref()
@@ -381,7 +387,10 @@ export class Runtime {
   workspaceActive(directory: string, readOnly = false, hostId?: string) {
     if (hostId) return [...this.runs.values()].some(run => activeRun(run.state) && run.hostId === hostId &&
       run.executionDirectory === directory && (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
-    return [...this.runs.values()].some(run => activeRun(run.state) && realpathSync(run.request.directory) === realpathSync(directory) && (!readOnly || run.request.mode !== "plan"))
+    const checkout = realpathSync(directory)
+    return [...this.runs.values()].some(run => activeRun(run.state) && !run.hostId &&
+      (run.executionDirectory ?? realpathSync(run.request.directory)) === checkout &&
+      (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
   }
   async skillCatalog(accountId: string, directory: string, forceReload = false) {
     if (typeof directory !== "string" || !directory.startsWith("/") || !this.accounts().some(account => account.id === accountId)) throw new Error("Select an available Codex account and workspace")
@@ -434,7 +443,11 @@ export class Runtime {
       if (device?.hostId !== accountHost) throw new Error("Select an account on the computer where this turn will run.")
       if (host) execution = this.devices!.location(input.threadId, host.id)
     }
-    const physicalDirectory = execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? input.directory
+    const delegated = this.delegatedWorkspace(input.threadId)
+    if (delegated && delegated.computerId !== (device?.hostId ?? "local")) throw new Error("This delegated chat is bound to its original computer")
+    if (delegated && input.id !== delegated.firstRunId && !this.runs.has(delegated.firstRunId)) throw new Error("Wait for the delegated task to start first")
+    if (delegated && !device && realpathSync(delegated.directory) !== delegated.directory) throw new Error("The delegated workspace moved")
+    const physicalDirectory = delegated?.directory ?? (execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? realpathSync(input.directory))
     if (device && (operation || input.serviceTier || sideChat) && this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
     const conflicts = [...this.runs.values()].filter(run => {
       if (!activeRun(run.state)) return false
@@ -461,7 +474,7 @@ export class Runtime {
       if (source?.archive && candidate.nativeId === source.native_id && (device?.hostId ?? "local") !== source.host) return false
       const previous = previousRuns.find(run => run.participantId === candidate.id)
       if (!previous) return true
-      const folder = previous.runtimeHostId ? previous.executionDirectory : previous.request.directory
+      const folder = previous.runtimeHostId || !previous.hostId ? previous.executionDirectory ?? realpathSync(previous.request.directory) : realpathSync(previous.request.directory)
       return (previous.runtimeHostId ?? "local") === (device?.hostId ?? "local") && folder === physicalDirectory
     }, previousRuns.flatMap(run => run.participantId ? [run.participantId] : []), participantLabel(undefined, account.providerKind))
     if (operation?.kind === "compact" && !member.nativeId) throw new Error("Send a message before compacting this participant’s context")
@@ -475,7 +488,7 @@ export class Runtime {
     if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
-    const run: StoredRun = { parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+    const run: StoredRun = { parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, providerKind: account.providerKind, senderName: assignment?.senderName, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
@@ -487,6 +500,10 @@ export class Runtime {
     const remoteContext = run.hostId ? JSON.stringify(await this.executionHosts!.call(run.hostId, { command: "context", directory: run.executionDirectory })) : undefined
     run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.executionDirectory ?? run.request.directory, remoteContext)
     if (run.injectedContext) run.context.text = run.injectedContext
+    const evidence = this.delegationEvidence(run.id)
+    if (evidence) run.context.text += `
+Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
+
     if (run.state !== "starting") return
     run.contextStatus = "ready"; this.persist(run)
     if (run.runtimeHostId) {
@@ -509,7 +526,7 @@ export class Runtime {
     if (run.state !== "starting") return
     run.runtimePid = rpc.pid; this.persist(run)
     const model = run.request.modelId.slice(run.accountId.length + 1)
-    const directory = run.hostId ? run.executionDirectory! : run.request.directory
+    const directory = run.executionDirectory ?? run.request.directory
     let environmentId = "local"
     if (run.hostId) {
       const hosts = this.executionHosts!, host = hosts.host(run.hostId)
@@ -531,11 +548,11 @@ export class Runtime {
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
-      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tools: { helios_context_read: { approval_mode: "approve" }, helios_assign_task: { approval_mode: "approve" }, helios_team_status: { approval_mode: "approve" }, helios_message_peer: { approval_mode: "approve" } } }
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" } } }
     const operation = run.request.operation
     const approvalPolicy = "on-request"
     const settings = { config: { "mcp_servers.helios_context": contextServer,
-      ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: run.request.directory, model,
+      ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: run.runtimeHostId || !run.hostId ? directory : run.request.directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
       approvalPolicy, approvalsReviewer: "user", sandbox: run.request.mode === "plan" ? "read-only" : "workspace-write" }
     const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null } }>(
@@ -549,7 +566,7 @@ export class Runtime {
     context.nativeId = run.nativeThreadId
     this.persist(run)
     const tags = operation || run.hostId ? [] : [...run.request.prompt.matchAll(/(?:^|\s)\$([\w.:-]+)/g)].map(match => match[1])
-    const skillInputs = tags.length ? [...new Map((await this.skillCatalog(run.accountId, run.request.directory)).filter(skill => tags.includes(skill.name)).reverse()
+    const skillInputs = tags.length ? [...new Map((await this.skillCatalog(run.accountId, directory)).filter(skill => tags.includes(skill.name)).reverse()
       .map(({ name, path }) => [name, { type: "skill", name, path }])).values()] : []
     if (run.state !== "starting") return
     if (operation) {
@@ -572,7 +589,7 @@ export class Runtime {
   private async launchAcp(run: StoredRun, account: AcpAccount) {
     const { binary, env } = await this.agentSetup.prepare(account)
     if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
-    const cwd = realpathSync(run.request.directory)
+    const cwd = realpathSync(run.executionDirectory ?? run.request.directory)
     const agent = new AcpAgent(account, binary, cwd, env, message => this.receiveAcp(run, agent, message))
     this.acpRuns.set(run.id, agent)
     run.runtimePid = agent.rpc.pid

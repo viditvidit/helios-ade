@@ -74,17 +74,24 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 
   useEffect(() => runner?.subscribe?.(runs => {
     setRunning(new Set(runs.filter(r => !r.assignmentId && activeRun(r.state)).map(r => r.threadId)))
+    const tasks = runner.delegations?.views() ?? []
     setDesktop(state => {
       let changed = false
-      const projects = state.projects.map(project => ({ ...project, sessions: project.sessions.map(session => {
-        const updates = runs.filter(r => r.threadId === session.id)
-        if (!updates.length) return session
-        const ids = new Set(updates.map(r => r.id))
-        const turns = [...session.turns.filter(t => !ids.has(t.id)), ...updates.map(r => r.turn)]
-        if (JSON.stringify(turns) === JSON.stringify(session.turns)) return session
-        changed = true
-        return { ...session, turns }
-      }) }))
+      const projects = state.projects.map(project => {
+        const added = tasks.filter(task => task.projectDirectory === project.directory &&
+          !project.sessions.some(session => session.id === task.child.id))
+        if (added.length) changed = true
+        const sessions = [...project.sessions, ...added.map(task => ({ ...task.child, draft: "" }))]
+        return { ...project, sessions: sessions.map(session => {
+          const updates = runs.filter(r => r.threadId === session.id)
+          if (!updates.length) return session
+          const ids = new Set(updates.map(r => r.id))
+          const turns = [...session.turns.filter(t => !ids.has(t.id)), ...updates.map(r => r.turn)]
+          if (JSON.stringify(turns) === JSON.stringify(session.turns)) return session
+          changed = true
+          return { ...session, turns }
+        }) }
+      })
       return changed ? { ...state, projects } : state
     })
   }), [runner])
@@ -118,7 +125,22 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const terminal = activeId ? terminalDocks.has(activeId) : false
   const inheritedWorkspace = useWorkspaceAccess()
   const localSource = session?.importInfo?.sourceHost === "local"
-  const computer: WorkspaceComputer | undefined = selectedComputer && directory ? { ...selectedComputer, ...selectedComputer.projects?.[directory] } : selectedComputer ??
+  const delegated = runner?.delegations?.views().find(task => task.child.id === session?.id)
+  const [delegatedComputer, setDelegatedComputer] = useState<{ id: string; computer: WorkspaceComputer }>()
+  useEffect(() => {
+    if (!delegated || !directory || !runner?.computerFor) return
+    let live = true
+    void runner.computerFor(directory, delegated.child.id, undefined, delegated.child.modelId).then(target => {
+      if (live) setDelegatedComputer({ id: delegated.id, computer: target })
+    }).catch(() => { if (live) setDelegatedComputer(undefined) })
+    return () => { live = false }
+  }, [delegated?.id, delegated?.directory, directory, runner, settingsOpen])
+  const computer: WorkspaceComputer | undefined = delegated
+    ? delegatedComputer?.id === delegated.id ? delegatedComputer.computer : {
+      id: delegated.computerId, name: delegated.computerId === "local" ? "This computer" : delegated.computerId,
+      directory: delegated.directory, kind: delegated.computerId === "local" ? "local" : "device", available: delegated.computerId === "local",
+    }
+    : selectedComputer && directory ? { ...selectedComputer, ...selectedComputer.projects?.[directory] } : selectedComputer ??
     (localSource && !session?.participantId && directory ? { id: "local", name: "This computer", kind: "local", directory, available: true } : undefined)
   const workspace = runner?.workspaceFor?.(session?.id ?? "", session?.participantId ?? session?.turns.at(-1)?.participantId, session?.modelId, computer) ?? inheritedWorkspace
   const parentParticipant = session?.participantId ?? session?.turns.at(-1)?.participantId
@@ -343,6 +365,10 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   function chatAction(id: string, kind: ThreadAction, trigger: HTMLElement) {
     const target = project?.sessions.find((chat) => chat.id === id)
     if (!directory || !target) return
+    if (kind === "delete" && runner?.delegations?.views().some(task => task.child.id === id)) {
+      setFolderError("Close a delegated chat to leave its result linked from the parent.")
+      return
+    }
     if (kind === "close") {
       closeTab(id)
       requestAnimationFrame(() => { if (!trigger.isConnected) mainRef.current?.focus() })
@@ -530,7 +556,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                   </Button>
                 </Alert>}
                 {settingsOpen ? <SettingsPage projectName={desktop.directory?.split("/").pop()} initialSection={settingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, selectedHostId)} /> : session && directory
-                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} teamComputer={sideComputer} directory={directory} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
+                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} teamComputer={sideComputer} openDelegation={selectSession} delegationComputerName={id => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id} directory={directory} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       openAgentSettings={() => { setSettingsSection("agent"); setSettingsOpen(true) }}
                       continueSource={session.importInfo?.providerKind && session.importInfo.providerKind !== "codex" ? () => {
                         const id = uid()

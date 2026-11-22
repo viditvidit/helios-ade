@@ -20,6 +20,7 @@ export class HubClient implements WorkspaceRunner {
     id: "local-checkout", remote: () => false, label: () => "This computer", preview: async url => url,
     invoke: nativeInvoke,
   }
+  computerName = (id: string) => this.hosts.hosts.find(host => host.id === id)?.name
   computers = async (directory: string): Promise<WorkspaceComputer[]> => {
     await this.queue
     const [devices] = await Promise.all([this.api<DeviceCatalog>("/devices"), this.refreshHosts()])
@@ -60,11 +61,23 @@ export class HubClient implements WorkspaceRunner {
     const account = modelId?.split("/")[0] ?? last?.accountId ?? this.models[0]?.id.split("/")[0]
     const hostId = current ? current.hostId ?? current.runtimeHostId : accountDevice(account ?? recorded?.accountId ?? "")?.hostId
     const computers = await this.computers(directory)
-    const target = computers.find(computer => computer.id === (hostId ?? "local"))
+    const child = this.delegations.views().find(task => task.child.id === threadId)
+    const target = computers.find(computer => computer.id === (child?.computerId ?? hostId ?? "local"))
     if (!target) throw new Error("The parent agent’s computer is unavailable.")
-    return target
+    return child ? { ...target, directory: child.directory } : target
   }
   workspaceFor = (threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
+    const child = this.delegations.views().find(task => task.child.id === threadId)
+    if (child) {
+      const key = `delegation:${threadId}:${child.directory}`
+      if (!this.deviceWorkspaces.has(key)) {
+        this.deviceWorkspaces.set(key, child.computerId === "local"
+          ? { ...this.localWorkspace, id: key, invoke: (command, args) => nativeInvoke(command,
+            { ...args, ...(args.directory === child.projectDirectory && { directory: child.directory }) }) }
+          : deviceWorkspace(this, { threadId, hostId: child.computerId }, child.computerId, key))
+      }
+      return this.deviceWorkspaces.get(key)!
+    }
     if (computer?.kind === "local") return this.localWorkspace
     if (computer?.kind === "executor") {
       const key = `executor:${computer.id}:${computer.directory}`
@@ -125,6 +138,20 @@ export class HubClient implements WorkspaceRunner {
     }
   }
   async refreshHosts() { this.hosts = await this.api<HostCatalog>("/hosts"); this.workspace = this.workspaceAccess(); return this.hosts }
+  delegations: import("@/shared/delegation").DelegationAccess = {
+    views: () => this.runtime.delegations ?? [],
+    start: async input => {
+      await this.queue
+      const result = await this.api<import("@/shared/delegation").DelegationView>("/delegations", input)
+      await this.refreshRuntime()
+      return result
+    },
+    action: async (id, action) => {
+      const result = await this.api("/delegations/action", { id, action })
+      await this.refreshRuntime()
+      return result
+    },
+  }
   team: import("@/shared/team").TeamAccess = {
     list: async threadId => { await this.queue; return this.api(`/team?threadId=${encodeURIComponent(threadId)}`) },
     message: async input => { await this.queue; return this.api("/team/message", input) },
@@ -192,7 +219,7 @@ export class HubClient implements WorkspaceRunner {
       const update = await this.api<RuntimeView>(`/runtime?after=${cursor}`)
       const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
       for (const run of update.runs) runs.set(run.id, run)
-      this.runtime = { runs: [...runs.values()], approvals: update.approvals, queued: update.queued }; this.connectionError = ""
+      this.runtime = { ...update, runs: [...runs.values()] }; this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
     finally { this.polling = false; for (const listener of this.listeners) listener(this.runtime.runs) }
   }
@@ -221,7 +248,7 @@ export class HubClient implements WorkspaceRunner {
     const serviceTier = model?.supportsFast && request.fast !== undefined ? request.fast ? "priority" : "default" : undefined
     const input = { id: request.turnId, computerId: request.computerId, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode }
     const view = await this.api<RuntimeView>("/runs", input)
-    this.runtime = view
+    this.runtime = { ...this.runtime, ...view }
     return new Promise<void>((resolve, reject) => {
       const receive = (runs: RunView[]) => {
         const run = runs.find(r => r.id === input.id)
