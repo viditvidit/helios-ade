@@ -112,8 +112,8 @@ export function AssistantWorkspace({ computer, openDelegation, delegationCompute
   const maySteer = !!runner?.steer && selectedModel?.capabilities?.steer && running && lastTurn?.runState === "running" &&
     !session.draft.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
   const mayQueue = (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
-  const sessionCommands = selectedId ? session.turns.filter(turn =>
-    turn.participantId === selectedId && turn.providerKind === commandModel?.providerKind && turn.commands !== undefined).at(-1)?.commands : undefined
+  const sessionCommands = session.participantId ? session.turns.filter(turn =>
+    turn.participantId === session.participantId && turn.providerKind === commandModel?.providerKind && turn.commands !== undefined).at(-1)?.commands : undefined
   const menuCommands = native && commandModel ? sessionCommands ?? commandModel.capabilities?.commands ?? [] : commands.items
   const queued = session.queued
   const sameTarget = queued?.modelId === memberModel && queued?.computerId === computer?.id &&

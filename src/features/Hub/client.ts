@@ -213,7 +213,7 @@ export class HubClient implements WorkspaceRunner {
       const update = await this.api<RuntimeView>(`/runtime?after=${cursor}`)
       const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
       for (const run of update.runs) runs.set(run.id, run)
-      this.runtime = { runs: [...runs.values()], approvals: update.approvals, queued: update.queued }; this.connectionError = ""
+      this.runtime = { ...update, runs: [...runs.values()] }; this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
     finally { this.polling = false; for (const listener of this.listeners) listener(this.runtime.runs) }
   }

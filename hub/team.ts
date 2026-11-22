@@ -25,7 +25,11 @@ export class Team {
       this.save(assignment)
     }
     store.threadBusy = id => this.list(id).some(open)
-    runtime.workspaceLocked = directory => this.locks.has(realpathSync(directory)) || this.list().some(a => a.directory === realpathSync(directory) && ["preparing", "integrating", "uncertain"].includes(a.state))
+    runtime.workspaceLockState = directory => {
+      const checkout = realpathSync(directory)
+      if (this.list().some(a => a.directory === checkout && a.state === "uncertain")) return "uncertain"
+      if (this.locks.has(checkout)) return "busy"
+    }
     runtime.participantWorkspace = id => this.list().find(a => a.workerId === id && a.workspace && !a.senderId)?.workspace
     this.timer = setInterval(() => void this.tick(), 1000)
     this.timer.unref()

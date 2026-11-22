@@ -39,7 +39,8 @@ export class Runtime {
   processDelegations: () => void = () => {}
   recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
 
-  workspaceLocked: (directory: string) => boolean = () => false
+  workspaceLockState: (directory: string) => "busy" | "uncertain" | undefined = () => undefined
+  workspaceLocked(directory: string) { return this.workspaceLockState(directory) !== undefined }
   participantWorkspace: (id: string) => string | undefined = () => undefined
   readonly participants: Participants
   readonly context: SharedContext
@@ -374,7 +375,10 @@ export class Runtime {
     if (this.delegationPreparation(directory, hostId ?? "local")) return true
     if (hostId) return [...this.runs.values()].some(run => activeRun(run.state) && run.hostId === hostId &&
       run.executionDirectory === directory && (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
-    return [...this.runs.values()].some(run => activeRun(run.state) && !run.hostId && (run.executionDirectory ?? run.request.directory) === realpathSync(directory) && (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
+    const checkout = realpathSync(directory)
+    return [...this.runs.values()].some(run => activeRun(run.state) && !run.hostId &&
+      (run.executionDirectory ?? realpathSync(run.request.directory)) === checkout &&
+      (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
   }
   async skillCatalog(accountId: string, directory: string, forceReload = false) {
     if (typeof directory !== "string" || !directory.startsWith("/") || !this.accounts().some(account => account.id === accountId)) throw new Error("Select an available Codex account and workspace")
@@ -444,8 +448,9 @@ export class Runtime {
       return !canShare && (run.hostId ?? "local") === (execution?.hostId ?? "local") &&
         (run.executionDirectory ?? realpathSync(run.request.directory)) === physicalDirectory
     })
-    if ((!assignment && this.workspaceLocked(input.directory)) || conflicts.some(run => run.state === "uncertain")) throw new Error("This workspace has active or uncertain work; resolve it first")
-    if (conflicts.length) throw new AdmissionBusyError("This workspace has active or uncertain work; resolve it first")
+    const lock = assignment ? undefined : this.workspaceLockState(input.directory)
+    if (lock === "uncertain" || conflicts.some(run => run.state === "uncertain")) throw new Error("This workspace has uncertain work; reconcile it first")
+    if (lock === "busy" || conflicts.length) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
     const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
     if (!account || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")
@@ -456,10 +461,11 @@ export class Runtime {
     const previousRuns = [...this.runs.values()].filter(run => run.dispatched && run.threadId === input.threadId).reverse()
     const member = this.participants.resolve(input.threadId, input.participantId, input.modelId, candidate => {
       if (assignment) return candidate.id === input.participantId
-      if (this.participantWorkspace(candidate.id) || (!input.participantId && source?.archive && candidate.nativeId === source.native_id)) return false
+      if (this.participantWorkspace(candidate.id)) return false
+      if (source?.archive && candidate.nativeId === source.native_id && (device?.hostId ?? "local") !== source.host) return false
       const previous = previousRuns.find(run => run.participantId === candidate.id)
       if (!previous) return true
-      const folder = previous.runtimeHostId || !previous.hostId ? previous.executionDirectory ?? previous.request.directory : previous.request.directory
+      const folder = previous.runtimeHostId || !previous.hostId ? previous.executionDirectory ?? realpathSync(previous.request.directory) : realpathSync(previous.request.directory)
       return (previous.runtimeHostId ?? "local") === (device?.hostId ?? "local") && folder === physicalDirectory
     }, previousRuns.flatMap(run => run.participantId ? [run.participantId] : []), participantLabel(undefined, account.providerKind))
     if (operation?.kind === "compact" && !member.nativeId) throw new Error("Send a message before compacting this participant’s context")
