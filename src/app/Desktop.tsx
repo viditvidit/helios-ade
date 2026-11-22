@@ -556,7 +556,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                   </Button>
                 </Alert>}
                 {settingsOpen ? <SettingsPage projectName={desktop.directory?.split("/").pop()} initialSection={settingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, selectedHostId)} /> : session && directory
-                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} openDelegation={selectSession} delegationComputerName={id => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id} directory={directory} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
+                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={sideComputer} openDelegation={selectSession} delegationComputerName={id => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id} directory={directory} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       openAgentSettings={() => { setSettingsSection("agent"); setSettingsOpen(true) }}
                       continueSource={session.importInfo?.providerKind && session.importInfo.providerKind !== "codex" ? () => {
                         const id = uid()
