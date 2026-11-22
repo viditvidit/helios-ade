@@ -45,6 +45,10 @@ function openChat(project: Project, id: string, hasChanges: boolean): Project {
     openWorkbenchTab(session, { kind: "side-chat", id: `side-chat:${id}`, chatId: id }, hasChanges || session.files.length > 0))
 }
 
+function chatVisible(chat: Session, showAgentNativeThreads: boolean) {
+  return showAgentNativeThreads || !chat.importInfo || chat.turns.some(turn => !turn.id.startsWith("import-"))
+}
+
 export function Desktop({ runner, initialState, persistence, settingsPanels, runtimeRequests, readSource, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
@@ -56,7 +60,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 }) {
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
   const { preferences, update: updatePreferences } = usePreferences()
-  const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel } = preferences
+  const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel, showAgentNativeThreads } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general")
   const [selectedComputer, setComputer] = useState<WorkspaceComputer | undefined>(runner?.computers ? { id: "local", name: "This computer", kind: "local", directory: "", available: true } : undefined)
@@ -106,6 +110,9 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   const remote = selectedComputer && selectedComputer.kind !== "local"
   const visibleProjects = desktop.projects.filter(p => projectVisible(p) && (!remote || selectedComputer.projects?.[p.directory]))
   const project = visibleProjects.find(item => item.directory === desktop.directory)
+  const chatProject = useMemo(() => project && (showAgentNativeThreads ? project : {
+    ...project, sessions: project.sessions.filter(chat => chatVisible(chat, false)),
+  }), [project, showAgentNativeThreads])
   const selectedHostId = selectedComputer?.id
   const selectedFolder = selectedComputer?.projectDirectory === desktop.directory ? selectedComputer?.projectFolder : undefined
   const projectFolders = project?.folders
@@ -125,18 +132,20 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     return () => { cancelled = true }
   }, [runner, settingsOpen, selectedHostId, selectedFolder, desktop.directory, projectFolders])
   const directory = project?.directory
-  const drafting = Boolean(project && (desktop.draftDirectory === directory || !project.sessions.length))
+  const visibleSelection = chatProject?.sessions.find(chat => chat.id === project?.active)
+  const drafting = Boolean(chatProject && (desktop.draftDirectory === directory || !chatProject.sessions.length ||
+    (project?.active && !visibleSelection)))
   const draftId = useMemo(uid, [directory, project?.active])
   const compatibleDefault = runner?.models?.some(model => model.id === defaultModel &&
     modelRunsOn(model.id, selectedHostId ?? "local")) ? defaultModel : undefined
   const draft = drafting && directory ? desktop.newDrafts?.[directory] ?? newSessionDraft(draftId, {
     mode: defaultMode, modelId: project?.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault,
   }) : undefined
-  const selectedSession = drafting ? undefined : project?.sessions.find((item) => item.id === project.active)
-  const parentSession = sideChatParent(project, selectedSession)
+  const selectedSession = drafting ? undefined : visibleSelection
+  const parentSession = sideChatParent(chatProject, selectedSession)
   const source = useSourceChat(parentSession ?? selectedSession, readSource, !settingsOpen)
   const session = source.session ?? draft
-  const relatedChats = session ? project?.sessions.filter(item => sideChatParent(project, item)?.id === session.id) ?? [] : []
+  const relatedChats = useMemo(() => session?.id ? chatProject?.sessions.filter(item => sideChatParent(chatProject, item)?.id === session.id) ?? [] : [], [chatProject, session?.id])
   const activeId = session?.id
   const sidePane = Boolean(activeId && contextVisible)
   const mac = navigator.platform.startsWith("Mac")
@@ -322,7 +331,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
       } else if (key === "tab" && event.ctrlKey && !event.metaKey && sidePane && directory && activeId) {
         event.preventDefault()
         updateSession(directory, activeId, current => {
-          const tabs = workbenchTabs(current)
+          const tabs = workbenchTabs(current, showAgentNativeThreads ? undefined : relatedChats)
           const order = workbenchTabOrder(tabs, hasChanges)
           const index = order.indexOf(activeWorkbenchTab(current, tabs, hasChanges))
           const offset = event.shiftKey ? -1 : 1
@@ -341,13 +350,17 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     }
     window.addEventListener("keydown", onShortcut)
     return () => window.removeEventListener("keydown", onShortcut)
-  }, [activeId, browse, chatDialog, closeSettings, connecting, directory, hasChanges, mac, newSession, openSearch, openSettings, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
+  }, [activeId, browse, chatDialog, closeSettings, connecting, directory, hasChanges, mac, newSession, openSearch, openSettings, relatedChats, searchOpen, settingsOpen, showAgentNativeThreads, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
 
   function selectSession(id: string, target = project) {
     if (target) {
-      if (sideChatParent(target, target.sessions.find(chat => chat.id === id))) updatePreferences({ contextVisible: true })
+      const chat = target.sessions.find(chat => chat.id === id)
+      if (!chat || !chatVisible(chat, showAgentNativeThreads)) return
+      const parent = sideChatParent(target, chat)
+      const openInWorkbench = parent && chatVisible(parent, showAgentNativeThreads)
+      if (openInWorkbench) updatePreferences({ contextVisible: true })
       setDesktop(state => editProject({ ...state, directory: target.directory, draftDirectory: undefined }, target.directory, current =>
-        openChat(current, id, target.directory === directory && hasChanges)))
+        openInWorkbench ? openChat(current, id, target.directory === directory && hasChanges) : openSession(current, id)))
     }
     setSettingsOpen(false)
   }
@@ -367,7 +380,8 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
   }
 
   function findReferencedThread(nativeId: string) {
-    const matches = (chat: Session) => chat.importInfo?.nativeId === nativeId && (!session?.importInfo || (chat.importInfo.sourceHost === session.importInfo.sourceHost && chat.importInfo.sourceHome === session.importInfo.sourceHome))
+    const matches = (chat: Session) => chatVisible(chat, showAgentNativeThreads) && chat.importInfo?.nativeId === nativeId &&
+      (!session?.importInfo || (chat.importInfo.sourceHost === session.importInfo.sourceHost && chat.importInfo.sourceHome === session.importInfo.sourceHome))
     const target = project?.sessions.some(matches) ? project : visibleProjects.find(item => item.sessions.some(matches))
     const chat = target?.sessions.find(matches)
     return chat ? () => selectSession(chat.id, target) : undefined
@@ -616,7 +630,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
           className={settingsOpen ? "absolute inset-0 invisible" : undefined} inert={settingsOpen}>
           {sidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
-              <Sidebar projects={visibleProjects} project={project && { ...project, active: session?.id }} opening={opening} browse={browse}
+              <Sidebar projects={visibleProjects} project={chatProject && { ...chatProject, active: session?.id }} opening={opening} browse={browse}
                 remoteHost={chat => directory ? runner?.remoteExecutionHost?.(directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined) : undefined}
                 connected={Boolean(runner)} running={running} search={openSearch}
                 selectProject={directory => { setDesktop(state => addProject({ ...state, draftDirectory: undefined }, directory)); setSettingsOpen(false) }}
@@ -643,7 +657,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
                       sidePane={sidePane} terminal={terminal} workingTree={workingTree}
                        workbenchReview={reviewChat && reviewWorkspace ? { files: reviewChat.files, workspace: reviewWorkspace, workingTree: reviewTree } : undefined}
                       sideChats={relatedChats}
-                      createSideChat={draft ? undefined : createSideChat}
+                      createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
                       renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} runner={runner} computer={sideComputer}
                         targetPending={Boolean((!sideComputer && runner?.computerFor) || sideComputer?.available === false)}
                         targetError={sideComputer?.available === false ? `${sideComputer.name} is unavailable. Reconnect it to continue.` : followedComputer?.error}
@@ -688,7 +702,7 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
           <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, selectedHostId)} />
         </main>}
       </div>
-      <SessionSearch project={project} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setSettingsOpen(false); selectSession(id) }} openSettings={section => {
+      <SessionSearch project={chatProject} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setSettingsOpen(false); selectSession(id) }} openSettings={section => {
         searchOpenedSettings.current = true
         openSettings(section)
         if (!settingsOpen) settingsReturnFocus.current = searchReturnFocus.current

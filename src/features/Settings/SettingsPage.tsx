@@ -136,6 +136,9 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 <SettingRow id="preference-send" title="Send prompt with" description="Choose how Enter behaves in the composer.">
                   <PreferenceSelect id="preference-send" value={prefs.sendOn} options={[[ "ctrlEnter", `${modifier}+Enter` ], ["enter", "Enter"]]} onChange={(sendOn) => update({ sendOn })} />
                 </SettingRow>
+                <SettingRow id="preference-native-threads" title="Show agent-native threads" description="Include linked Codex, Cursor, and Antigravity history in chat lists.">
+                  <Switch id="preference-native-threads" checked={prefs.showAgentNativeThreads} onCheckedChange={(showAgentNativeThreads) => update({ showAgentNativeThreads })} />
+                </SettingRow>
               </FieldGroup>}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-appearance">
                 <h3 id="settings-appearance" className="font-medium">Appearance</h3>

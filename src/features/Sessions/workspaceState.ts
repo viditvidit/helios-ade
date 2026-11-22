@@ -73,8 +73,9 @@ export function recentSessions(sessions: Session[]) {
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
 }
 
-export function workbenchTabs(session: Session): WorkbenchTab[] {
-  return session.workbenchTabs ?? [{ kind: "browser", id: session.id, url: session.browserUrl }]
+export function workbenchTabs(session: Session, visibleSideChats?: readonly Session[]): WorkbenchTab[] {
+  const tabs = session.workbenchTabs ?? [{ kind: "browser" as const, id: session.id, url: session.browserUrl }]
+  return visibleSideChats ? tabs.filter(tab => tab.kind !== "side-chat" || visibleSideChats.some(chat => chat.id === tab.chatId)) : tabs
 }
 
 export function openWorkbenchTab(session: Session, tab: WorkbenchTab, hasChanges: boolean): Session {
