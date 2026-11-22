@@ -5,6 +5,7 @@ import { connect } from "node:net"
 import { setTimeout as delay } from "node:timers/promises"
 import { createInterface } from "node:readline"
 import { remoteRuntime } from "./remoteRuntime.ts"
+import type { Store } from "./store.ts"
 import type { Hosts } from "./hosts.ts"
 import type { PreviewShare } from "../src/shared/hosts.ts"
 
@@ -23,7 +24,8 @@ type Entry = { share: PreviewShare; controller: AbortController }
 export class PreviewShares {
   private entries = new Map<string, Entry>()
   private hosts: Hosts
-  constructor(hosts: Hosts) { this.hosts = hosts }
+  private store: Store
+  constructor(hosts: Hosts, store: Store) { this.hosts = hosts; this.store = store }
 
   list(directory: string) {
     return [...this.entries.values()].map(entry => entry.share).filter(share => share.directory === directory)
@@ -31,7 +33,7 @@ export class PreviewShares {
 
   start(input: Pick<PreviewShare, "directory" | "hostId" | "source" | "port" | "receiverPort">) {
     const { directory, hostId, source, port, receiverPort } = input
-    if (typeof directory !== "string" || typeof hostId !== "string" || !this.hosts.workspace(directory, hostId)) throw new Error("Link this project to the device first")
+    if (typeof directory !== "string" || typeof hostId !== "string" || !this.store.projectFolders(String(this.store.db.prepare("SELECT id FROM projects WHERE directory=? AND host_id='local'").get(directory)?.id ?? ""), hostId).length) throw new Error("Link this project to the device first")
     if (!["local", "device"].includes(source) || ![port, receiverPort].every(p => Number.isInteger(p) && p >= 1024 && p <= 65535)) throw new Error("Choose a source and ports between 1024 and 65535")
     const existing = this.list(directory).find(s => s.hostId === hostId && s.source === source && s.port === port && s.receiverPort === receiverPort)
     if (existing) return this.list(directory)

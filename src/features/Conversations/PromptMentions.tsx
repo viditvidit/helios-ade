@@ -9,7 +9,7 @@ import { useProjectSearch } from "@/features/Workbench/ProjectSearch"
 import type { Skill, WorkspaceRunner } from "@/shared/runner"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
-type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
+type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "onPasteFiles" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
   directory: string
   computers?: WorkspaceRunner["computers"]
   currentComputerId: string
@@ -159,7 +159,7 @@ export function PromptMentions({ directory, computers, currentComputerId, value,
         {options.map((option, position) => <div
           id={`${id}-${position}`} key={option.token} ref={index === position ? selectedOption : undefined}
           role="option" aria-selected={index === position}
-          title={option.path || [option.label, option.author, option.detail].filter(Boolean).join("\n")} onPointerDown={event => event.preventDefault()}
+          aria-description={option.path || undefined} onPointerDown={event => event.preventDefault()}
           onMouseEnter={() => setActive(position)} onClick={() => insert(option)}>
           {option.icon}
           <span className="prompt-mention-label">

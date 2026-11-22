@@ -20,7 +20,7 @@ On a connected Linux computer, a device-owned account runs with credentials and 
 
 ## Set a project default
 
-In Settings, open the tab named for the project. Under **Default agent and model**, pick a computer with a mapped checkout, then choose a model under the account you want. Choose **Inherit default** in the picker to clear that computer's project override. The app default lives under **Settings → Agents → Default model**.
+In **Settings → Projects**, edit the project and open **Agents**. Choose a computer with a registered folder and an account, then select a model. Choose **Inherit app default** to clear that computer’s project override. The app default lives under **Settings → Agents → Default model**.
 
 For example, you can set your local Cursor account as the default on your laptop and a device-owned Codex account as the default on **Dev Linux**. When you create a chat on Dev Linux, the composer starts with the Linux choice. Existing chats retain their selections and native bindings.
 

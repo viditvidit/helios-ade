@@ -3,14 +3,16 @@ import { Channel } from "@tauri-apps/api/core"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
 import type { ITheme } from "@xterm/xterm"
-import { Alert02Icon, Cancel01Icon, ComputerTerminal01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { Add01Icon, Alert02Icon, Cancel01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { useEffect, useRef, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/IconButton"
+import { DeviceIcon } from "@/components/DeviceIcon"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import { projectName } from "@/features/Sessions"
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { uid } from "@/features/Sessions"
 
 type TerminalSize = { cols: number; rows: number }
 type TerminalEvent = { type: "data"; bytes: number[]; replay: boolean } | { type: "exit"; code?: number | null }
@@ -42,8 +44,80 @@ function nextOwner() {
   return previousOwner
 }
 
-export default function TerminalPane({ sessionId, directory, hide }: { sessionId: string; directory: string; hide: () => void }) {
-  const { invoke, label } = useWorkspaceAccess()
+type Shell = { id: string; label: string; close?: () => Promise<void> }
+type TerminalGroup = { shells: Shell[]; active: string; next: number }
+export type TerminalRoutes = Map<string, TerminalGroup>
+
+export default function TerminalPane({ sessionId, directory, hide, routes }: {
+  sessionId: string; directory: string; hide: () => void; routes: TerminalRoutes
+}) {
+  const route = JSON.stringify([useWorkspaceAccess().id, directory])
+  return <TerminalDock key={route} route={route} sessionId={sessionId} directory={directory} hide={hide} routes={routes} />
+}
+
+function TerminalDock({ sessionId, directory, hide, route, routes }: {
+  sessionId: string; directory: string; hide: () => void; route: string; routes: TerminalRoutes
+}) {
+  const { label, remote } = useWorkspaceAccess()
+  const [group, setGroup] = useState<TerminalGroup>(() => routes.get(route) ?? {
+    shells: [{ id: sessionId, label: "Terminal 1" }], active: sessionId, next: 2,
+  })
+  const [closing, setClosing] = useState(false)
+  const [error, setError] = useState("")
+  const active = group.shells.find(shell => shell.id === group.active)!
+  useEffect(() => { routes.set(route, group) }, [group, route, routes])
+  function update(next: TerminalGroup) {
+    routes.set(route, next)
+    setGroup(next)
+  }
+  async function close(shell: Shell) {
+    setClosing(true)
+    setError("")
+    try {
+      await shell.close?.()
+      shell.close = undefined
+      const index = group.shells.indexOf(shell)
+      const shells = group.shells.filter(item => item !== shell)
+      if (shells.length) update({ ...group, shells, active: shell === active ? shells[Math.min(index, shells.length - 1)].id : group.active })
+      else {
+        const id = uid()
+        update({ shells: [{ id, label: "Terminal 1" }], active: id, next: 2 })
+        hide()
+      }
+    } catch (error) { setError(String(error)) }
+    finally { setClosing(false) }
+  }
+
+  return <Tabs className="terminal-pane gap-0" data-slot="session-bottom-pane" aria-label="Terminal pane" value={active.id}
+    onValueChange={id => { if (!closing) update({ ...group, active: id }) }}>
+    <header className="pane-heading terminal-heading">
+      <div className="flex min-w-0 items-center gap-1">
+        <TabsList aria-label="Terminal tabs" className="min-w-0 overflow-x-auto">
+          {group.shells.map(shell => <div key={shell.id} className="terminal-tab" data-active={shell === active || undefined}>
+            <TabsTrigger value={shell.id} disabled={closing}>{shell.label}</TabsTrigger>
+            <IconButton label={`Close ${shell.label}`} disabled={closing} onClick={() => void close(shell)}><Icon icon={Cancel01Icon} /></IconButton>
+          </div>)}
+        </TabsList>
+        <IconButton label="New terminal tab" disabled={closing} onClick={() => {
+          const shell = { id: uid(), label: `Terminal ${group.next}` }
+          update({ shells: [...group.shells, shell], active: shell.id, next: group.next + 1 })
+        }}><Icon icon={Add01Icon} /></IconButton>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <span className="terminal-device" role="img" aria-label={label(directory)} title={label(directory)} tabIndex={0}><DeviceIcon kind={remote(directory) ? "server" : "computer"} /></span>
+        <Button size="xs" variant="ghost" disabled={closing} onClick={hide}>Hide</Button>
+      </div>
+    </header>
+    {error && <p role="alert" className="px-3 text-destructive">{error}</p>}
+    <TabsContent key={active.id} value={active.id} className="flex min-h-0 flex-col">
+      <TerminalShell shell={active} directory={directory} />
+    </TabsContent>
+  </Tabs>
+}
+
+function TerminalShell({ shell, directory }: { shell: Shell; directory: string }) {
+  const sessionId = shell.id
+  const { invoke } = useWorkspaceAccess()
   const control = (sessionId: string, owner: number, action: TerminalAction) => invoke<void>("terminal_control", {sessionId, owner, action})
   const { preferences, dark } = usePreferences()
   const { terminalFont, terminalScrollback, terminalCursor, terminalBlink } = preferences
@@ -95,6 +169,7 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
     })
 
     let disposed = false
+    let attached = false
     let ready = false
     let exited = false
     let replaying = false
@@ -141,6 +216,7 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
         if (attachment) return
         attachment = invoke<void>("terminal_attach", { sessionId, directory, owner: id, size, output })
           .then(() => {
+            attached = true
             if (disposed) return
             ready = true
             if (!exited) {
@@ -152,6 +228,7 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
             report(error)
             if (!disposed) setStatus("")
           })
+        shell.close = () => attachment!.then(() => attached ? control(sessionId, id, { kind: "close" }) : undefined)
       })
     }
 
@@ -172,7 +249,7 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
       terminal.dispose()
       if (attachment) void attachment.then(() => control(sessionId, id, { kind: "detach" })).catch(() => {})
     }
-  }, [sessionId, directory, revision, invoke])
+  }, [shell, sessionId, directory, revision, invoke])
 
   async function restart() {
     setRestarting(true)
@@ -190,20 +267,13 @@ export default function TerminalPane({ sessionId, directory, hide }: { sessionId
   }
 
   return (
-    <section className="terminal-pane" data-slot="session-bottom-pane" aria-label="Terminal pane">
-      <header className="pane-heading terminal-heading">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="pane-title shrink-0"><Icon icon={ComputerTerminal01Icon} />Terminal</span>
-          <span className="terminal-directory truncate" title={directory}>{label(directory)} · {projectName(directory)}</span>
-        </div>
-        <div className="flex min-w-0 items-center gap-1">
-          {status && <span className="truncate px-1 text-xs text-muted-foreground" role="status">{status}</span>}
-          {(ended || error) && <Button variant="ghost" size="sm" type="button" onClick={restart} disabled={restarting}><Icon icon={ReloadIcon} data-icon="inline-start" /> Restart</Button>}
-          <IconButton label="Hide terminal" className="shrink-0" onClick={hide}><Icon icon={Cancel01Icon} /></IconButton>
-        </div>
-      </header>
+    <>
+      {(status || ended || error) && <div className="flex min-w-0 items-center gap-1 px-2">
+        {status && <span className="truncate px-1 text-xs text-muted-foreground" role="status">{status}</span>}
+        {(ended || error) && <Button variant="ghost" size="sm" type="button" onClick={restart} disabled={restarting}><Icon icon={ReloadIcon} data-icon="inline-start" /> Restart</Button>}
+      </div>}
       {error && <Alert variant="destructive" className="pane-alert"><Icon icon={Alert02Icon} /><AlertTitle>Terminal error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
       <div ref={host} className="terminal-host" aria-label="Project shell" />
-    </section>
+    </>
   )
 }

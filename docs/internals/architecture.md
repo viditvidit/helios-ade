@@ -32,7 +32,7 @@ flowchart TD
 | Device hub | The remote machine's copy of the service, mapped workspace operations, and device-owned run records. |
 | Provider runtime | The agent process, its credentials, native conversation, and the provider-specific operations it supports. |
 
-Moving between computers changes the route for the next turn and the files shown by the workbench. A run that has already started retains its recorded route. Each checkout keeps its own branch and working-tree changes.
+Choosing a computer and registered folder changes the route for the next turn and the files shown by the workbench. A project can group folders from different repositories. A run that has already started retains its recorded route. Each checkout keeps its own branch and working-tree changes.
 
 ## Identities at each boundary
 

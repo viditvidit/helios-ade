@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { realpath } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Store } from './store.ts'
 import type { SteerRequest } from '../src/shared/runtime.ts'
 import type { Runtime } from './runtime.ts'
 import type { DeviceRun, DevicePoll } from '../src/shared/devices.ts'
 import { captureWorkspace, clean, git, integrateWorkspace, prepareWorkspace } from './teamWorkspace.ts'
+import { importChatAttachments } from './chatAttachments.ts'
 
 export class DeviceService {
   private store: Store
@@ -54,6 +56,7 @@ export class DeviceService {
       const model = await this.runtime.sourceModel(input.sourceHome, input.nativeId, directory, input.request.modelId)
       if (model !== input.request.modelId) throw new Error('The original Codex account changed')
     }
+    importChatAttachments(this.store, input.request.attachments, input.attachmentData)
     this.store.db.exec('BEGIN IMMEDIATE')
     try {
       if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
@@ -65,7 +68,7 @@ export class DeviceService {
         this.runtime.participants.add({ id: input.request.participantId!, threadId, name: input.participantName, modelId: input.request.modelId })
         if (input.nativeId) this.runtime.participants.bind(input.request.participantId!, input.nativeId)
       }
-      this.store.db.prepare('INSERT INTO device_admissions VALUES (?,?,?)').run(input.request.id, digest, JSON.stringify(input))
+      this.store.db.prepare('INSERT INTO device_admissions VALUES (?,?,?)').run(input.request.id, digest, JSON.stringify({ ...input, attachmentData: undefined }))
       this.store.db.exec('COMMIT')
     } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
     // The admission is durable before Runtime can launch anything. An interrupted admission is never retried automatically.
@@ -110,9 +113,13 @@ export class DeviceService {
     throw new Error('Invalid device action')
   }
   async workspace(input: { id?: string; command: string; directory: string; workerId?: string; workspace?: string; base?: string; patch?: string; worktreeBranch?: boolean }) {
-    if (typeof input.directory !== 'string' || !input.directory.startsWith('/')) throw new Error('Use an absolute device workspace path')
-    const directory = await realpath(input.directory)
-    if (input.command === 'verify') return { directory }
+    const path = input.command === 'verify' && typeof input.directory === 'string' && input.directory.startsWith('~/') ? join(homedir(), input.directory.slice(2)) : input.directory
+    if (typeof path !== 'string' || !path.startsWith('/')) throw new Error('Use an absolute device workspace path')
+    const directory = await realpath(path)
+    if (input.command === 'verify') {
+      if (!(await stat(directory)).isDirectory()) throw new Error('Choose an existing directory')
+      return { directory }
+    }
     if (this.locks.has(directory)) throw new Error('Device workspace operation in progress')
     this.locks.add(directory)
     try { return await this.operate(input, directory) } finally { this.locks.delete(directory) }

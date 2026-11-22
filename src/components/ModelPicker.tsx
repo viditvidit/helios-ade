@@ -56,7 +56,7 @@ export function ModelPicker({ models, model, disabled, choose, label = "Model", 
         className={`z-50 flex w-[min(23rem,calc(100vw-1.5rem))] max-h-(--radix-popover-content-available-height) flex-col overflow-y-auto overscroll-contain rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none`}>
         <div className="flex">
           <nav aria-label="Providers" className="m-2 flex h-fit shrink-0 flex-col gap-1 rounded-lg border bg-muted/45 p-1">
-            {providers.map(agent => <button type="button" key={agent} aria-pressed={agent === activeProvider} aria-label={agents[agent]} title={agents[agent]}
+            {providers.map(agent => <button type="button" key={agent} aria-pressed={agent === activeProvider} aria-label={agents[agent]}
               onClick={() => setProvider(agent)} className="grid size-9 place-items-center rounded-md hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-accent">
               <AgentIcon agent={agent} compact />
             </button>)}

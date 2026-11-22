@@ -10,7 +10,7 @@ Helios runs Codex through app-server and Cursor and Antigravity through ACP. Eac
 
 ### One project, several agents
 
-A project represents a repository and its chats across computers. A chat can bind separate native sessions to its accounts and checkouts. Preserve each binding when the user switches agents.
+A project groups chats and folders across computers, including folders from different repositories. Its original local folder anchors project identity. A chat can bind separate native sessions to its accounts and checkouts. Preserve each binding when the user switches agents.
 
 Users select an account and model in the composer. The hub resumes a compatible native binding or starts a new session with a handoff. Handoffs supply bounded, attributed shared context and Git change summaries; the context bridge can retrieve original messages and tool output. A shared chat does not imply one shared provider session or an unlimited copy of every agent's history.
 
@@ -20,7 +20,7 @@ Read the [glossary](GLOSSARY.md) before changing project, checkout, or participa
 
 The goal is to choose where work happens without leaving the project or rebuilding its conversational context. Today, a cloud computer means a **user-provided Linux VM or other Linux machine connected over SSH**. Helios installs its device service and maps a checkout on that computer to the existing project. It can reuse a matching checkout or clone the repository when adding the device.
 
-The titlebar computer selector routes files, diffs, Git operations, terminals, and previews to the selected checkout. A named computer also selects the execution target for the next turn using an account on that device. **Follow active agent** uses the participant's resolved computer for follow-up turns and shows its actual working folder, including a worker worktree. **This computer** shows the original local checkout.
+The titlebar computer and folder selector routes files, diffs, Git operations, terminals, and previews to the selected checkout. A named computer also selects the execution target for the next turn using an account on that device. **Follow active agent** uses the participant's resolved computer for follow-up turns and shows its actual working folder, including a worker worktree. **This computer** lists the original local folder and additional local folders.
 
 Make switching seamless at the workspace level while preserving execution ownership: existing runs retain their recorded account, computer, and folder. Each checkout has its own branch, files, and uncommitted changes. Switching views does not synchronize files or migrate a native session. Use Git to share committed work and integrate delegated changes. An unavailable computer must remain visibly unavailable rather than silently falling back to local execution. Setup and current routing are documented in the [device guide](docs/device-workspaces.md).
 
@@ -36,6 +36,7 @@ Choose an account on the computer that will run the turn. The **hub computer** i
 **Settings → Agents** manages accounts on the selected computer. See [Codex accounts](hub/README.md#accounts-and-source-chats) and [Cursor and Antigravity setup](hub/README.md#cursor-and-antigravity). **Settings → Devices** connects remote computers. It also shows each device’s GitHub CLI account and can authorize HTTPS Git on that device using the local browser. Device-owned credentials and native histories stay on the device; using that device's subscription does not require copying the hub's credentials there. Earlier executor runs retain their original route for recovery. Show which account supplies access and where the work executes before dispatch.
 
 Linked local or SSH source chats retain their original history and provenance. Importing a chat does not transfer its credentials or native session ownership; these chats remain read-only unless exclusive ownership can be established.
+Hide linked, source-only chats from workspace navigation by default. **Settings → General → Show agent-native threads** controls their visibility locally. Chats with Helios-run turns stay visible.
 
 ### Orchestration and parallel work
 
@@ -59,7 +60,7 @@ The hub admits up to three active or uncertain runs and prevents conflicting wri
 Each harness owns its native sessions and provider execution. The hub owns managed chat state, run admission, durable receipts, and remote coordination. The renderer owns drafts and layout preferences. Tauri owns local native workspace operations.
 
 - **Identity.** Reuse the bound native session on continuation. Keep the selected account, model, computer, and project folder explicit. An unavailable device surfaces an error. A handoff between accounts keeps each native session on its owning computer.
-- **Permissions.** Offer Helios **Read-only Plan** only when the backend can enforce it. ACP modes use provider permissions and take the workspace write lock. Show modes and actions that the selected provider supports.
+- **Permissions.** Offer Helios **Read-only Plan** only when the backend can enforce it. Codex Build defaults to **Ask** and applies the explicit **Auto (sandboxed)** or **Full access** choice to each eligible turn. ACP modes use provider permissions and take the workspace write lock. Show modes and actions that the selected provider supports.
 - **Codex routing.** Set the turn's execution environment and workspace root from the resolved checkout, including when resuming a native session.
 - **Recovery.** Persist intent before dispatch and preserve run IDs on reconnect. Keep approvals, cancellation, and workspace operation receipts tied to the original run. Queued follow-ups wait for temporary admission contention and remain held when their previous turn has an uncertain outcome. Inspect uncertain outcomes before reconciliation. Never replay an uncertain turn or Git operation automatically.
 - **Data ownership.** Keep provider credentials and source histories in their original stores. The hub persists managed chat state and keeps large results in its artifact store. Read saved transcripts through the orchestration store, including when preparing side-chat context. Shared context carries bounded, attributed excerpts and keeps the current request distinct from quoted history.
@@ -70,9 +71,15 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 ## UI rules
 
 - Reuse Helios's components, theme tokens, and patterns, including established uses of gradients, shadows, and borders. Check that new UI works in light and dark themes and that focused, active, and disabled controls are distinguishable.
+- Keep terminal tabs scoped to the chat and checkout. Switching tabs or hiding the dock preserves the shell.
 - Keep the composer prompt and dock free of focus rings. Keep common actions within reach and use concise labels. Match the surrounding screen's spacing and controls when changing a feature.
+- Give icon controls accessible names. Use visible labels or inline descriptions for information people need.
 - Show plans, work details, and results next to the conversation or workspace action they belong to. Keep approvals and pending questions visible until resolved. Preserve drafts, run identity, and workspace selection during navigation and reconnects.
-- Use Settings to manage connections and accounts. Use the title bar and chat controls for computer, workspace, and model selection.
+- Use Settings to manage connections, accounts, and project registrations. Load Devices, Connections, and Imports once per Settings visit. Use the title bar and chat controls for computer, workspace, and model selection.
+- Preserve the project sidebar width when opening Settings. The workspace and Settings share the title bar surface.
+- Expanding or collapsing a sidebar project preserves the active chat. Deleting a project requires confirmation and leaves its folders on their computers.
+- List all registered projects in the sidebar. Keep groups collapsed by default and remember open groups and chat pins on the device. Put rename and folder actions in the project's three-dot menu and share the dialogs with project settings.
+- Keep unsent new-session drafts in the renderer's local view state. Register the chat with the hub when the user sends the first turn. Send attachments through the hub artifact store and honor the selected agent's media capabilities.
 - Scope provider commands and skill suggestions to the selected agent and its execution route. Offer Antigravity’s native `/plan` when the ACP command list omits it. Use `/side` to open side chats across providers, an `@mention` for a different computer to delegate, and `/` to find provider shortcuts and Codex skills within the prompt.
 
 ## Repository map and READMEs

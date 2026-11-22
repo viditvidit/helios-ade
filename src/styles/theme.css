@@ -9,6 +9,7 @@
   --background: #ffffff;
   --foreground: #171717;
   --card: #ffffff;
+  --settings-surface: #fafafa;
   --card-foreground: var(--foreground);
   --popover: var(--card);
   --popover-foreground: var(--foreground);
@@ -43,8 +44,8 @@
   --destructive-background: #fceaec;
   --diff-additions: #006c38;
   --diff-deletions: #c21b37;
-  --terminal-surface: #fafafa;
-  --terminal-selection: var(--accent);
+  --terminal-surface: #ededed;
+  --terminal-selection: #d3d3d3;
   --syntax-keyword: #862599;
   --syntax-string: #00703c;
   --syntax-literal: #9c4200;
@@ -60,6 +61,7 @@
   --background: #0a0a0a;
   --foreground: #ededed;
   --card: #171717;
+  --settings-surface: var(--card);
   --primary-foreground: #171717;
   --secondary: #202020;
   --muted-foreground: #a3a3a3;
@@ -79,6 +81,7 @@
   --diff-additions: #43e88a;
   --diff-deletions: #ff757d;
   --terminal-surface: #070707;
+  --terminal-selection: var(--accent);
   --syntax-keyword: #e6a4ff;
   --syntax-string: #65e19a;
   --syntax-literal: #ffad57;
