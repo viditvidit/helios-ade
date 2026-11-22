@@ -28,7 +28,11 @@ def decode(value):
     return value
 
 
-if sys.argv[1] == "request":
+if sys.argv[1] == "snapshot":
+    uri = pathlib.Path(sys.argv[2]).resolve().as_uri() + "?mode=ro"
+    with sqlite3.connect(uri, uri=True) as source, sqlite3.connect(sys.argv[3]) as destination:
+        source.backup(destination)
+elif sys.argv[1] == "request":
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(10)
         client.connect(sys.argv[2])
@@ -61,6 +65,8 @@ else:
                         if operation == "close":
                             db.close()
                             running = False
+                        elif operation == "in_transaction":
+                            result = db.in_transaction
                         elif operation == "exec":
                             # executescript() commits implicitly; preserve the caller's transaction instead.
                             statement = ""

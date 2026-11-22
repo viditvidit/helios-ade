@@ -1,8 +1,6 @@
 # Helios hub
 
-The hub is Helios's authenticated loopback service. It persists shared project and
-chat state, manages coding agent accounts and native runs, and coordinates work on
-connected computers.
+The hub is Helios's authenticated loopback service. It persists shared project and chat state, manages coding agent accounts and native runs, and coordinates work on connected computers.
 
 ```text
 Desktop → Hub → Codex app-server
@@ -12,193 +10,78 @@ Desktop → Hub → Codex app-server
 
 ## Run the hub
 
-Use Node.js 24 or newer on the hub. Helios requires **Codex CLI 0.171.0** for
-managed Codex runs. The hub searches the shell path, common Node installation paths,
-and macOS Codex and ChatGPT app bundles. Set `HELIOS_CODEX_BIN` to an absolute
-executable path to use a specific installation. Helios checks that binary before
-launch and reports a mismatch.
+Use Node.js 24 or newer on the hub. Helios requires **Codex CLI 0.171.0** for managed Codex runs. The hub searches the shell path, common Node installation paths, and macOS Codex and ChatGPT app bundles. Set `HELIOS_CODEX_BIN` to an absolute executable path to use a specific installation. Helios checks that binary before launch and reports a mismatch.
 
-Tauri development mode starts and connects to the hub automatically. To run a
-standalone hub from the repository root:
+Tauri development mode starts and connects to the hub automatically. To run a standalone hub from the repository root:
 
 ```sh
 export HELIOS_HUB_TOKEN="$(openssl rand -hex 32)"
 npm run hub
 ```
 
-Paste the token into **Settings → Connections** in the desktop. The token stays
-in the client's memory. The default listener is `127.0.0.1:1421`. Use
-`npm run hub -- --data-dir /absolute/path` to select a data directory.
+Paste the token into **Settings → Connections** in the desktop. The token stays in the client's memory. The default listener is `127.0.0.1:1421`. Use `npm run hub -- --data-dir /absolute/path` to select a data directory.
 
 ## Storage
 
-The default directory is `~/.helios/hub`. It contains `state.sqlite`,
-content-addressed files under `artifacts/`, and isolated managed account homes
-under `accounts/`. Projects reference checkouts by path. Stop the hub before
-backing up the whole directory, including SQLite sidecars. A separate SQLite
-ownership lock permits one runtime per data directory and is released when the
-process exits.
+The default directory is `~/.helios/hub`. The hub stores shared state in `state-v2.sqlite`, content-addressed files under `artifacts/`, and managed account homes under `accounts/`. The exclusive SQLite ownership lock is acquired before opening or migrating shared state.
 
-On first connection, the hub imports device conversations by identity. Existing
-hub threads take precedence. The desktop keeps a recovery copy in webview storage
-under `helios.workspace.pre-hub` and retains drafts and layout locally. Later
-connections use the hub snapshot. Offline edits after the first import stay local.
-A stale shared save fails and preserves the recovery copy. Reload the current
-snapshot before making further shared edits.
+On first startup with an existing `state.sqlite`, the hub takes a consistent SQLite snapshot and migrates the copy. It checks integrity and record counts before activating the new file. The original database stays available for recovery. The files diverge after cutover. Stop the hub and back up the full data directory before rolling back. Use a separate data directory if running the parent branch after cutover. Device-owned hubs follow the same migration.
+
+The orchestration store separates thread metadata, turns, messages, activity, native provider bindings, runtime requests, and queued follow-ups. App events and command receipts commit alongside their projections. Workspace revisions remain separate from streaming run events.
+
+On first connection, the hub imports device conversations by identity. Existing hub threads take precedence. The desktop keeps a recovery copy in webview storage under `helios.workspace.pre-hub` and retains drafts and layout locally. Later connections use the hub snapshot. Offline edits after the first import stay local. A stale shared save fails and preserves the recovery copy. Reload the current snapshot before making further shared edits.
 
 ## Accounts and source chats
 
-- **Settings → Agents.** The hub detects `CODEX_HOME` or `~/.codex` and reuses
-  its login in place as **Local Codex**. **Add a separate account** creates an
-  isolated account home. Use **Sign in** for the device authorization flow, then
-  **Check sign-in** to refresh available models. **Detect again** reruns discovery.
-- **Account ownership.** Renaming changes the display label. Removing hides the
-  account and stops its idle process while retaining native sessions and
-  credentials. **Undo** restores that identity. Active or uncertain work must
-  be resolved before removing an account or changing its login. Existing
-  chats retain their account binding and surface an error if it is unavailable.
-- **Settings → Imports.** Helios links history from connected providers to
-  added projects using the canonical checkout path or an explicit device
-  mapping. Different folders discovered on the hub appear as project
-  suggestions. Codex uses its native index and session records. Cursor and
-  Antigravity history requires the CLI to advertise ACP session listing and
-  transcript loading. ACP source chats open read-only and can seed a fresh
-  Helios chat.
-- **Reply to a linked local chat.** Open it on **This computer** and send a reply
-  through the normal composer. You can choose a model from the original account
-  before the first reply. The hub verifies
-  the original account home, native thread, and project folder. It binds the
-  existing thread to a participant and preserves the original display history in
-  the hub. New turns resume that same native thread and appear in the same
-  Helios chat. Use one client at a time for that thread.
-- **SSH source chats.** Select a connected host, optionally specify its Codex home,
-  and link up to 20 chats at a time to an existing Helios project. The source host
-  and project execution host can differ. Helios stores provenance and reads the
-  original transcript on demand. An SSH-linked chat can continue on the owning
-  device after its account, native session, and mapped checkout are verified.
-  If the source is unavailable, an explicitly selected participant can use
-  its own session and the last available source transcript.
+- **Settings → Agents.** The hub detects `CODEX_HOME` or `~/.codex` and reuses its login in place as **Local Codex**. **Add a separate account** creates an isolated account home. Use **Sign in** for the device authorization flow, then **Check sign-in** to refresh available models. **Detect again** reruns discovery.
+- **Account ownership.** Renaming changes the display label. Removing hides the account and stops its idle process while retaining native sessions and credentials. **Undo** restores that identity. Active or uncertain work must be resolved before removing an account or changing its login. Existing chats retain their account binding and surface an error if it is unavailable.
+- **Settings → Imports.** Choose **Import chats** to link history from connected providers to added projects using the canonical checkout path or an explicit device mapping. Codex uses its native index and session records. Cursor and Antigravity history requires the CLI to advertise ACP session listing and transcript loading. ACP source chats open read-only and can seed a fresh Helios chat.
+- **Reply to a linked local chat.** Open it on **This computer** and send a reply through the normal composer. You can choose a model from the original account before the first reply. The hub verifies the original account home, native thread, and project folder. It binds the existing thread to a participant and preserves the original display history in the hub. New turns resume that same native thread and appear in the same Helios chat. Use one client at a time for that thread.
+- **SSH source chats.** Select a connected host, optionally specify its Codex home, and link up to 20 chats at a time to an existing Helios project. The source host and project execution host can differ. Helios stores provenance and reads the original transcript on demand. An SSH-linked chat can continue on the owning device after its account, native session, and mapped checkout are verified. If the source is unavailable, an explicitly selected participant can use its own session and the last available source transcript.
 
-The saved chat effort carries through source continuation. The client sends the
-saved value when the model supports it and uses the model default otherwise.
+The saved chat effort carries through source continuation. The client sends the saved value when the model supports it and uses the model default otherwise.
 
 ## Cursor and Antigravity
 
-In **Settings → Agents**, choose the computer that owns the checkout. Helios
-detects an installed Cursor CLI and can use one existing CLI login per computer.
-Add a separate Cursor account with an API key to use another identity. Use
-**Agent setup** to override the binary or set an absolute path using
-`HELIOS_CURSOR_BIN` on the execution host.
+In **Settings → Agents**, choose the computer that owns the checkout. Helios detects an installed Cursor CLI and can use one existing CLI login per computer. Add a separate Cursor account with an API key to use another identity. Use **Agent setup** to override the binary or set an absolute path using `HELIOS_CURSOR_BIN` on the execution host.
 
-Add an Antigravity account and choose **Install or update Antigravity**, or
-select an existing Antigravity CLI 1.5.12 or later. A checksum-verified release
-is activated after version and ACP validation. An explicit binary path or
-`HELIOS_ANTIGRAVITY_BIN` takes precedence over the managed runtime. Antigravity
-uses a private profile per account. Google account sign-in accepts the code
-from the browser. Enterprise and Agent Platform settings use the selected
-Google Cloud project and location. API keys are stored in Keychain or Linux
-Secret Service. Agent Platform can also use the host's Application Default
-Credentials.
+Add an Antigravity account and choose **Install or update Antigravity**, or select an existing Antigravity CLI 1.5.12 or later. A checksum-verified release is activated after version and ACP validation. An explicit binary path or `HELIOS_ANTIGRAVITY_BIN` takes precedence over the managed runtime. Antigravity uses a private profile per account. Google account sign-in accepts the code from the browser. Enterprise and Agent Platform settings use the selected Google Cloud project and location. API keys are stored in Keychain or Linux Secret Service. Agent Platform can also use the host's Application Default Credentials.
 
-Device-owned SSH hosts run the same adapters locally. Reconnect older hosts
-in **Settings → Devices** to update their device hub before adding agents.
-The local-account SSH executor uses the Codex protocol.
+Device-owned SSH hosts run the same adapters locally. Reconnect older hosts in **Settings → Devices** to update their device hub before adding agents. The local-account SSH executor uses the Codex protocol.
 
 ## Runs, participants, and recovery
 
-[Runtime](runtime.ts) supervises one Codex app-server per account and runs ACP
-turns in a supervised local CLI process. [The ACP client](acp.ts) owns stdio
-framing and requests, and [the ACP agent](acpAgent.ts) handles sessions, models,
-and capabilities. The first turn saves the participant's native thread ID before dispatch. Later turns resume
-it. Codex Plan uses a read-only sandbox and Codex Build uses workspace-write.
-ACP modes use the selected provider's permissions and hold the workspace
-write lock, including Cursor Plan, Cursor Ask, and Antigravity `/plan`. Native
-ACP questions and permissions are bound to their original run.
-The desktop shows requests for command or file approval and answers to agent
-questions. Run projections carry sequence numbers so reconnecting can catch up
-from the last observed revision.
-In-progress tool items carry an activity title derived from the native command
-actions, search query, or tool description when available.
+The hub shares run admission, recovery, approvals, and workspace protection across the Codex and ACP adapters. Each user-visible chat can retain several native threads. Queued follow-ups persist with their original route and send in order after the preceding turn completes. They wait for a free run slot or a conflicting active run to finish. Stop or an uncertain outcome holds the queue until the user resumes or discards it. ACP-reported active children and background work remain correlated to the parent run. Team assignments use their existing dedicated workspace and patch review flow.
 
-`/side` creates a separate chat with its own participant and native
-session. On its first turn the hub includes bounded excerpts from the parent.
-The context bridge can retrieve the parent’s transcript on demand, and the
-side chat follows the parent’s computer. The run scheduler admits its turns
-when the selected workspace is eligible, with conflicting writers serialized.
 
-Composer goals, compaction, and review use native Codex commands through the
-same admission and receipt flow as prompts. A persistent goal holds its run
-slot between Codex turns. Stop pauses it before interrupting any active turn.
-Skills are listed from the selected account and checkout. The hub resolves
-tagged skill names against that catalog when sending a prompt. These commands
-and skill discovery are available on the hub computer and for device-owned
-accounts. Reconnect a device in Settings → Devices to install the current
-service before using them there.
+[Runtime](runtime.ts) supervises one Codex app-server per account and runs ACP turns in a supervised local CLI process. [The ACP client](acp.ts) owns stdio framing and requests, and [the ACP agent](acpAgent.ts) handles sessions, models, and capabilities. The first turn saves the participant's native thread ID before dispatch. Later turns resume it. Codex Plan uses a read-only sandbox and Codex Build uses workspace-write. ACP modes use the selected provider's permissions and hold the workspace write lock, including Cursor Plan, Cursor Ask, and Antigravity `/plan`. Native ACP questions and permissions are bound to their original run. The desktop shows requests for command or file approval and answers to agent questions. Run projections carry sequence numbers so reconnecting can catch up from the last observed revision. In-progress tool items carry an activity title derived from the native command actions, search query, or tool description when available.
 
-Sending the same run ID with the same request returns the existing receipt.
-Dispatch is recorded before execution. A process failure after dispatch can mark
-a run **uncertain**, which blocks conflicting work. Use **Stop** to interrupt an
-active run. Use **Reconcile** after checking the native process and workspace
-outcome for an uncertain run. Reconciliation preserves the saved thread and
-releases the block when the runtime can verify the old turn is inactive.
-Pending approvals from a dead process expire. The hub does not replay uncertain
-runs or workspace mutations.
+**Open side chat** creates a separate chat with its own participant and native session. On its first turn the hub includes bounded excerpts from the parent. The hub reads saved parent turns from the orchestration store and combines them with available source history and runtime turns. The context bridge can retrieve the parent’s transcript on demand, and the side chat follows the parent’s computer. The run scheduler admits its turns when the selected workspace is eligible, with conflicting writers serialized.
 
-Add a participant from the composer to bind a separate account and native session
-to the chat. A handoff carries up to 24,000 characters of attributed context
-from the same project, including recent turns and a summary of Git changes.
-The scoped [context bridge](contextMcp.ts) can read original messages and tool
-output while a run is active. It also exposes the lead's assignment and team-status
-operations and addressed peer messages. Received context is recorded as evidence
-alongside the current request. Existing managed sessions retain their native
-identity when the hub creates their default participant.
+ACP command advertisements belong to the account or native session that supplied them. An empty session advertisement clears that session’s command list. The hub sends recognized native commands as plain command text with their arguments and leaves shared context pending.
 
-Use **Team** to assign work to a worker or send an addressed read-only peer message.
-Repeat assignments and peer messages use the worker's recorded execution computer and worktree.
-Native chat commands leave shared context pending for a subsequent ordinary turn.
-The scheduler permits up to three active runs and protects workspaces against
-concurrent writers. Worker assignments use isolated worktrees where supported.
-**Review result** shows the captured patch, including untracked and binary files.
-**Integrate reviewed changes** applies the patch to the index of a clean destination
-at the captured base revision. If the destination diverged, the worker checkout
-remains available for manual integration.
+Composer goals, compaction, and review use native Codex commands through the same admission and receipt flow as prompts. A persistent goal holds its run slot between Codex turns. Stop pauses it before interrupting any active turn. Skills are listed from the selected account and checkout. The hub resolves tagged skill names against that catalog when sending a prompt. These commands and skill discovery are available on the hub computer and for device-owned accounts. Reconnect a device in Settings → Devices to install the current service before using them there.
+
+Sending the same run ID with the same request returns the existing receipt. Dispatch is recorded before execution. A process failure after dispatch can mark a run **uncertain**, which blocks conflicting work. Use **Stop** to interrupt an active run. Use **Reconcile** after checking the native process and workspace outcome for an uncertain run. Reconciliation preserves the saved thread and releases the block when the runtime can verify the old turn is inactive. Pending approvals from a dead process expire. The hub does not replay uncertain runs or workspace mutations.
+
+Handoff labels use the previous dispatched turn’s recorded provider and participant. The hub also corrects legacy provider labels when loading saved turns.
+
+Add a participant from the composer to bind a separate account and native session to the chat. A handoff carries up to 24,000 characters of attributed context from the same project, including recent turns and a summary of Git changes. The scoped [context bridge](contextMcp.ts) can read original messages and tool output while a run is active. It also exposes the lead's assignment and team-status operations and addressed peer messages. Received context is recorded as evidence alongside the current request. Existing managed sessions retain their native identity when the hub creates their default participant.
+
+Use **Team** to assign work to a worker or send an addressed read-only peer message. Repeat assignments and peer messages use the worker's recorded execution computer and worktree. Native chat commands leave shared context pending for a subsequent ordinary turn. The scheduler permits up to three active runs and protects workspaces against concurrent writers. Worker assignments use isolated worktrees where supported. **Review result** shows the captured patch, including untracked and binary files. **Integrate reviewed changes** applies the patch to the index of a clean destination at the captured base revision. If the destination diverged, the worker checkout remains available for manual integration.
 
 ## Connected computers
 
 See [Work on a project across computers](../docs/device-workspaces.md) for setup.
 
-[Device GitHub sign-in](deviceGithub.ts) uses the saved SSH connection to run
-GitHub CLI under the device’s SSH user. The hub returns the account name or
-one-time verification code to Settings. GitHub CLI stores credentials and
-configures HTTPS Git on the device.
+[Device GitHub sign-in](deviceGithub.ts) uses the saved SSH connection to run GitHub CLI under the device’s SSH user. The hub returns the account name or one-time verification code to Settings. GitHub CLI stores credentials and configures HTTPS Git on the device.
 
-- **Device-owned account.** In **Settings → Devices**, connect an existing Linux
-  SSH host with a trusted host key. Helios packages its hub as JavaScript and
-  runs it on the device with Git, compatible Codex, and a Node installation
-  that supports `fetch` and `AbortSignal.timeout`. Python 3 is used for
-  terminals and for SQLite when the device's Node lacks native SQLite.
-  Device account credentials and native sessions stay on the device.
-- **Local account with remote execution.** Choose **Use local account** in the
-  device's agent settings to keep the native session on the hub. Start the
-  compatible executor on the remote machine with
-  `codex exec-server --listen ws://127.0.0.1:4222` and configure its loopback port
-  in Helios. If it uses capability-token authentication, set the remote token
-  file path. The hub reads the token into memory for the connection.
-- **Routing.** A project mapping selects a checkout on each computer. Choosing a
-  computer in the title bar selects the workbench target and the execution
-  location for the next turn. **Follow active agent** sends the resolved
-  computer ID for the next turn, including for SSH executors using a local
-  account. For a device-owned account, Helios uses a
-  participant tied to that device. Earlier runs keep their recorded locations.
-  An unavailable device surfaces an error.
-- **Reconnection.** The device service keeps running after SSH disconnects.
-  After a device reboot, use **Check connection** on the host or **Retry check**
-  for its agent runtime. Helios reuses the device's state under
-  `~/.helios/devices/<coordinator-hub-id>/data`.
-  Updates install a content-addressed release after active and uncertain work has
-  been resolved. The coordinator reconnects to recorded run receipts on restart.
-  Inspect interrupted Git and terminal operations before reconciling or restarting
-  them. The hub stores saved SSH passwords in macOS Keychain or Linux Secret Service.
+- **Device-owned account.** In **Settings → Devices**, connect an existing Linux SSH host with a trusted host key. Helios packages its hub as JavaScript and runs it on the device with Git, compatible Codex, and a Node installation that supports `fetch` and `AbortSignal.timeout`. Python 3 is used for terminals and for SQLite when the device's Node lacks native SQLite. Device account credentials and native sessions stay on the device.
+- **Local account with remote execution.** Choose **Use local account** in the device's agent settings to keep the native session on the hub. Start the compatible executor on the remote machine with `codex exec-server --listen ws://127.0.0.1:4222` and configure its loopback port in Helios. If it uses capability-token authentication, set the remote token file path. The hub reads the token into memory for the connection.
+- **Routing.** A project mapping selects a checkout on each computer. Choosing a computer in the title bar selects the workbench target and the execution location for the next turn. **Follow active agent** sends the resolved computer ID for the next turn, including for SSH executors using a local account. For a device-owned account, Helios uses a participant tied to that device. Earlier runs keep their recorded locations. An unavailable device surfaces an error.
+- **Reconnection.** The device service keeps running after SSH disconnects. After a device reboot, use **Check connection** on the host or **Retry check** for its agent runtime. Helios reuses the device's state under `~/.helios/devices/<coordinator-hub-id>/data`. Updates install a content-addressed release after active and uncertain work has been resolved. The coordinator reconnects to recorded run receipts on restart. Inspect interrupted Git and terminal operations before reconciling or restarting them. The hub stores saved SSH passwords in macOS Keychain or Linux Secret Service.
+
+For Codex prompts, the hub sends the resolved checkout and its execution environment on every turn. A turn that runs on the hub or a device-owned hub selects that process's `local` environment. **Use local account** on a device selects the registered SSH executor.
 
 ## Project preview tunnels
 
@@ -214,6 +97,4 @@ The coordinator owns session-scoped port watches for mapped devices. A project w
 | [`imports.ts`](imports.ts), [`remoteImports.ts`](remoteImports.ts) | Source chat discovery and access. |
 | [`hosts.ts`](hosts.ts), [`devices.ts`](devices.ts) | SSH connections, device packaging, and device access. |
 
-Use `npm run check:hub` for the hub's TypeScript check. When moving hub modules,
-also check the remote import manifest, its compiled entry path, script URLs, and
-the context bridge subprocess path. These references are used by packaged code.
+Use `npm run check:hub` for the hub's TypeScript check. When moving hub modules, also check the remote import manifest, its compiled entry path, script URLs, and the context bridge subprocess path. These references are used by packaged code.
