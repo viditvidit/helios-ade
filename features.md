@@ -12,8 +12,8 @@ Helios lets several coding agents work on one project across your computer and c
 
 | Feature | How to use it | What happens |
 | --- | --- | --- |
-| Project and chat navigation | Open the project sidebar and choose an active or recent session. Use the session menu to rename, close, or delete it. | Returning to a managed chat resumes the selected participant’s native conversation. The hub stores shared chat state. The desktop keeps drafts and layout preferences locally. |
-| New session | Open **New session** and compose a prompt. | The new chat appears in the sidebar and Spotlight after the first send. |
+| Project and chat navigation | Click a project in the sidebar to expand or collapse its chats. Pin a chat to keep it at the top of its project. Use the session menu to rename, close, or delete it. | Projects start collapsed. Helios remembers expanded projects and pinned chats on this device. Returning to a managed chat resumes the selected participant’s native conversation. |
+| New session | Open **New session** or press Command+N on macOS or Control+N elsewhere, and compose a prompt. | The new chat appears in the sidebar and Spotlight after the first send. |
 | Markdown and attachments | Type Markdown or paste, drop, or choose text files and images in the composer. Click a sent image to enlarge it. | The composer keeps the Markdown source. The selected agent determines image support. |
 | Prompt references | Type `@` in the composer and choose a file, folder, or device. | The picker uses the current project and linked computers to help identify the target in the prompt. Use the titlebar computer selector to change execution location. |
 | Model and effort | The active reasoning level appears beside the selected model. Open the model picker to adjust it when available. In Codex, type `/fast` to toggle Fast when the model offers it. | Effort can carry across models in the same account. Switching accounts clears the previous account’s mode, effort, and Fast overrides. |
@@ -46,7 +46,7 @@ Helios lets several coding agents work on one project across your computer and c
 
 ## Computers and subscriptions
 
-In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. In **Settings → Projects**, open a project's **Computers** tab and choose **Add folders**. Select the computers and choose local folders or enter the remote paths. Enable **Set up a checkout of the original project** to provision a checkout on one device. Choose the computer and folder in the title bar before sending a turn. Each folder keeps its own files and Git state. [Device setup](docs/device-workspaces.md)
+In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. Choose **Add folders** from the project's three-dot menu in the sidebar or its **Computers** settings. Select the computers, choose local folders or enter remote paths, then review and add them to the existing project. Enable **Set up a checkout of the original project** to provision a checkout on one device. Choose the computer and folder in the title bar before sending a turn. Each folder keeps its own files and Git state. [Device setup](docs/device-workspaces.md)
 
 Expand a device in **Settings → Devices** to see its active GitHub CLI account. **Sign in to GitHub** shows a one-time code and opens the verification page in your computer’s browser. After authorization, Helios configures GitHub HTTPS credentials on the device.
 
