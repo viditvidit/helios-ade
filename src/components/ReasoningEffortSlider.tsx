@@ -1,7 +1,7 @@
 import { Slider } from "radix-ui"
 import { resolveReasoningEffort, type Model } from "@/shared/runner"
 
-function effortLabel(effort?: string) {
+export function effortLabel(effort?: string) {
   if (effort === "xhigh") return "Extra high"
   return effort ? effort.charAt(0).toUpperCase() + effort.slice(1) : "Default"
 }

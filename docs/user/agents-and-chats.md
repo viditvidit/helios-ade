@@ -46,7 +46,7 @@ For the login example, a good first Codex message is “Apply Cursor's fix to to
 
 Cursor and Antigravity show provider-supplied labels such as **Plan · Native** when those modes are advertised. Read the in-chat approval or question to see what the agent needs. For example, Cursor can pause for a plan decision and continue on the original run when you respond. A toast reports brief feedback such as an unsupported `/fast` command. Pending requests remain in the conversation.
 
-Type `@` to reference project files, folders, or devices. Type `/` to see the selected agent’s commands or `$` to see Codex skill suggestions. Choose **Open side chat** in the chat controls to start a side chat. Commands and file attachments depend on the agent and route. [Composer reference](../../src/features/Conversations/README.md)
+Type `@` to find project files, folders, and other computers. Type `/` at the start of the prompt for commands and enabled Codex skills. Type `/` inside a prompt to add a Codex skill or an advertised Cursor or Antigravity shortcut. Enter `/side` to start a side chat. Commands and file attachments depend on the agent and route. [Composer reference](../../src/features/Conversations/README.md)
 
 ## Send a follow-up while work runs
 

@@ -5,8 +5,8 @@ import { AgentIcon } from "./AgentIcon"
 import { Button } from "@/components/ui/button"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Icon } from "@/components/ui/icon"
-import { ReasoningEffortSlider } from "./ReasoningEffortSlider"
-import type { Model } from "@/shared/runner"
+import { effortLabel, ReasoningEffortSlider } from "./ReasoningEffortSlider"
+import { resolveReasoningEffort, type Model } from "@/shared/runner"
 
 const agents = { codex: "Codex", cursor: "Cursor", antigravity: "Antigravity" } as const
 type Agent = keyof typeof agents
@@ -27,6 +27,8 @@ export function ModelPicker({ models, model, disabled, choose, label = "Model", 
   const [open, setOpen] = useState(false)
   const [provider, setProvider] = useState<Agent>()
   const selected = models.find((item) => item.id === model)
+  const effectiveEffort = effort && resolveReasoningEffort(selected, effort.preferred)
+  const reasoning = effort && (effectiveEffort || selected?.reasoningEfforts?.length) ? effortLabel(effectiveEffort) : undefined
   const providers = Object.keys(agents) as Agent[]
   const activeProvider = provider ?? selected?.providerKind ?? models[0]?.providerKind ?? "codex"
   const visible = models.filter(item => (item.providerKind ?? "codex") === activeProvider)
@@ -43,8 +45,10 @@ export function ModelPicker({ models, model, disabled, choose, label = "Model", 
     setOpen(next)
   }}>
     <Popover.Trigger asChild>
-      <Button type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "composer-select" : "min-w-0"} disabled={disabled} aria-label={selected ? `${agents[selected.providerKind ?? "codex"]}, ${selected.name}` : label}>
-        {selected && <AgentIcon agent={selected.providerKind ?? "codex"} compact size={16} />}{fastIcon}<span className="truncate">{selected?.name ?? label}</span><Icon icon={ArrowDown01Icon} data-icon="inline-end" />
+      <Button type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "composer-select" : "min-w-0"} disabled={disabled} aria-label={selected ? `${agents[selected.providerKind ?? "codex"]}, ${selected.name}${reasoning ? `, reasoning effort ${reasoning}` : ""}` : label}>
+        {selected && <AgentIcon agent={selected.providerKind ?? "codex"} compact size={16} />}{fastIcon}<span className="truncate">{selected?.name ?? label}</span>
+        {reasoning && <span className="shrink-0 text-xs text-muted-foreground">{reasoning}</span>}
+        <Icon icon={ArrowDown01Icon} data-icon="inline-end" />
       </Button>
     </Popover.Trigger>
     <Popover.Portal>

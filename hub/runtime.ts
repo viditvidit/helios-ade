@@ -28,7 +28,7 @@ import { acpAttachments } from "./acpAttachments.ts"
 import { AgentSetup } from "./agentSetup.ts"
 import type { Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
-import { activeRun, itemParts, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { activeRun, antigravityPlanCommand, itemParts, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
 type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
@@ -590,7 +590,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
         : undefined)
       const nativeCommand = !run.assignmentId && Boolean(commandName &&
         (advertised?.some(command => command.name === commandName) ||
-          (account.providerKind === "antigravity" && commandName === "plan")))
+          (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
       const media = nativeCommand ? [] : await acpAttachments(run.request.prompt, cwd, agent.capabilities, account.providerKind === "antigravity")
       const prompt = nativeCommand ? [{ type: "text", text: run.request.prompt }] : [
         { type: "text", text: run.context!.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...media,
