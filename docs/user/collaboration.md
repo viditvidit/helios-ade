@@ -24,7 +24,7 @@ For example, if you want a second opinion on an error while an agent works, send
 ## Example · Split a login fix and a UI change
 
 1. Start a managed chat. The first participant is the lead.
-2. Add a fresh participant for the isolated task and choose its account and model. Open **Team → Assign task**. For example, send “Fix token expiry handling in the login API. Keep the existing endpoint contract.”
+2. Open **Team → Assign task**, choose a worker model, and select **Add worker**. For example, send “Fix token expiry handling in the login API. Keep the existing endpoint contract.”
 3. Check the selected computer and destination checkout. An assignment waits for an ordinary active turn in that chat to finish. Eligible workers can then use separate worktrees in parallel.
 4. Use **Follow active agent** to inspect a worker's actual directory. Use **This computer** or the named device to return to the intended project checkout.
 5. When the worker finishes, use **Review result** to inspect its patch. Choose **Integrate reviewed changes** only when you want those changes applied to the destination's Git index.
