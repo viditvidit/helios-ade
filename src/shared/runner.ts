@@ -27,6 +27,7 @@ export interface WorkspaceRunner {
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computerName?: (id: string) => string | undefined
   computers?: (directory: string) => Promise<import("./hosts.js").WorkspaceComputer[]>
+  commandsFor?: (directory: string, threadId: string, modelId: string, participantId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./runtime.js").AgentCommand[] | undefined
   computerFor?: (directory: string, threadId: string, participantId?: string, modelId?: string) => Promise<import("./hosts.js").WorkspaceComputer>
   workspaceFor?: (threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./hosts.js").WorkspaceAccess
   delegations?: import("./delegation.js").DelegationAccess

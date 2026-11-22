@@ -1,4 +1,5 @@
 import { modelRunsOn } from "@/shared/devices"
+import { antigravityPlanCommand } from "@/shared/runtime"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
@@ -35,6 +36,7 @@ const unavailableSourceImage = async (): Promise<string> => { throw new Error("S
 
 type Props = {
   computer?: import("@/shared/hosts").WorkspaceComputer
+  commandComputer?: import("@/shared/hosts").WorkspaceComputer
   openDelegation?: (id: string) => void
   delegationComputerName?: (id: string) => string
   directory: string
@@ -63,7 +65,7 @@ type Props = {
   isSideChat?: boolean
 }
 
-export function AssistantWorkspace({ computer, openDelegation, delegationComputerName, directory, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
+export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
@@ -101,7 +103,7 @@ export function AssistantWorkspace({ computer, openDelegation, delegationCompute
   const childTasks = delegationViews.filter(task => task.parentThreadId === session.id)
   const canRun = !!runner && (!childTask || session.turns.length > 0) && computer?.available !== false && participantReady && !running && !updatingFiles
   const sideChat = Boolean(isSideChat || session.parentThreadId)
-  const commandModel = computer?.available === false ? undefined :
+  const commandModel = commandComputer?.available === false ? undefined :
     selectedModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId) : undefined)
   const commands = useComposerCommands({ session, model: commandModel, canRun, running, edit, send,
     nativeCommands: Boolean(commandModel?.capabilities?.nativeChatOperations) })
@@ -126,10 +128,13 @@ export function AssistantWorkspace({ computer, openDelegation, delegationCompute
   const maySteer = !!runner?.steer && selectedModel?.capabilities?.steer && running && lastTurn?.runState === "running" &&
     !deviceMention && !session.draft.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
   const mayQueue = !deviceMention && (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
-  const sessionCommands = selectedId ? session.turns.filter(turn =>
-    turn.participantId === selectedId && turn.providerKind === commandModel?.providerKind && turn.commands !== undefined).at(-1)?.commands : undefined
+  const sessionCommands = native && commandModel
+    ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
+    : undefined
   const agentCommands = native && commandModel ? sessionCommands ?? commandModel.capabilities?.commands ?? [] : commands.items
-  const menuCommands = sideCommand ? [sideCommand, ...agentCommands.filter(command => command.name.toLowerCase() !== "side")] : agentCommands
+  const providerCommands = commandModel?.providerKind === "antigravity" && !agentCommands.some(command => command.name === antigravityPlanCommand.name)
+    ? [antigravityPlanCommand, ...agentCommands] : agentCommands
+  const menuCommands = sideCommand ? [sideCommand, ...providerCommands.filter(command => command.name.toLowerCase() !== "side")] : providerCommands
   const queued = session.queued
   const sameTarget = queued?.modelId === memberModel && queued?.computerId === computer?.id &&
     queued?.participantId === selectedId && queued?.agentMode === agentMode
