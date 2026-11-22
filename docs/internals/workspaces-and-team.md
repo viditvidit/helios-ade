@@ -1,4 +1,4 @@
-# Workspaces and Team
+# Workspaces and delegated chats
 
 [Internals guide](README.md) · [User guide to delegation](../user/collaboration.md)
 
@@ -14,15 +14,15 @@ A project groups checkouts. The workbench resolves a folder to inspect, while ru
 
 The persisted execution location protects work after a disconnect or computer switch. In particular, the device workbench pins a remote terminal session ID to its original host and directory. Changing the project view does not move that shell. [Device workbench](../../hub/deviceWorkbench.ts) · [Routing example](architecture.md#example--three-ways-to-work-on-the-same-repository)
 
-## Admit a Team assignment
+## Admit a delegation
 
-The first participant leads the chat. An assignment names the worker and records the intended integration destination when it is created. An agent-created assignment also records the parent run. Team waits for an ordinary turn in the same chat to settle before starting writing work. Eligible workers then run through the normal runtime in separate worktrees.
+The parent stays in its own session and records the linked chat and target route before dispatch. The child uses the selected mapped checkout or an explicit Git worktree. Runtime admission protects the recorded physical folder. The child’s terminal and workbench follow that folder.
 
-For the first assignment, Helios prepares a detached worktree at the recorded Git commit of the worker's checkout. It requires a clean checkout. A subsequent assignment can reuse the worker's directory and native session. A reused worktree must be clean and able to fast-forward to the latest base. An existing session in the main checkout cannot be moved into a worker worktree through assignment.
-
-A peer question uses a different path. It runs the recipient in enforced read-only mode in its established workspace, where scheduling allows the read. A completed reply goes into the shared chat. Team does not capture a patch for it. [Assignment and peer scheduling](../../hub/team.ts) · [Worktree preparation](../../hub/teamDevices.ts)
+Results settle independently of the parent. The delegation record stores the bounded result and parent continuation together. The parent continuation ID derives from the child ID. Restart reads the existing run receipt before deciding whether the continuation still needs dispatch. [Delegation scheduler](../../hub/delegations.ts)
 
 ## Capture and integrate a result
+
+This section applies to assignments created before delegated chats.
 
 ```mermaid
 flowchart TD

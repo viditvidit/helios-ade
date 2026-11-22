@@ -1,21 +1,11 @@
 import type { Devices } from './devices.ts'
 import type { Assignment } from '../src/shared/team.ts'
-import { captureWorkspace, clean, git, integrateWorkspace, prepareWorkspace } from './teamWorkspace.ts'
+import { captureWorkspace, clean, git, integrateWorkspace } from './teamWorkspace.ts'
 
 // Keep the existing Git semantics on both hosts; only the transport changes.
 export class TeamWorkspaces {
-  private root: string
   private devices?: Devices
-  constructor(root: string, devices?: Devices) { this.root = root; this.devices = devices }
-  async prepare(a: Assignment, old?: Assignment) {
-    const host = a.executionHostId ?? a.runtimeHostId
-    if (host) return this.devices!.call<{ workspace: string; base: string }>(host, '/device/workspace', { command: 'prepare', id: a.id, directory: a.deviceDirectory, workerId: a.workerId, workspace: old?.workspace })
-    if (!old) return prepareWorkspace(a.directory, this.root, a.workerId)
-    await clean(old.workspace!); await clean(a.directory)
-    const base = (await git(a.directory, ['rev-parse', 'HEAD'])).trim()
-    await git(old.workspace!, ['merge', '--ff-only', base])
-    return { workspace: old.workspace!, base }
-  }
+  constructor(devices?: Devices) { this.devices = devices }
   capture(a: Assignment) {
     const host = a.executionHostId ?? a.runtimeHostId
     return host ? this.devices!.call<{ tree: string; patch: string; summary: string }>(host, '/device/workspace', { command: 'capture', directory: a.workspace, base: a.base }) : captureWorkspace(a.workspace!, a.base!)

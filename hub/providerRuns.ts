@@ -1,13 +1,14 @@
 import type { AcpAccount, AcpAgent } from "./acpAgent.ts"
 import type { Codex } from "./codex.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
-import type { AccountView } from "../src/shared/runtime.ts"
+import type { AccountView, ProviderCapabilities } from "../src/shared/runtime.ts"
 import type { Participant } from "../src/shared/participants.ts"
 import { isAcp } from "./acpAgent.ts"
 
 type Start = { run: StoredRun; member: Participant; account: AccountView; importedNativeId?: string }
 
 type ProviderRunAdapter = {
+  capabilities: ProviderCapabilities
   start: (target: Start) => Promise<void>
   stop: (run: StoredRun) => Promise<void>
   verifyInactive: (run: StoredRun) => Promise<string>
@@ -23,6 +24,7 @@ type RuntimeHooks = {
 
 export function providerRuns(hooks: RuntimeHooks) {
   const codex: ProviderRunAdapter = {
+    capabilities: { modes: [], readOnlyPlan: true, nativeChatOperations: true, skills: true },
     start: hooks.startCodex,
     async stop(run) {
       const rpc = await hooks.codex(run.accountId)
@@ -45,6 +47,7 @@ export function providerRuns(hooks: RuntimeHooks) {
     },
   }
   const acp: ProviderRunAdapter = {
+    capabilities: { modes: [] },
     start({ run, account }) {
       if (!isAcp(account)) throw new Error("The selected ACP account is unavailable")
       return hooks.startAcp(run, account)

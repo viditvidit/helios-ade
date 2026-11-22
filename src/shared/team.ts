@@ -4,7 +4,5 @@ export type AssignmentInput = { id: string; threadId: string; leadId: string; wo
 export type Assignment = AssignmentInput & { parentRunId?: string; runtimeHostId?: string; executionHostId?: string; deviceDirectory?: string; integrationHostId?: string; integrationDirectory?: string; senderId?: string; senderName?: string; rootId?: string; depth?: number; state: AssignmentState; directory: string; workspace?: string; base?: string; tree?: string; patch?: string; summary?: string; error?: string; createdAt: number }
 export type TeamAccess = {
   list(threadId: string): Promise<Assignment[]>
-  message(input: { id: string; threadId: string; recipientId: string; prompt: string }): Promise<Assignment[]>
-  assign(input: AssignmentInput): Promise<Assignment[]>
   action(id: string, action: "cancel" | "review" | "integrate" | "reconcile"): Promise<{ assignments: Assignment[]; patch?: string }>
 }

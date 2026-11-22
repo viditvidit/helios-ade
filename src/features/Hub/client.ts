@@ -154,13 +154,7 @@ export class HubClient implements WorkspaceRunner {
   }
   team: import("@/shared/team").TeamAccess = {
     list: async threadId => { await this.queue; return this.api(`/team?threadId=${encodeURIComponent(threadId)}`) },
-    message: async input => { await this.queue; return this.api("/team/message", input) },
-    assign: async input => { await this.queue; return this.api("/team/assign", input) },
     action: (id, action) => this.api("/team/action", { id, action }),
-  }
-  participants: import("@/shared/participants").ParticipantAccess = {
-    list: async threadId => { await this.queue; return this.api(`/participants?threadId=${encodeURIComponent(threadId)}`) },
-    add: async input => { await this.queue; return this.api("/participants", input) },
   }
   readonly checkedImportSources = new Set<string>()
   private listeners = new Set<(runs: RunView[]) => void>()
