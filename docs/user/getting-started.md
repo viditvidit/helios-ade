@@ -42,7 +42,7 @@ When you are ready for edits, use **Build** or the implementation action on a pr
 
 ## Set a project default
 
-Open the settings tab for the current project and find **Default agent and model**. Choose the computer and the account's model. [How project defaults work](accounts-and-models.md#set-a-project-default)
+In **Settings → Projects**, edit the project and open **Agents**. Choose the computer and agent account, then select a model. [How project defaults work](accounts-and-models.md#set-a-project-default)
 
 ## Continue from here
 

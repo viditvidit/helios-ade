@@ -36,14 +36,14 @@ Helios lets several coding agents work on one project across your computer and c
 | Terminal | Use the titlebar terminal button or press Control + backtick. Check the computer label and working directory before entering a command. | The shell attaches to the selected workspace. Hiding the dock preserves the shell. Remote terminals can indicate missed output after a disconnect. |
 | Browser preview | Open **Preview** and enter the development server URL. On a remote checkout, enter that machine’s loopback URL, such as `http://localhost:3000`. Use **Open in system browser** to inspect it outside Helios. | Helios forwards a remote loopback HTTP(S) address over SSH on demand. A local preview opens directly. For a reusable endpoint on another computer, use a project preview tunnel below. |
 | Imported history | Use **Settings → Imports → Import chats** to link readable history to added projects, or select a Codex SSH source to link specific chats. | Verified Codex chats can resume with the original account and checkout. Linked Cursor and Antigravity chats offer **Continue in a new Helios session** when the provider supports history replay. |
-| Project defaults | Open the project settings tab and pick a default account and model for each computer. | New sessions use that computer's project default. If it becomes unavailable, choose another model in the composer. |
-| Preferences | Open **Settings** to select theme, layout, composer shortcuts, default model, terminal appearance, and browser defaults. Drag pane dividers to resize the workspace. | Presentation preferences live on the desktop. Use **Agents**, **Devices**, and the project settings tab to configure execution. |
+| Project defaults | Open **Settings → Projects**, choose a project, then use **Agents** to set an account and model per computer. | New sessions use that computer's project default. If it becomes unavailable, choose another model in the composer. |
+| Preferences | Open **Settings** to select theme, composer shortcuts, default model, terminal appearance, and browser defaults. Drag pane dividers to resize the workspace. | The project sidebar keeps its width when you return from Settings. Use **Agents**, **Devices**, and the project settings tab to configure execution. |
 
 [Workbench](src/features/Workbench/README.md) · [Terminal](src/features/Terminal/README.md) · [Linked history](docs/user/agents-and-chats.md#open-linked-history)
 
 ## Computers and subscriptions
 
-In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. In the settings tab named for your project, choose **Add device** and its destination folder. Helios reuses a matching checkout, clones the origin, or copies an originless project once. Later edits belong to each checkout. Use Git to exchange changes between checkouts. [Device setup](docs/device-workspaces.md)
+In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. In **Settings → Projects**, open a project's **Computers** tab and choose **Add folders**. Select the computers and choose local folders or enter the remote paths. Enable **Set up a checkout of the original project** to provision a checkout on one device. Choose the computer and folder in the title bar before sending a turn. Each folder keeps its own files and Git state. [Device setup](docs/device-workspaces.md)
 
 Expand a device in **Settings → Devices** to see its active GitHub CLI account. **Sign in to GitHub** shows a one-time code and opens the verification page in your computer’s browser. After authorization, Helios configures GitHub HTTPS credentials on the device.
 
@@ -56,7 +56,7 @@ Choose **Follow active agent** to send follow-ups to the participant’s compute
 
 ## Preview tunnels for cross-device testing
 
-Open **Settings → [project name] → Preview tunnels** after linking the device to this project. Choose the device, the computer running the app, its listening port, and an unused receiving port. Select **Watch app port** before or after starting the development server. Use a server listening on IPv4 loopback or all IPv4 interfaces. The receiving endpoint binds to IPv4 loopback.
+Open **Settings → Projects → Edit → Computers → Preview tunnels** after linking the device to this project. Choose the device, the computer running the app, its listening port, and an unused receiving port. Select **Watch app port** before or after starting the development server. Use a server listening on IPv4 loopback or all IPv4 interfaces. The receiving endpoint binds to IPv4 loopback.
 
 | Scenario | Example setup | How to use the result |
 | --- | --- | --- |
