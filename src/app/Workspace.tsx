@@ -15,6 +15,8 @@ import { openWorkbenchTab, workbenchTabs } from "@/features/Sessions/workspaceSt
 import { OpenPlan, OpenedPlans } from "@/features/Conversations/planContext"
 import { MessageFiles } from "@/features/Conversations/MessageText"
 
+import type { TerminalRoutes } from "@/features/Terminal/TerminalPane"
+
 const TerminalPane = lazy(() => import("@/features/Terminal/TerminalPane"))
 
 type WorkspaceProps = {
@@ -42,6 +44,7 @@ type WorkspaceProps = {
   renderSideChat: (chat: Session) => ReactNode
   showWorkbench: () => void
   terminal: boolean
+  terminalRoutes: TerminalRoutes
   workingTree: WorkingTree
   workbenchReview?: { files: Session["files"]; workspace: ReturnType<typeof useWorkspaceAccess>; workingTree: WorkingTree }
   edit: (update: SessionEdit) => void
@@ -52,7 +55,7 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalRoutes, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
@@ -98,7 +101,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         <ResizeHandle aria-label="Resize terminal" />
         <ResizablePanel id="terminal" defaultSize="190px" minSize="105px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
           <Suspense fallback={<section className="terminal-pane terminal-loading" aria-label="Terminal pane"><Spinner /><p role="status">Opening terminal…</p></section>}>
-            <TerminalPane sessionId={session.id} directory={directory} hide={closeTerminal} />
+            <TerminalPane sessionId={session.id} directory={directory} hide={closeTerminal} routes={terminalRoutes} />
           </Suspense>
         </ResizablePanel>
       </>}

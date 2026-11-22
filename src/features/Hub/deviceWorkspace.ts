@@ -4,6 +4,7 @@ import type { HubClient } from './client'
 
 export function deviceWorkspace(client: HubClient, scope: { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string; projectDirectory?: string }, hostId: string, identity: string): WorkspaceAccess {
   const polls = new Map<string, { owner: number; timer: ReturnType<typeof setInterval> }>()
+  const attaching = new Map<string, number>()
   const folderKey = scope.projectFolder && terminalFolderKey(scope.projectFolder)
   const terminalId = async (id: unknown) => `${id}_${scope.hostId ? `checkout_${hostId}${folderKey ? "-" + await folderKey : ""}` : scope.participantId ?? hostId}`
   return {
@@ -16,7 +17,13 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
       if (command === 'terminal_attach') {
         const old = polls.get(sessionId); if (old) clearInterval(old.timer)
         const owner = Number(args.owner), output = args.output as { onmessage: (event: unknown) => void }
-        await client.api('/devices/terminal/attach', { ...args, ...scope, sessionId, output: undefined })
+        attaching.set(sessionId, owner)
+        try {
+          await client.api('/devices/terminal/attach', { ...args, ...scope, sessionId, output: undefined })
+          if (attaching.get(sessionId) !== owner) return undefined as T
+        } finally {
+          if (attaching.get(sessionId) === owner) attaching.delete(sessionId)
+        }
         let after = 0, busy = false, disconnected = false
         const refresh = async () => {
           if (busy) return
@@ -37,7 +44,7 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
       }
       if (command === 'terminal_control') {
         const action = args.action as { kind: string }, poll = polls.get(sessionId)
-        if (poll && ['detach', 'close'].includes(action.kind)) { clearInterval(poll.timer); polls.delete(sessionId) }
+        if (poll && poll.owner === args.owner && ['detach', 'close'].includes(action.kind)) { clearInterval(poll.timer); polls.delete(sessionId) }
         return client.api<T>('/devices/terminal/control', { ...args, sessionId, id: crypto.randomUUID() })
       }
       return client.api<T>('/devices/workspace', { ...args, ...scope, command, ...(command === 'project_git_action' ? { id: crypto.randomUUID() } : {}) })

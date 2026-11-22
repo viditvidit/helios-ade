@@ -49,46 +49,48 @@ export function SessionSearch({ project, open, onOpenChange, select, restoreFocu
   useEffect(() => { if (!open) setQuery("") }, [open])
   function close() { setQuery(""); onOpenChange(false) }
 
+  const commands = <CommandGroup heading="Commands">
+    {settingsSections.filter(section => query.trim() || section.id === "general" || section.id === "project").map(section =>
+      <CommandItem key={section.id} value={section.id === "general" ? "command:Open Settings" : "command:Open " + section.title}
+        className="spotlight-result" keywords={["settings", section.title]} onSelect={() => { close(); openSettings(section.id) }}>
+        <span className="spotlight-icon"><Icon icon={settingsIcons[section.id]} /></span>
+        <span className="spotlight-label">{section.id === "general" ? "Open Settings" : "Open " + section.title}</span>
+        <span className="spotlight-detail">{section.id === "general" ? "General" : "Settings"}</span>
+      </CommandItem>)}
+    {query.trim() && (["light", "dark", "system"] as const).map(theme =>
+      <CommandItem key={theme} value={`command:Switch to ${theme} mode`} keywords={["theme", "appearance"]} className="spotlight-result"
+        onSelect={() => { update({ theme }); close() }}><span className="spotlight-icon"><Icon icon={themeIcons[theme]} /></span>Switch to {theme} mode</CommandItem>)}
+  </CommandGroup>
+  const chats = <CommandGroup heading="Chats" className="p-0 **:[[cmdk-group-heading]]:px-3 **:[[cmdk-group-heading]]:pt-1 **:[[cmdk-group-heading]]:pb-2 **:[[cmdk-group-heading]]:font-normal">
+    {recentSessions(project?.sessions ?? []).map((session) => <CommandItem key={session.id}
+      value={session.id} keywords={[session.title]} className="spotlight-result"
+      onSelect={() => { select(session.id); close() }}>
+      <span className="spotlight-icon"><Icon icon={BubbleChatIcon} /></span>
+      <span className="spotlight-label">{session.title}</span>
+      {project && <span className="spotlight-detail">{projectName(project)}</span>}
+      {project?.active === session.id && <span className="text-muted-foreground"><Icon icon={Tick02Icon} size={14} /><span className="sr-only">Current session</span></span>}
+    </CommandItem>)}
+  </CommandGroup>
+
   return <CommandDialog open={open} onOpenChange={open => { if (!open) setQuery(""); onOpenChange(open) }}
     title="Command palette"
     description={project ? `Find a session in ${projectName(project)} or run a command.` : "Open a Settings page or run a command."}
-    className="top-1/2 -translate-y-1/2 gap-0 shadow-none ring-0 sm:max-w-[640px] motion-reduce:animate-none dark:bg-[color-mix(in_oklab,var(--popover),var(--muted)_65%)]"
+    className="spotlight-dialog motion-reduce:animate-none"
     overlayClassName="bg-black/60 supports-backdrop-filter:backdrop-blur-none motion-reduce:animate-none"
     onCloseAutoFocus={(event) => {
       event.preventDefault()
       restoreFocus()
     }}>
-    <Command className="bg-transparent p-0" filter={spotlightFilter}>
-      <div className="flex h-16 shrink-0 items-center gap-4 px-6">
-        <Icon icon={Search01Icon} size={18} className="shrink-0 text-muted-foreground" />
+    <Command className="spotlight-surface" filter={spotlightFilter}>
+      <div className="spotlight-input">
+        <Icon icon={Search01Icon} size={16} className="shrink-0 text-muted-foreground" />
         <CommandPrimitive.Input data-slot="command-input" aria-label="Search commands and chats" placeholder="Search commands and chats…" value={query} onValueChange={setQuery}
-          className="h-full min-w-0 flex-1 bg-transparent text-base outline-hidden placeholder:text-muted-foreground/80" />
+          className="h-10 min-w-0 flex-1 bg-transparent outline-hidden placeholder:text-muted-foreground" />
       </div>
-      <CommandList className="max-h-[min(30rem,calc(100dvh-6rem))] scroll-py-2 overscroll-contain px-2.5 pt-1 pb-2.5">
+      <CommandList className="spotlight-results scroll-py-2 overscroll-contain">
         <CommandEmpty className="text-muted-foreground">No matching commands or chats.</CommandEmpty>
-        <CommandGroup heading="Commands">
-          {settingsSections.filter(section => query.trim() || section.id === "general" || section.id === "project").map(section =>
-            <CommandItem key={section.id} value={section.id === "general" ? "command:Open Settings" : "command:Open " + section.title}
-              className="gap-2 [&>svg[data-slot=icon]]:text-muted-foreground" keywords={["settings", section.title]} onSelect={() => { close(); openSettings(section.id) }}>
-              <Icon icon={settingsIcons[section.id]} />
-              {section.id === "general" ? "Open Settings" : "Open " + section.title}
-            </CommandItem>)}
-          {query.trim() && (["light", "dark", "system"] as const).map(theme =>
-            <CommandItem key={theme} value={`command:Switch to ${theme} mode`} keywords={["theme", "appearance"]}
-              onSelect={() => { update({ theme }); close() }}><Icon icon={themeIcons[theme]} />Switch to {theme} mode</CommandItem>)}
-        </CommandGroup>
-        <CommandGroup heading="Chats" className="p-0 **:[[cmdk-group-heading]]:px-3 **:[[cmdk-group-heading]]:pt-1 **:[[cmdk-group-heading]]:pb-2 **:[[cmdk-group-heading]]:font-normal">
-          {recentSessions(project?.sessions ?? []).map((session) => <CommandItem key={session.id}
-            value={session.id} keywords={[session.title]} className="min-h-14 gap-3 px-3 py-2 data-selected:bg-accent in-data-[slot=dialog-content]:rounded-xl! [&>svg:last-child]:hidden"
-            onSelect={() => { select(session.id); close() }}>
-            <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-foreground/5 text-muted-foreground">
-              <Icon icon={BubbleChatIcon} />
-            </span>
-            <span className="min-w-0 flex-1 truncate">{session.title}</span>
-            <SessionTime timestamp={session.updatedAt} />
-            {project?.active === session.id && <span className="text-muted-foreground"><Icon icon={Tick02Icon} /><span className="sr-only">Current session</span></span>}
-          </CommandItem>)}
-        </CommandGroup>
+        {commands}
+        {chats}
       </CommandList>
     </Command>
   </CommandDialog>
