@@ -65,7 +65,6 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
     for (const mention of promptTokens(value)) {
       nodes.push(document.createTextNode(value.slice(offset, mention.start)))
       const host = document.createElement("span")
-      host.className = "composer-mention"
       host.dataset.token = mention.token
       host.contentEditable = "false"
       nodes.push(host)
