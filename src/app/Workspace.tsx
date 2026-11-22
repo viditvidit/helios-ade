@@ -21,7 +21,6 @@ type WorkspaceProps = {
   computer?: import("@/shared/hosts").WorkspaceComputer
   openDelegation?: (id: string) => void
   delegationComputerName?: (id: string) => string
-  teamComputer?: WorkspaceProps["computer"]
   directory: string
   session: Session
   runner?: WorkspaceRunner
@@ -52,7 +51,7 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ computer, teamComputer, openDelegation, delegationComputerName, directory, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, openDelegation, delegationComputerName, directory, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, recent, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
@@ -75,7 +74,7 @@ export function Workspace({ computer, teamComputer, openDelegation, delegationCo
         <ResizableGroup orientation="horizontal" defaultLayout={contextLayout.defaultLayout} onLayoutChanged={contextLayout.onLayoutChanged} className="workspace-page">
           <ResizablePanel id="chat" minSize={sidePane ? "38%" : 0}>
             <div className="chat-pane">
-              <AssistantWorkspace computer={computer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} teamComputer={teamComputer} directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
+              <AssistantWorkspace computer={computer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
                 openAgentSettings={openAgentSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}

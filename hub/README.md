@@ -68,7 +68,7 @@ Handoff labels use the previous dispatched turn’s recorded provider and partic
 
 The hub binds a native session to the composer’s selected account and checkout. Returning to a compatible route resumes the saved session. A handoff carries up to 24,000 characters of attributed context from the same project, including recent turns and a summary of Git changes. The scoped [context bridge](contextMcp.ts) can read original messages and tool output while a run is active. It also exposes delegated task launch and status. Received context is recorded as evidence alongside the current request. Existing managed sessions retain their native identity when the hub creates their default participant.
 
-Use **Team** to assign work to a worker or send an addressed read-only peer message. Repeat assignments and peer messages use the worker's recorded execution computer and worktree. Native chat commands leave shared context pending for a subsequent ordinary turn. The scheduler permits up to three active runs and protects workspaces against concurrent writers. Worker assignments use isolated worktrees where supported. **Review result** shows the captured patch, including untracked and binary files. **Integrate reviewed changes** applies the patch to the index of a clean destination at the captured base revision. If the destination diverged, the worker checkout remains available for manual integration.
+Use **Team** to assign work to a worker or send an addressed read-only peer message. Repeat assignments and peer messages use the worker's recorded execution computer and worktree. Native chat commands leave shared context pending for a subsequent ordinary turn. The scheduler permits up to three active runs and protects workspaces against concurrent writers. **Review result** shows the captured patch, including untracked and binary files. **Integrate reviewed changes** applies the patch to the index of a clean destination at the captured base revision. If the destination diverged, the worker checkout remains available for manual integration.
 
 ## Delegated chats
 
@@ -96,7 +96,7 @@ The coordinator owns session-scoped port watches for mapped devices. A project w
 | --- | --- |
 | [`server.ts`](server.ts) | Loopback HTTP entrypoint, request routing, and setup. |
 | [`store.ts`](store.ts) | SQLite state, ownership lock, and artifacts. |
-| [`runtime.ts`](runtime.ts), [`team.ts`](team.ts) | Managed runs, participants, and team coordination. |
+| [`runtime.ts`](runtime.ts), [`delegations.ts`](delegations.ts) | Managed runs, native bindings, and delegated chats. |
 | [`imports.ts`](imports.ts), [`remoteImports.ts`](remoteImports.ts) | Source chat discovery and access. |
 | [`hosts.ts`](hosts.ts), [`devices.ts`](devices.ts) | SSH connections, device packaging, and device access. |
 

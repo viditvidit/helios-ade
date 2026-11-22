@@ -18,7 +18,7 @@ These are separate folders for the same repository, not a shared filesystem. Hel
 2. Give each remote Linux computer Git access to the project’s SSH or HTTPS origin. Install Git, Python 3 for terminals, and a Node installation that supports `fetch` and `AbortSignal.timeout`.
 3. Establish SSH access from the hub computer, including accepting the machine's host key. In **Settings → Devices**, add the SSH host or SSH alias and connect it. Helios installs its device service. For a device-owned account, choose that device in **Settings → Agents** and configure the provider there. [Provider setup](user/accounts-and-models.md#connect-the-account-on-the-right-computer)
 4. Open the Settings tab named for the project, choose a connected device, and click **Add device**. Alternatively, select the project in **Settings → Devices** and click **Add project**. The suggested folder is `~/Projects/<project-name>`. Helios uses a matching checkout in place or clones the repository’s default branch into a new folder. Repeat for additional computers, mapping each to the same Helios project.
-5. In the shared chat, select the computer in the titlebar and choose its account and model in the composer. The account label includes the device name. When you assign an isolated task through **Team**, the worker receives a contributor worktree.
+5. In the shared chat, select the computer in the titlebar and choose its account and model in the composer. The account label includes the device name. Use **Delegate** to open a linked chat on the device. Select a separate worktree if the task needs an isolated checkout.
 
 New remote turns use a device-owned account. Earlier **Use local account** runs can be inspected, stopped, or reconciled using their original route.
 

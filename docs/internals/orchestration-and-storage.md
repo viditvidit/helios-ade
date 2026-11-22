@@ -32,7 +32,7 @@ The diagram shows the concepts. The table names below follow the SQLite schema. 
 | Run and provider session | Submission ID, state, recorded execution route, and provider and process references when present. | `runs`, `orchestration_provider_sessions` |
 | Turn, message, activity | Turn metadata, the prompt, and ordered text and tool activity. Native runtime items also have their own records. | `orchestration_turns`, `orchestration_messages`, `orchestration_activity`, `orchestration_native_items` |
 | Runtime request | A question or approval associated with its originating run. | `orchestration_requests` |
-| Queued work and child activity | Durable follow-ups and correlated Team or provider-reported child work. | `orchestration_queue`, `orchestration_children` |
+| Queued work and child activity | Durable follow-ups, linked delegated chats, and provider-reported children. | `orchestration_queue`, `delegations`, `orchestration_children` |
 | Event and command receipt | A sequenced record of changes and a record that the hub accepted a given submission. | `orchestration_events`, `orchestration_receipts` |
 | Source history | The source provider, host, account home, and native ID. Readable ACP transcripts can be cached as artifacts. | `imports`, `provider_source_transcripts` |
 

@@ -10,7 +10,6 @@ import { PromptMentions } from "./PromptMentions"
 import { useComposerCommands } from "./useComposerCommands"
 import { DelegateButton, DelegationResults } from "./DelegationControls"
 import { TeamPanel } from "./TeamPanel"
-import { useParticipants } from "./useParticipants"
 import type { ReactNode } from "react"
 import { HeliosMark } from "@/components/HeliosMark"
 import { Button } from "@/components/ui/button"
@@ -36,7 +35,6 @@ type Props = {
   computer?: import("@/shared/hosts").WorkspaceComputer
   openDelegation?: (id: string) => void
   delegationComputerName?: (id: string) => string
-  teamComputer?: Props["computer"]
   directory: string
   branch?: string
   session: Session
@@ -63,7 +61,7 @@ type Props = {
   isSideChat?: boolean
 }
 
-export function AssistantWorkspace({ computer, teamComputer = computer, openDelegation, delegationComputerName, directory, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
+export function AssistantWorkspace({ computer, openDelegation, delegationComputerName, directory, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
@@ -75,7 +73,6 @@ export function AssistantWorkspace({ computer, teamComputer = computer, openDele
     part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? index : last, -1) ?? -1
   const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
   const { scroller, transcript, footer, atLatest, atTop, unread, latest, events } = useChatScroll(session.id, empty, reply)
-  const participants = useParticipants(runner?.participants, session.id, running)
   const accountModels = (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const toast = useToast()
   const accountOf = (modelId?: string) => modelId?.split("/")[0]
@@ -88,7 +85,7 @@ export function AssistantWorkspace({ computer, teamComputer = computer, openDele
   const memberModel = selectedModel?.id
   const executionHost = runner?.remoteExecutionHost?.(directory, session.id, session.participantId, memberModel, computer) ?? "This computer"
   const originalAvailable = Boolean(sourceAccountId && models.some(model => accountOf(model.id) === sourceAccountId) && runner?.resumeSource)
-  const participantReady = !historyOnlyAcp && (originalSelected ? originalAvailable : !runner?.participants || Boolean(memberModel))
+  const participantReady = !historyOnlyAcp && (originalSelected ? originalAvailable : !runner?.models || Boolean(memberModel))
   function chooseModel(modelId: string) {
     const target = accountOf(modelId)
     edit({ modelId, ...(target !== account ?
@@ -162,13 +159,13 @@ export function AssistantWorkspace({ computer, teamComputer = computer, openDele
       {!childTask && openDelegation && runner?.delegations && !sideChat && lastTurn && <DelegateButton runner={runner} directory={directory} threadId={session.id} computerId={computer?.id} modelId={memberModel} />}
 
       {createSideChat && <Button type="button" variant="ghost" size="xs" onClick={() => createSideChat(memberModel ?? models[0]?.id)}>Open side chat</Button>}
-      {runner?.team && <TeamPanel access={runner.team} threadId={session.id} members={participants.members} computerId={teamComputer?.available === false ? undefined : teamComputer?.id ?? (runner.computerFor ? undefined : "local")} />}
+      {runner?.team && <TeamPanel access={runner.team} threadId={session.id} />}
     </div>
   </div>
 
   const blocked = runner?.modelCatalogReady !== false && !sourceLoading && !loading && (originalSelected && !originalAvailable
     ? "The original session is unavailable. Select another agent to reply."
-    : !historyOnlyAcp && runner?.participants && !memberModel && session.modelId
+    : !historyOnlyAcp && runner?.models && !memberModel && session.modelId
       ? "The selected model is unavailable on this computer. Choose a model." : undefined)
   const composer = historyOnlyAcp ? <div className="composer-position">
     <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
@@ -238,7 +235,7 @@ export function AssistantWorkspace({ computer, teamComputer = computer, openDele
     </div>
   </div>
 
-  const canDecide = runner && !native && participantReady && !running && lastTurn && !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
+  const canDecide = runner && commandModel?.capabilities?.readOnlyPlan && participantReady && !running && lastTurn && !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
   const ready = sessionStatus(session, running).tone === "success"
   return <div className="assistant-thread">
     <div className="conversation-viewport" data-fade-top={!atTop || undefined}>
