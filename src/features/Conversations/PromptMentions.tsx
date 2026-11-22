@@ -184,11 +184,17 @@ export function PromptMentions({ directory, computers, value, change, commands, 
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
         if (trigger && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-          if (event.key === "Escape" || ((event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter") && index >= 0)) {
+          const up = event.code === "ArrowUp" || event.key === "ArrowUp" || event.key === "\uF700"
+          const down = event.code === "ArrowDown" || event.key === "ArrowDown" || event.key === "\uF701"
+          if (up || down) {
+            event.preventDefault()
+            if (index >= 0) setActive((index + (down ? 1 : -1) + options.length) % options.length)
+            return
+          }
+          if (event.key === "Escape" || (event.key === "Enter" && index >= 0)) {
             event.preventDefault()
             if (event.key === "Escape") setDismissed(true)
-            else if (event.key === "Enter") insert(options[index])
-            else setActive((index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length)
+            else insert(options[index])
             return
           }
         }
