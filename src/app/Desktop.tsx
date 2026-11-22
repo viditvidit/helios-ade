@@ -396,7 +396,8 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 
   async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ChatOperation, keepDraft = false) {
     if (!directory || !runner || workingTree.updatingFiles || inflight.current.has(session.id) || running.has(session.id)) return
-    const firstSourceTurn = session.importInfo?.continuation === "history-only" && !session.participantId
+    const firstSourceTurn = session.importInfo?.continuation === "history-only" && !session.participantId &&
+      (!session.modelId || session.modelId.split("/")[0] === source.accountId)
     const resume = firstSourceTurn ? runner.resumeSource : undefined
     if (firstSourceTurn && !resume) return
     const prompt = input.trim()

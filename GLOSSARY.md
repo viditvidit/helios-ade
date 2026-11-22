@@ -10,7 +10,7 @@ The checkout linked to a project on a particular computer. Its files, current br
 The shared conversation in a Helios project. It can contain turns from several participants and linked history.
 
 **Participant**
-A coding agent in a shared chat with its own account, native session, and working folder. Following the active agent opens that folder, which can be a worker’s isolated worktree.
+An internal binding between a chat, account, native session, and working folder. Following the active agent opens that folder, which can be a worker’s isolated worktree.
 
 **Native session**
 The provider-owned conversation bound to a participant. Its identity belongs to the original provider account.
