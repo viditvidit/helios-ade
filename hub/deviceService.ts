@@ -7,6 +7,7 @@ import type { SteerRequest } from '../src/shared/runtime.ts'
 import type { Runtime } from './runtime.ts'
 import type { DeviceRun, DevicePoll } from '../src/shared/devices.ts'
 import { captureWorkspace, clean, git, integrateWorkspace, prepareWorkspace } from './teamWorkspace.ts'
+import { importChatAttachments } from './chatAttachments.ts'
 
 export class DeviceService {
   private store: Store
@@ -55,6 +56,7 @@ export class DeviceService {
       const model = await this.runtime.sourceModel(input.sourceHome, input.nativeId, directory, input.request.modelId)
       if (model !== input.request.modelId) throw new Error('The original Codex account changed')
     }
+    importChatAttachments(this.store, input.request.attachments, input.attachmentData)
     this.store.db.exec('BEGIN IMMEDIATE')
     try {
       if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
@@ -66,7 +68,7 @@ export class DeviceService {
         this.runtime.participants.add({ id: input.request.participantId!, threadId, name: input.participantName, modelId: input.request.modelId })
         if (input.nativeId) this.runtime.participants.bind(input.request.participantId!, input.nativeId)
       }
-      this.store.db.prepare('INSERT INTO device_admissions VALUES (?,?,?)').run(input.request.id, digest, JSON.stringify(input))
+      this.store.db.prepare('INSERT INTO device_admissions VALUES (?,?,?)').run(input.request.id, digest, JSON.stringify({ ...input, attachmentData: undefined }))
       this.store.db.exec('COMMIT')
     } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
     // The admission is durable before Runtime can launch anything. An interrupted admission is never retried automatically.

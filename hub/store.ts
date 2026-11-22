@@ -95,11 +95,15 @@ export class Store {
     return [...new Set(origin ? [String(origin), ...registered] : registered)]
   }
 
-  threadFolder(threadId: string, hostId: string, selected?: string) {
-    const row = this.db.prepare("SELECT project_id FROM threads WHERE id=?").get(threadId)
-    const folders = row ? this.projectFolders(String(row.project_id), hostId) : []
+  projectFolder(projectId: string, hostId: string, selected?: string) {
+    const folders = this.projectFolders(projectId, hostId)
     if (selected !== undefined ? !folders.includes(selected) : !folders.length) throw new Error("Choose an available project folder on the selected computer")
     return selected ?? folders[0]
+  }
+
+  threadFolder(threadId: string, hostId: string, selected?: string) {
+    const row = this.db.prepare("SELECT project_id FROM threads WHERE id=?").get(threadId)
+    return this.projectFolder(String(row?.project_id ?? ""), hostId, selected)
   }
 
   save(command: HubCommand): HubSnapshot {

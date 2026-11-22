@@ -24,7 +24,7 @@ type RuntimeHooks = {
 
 export function providerRuns(hooks: RuntimeHooks) {
   const codex: ProviderRunAdapter = {
-    capabilities: { modes: [], readOnlyPlan: true, nativeChatOperations: true, skills: true },
+    capabilities: { modes: [], readOnlyPlan: true, nativeChatOperations: true, skills: true, images: true },
     start: hooks.startCodex,
     async stop(run) {
       const rpc = await hooks.codex(run.accountId)
