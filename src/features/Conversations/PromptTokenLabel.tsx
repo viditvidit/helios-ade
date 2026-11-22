@@ -8,6 +8,6 @@ export function PromptTokenLabel({ mention, computerName }: { mention: PromptTok
   const label = kind === "skill" ? name.split(":").at(-1) : kind === "device" ? computerName?.(name) ?? name : name.split("/").at(-1)
   const icon = kind === "device" ? ComputerIcon : kind === "skill" ? CubeIcon : Folder01Icon
   return <span className="prompt-token-label" data-mention-kind={kind} title={kind === "device" ? label : name}>
-    {kind === "file" ? <FileTypeIcon path={name} /> : <Icon icon={icon} size={14} />}<span>{label}</span>
+    {kind === "file" ? <FileTypeIcon path={name.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "")} /> : <Icon icon={icon} size={14} />}<span>{label}</span>
   </span>
 }
