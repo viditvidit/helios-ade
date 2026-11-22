@@ -27,19 +27,28 @@ export function ComputerSelector({ directory, label, selected, list, onSelect }:
       if (id === request.current) { setComputers([]); setError(error instanceof Error ? error.message : "Could not load computers") }
     } finally { if (id === request.current) setPending(false) }
   }
+  const options = computers.flatMap(computer => {
+    const folders = computer.folders ?? (computer.directory ? [computer.directory] : [])
+    return folders.length ? folders.map(folder => ({
+      ...computer, directory: folder, projectDirectory: directory,
+      projectFolder: computer.id === "local" && folder === directory ? undefined : folder,
+    })) : [computer]
+  })
+  const value = (computer: WorkspaceComputer) => JSON.stringify([computer.id, computer.projectFolder])
+  const selectedLabel = selected?.name ?? label
   return <DropdownMenu.Root modal={false} onOpenChange={open => void refresh(open)}>
     <DropdownMenu.Trigger asChild>
-      <Button variant="ghost" size="sm" className="titlebar-computer" aria-label={`Computer: ${selected?.name ?? label}`}>
-        <Icon icon={ComputerIcon} /><span className="truncate">{selected?.name ?? label}</span><Icon icon={ArrowDown01Icon} size={14} />
+      <Button variant="ghost" size="sm" className="titlebar-computer" aria-label={`Computer and folder: ${selectedLabel}${selected?.directory ? " · " + selected.directory : ""}`}>
+        <Icon icon={ComputerIcon} /><span className="truncate">{selectedLabel}{selected?.projectFolder ? " · " + selected.directory.split("/").filter(Boolean).at(-1) : ""}</span><Icon icon={ArrowDown01Icon} size={14} />
       </Button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal><DropdownMenu.Content className="workspace-menu computer-menu" data-slot="workspace-menu" align="end" sideOffset={5}>
-      <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Computers</DropdownMenu.Label>
-      <DropdownMenu.RadioGroup value={selected?.id ?? "follow"} onValueChange={id => onSelect(computers.find(c => c.id === id))}>
+      <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Computers and folders</DropdownMenu.Label>
+      <DropdownMenu.RadioGroup value={selected ? value(selected) : "follow"} onValueChange={id => onSelect(options.find(c => value(c) === id))}>
         <DropdownMenu.RadioItem value="follow"><span>Follow active agent</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>
-        {computers.map(computer => <DropdownMenu.RadioItem key={computer.id} value={computer.id} disabled={pending}>
+        {options.map(computer => <DropdownMenu.RadioItem key={value(computer)} value={value(computer)} disabled={pending}>
           <Icon icon={ComputerIcon} />
-          <span className="computer-menu-location"><span>{computer.name}{!computer.available && " · Unavailable"}</span><small title={computer.directory}>{computer.directory || "Project not added"}</small></span>
+          <span className="computer-menu-location"><span>{computer.name}{!computer.available && " · Unavailable"}</span><small>{computer.directory || "Project not added"}</small></span>
           <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
         </DropdownMenu.RadioItem>)}
       </DropdownMenu.RadioGroup>

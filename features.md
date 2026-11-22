@@ -12,7 +12,9 @@ Helios lets several coding agents work on one project across your computer and c
 
 | Feature | How to use it | What happens |
 | --- | --- | --- |
-| Project and chat navigation | Open the project sidebar and choose an active or recent session. Use the session menu to rename, close, or delete it. | Returning to a managed chat resumes the selected participant’s native conversation. The hub stores shared chat state. The desktop keeps drafts and layout preferences locally. |
+| Project and chat navigation | Click a project in the sidebar to expand or collapse its chats. Pin a chat to keep it at the top of its project. Use the session menu to rename, close, or delete it. | Projects start collapsed. Helios remembers expanded projects and pinned chats on this device. Returning to a managed chat resumes the selected participant’s native conversation. |
+| New session | Open **New session** or press Command+N on macOS or Control+N elsewhere, and compose a prompt. | The new chat appears in the sidebar and Spotlight after the first send. |
+| Markdown and attachments | Type Markdown or paste, drop, or choose text files and images in the composer. Click a sent image to enlarge it. | The composer keeps the Markdown source. The selected agent determines image support. |
 | Prompt references | Type `@` in the composer and choose a file, folder, or device. | The picker uses the current project and linked computers to help identify the target in the prompt. Use the titlebar computer selector to change execution location. |
 | Model and effort | The active reasoning level appears beside the selected model. Open the model picker to adjust it when available. In Codex, type `/fast` to toggle Fast when the model offers it. | Effort can carry across models in the same account. Switching accounts clears the previous account’s mode, effort, and Fast overrides. |
 | Commands and skills | Type `/` at the start of the prompt for commands and enabled Codex skills. Type `/` inside a prompt to add a Codex skill or an advertised Cursor or Antigravity shortcut. | Cursor and Antigravity show commands advertised over ACP. Antigravity also offers its native `/plan`. Codex commands depend on the selected model and execution route. [Command details](src/features/Conversations/README.md) |
@@ -33,17 +35,18 @@ Helios lets several coding agents work on one project across your computer and c
 | Files and search | Toggle the workbench, expand folders, or search for a filename or text. Select a result to open the file. | Results come from the selected computer and working folder. File views support syntax highlighting and Markdown previews. |
 | Diffs and staging | Open **Changes**, select a changed file, inspect its diff, and use its stage or unstage action. | The changes view distinguishes staged and working-tree edits. Refresh to pick up changes made in the terminal or by another tool. |
 | Branches and Git | Use the branch menu to switch, create, rename, or delete a local branch. Stage files, enter a commit message, and use fetch, pull, or push against the checkout’s remote. | Git runs on the computer that owns the checkout. Branch changes pause while a session runs. |
-| Terminal | Use the titlebar terminal button or press Control + backtick. Check the computer label and working directory before entering a command. | The shell attaches to the selected workspace. Hiding the dock preserves the shell. Remote terminals can indicate missed output after a disconnect. |
+| Terminal | Use the titlebar terminal button or press Control + backtick. Use **New terminal tab** to open another shell on the selected checkout. | Each tab has its own shell. Hiding the dock or switching tabs keeps shells running. Remote terminals can indicate missed output after a disconnect. |
 | Browser preview | Open **Preview** and enter the development server URL. On a remote checkout, enter that machine’s loopback URL, such as `http://localhost:3000`. Use **Open in system browser** to inspect it outside Helios. | Helios forwards a remote loopback HTTP(S) address over SSH on demand. A local preview opens directly. For a reusable endpoint on another computer, use a project preview tunnel below. |
 | Imported history | Use **Settings → Imports → Import chats** to link readable history to added projects, or select a Codex SSH source to link specific chats. | Verified Codex chats can resume with the original account and checkout. Linked Cursor and Antigravity chats offer **Continue in a new Helios session** when the provider supports history replay. |
-| Project defaults | Open the project settings tab and pick a default account and model for each computer. | New sessions use that computer's project default. If it becomes unavailable, choose another model in the composer. |
-| Preferences | Open **Settings** to select theme, layout, composer shortcuts, default model, terminal appearance, and browser defaults. Drag pane dividers to resize the workspace. | Presentation preferences live on the desktop. Use **Agents**, **Devices**, and the project settings tab to configure execution. |
+| Project defaults | Open **Settings → Projects**, choose a project, then use **Agents** to set an account and model per computer. | New sessions use that computer's project default. If it becomes unavailable, choose another model in the composer. |
+| Preferences | Open **Settings** to select theme, composer shortcuts, default model, terminal appearance, and browser defaults. Drag pane dividers to resize the workspace. | The project sidebar keeps its width when you return from Settings. Use **Agents**, **Devices**, and the project settings tab to configure execution. |
+| Agent-native threads | Enable **Settings → General → Show agent-native threads** to browse linked Codex, Cursor, and Antigravity history. | The toggle defaults to off. Chats with Helios-run turns stay visible. |
 
 [Workbench](src/features/Workbench/README.md) · [Terminal](src/features/Terminal/README.md) · [Linked history](docs/user/agents-and-chats.md#open-linked-history)
 
 ## Computers and subscriptions
 
-In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. In the settings tab named for your project, choose **Add device** and its destination folder. Helios reuses a matching checkout, clones the origin, or copies an originless project once. Later edits belong to each checkout. Use Git to exchange changes between checkouts. [Device setup](docs/device-workspaces.md)
+In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. Choose **Add folders** from the project's three-dot menu in the sidebar or its **Computers** settings. Select the computers, choose local folders or enter remote paths, then review and add them to the existing project. Enable **Set up a checkout of the original project** to provision a checkout on one device. Choose the computer and folder in the title bar before sending a turn. Each folder keeps its own files and Git state. [Device setup](docs/device-workspaces.md)
 
 Expand a device in **Settings → Devices** to see its active GitHub CLI account. **Sign in to GitHub** shows a one-time code and opens the verification page in your computer’s browser. After authorization, Helios configures GitHub HTTPS credentials on the device.
 
@@ -56,7 +59,7 @@ Choose **Follow active agent** to send follow-ups to the participant’s compute
 
 ## Preview tunnels for cross-device testing
 
-Open **Settings → [project name] → Preview tunnels** after linking the device to this project. Choose the device, the computer running the app, its listening port, and an unused receiving port. Select **Watch app port** before or after starting the development server. Use a server listening on IPv4 loopback or all IPv4 interfaces. The receiving endpoint binds to IPv4 loopback.
+Open **Settings → Projects → Edit → Computers → Preview tunnels** after linking the device to this project. Choose the device, the computer running the app, its listening port, and an unused receiving port. Select **Watch app port** before or after starting the development server. Use a server listening on IPv4 loopback or all IPv4 interfaces. The receiving endpoint binds to IPv4 loopback.
 
 | Scenario | Example setup | How to use the result |
 | --- | --- | --- |

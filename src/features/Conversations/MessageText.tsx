@@ -5,7 +5,6 @@ import type { MouseEvent, ReactNode } from "react"
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Icon } from "@/components/ui/icon"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { isRasterImageData } from "@/shared/chatImages"
 import { ChatImage, isImagePath } from "./ChatImage"
 import { PromptTokenLabel } from "./PromptTokenLabel"
@@ -69,14 +68,8 @@ function FileMention({ path }: { path: string }) {
   const target = files && fileTarget(path, files.directory)
   const mention: PromptToken = { kind: "file", name: path.replaceAll("\\", "/"), token: path, start: 0 }
   const label = <PromptTokenLabel mention={mention} />
-  return <Tooltip>
-    <TooltipTrigger asChild>
-      {target && files ? <button type="button" className="file-mention text-left hover:underline focus-visible:underline" onClick={() => files.open(target.path, target.directory)} aria-label={`Preview ${path}`}>
-        {label}
-      </button> : <span tabIndex={0}>{label}</span>}
-    </TooltipTrigger>
-    <TooltipContent className="wrap-anywhere motion-reduce:animate-none">{path}</TooltipContent>
-  </Tooltip>
+  return target && files ? <button type="button" className="file-mention text-left hover:underline focus-visible:underline"
+    onClick={() => files.open(target.path, target.directory)} aria-label={`Preview ${path}`}>{label}</button> : label
 }
 
 function InlineMention({ mention }: { mention: PromptToken }) {
@@ -123,7 +116,7 @@ export function messageAttachments(text: string, embedded: string[] = [], source
 function MarkdownImage({ source, alt }: { source?: string; alt: string }) {
   const files = useContext(MessageFiles)
   const path = source && filePath(source)
-  if (path || isRasterImageData(source)) return <ChatImage directory={files?.directory} source={path || source!} alt={alt} />
+  if (path || isRasterImageData(source)) return <ChatImage directory={files?.directory} source={path || source!} alt={alt} expandable />
   return <span>{alt}</span>
 }
 
@@ -146,7 +139,7 @@ function ThreadMention({ href, children }: { href: string; children: ReactNode }
 
   return open
     ? <button type="button" className="cursor-pointer text-left text-(--file-mention) hover:underline focus-visible:underline" onClick={open}>{label}</button>
-    : <span className="text-muted-foreground" title="This chat isn’t available in Helios">{label}</span>
+    : <span className="text-muted-foreground">{label}<span className="sr-only"> (unavailable)</span></span>
 }
 
 function WebLink({ href, children }: { href: string; children: ReactNode }) {

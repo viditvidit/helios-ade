@@ -26,7 +26,7 @@ export class QueuedRuns {
 
   add(id: string, prompt: string, previous: StoredRun) {
     const { id: _id, prompt: _prompt, operation: _operation, ...target } = previous.request
-    const request: RunRequest = { ...target, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
+    const request: RunRequest = { ...target, attachments: undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
     const checkout = previous.executionDirectory ?? realpathSync(previous.request.directory)
     const encoded = JSON.stringify({ request, checkout, originRunId: previous.id })
     const db = this.store.db

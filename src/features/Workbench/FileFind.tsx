@@ -33,7 +33,7 @@ export function FileFind({ text, showSource, onMatch }: {
     if (next) showSource()
   }}>
     <Popover.Trigger asChild>
-      <IconButton label="Find in file" size="icon-xs" tooltip={false} disabled={!text}><Icon icon={Search01Icon} /></IconButton>
+      <IconButton label="Find in file" size="icon-xs" disabled={!text}><Icon icon={Search01Icon} /></IconButton>
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content data-slot="code-find" className="code-find" align="end" sideOffset={6} aria-label="Find in file">
@@ -46,8 +46,8 @@ export function FileFind({ text, showSource, onMatch }: {
           step(event.shiftKey ? -1 : 1)
         }} />
         <span role="status">{query && (matches.length ? (active + 1) + " of " + matches.length : "No matches")}</span>
-        <IconButton label="Previous match" tooltip={false} disabled={!matches.length} onClick={() => step(-1)}><Icon icon={ArrowUp01Icon} /></IconButton>
-        <IconButton label="Next match" tooltip={false} disabled={!matches.length} onClick={() => step(1)}><Icon icon={ArrowDown01Icon} /></IconButton>
+        <IconButton label="Previous match" disabled={!matches.length} onClick={() => step(-1)}><Icon icon={ArrowUp01Icon} /></IconButton>
+        <IconButton label="Next match" disabled={!matches.length} onClick={() => step(1)}><Icon icon={ArrowDown01Icon} /></IconButton>
       </Popover.Content>
     </Popover.Portal>
   </Popover.Root>

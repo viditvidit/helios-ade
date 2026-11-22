@@ -93,26 +93,26 @@ export class Imports {
     if (input.modelId !== undefined && typeof input.modelId !== "string") throw new Error("Invalid model selection")
     const { threadId, expectedRevision } = input
     const db = this.store.db
-    const lookup = db.prepare(`SELECT i.host,i.home,i.native_id,i.archive,p.directory,t.data FROM imports i
+    const lookup = db.prepare(`SELECT i.host,i.home,i.native_id,i.archive,i.source_directory,p.directory,t.data FROM imports i
       JOIN threads t ON t.id=i.thread_id JOIN projects p ON p.id=t.project_id
       WHERE i.thread_id=? AND i.provider='codex'`)
     const source = lookup.get(threadId)
     if (!source) throw new Error("Original Codex session unavailable")
     const host = String(source.host)
     const remote = host !== "local"
-    const home = String(source.home), nativeId = String(source.native_id), directory = String(source.directory)
+    const home = String(source.home), nativeId = String(source.native_id), directory = this.store.threadFolder(threadId, host, source.source_directory ? String(source.source_directory) : undefined)
     const account = remote ? this.runtime.devices?.accounts().find(account => account.hostId === host && account.home === home && !account.error && (!account.providerKind || account.providerKind === "codex") && (!account.providerKind || account.providerKind === "codex")) : await this.sourceAccount(home)
     if (!account) throw new Error("Connect the original Codex account in Settings → Agents")
     const history = source.archive ? undefined : remote ? await this.remote!.read(threadId) : await this.history(home, nativeId)
     if (history && "directory" in history && await realpath(String(history.directory)) !== await realpath(directory)) throw new Error("Open the chat in its original project folder to resume it")
     if (input.modelId && !input.modelId.startsWith(`${account.id}/`)) throw new Error("Choose a model from the original account")
     const device = accountDevice(account.id)
-    const modelId = device ? `${account.id}/${(await this.runtime.devices!.call<string>(host, "/device/source-model", { home, nativeId, directory: this.runtime.devices!.location(threadId, host).directory, modelId: input.modelId && device.accountId + input.modelId.slice(account.id.length) })).split("/").slice(1).join("/")}` : await this.runtime.importedModel(account, nativeId, directory, input.modelId)
+    const modelId = device ? `${account.id}/${(await this.runtime.devices!.call<string>(host, "/device/source-model", { home, nativeId, directory, modelId: input.modelId && device.accountId + input.modelId.slice(account.id.length) })).split("/").slice(1).join("/")}` : await this.runtime.importedModel(account, nativeId, directory, input.modelId)
     db.exec("BEGIN IMMEDIATE")
     try {
       const current = lookup.get(threadId)
       const snapshot = this.store.snapshot()
-      if (!current || current.host !== host || current.home !== home || current.native_id !== nativeId || current.directory !== directory || snapshot.revision !== expectedRevision) throw new Conflict("The workspace changed. Reload before resuming this chat.")
+      if (!current || current.host !== host || current.home !== home || current.native_id !== nativeId || current.directory !== source.directory || current.source_directory !== source.source_directory || snapshot.revision !== expectedRevision) throw new Conflict("The workspace changed. Reload before resuming this chat.")
       const registered = (remote ? this.runtime.devices?.accounts() : this.runtime.accounts())?.find(candidate => candidate.id === account.id)
       if (!registered || (remote ? registered.home : realpathSync(registered.home)) !== home) throw new Error("The original Codex account is no longer available")
       const owner = db.prepare("SELECT p.id,p.thread_id,p.model_id FROM participants p JOIN orchestration_provider_threads b ON b.participant_id=p.id WHERE b.account_id=? AND b.native_id=?").get(account.id, nativeId)
@@ -121,7 +121,7 @@ export class Imports {
         return { revision: snapshot.revision, participantId: String(owner.id), modelId: input.modelId ?? String(owner.model_id) }
       }
       if (!history || owner) throw new Error("This native session already has a Helios participant")
-      if (this.runtime.workspaceLocked(directory) || this.runtime.workspaceActive(directory)) throw new Error("Resolve active work in this project before resuming the chat")
+      if (this.runtime.workspaceLocked(String(source.directory)) || this.runtime.workspaceActive(directory, false, remote ? host : undefined)) throw new Error("Resolve active work in this project before resuming the chat")
       const participantId = randomUUID()
       const archive = this.store.putArtifact(Buffer.from(JSON.stringify({ turns: history.turns, gaps: history.gaps })))
       const names = this.runtime.participants.list(threadId).map(member => member.name.toLowerCase())

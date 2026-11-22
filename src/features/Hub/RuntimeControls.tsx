@@ -234,7 +234,7 @@ export function RuntimeRequests({ client, controls, threadId }: { client: HubCli
     {client.connectionError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{client.connectionError}</p>}
     {queued.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs">
       <div className="min-w-0 flex-1">
-        <p className="truncate" title={item.prompt}>{item.state === "held" ? "Held" : "Queued"} · {item.prompt}</p>
+        <p className="truncate">{item.state === "held" ? "Held" : "Queued"} · {item.prompt}</p>
         {item.reason && <p className="wrap-anywhere text-muted-foreground">{item.reason}</p>}
       </div>
       {item.state === "held" && <Button size="xs" variant="outline" disabled={busy} onClick={() => void updateQueue(item.id, "resume")}>Resume</Button>}

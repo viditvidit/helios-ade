@@ -221,16 +221,16 @@ function BrowserView({ tabId, url, directory, onUrl }: BrowserProps) {
     <div className="browser-pane">
       <form className="browser-toolbar" aria-label="Browser navigation" onSubmit={navigate}>
         <div className="browser-history">
-          <IconButton label="Back" tooltip={false} disabled={!ready} onClick={() => command("back")}><Icon icon={ArrowLeft01Icon} /></IconButton>
-          <IconButton label="Forward" tooltip={false} disabled={!ready} onClick={() => command("forward")}><Icon icon={ArrowRight01Icon} /></IconButton>
-          <IconButton label="Reload" tooltip={false} disabled={!ready} onClick={() => command("reload")}><Icon icon={ReloadIcon} /></IconButton>
+          <IconButton label="Back" disabled={!ready} onClick={() => command("back")}><Icon icon={ArrowLeft01Icon} /></IconButton>
+          <IconButton label="Forward" disabled={!ready} onClick={() => command("forward")}><Icon icon={ArrowRight01Icon} /></IconButton>
+          <IconButton label="Reload" disabled={!ready} onClick={() => command("reload")}><Icon icon={ReloadIcon} /></IconButton>
         </div>
         <InputGroup>
           <InputGroupInput ref={input} aria-label="Browser address" autoCapitalize="none" autoCorrect="off" spellCheck={false}
             placeholder={preferences.browserSearch === "off" ? "Enter a URL" : "Enter a URL or search"} value={address}
             onChange={(event) => setAddress(event.currentTarget.value)} />
         </InputGroup>
-        <IconButton label="Open in system browser" tooltip={false} disabled={!ready} onClick={() => command("openExternal")}><Icon icon={ArrowUpRight01Icon} /></IconButton>
+        <IconButton label="Open in system browser" disabled={!ready} onClick={() => command("openExternal")}><Icon icon={ArrowUpRight01Icon} /></IconButton>
         <Button type="submit" tabIndex={-1} className="sr-only">Go</Button>
       </form>
       {error && <Alert variant="destructive" className="pane-alert"><Icon icon={Alert02Icon} /><AlertTitle>Browser error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}

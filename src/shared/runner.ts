@@ -1,9 +1,13 @@
+import type { ChatAttachment } from "./chatAttachments.js"
+
 export type Mode = "plan" | "build"
+export const codexPermissions = ["ask", "auto", "full"] as const
+export type CodexPermission = typeof codexPermissions[number]
 
 export type Model = { id: string; name: string; provider?: string; providerKind?: import("./runtime.js").ProviderKind; capabilities?: import("./runtime.js").ProviderCapabilities; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }
 export type Skill = { name: string; description: string }
 export type ChatOperation = { kind: "compact" | "goal" } | { kind: "review"; baseBranch?: string }
-export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation, keepDraft?: boolean) => Promise<void>
+export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation, keepDraft?: boolean, attachments?: ChatAttachment[]) => Promise<void>
 
 export function resolveReasoningEffort(model?: Model, preferred?: string) {
   return preferred && model?.reasoningEfforts?.includes(preferred) ? preferred : model?.defaultReasoningEffort
@@ -37,11 +41,13 @@ export interface WorkspaceRunner {
   queueFollowUp?: (id: string, runId: string, prompt: string) => Promise<void>
   steer?: (request: import("./runtime.js").SteerRequest) => Promise<void>
   stop?: (threadId: string) => Promise<void>
-  skills?: (threadId: string, modelId: string, computerId?: string) => Promise<Skill[]>
+  skills?: (threadId: string, modelId: string, computerId?: string, projectFolder?: string, projectDirectory?: string) => Promise<Skill[]>
+  uploadAttachment?: (file: Blob, name: string, mimeType: ChatAttachment["mimeType"]) => Promise<ChatAttachment>
+  readAttachment?: (hash: string) => Promise<Blob>
   modelCatalogReady?: boolean
   models?: readonly Model[]
   run(
-    request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; fast?: boolean; operation?: ChatOperation },
+    request: { computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }

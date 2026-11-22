@@ -23,18 +23,29 @@ export class Devices {
   catalog(): DeviceCatalog {
     return { checks: this.hosts.hosts().flatMap<NonNullable<DeviceCatalog['checks']>[number]>(host => this.connecting.has(host.id) ? [{ hostId: host.id, state: 'checking' as const }] : this.failures.has(host.id) ? [{ hostId: host.id, state: 'failed' as const, error: this.failures.get(host.id) }] : []), devices: this.connections().map(({ token: _token, port: _port, catalog: _catalog, ...device }) => device), workspaces: this.store.db.prepare('SELECT project_id AS projectId,host_id AS hostId,directory FROM device_workspaces').all() as DeviceCatalog['workspaces'] }
   }
+  async check() {
+    const known = new Set(this.hosts.hosts().map(host => host.id))
+    await Promise.allSettled(this.connections().filter(device => known.has(device.hostId) && !this.connecting.has(device.hostId))
+      .map(device => this.call(device.hostId, '/device/health')))
+    return this.catalog()
+  }
   connection(id: string) { const device = this.connections().find(d => d.hostId === id); if (!device) throw new Error('Connect this device’s agents in Settings → Devices'); return device }
   async call<T>(hostId: string, path: string, input?: unknown): Promise<T> {
     const device = this.connection(hostId)
+    let responded = false
     try {
       const port = await this.hosts.tunnel(hostId, device.port)
       const response = await fetch(`http://127.0.0.1:${port}${path}`, { method: input === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${device.token}`, 'Content-Type': 'application/json' }, ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(65_000) })
       if (response.headers.get('X-Helios-Device') !== device.deviceId) throw new Error('Device identity changed; restore its original data before continuing')
       const data = await response.json() as T & { error?: string }
+      responded = true
       if (!response.ok) throw new Error(data.error ?? 'Device request failed')
       if (device.status !== "connected") this.save({ ...this.connection(hostId), status: "connected", error: undefined })
       return data
-    } catch (error) { this.save({ ...this.connection(hostId), status: 'unavailable', error: error instanceof Error ? error.message : String(error) }); throw error }
+    } catch (error) {
+      if (!responded) this.save({ ...this.connection(hostId), status: 'unavailable', error: error instanceof Error ? error.message : String(error) })
+      throw error
+    }
   }
   discover(hostId: string) {
     void this.connect(hostId).catch(() => { /* The catalog exposes the failure for retry. */ })
@@ -90,10 +101,13 @@ export class Devices {
     await Promise.allSettled(this.connections().filter(d => !this.connecting.has(d.hostId)).map(d => this.refresh(d.hostId)))
     return this.connections().map(d => ({ accounts: this.accounts().filter(a => accountDevice(a.id)?.hostId === d.hostId), models: d.status === 'connected' ? d.catalog?.models ?? [] : [], removedAccounts: d.catalog?.removedAccounts ?? [] }))
   }
-  location(threadId: string, hostId: string) {
-    const row = this.store.db.prepare('SELECT l.directory FROM device_workspaces l JOIN threads t ON t.project_id=l.project_id WHERE t.id=? AND l.host_id=?').get(threadId, hostId)
-    if (!row) throw new Error('Map this project on the selected device in Settings → Devices')
-    return { hostId, directory: String(row.directory) }
+  location(threadId: string, hostId: string, folder?: string) {
+    return { hostId, directory: this.store.threadFolder(threadId, hostId, folder) }
+  }
+  async verifyFolder(hostId: string, directory: string) {
+    const host = this.hosts.host(hostId)
+    if (this.connection(host.id).status !== 'connected') throw new Error('This computer is unavailable. Reconnect it in Devices.')
+    return this.call<{ directory: string }>(hostId, '/device/workspace', { command: 'verify', directory })
   }
   async bind(projectId: string, hostId: string, directory: string) {
     this.connection(hostId)

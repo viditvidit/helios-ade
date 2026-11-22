@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { settingsSections, type SettingsSection } from "./sections"
+import { useEffect, useRef, useState } from "react"
 import { ArrowLeft01Icon, ComputerIcon, Moon02Icon, Sun01Icon } from "@hugeicons/core-free-icons"
 import { RadioGroup } from "radix-ui"
 import type { FormEvent, ReactNode } from "react"
 import { TitlebarBrand } from "@/components/HeliosMark"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field"
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Icon } from "@/components/ui/icon"
 import { ScrollEdges } from "@/components/ScrollEdges"
@@ -18,36 +19,14 @@ import { resolveBrowserAddress } from "@/features/Workbench"
 import { ModelPicker } from "@/components/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import type { WorkspaceRunner } from "@/shared/runner"
+import { SettingRow } from "./SettingRow"
 
-const allSections = [
-  { id: "general", title: "General", description: "Manage workspace preferences, appearance, terminal, and keyboard shortcuts." },
-  { id: "agent", title: "Agents", description: "Manage coding agents and choose session defaults." },
-  { id: "devices", title: "Devices", description: "Connect and manage remote computers." },
-  { id: "connections", title: "Connections", description: "Manage your connection to the Helios hub." },
-  { id: "imports", title: "Imports", description: "Bring existing coding-agent conversations into your workspace." },
-  { id: "browser", title: "Browser", description: "Set preferences for the embedded preview." },
-  { id: "project", title: "Project", description: "Manage this project’s folders across devices." },
-] as const
-
-type Section = typeof allSections[number]["id"]
 export type SettingsPanels = Partial<Record<"agent" | "devices" | "connections" | "imports" | "project", ReactNode>>
 const themes = [
   { value: "system", label: "System", icon: ComputerIcon },
   { value: "light", label: "Light", icon: Sun01Icon },
   { value: "dark", label: "Dark", icon: Moon02Icon },
 ] as const
-
-function SettingRow({ id, title, description, children }: { id?: string; title: string; description: string; children: ReactNode }) {
-  return (
-    <Field orientation="horizontal" className="settings-row">
-      <FieldContent>
-        {id ? <FieldLabel htmlFor={id}>{title}</FieldLabel> : <FieldTitle>{title}</FieldTitle>}
-        <FieldDescription>{description}</FieldDescription>
-      </FieldContent>
-      <div className="settings-control">{children}</div>
-    </Field>
-  )
-}
 
 function PreferenceSelect<T extends string>({ id, value, options, onChange }: {
   id: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange: (value: T) => void
@@ -94,26 +73,22 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   )
 }
 
-export function SettingsPage({ runner, close, nativeOverlay, panels, connecting, projectName, initialSection = "general" }: {
-  runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean; panels?: SettingsPanels; connecting?: boolean; initialSection?: Section; projectName?: string
+export function SettingsPage({ runner, close, nativeOverlay, panels, connecting, activeSection, selectSection }: {
+  runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean; panels?: SettingsPanels; connecting?: boolean; activeSection: SettingsSection; selectSection: (section: SettingsSection) => void
 }) {
-  const sections = allSections.filter(section => section.id !== "project" || projectName).map(section =>
-    section.id === "project" ? { ...section, title: projectName! } : section)
   const { preferences: prefs, update, reset, storageError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const heading = useRef<HTMLHeadingElement>(null)
-  const [activeSection, setActiveSection] = useState<Section>(initialSection)
-
-  const selectSection = useCallback((id: Section) => { setActiveSection(id) }, [])
 
   useEffect(() => { heading.current?.focus() }, [])
+  useEffect(() => { heading.current?.closest(".settings-layout")?.querySelector(".settings-page")?.scrollTo(0, 0) }, [activeSection])
 
   useEffect(() => {
     function navigateByShortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
       if (document.querySelector('[data-slot="dialog-content"], [role="listbox"][data-state="open"]')) return
       const index = Number(event.key) - 1
-      const destination = sections[index]
+      const destination = settingsSections[index]
       if (!destination) return
       event.preventDefault()
       selectSection(destination.id)
@@ -125,8 +100,8 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
   const shortcuts = [
     ["Open settings", modifier, ","],
     ["Open project", modifier, "Shift", "O"],
-    ["New session", modifier, "T"],
-    ["Search sessions", modifier, "K"],
+    ["New session", modifier, "N"],
+    ["Open command palette", modifier, "K"],
     ["Toggle left sidebar", modifier, "B"],
     ["Toggle right sidebar", modifier, modifier === "⌘" ? "⌥" : "Alt", "B"],
     ["Next right-sidebar tab", "Ctrl", "Tab"],
@@ -135,7 +110,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
   ]
 
   return (
-    <Tabs value={activeSection} onValueChange={value=>selectSection(value as Section)} className="settings-layout">
+    <Tabs value={activeSection} onValueChange={value=>selectSection(value as SettingsSection)} className="settings-layout">
       <header className="titlebar app-titlebar settings-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
         <div className="titlebar-start" data-tauri-drag-region={nativeOverlay || undefined}>
           <Button variant="ghost" size="icon-sm" onClick={close} disabled={connecting} aria-label="Back to workspace"><Icon icon={ArrowLeft01Icon} /></Button>
@@ -144,28 +119,25 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
         <TitlebarBrand nativeOverlay={nativeOverlay} loading={connecting} />
       </header>
       <TabsList aria-label="Settings sections" className="settings-nav" variant="navigation">
-        {sections.map(({ id, title }, index) => (
+        {settingsSections.map(({ id, title }, index) => (
           <TabsTrigger key={id} value={id} aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`}>{title}</TabsTrigger>
         ))}
       </TabsList>
-      <ScrollEdges key={activeSection} label="Settings" viewportClassName="settings-page" bottom={false}>
+      <ScrollEdges label="Settings" viewportClassName="settings-page" bottom={false}>
         <div className="settings-page-inner">
           {storageError && <p role="alert" className="text-sm text-destructive">Preferences could not be saved.</p>}
-          {sections.map(({ id, title, description }) => (
-            <TabsContent key={id} value={id} className="settings-section">
-              <header className="flex flex-col gap-1">
+          {settingsSections.map(({ id, title, description }) => (
+            <TabsContent key={id} value={id} className="settings-section" forceMount={id === "devices" || id === "connections" || id === "imports" ? true : undefined}>
+              {(id !== "project" || !panels?.project) && <header className="flex flex-col gap-1">
                 <h2 id={"settings-" + id} tabIndex={-1}>{title}</h2>
                 <p className="text-muted-foreground">{description}</p>
-              </header>
+              </header>}
               {id === "general" && <FieldGroup className="settings-card gap-0">
-                <SettingRow id="preference-sidebar" title="Project sidebar" description="Show projects and saved sessions beside the active workspace.">
-                  <Switch id="preference-sidebar" checked={prefs.sidebarVisible} onCheckedChange={(sidebarVisible) => update({ sidebarVisible })} />
-                </SettingRow>
-                <SettingRow id="preference-context" title="Workbench" description="Show Changes, Files, and Preview beside the conversation.">
-                  <Switch id="preference-context" checked={prefs.contextVisible} onCheckedChange={(contextVisible) => update({ contextVisible })} />
-                </SettingRow>
                 <SettingRow id="preference-send" title="Send prompt with" description="Choose how Enter behaves in the composer.">
                   <PreferenceSelect id="preference-send" value={prefs.sendOn} options={[[ "ctrlEnter", `${modifier}+Enter` ], ["enter", "Enter"]]} onChange={(sendOn) => update({ sendOn })} />
+                </SettingRow>
+                <SettingRow id="preference-native-threads" title="Show agent-native threads" description="Include linked Codex, Cursor, and Antigravity history in chat lists.">
+                  <Switch id="preference-native-threads" checked={prefs.showAgentNativeThreads} onCheckedChange={(showAgentNativeThreads) => update({ showAgentNativeThreads })} />
                 </SettingRow>
               </FieldGroup>}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-appearance">
@@ -174,13 +146,10 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 <SettingRow title="Theme" description="System follows your operating system appearance.">
                   <RadioGroup.Root className="settings-theme" aria-label="Theme" orientation="horizontal" value={prefs.theme}
                     onValueChange={(theme) => update({ theme: theme as typeof prefs.theme })}>
-                    {themes.map(({ value, label, icon }) => <RadioGroup.Item key={value} value={value} aria-label={label} title={label}>
+                    {themes.map(({ value, label, icon }) => <RadioGroup.Item key={value} value={value} aria-label={label}>
                       <Icon icon={icon} size={16} />
                     </RadioGroup.Item>)}
                   </RadioGroup.Root>
-                </SettingRow>
-                <SettingRow id="preference-density" title="Interface density" description="Adjust spacing in the workspace and session list.">
-                  <PreferenceSelect id="preference-density" value={prefs.density} options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} onChange={(density) => update({ density })} />
                 </SettingRow>
               </FieldGroup></section>}
               {(id === "agent" || id === "devices" || id === "connections" || id === "imports" || id === "project") && panels?.[id]}

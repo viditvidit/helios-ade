@@ -43,6 +43,7 @@ export class SharedContext {
   }
   private text(item: Item) {
     return JSON.stringify({ itemId: item.id, position: item.sequence, user: item.turn.prompt, followUps: item.turn.steers, images: item.turn.images,
+      attachments: item.turn.attachments?.map(({ name, mimeType }) => ({ name, mimeType })),
       participant: item.turn.participantName ?? "Codex", response: item.turn.parts, error: item.turn.error, stopped: item.turn.stopped })
   }
   delegatedParent: (threadId: string) => string | undefined = () => undefined
