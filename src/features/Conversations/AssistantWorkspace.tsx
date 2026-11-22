@@ -1,14 +1,16 @@
 import { modelRunsOn } from "@/shared/devices"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, Folder01Icon, GitPullRequestIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./useChatScroll"
-import { useCallback, useContext, useEffect, useState } from "react"
+import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import { useToast } from "@/components/ui/toast"
 import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { MessageFiles } from "./MessageText"
 import { SourceImageContext } from "./ChatImage"
 import { PromptMentions } from "./PromptMentions"
+import { promptTokens } from "./promptTokens"
 import { useComposerCommands } from "./useComposerCommands"
-import { DelegateButton, DelegationResults } from "./DelegationControls"
+import { DelegationDialog } from "./DelegationDialog"
+import { DelegationResults } from "./DelegationControls"
 import { TeamPanel } from "./TeamPanel"
 import type { ReactNode } from "react"
 import { HeliosMark } from "@/components/HeliosMark"
@@ -103,18 +105,31 @@ export function AssistantWorkspace({ computer, openDelegation, delegationCompute
     selectedModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId) : undefined)
   const commands = useComposerCommands({ session, model: commandModel, canRun, running, edit, send,
     nativeCommands: Boolean(commandModel?.capabilities?.nativeChatOperations) })
-  const canSend = Boolean(commands.submit) || (canRun && !!session.draft.trim())
+  const [steering, setSteering] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+  const [delegation, setDelegation] = useState<{ draft: string; task: string; computerId: string; open: boolean }>()
+  const deviceMentions = promptTokens(session.draft).filter(token => token.kind === "device")
+  const deviceMention = deviceMentions[0]
+  const allowDelegation = Boolean(runner?.delegations && runner.computers && openDelegation && !childTask && !sideChat && lastTurn)
+  const sideCommand = createSideChat ? {
+    name: "side", description: "Open a side chat", select: () => {
+      edit({ draft: "" })
+      createSideChat(memberModel ?? models[0]?.id)
+    },
+  } : undefined
+  const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(session.draft))
+  const canSend = !steering && (submitSide || (deviceMention ? allowDelegation : Boolean(commands.submit) || canRun && !!session.draft.trim()))
   const discoverSkills = runner?.skills
   const skillModel = commandModel?.id
   const skillComputer = computer?.id
   const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer), [discoverSkills, session.id, skillModel, skillComputer])
-  const [steering, setSteering] = useState(false)
   const maySteer = !!runner?.steer && selectedModel?.capabilities?.steer && running && lastTurn?.runState === "running" &&
-    !session.draft.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
-  const mayQueue = (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
+    !deviceMention && !session.draft.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
+  const mayQueue = !deviceMention && (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
   const sessionCommands = selectedId ? session.turns.filter(turn =>
     turn.participantId === selectedId && turn.providerKind === commandModel?.providerKind && turn.commands !== undefined).at(-1)?.commands : undefined
-  const menuCommands = native && commandModel ? sessionCommands ?? commandModel.capabilities?.commands ?? [] : commands.items
+  const agentCommands = native && commandModel ? sessionCommands ?? commandModel.capabilities?.commands ?? [] : commands.items
+  const menuCommands = sideCommand ? [sideCommand, ...agentCommands.filter(command => command.name.toLowerCase() !== "side")] : agentCommands
   const queued = session.queued
   const sameTarget = queued?.modelId === memberModel && queued?.computerId === computer?.id &&
     queued?.participantId === selectedId && queued?.agentMode === agentMode
@@ -124,7 +139,16 @@ export function AssistantWorkspace({ computer, openDelegation, delegationCompute
     void send(queued.prompt, undefined, undefined, true)
   }, [queued, sameTarget, participantReady, updatingFiles, running, lastTurn, edit, send, runner])
   function submit() {
-    if (canSend) void send(session.draft)
+    if (deviceMention) {
+      if (!allowDelegation) return
+      if (deviceMentions.length !== 1) { toast("Choose one computer per delegated task.", true); return }
+      const { start, name: computerId, token } = deviceMention
+      const before = session.draft.slice(0, start)
+      const after = session.draft.slice(start + token.length)
+      const task = (before && /[ \t]$/.test(before) ? before + after.replace(/^[ \t]/, "") : before + after).trim()
+      if (!task) { toast("Describe the task to delegate.", true); return }
+      setDelegation({ draft: session.draft, task, computerId, open: true })
+    } else if (canSend) void send(session.draft)
     else if (maySteer && !steering && session.draft.trim() && lastTurn && runner?.steer) {
       const draft = session.draft
       setSteering(true)
@@ -153,12 +177,9 @@ export function AssistantWorkspace({ computer, openDelegation, delegationCompute
     </div>
   </header>
 
-  const controls = (runner?.team || createSideChat || openDelegation) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
+  const controls = (runner?.team || (childTask && openDelegation)) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
     <div className="chat-control-actions">
       {childTask && openDelegation && <Button type="button" size="xs" variant="ghost" onClick={() => openDelegation(childTask.parentThreadId)}>Open parent chat</Button>}
-      {!childTask && openDelegation && runner?.delegations && !sideChat && lastTurn && <DelegateButton runner={runner} directory={directory} threadId={session.id} computerId={computer?.id} modelId={memberModel} />}
-
-      {createSideChat && <Button type="button" variant="ghost" size="xs" onClick={() => createSideChat(memberModel ?? models[0]?.id)}>Open side chat</Button>}
       {runner?.team && <TeamPanel access={runner.team} threadId={session.id} />}
     </div>
   </div>
@@ -167,29 +188,46 @@ export function AssistantWorkspace({ computer, openDelegation, delegationCompute
     ? "The original session is unavailable. Select another agent to reply."
     : !historyOnlyAcp && runner?.models && !memberModel && session.modelId
       ? "The selected model is unavailable on this computer. Choose a model." : undefined)
+  const draftStatus = deviceMention && !allowDelegation ? "Send a turn in a supported parent chat before delegating." : undefined
+  const reviewDelegation = Boolean(deviceMention && allowDelegation)
+  const executionLabel = deviceMention
+    ? `Delegates to ${delegationComputerName?.(deviceMention.name) ?? runner?.computerName?.(deviceMention.name) ?? deviceMention.name}`
+    : `${running ? "Running on" : "Runs on"} ${executionHost}`
   const composer = historyOnlyAcp ? <div className="composer-position">
     <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
   </div> : <div className="composer-position">
     {runtimeRequests}
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
     {blocked && <p role="status" className="mb-2 text-xs text-muted-foreground">{blocked}</p>}
+    {draftStatus && <p role="status" className="mb-2 text-xs text-muted-foreground">{draftStatus}</p>}
     {controls}
+    {delegation && runner && <DelegationDialog key={delegation.draft} runner={runner} directory={directory} threadId={session.id}
+      computerId={delegation.computerId} modelId={memberModel && modelRunsOn(memberModel, delegation.computerId) ? memberModel : undefined}
+      task={delegation.task} open={delegation.open}
+      close={() => setDelegation({ ...delegation, open: false })}
+      complete={() => {
+        if (session.draft === delegation.draft) edit({ draft: "" })
+        setDelegation(undefined)
+      }}
+      restoreFocus={() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus()} />}
     <div className="chat-composer">
       {queued && <div className="flex items-center gap-2 px-3 pt-2 text-xs">
         <span className="flex-1 truncate" title={queued.prompt}>Queued · {queued.prompt}</span>
         {!running && <Button type="button" size="xs" variant="ghost" onClick={() => edit({ draft: queued.prompt, queued: undefined })}>Restore to composer</Button>}
         <Button type="button" size="xs" variant="ghost" onClick={() => edit({ queued: undefined })}>Remove</Button>
       </div>}
-      <form aria-label="Prompt composer" onSubmit={(event) => {
+      <form ref={form} aria-label="Prompt composer" onSubmit={(event) => {
         event.preventDefault()
-        if (commands.submit) commands.submit()
+        if (steering) return
+        if (submitSide) sideCommand?.select()
+        else if (commands.submit && !deviceMention) commands.submit()
         else submit()
       }}>
-        <PromptMentions directory={directory} computers={runner?.computers} rows={2} aria-label="Prompt"
+        <PromptMentions directory={directory} computers={runner?.computers} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           commands={menuCommands} loadSkills={commandModel && commandModel?.capabilities?.skills && discoverSkills && skillModel ? loadSkills : undefined}
           autoFocus={sideChat && empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" : "Send a follow-up…"}
-          className="composer-input" value={session.draft} readOnly={steering}
+          value={session.draft} readOnly={steering}
           change={draft => edit({ draft })}
           onKeyDown={(event) => {
             const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
@@ -198,7 +236,7 @@ export function AssistantWorkspace({ computer, openDelegation, delegationCompute
             if (preferences.sendOn === "ctrlEnter" ? !modified : modified) return
             if (!canSend && !(mayQueue && !queued && session.draft.trim())) return
             event.preventDefault()
-            event.currentTarget.form?.requestSubmit()
+            form.current?.requestSubmit()
           }} />
         <InputGroupAddon align="block-end" className="composer-toolbar" role="group" aria-label="Prompt controls">
           {native ? <Select value={agentMode ?? "__default"} disabled={running}
@@ -214,14 +252,15 @@ export function AssistantWorkspace({ computer, openDelegation, delegationCompute
           <ModelPicker inline models={models} model={memberModel} disabled={running}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
-          <span className="composer-execution" title={`Execution on ${executionHost}`}>
-            <Icon icon={ComputerTerminal01Icon} size={14} /><span className="truncate">{running ? "Running on" : "Runs on"} {executionHost}</span>
+          <span className="composer-execution" title={executionLabel}>
+            <Icon icon={ComputerTerminal01Icon} size={14} /><span className="truncate">{executionLabel}</span>
           </span>
-          {mayQueue && (maySteer || !queued) && <Button size="xs" type="submit" variant="ghost" disabled={steering || !session.draft.trim()}>{maySteer ? "Send live" : "Queue"}</Button>}
+          {running && (reviewDelegation || submitSide) && <Button size="xs" type="submit" variant="ghost" disabled={!canSend}>{reviewDelegation ? "Review delegation" : "Send"}</Button>}
+          {mayQueue && !submitSide && (maySteer || !queued) && <Button size="xs" type="submit" variant="ghost" disabled={steering || !session.draft.trim()}>{maySteer ? "Send live" : "Queue"}</Button>}
           {running
             ? <InputGroupButton className="composer-action" size="icon-sm" variant="default" aria-label="Stop turn" title="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>
             : <InputGroupButton className="composer-action" size="icon-sm" variant="default" type="submit" disabled={!canSend}
-                title={runner ? "Send prompt" : "Runner disconnected"} aria-label="Send prompt"><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
+                title={deviceMention ? "Review delegation" : runner ? "Send prompt" : "Runner disconnected"} aria-label={deviceMention ? "Review delegation" : "Send prompt"}><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
         </InputGroupAddon>
       </form>
     </div>
