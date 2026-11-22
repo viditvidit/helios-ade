@@ -1,6 +1,5 @@
 import type { HubClient } from "./client"
 import { DeviceIcon } from "@/components/DeviceIcon"
-import { AgentIcon } from "@/components/AgentIcon"
 import type { DeviceCatalog } from "@/shared/devices"
 import { DeviceGithubSettings, useDeviceGithub } from "./DeviceGithubSettings"
 import { DeviceAgentSettings } from "./DeviceAgentSettings"
@@ -31,7 +30,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
       <DeviceIcon kind={device?.kind} className="size-4 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5"><span className="truncate text-sm font-medium">{host.name}</span><span className="truncate text-xs text-muted-foreground">{host.target}</span>
         <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {checking ? <><Spinner /><span>Checking agents…</span></> : check?.state === 'failed' ? 'Agent check failed' : device?.accounts.length ? <><AgentIcon agent="codex" compact size={14} /><span>Codex · {device.accounts.length} {device.accounts.length === 1 ? 'account' : 'accounts'}{device.status === 'unavailable' ? ' · Unavailable' : ''}</span></> : device?.status === 'unavailable' ? 'Agents unavailable' : device ? 'No Codex accounts found' : 'Agents not checked'}
+          {checking ? <><Spinner /><span>Checking agents…</span></> : check?.state === 'failed' ? 'Agent check failed' : device?.accounts.length ? <><span>{device.accounts.length} {device.accounts.length === 1 ? 'account' : 'accounts'}{device.status === 'unavailable' ? ' · Unavailable' : ''}</span></> : device?.status === 'unavailable' ? 'Agents unavailable' : device ? 'No agent accounts found' : 'Agents not checked'}
         </span>
         <span className="mt-1 wrap-anywhere text-xs text-muted-foreground">GitHub · {github.status}</span>
       </span>
@@ -40,10 +39,10 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
     </CollapsibleTrigger>
     <CollapsibleContent className="px-3 pb-3">
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>Codex {host.codexVersion??'not checked'}</span>{host.updateRequired&&<Button size="xs" disabled={busy} onClick={()=>void action('/hosts/update',{id:host.id})}>{updating?<Spinner />:<Icon icon={Download01Icon} data-icon="inline-start" />}Update to {host.requiredCodexVersion}</Button>}</div>
+        {host.codexVersion && <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>Codex {host.codexVersion??'not checked'}</span>{host.updateRequired&&<Button size="xs" disabled={busy} onClick={()=>void action('/hosts/update',{id:host.id})}>{updating?<Spinner />:<Icon icon={Download01Icon} data-icon="inline-start" />}Update to {host.requiredCodexVersion}</Button>}</div>}
         {host.updateRequired&&<p className="text-xs text-muted-foreground">Install the compatible version for Helios on this device. Your existing Codex installation is kept.</p>}
         {host.error&&!host.updateRequired&&<Alert variant="destructive"><AlertDescription>{host.error}</AlertDescription></Alert>}
-        {host.executorRestartRequired&&<Alert><AlertDescription>For compute-only connections, restart the remote executor. Device-owned agents connect automatically:<code className="break-all">{host.codex} exec-server --listen ws://127.0.0.1:{host.executorPort}</code></AlertDescription></Alert>}
+        {host.executorRestartRequired&&<Alert><AlertDescription>Restart this executor to recover an earlier run:<code className="break-all">{host.codex} exec-server --listen ws://127.0.0.1:{host.executorPort}</code></AlertDescription></Alert>}
         {host.passwordSaved && !changingPassword ? <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span className="text-muted-foreground">Password saved</span>
           <div className="flex gap-2"><Button size="xs" variant="outline" disabled={busy} onClick={()=>setChangingPassword(true)}>Replace password</Button><Button size="xs" variant="ghost" disabled={busy} onClick={()=>void action('/hosts/password',{id:host.id,password:''})}>Forget</Button></div>

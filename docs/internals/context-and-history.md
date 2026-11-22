@@ -34,7 +34,7 @@ The position advances after the runtime acknowledges context delivery. Native co
 
 The hub starts a scoped helper for providers that can use the context bridge. During an active run, `helios_context_read` can page through shared items by position or read a specific item by ID and offset. A parent side-chat relationship or a linked source in the same project lets the agent request that transcript. A link identifies the source even when several account homes contain the same native ID.
 
-The bridge also supplies Team operations, such as asking a read-only peer or, for the chat's lead, assigning bounded work. An expired or uncertain run loses access. On a device-owned run, the owning hub relays shared context calls through the coordinating hub, because the shared chat is stored there. Outstanding remote context calls can expire while disconnected, leaving the native agent with context it already received. [Context bridge](../../hub/contextMcp.ts) · [Device relay](../../hub/deviceRuns.ts)
+The bridge also lets any active parent agent delegate bounded work in its project and read the task status. An expired or uncertain run loses access. On a device-owned run, the owning hub relays shared context calls through the coordinating hub, because the shared chat is stored there. Outstanding remote context calls can expire while disconnected, leaving the native agent with context it already received. [Context bridge](../../hub/contextMcp.ts) · [Device relay](../../hub/deviceRuns.ts)
 
 ## Source discovery
 
@@ -56,4 +56,4 @@ The first managed reply to a linked Codex chat verifies the account home, native
 
 ACP replay instead loads a readable transcript. **Continue in a new Helios session** copies the visible history into a fresh chat. The provider opens a new native session at the first send with that retained history available to the context builder. A cloned chat and an imported source have separate Helios identities. Native tool results and attachments may be missing from the replay. [User steps for opening history](../user/agents-and-chats.md#open-linked-history)
 
-Next, [trace workspace selection and Team assignments](workspaces-and-team.md).
+Next, [trace workspace selection and delegated chats](workspaces-and-team.md).

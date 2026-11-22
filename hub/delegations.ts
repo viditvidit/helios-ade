@@ -41,6 +41,11 @@ export class Delegations {
       const task = this.child(id)
       return task ? { computerId: task.computerId, directory: task.directory, firstRunId: task.target.id } : undefined
     }
+    runtime.delegationPreparation = (directory, computerId) => {
+      const task = this.rows().find(task => task.checkout === directory && task.computerId === computerId &&
+        task.worktree && (task.state === "preparing" || (task.state === "uncertain" && !this.runtime.recordedRun(task.target.id))))
+      return task?.state === "preparing" || task?.state === "uncertain" ? task.state : undefined
+    }
     runtime.context.delegatedParent = id => this.child(id)?.parentThreadId
     runtime.delegationEvidence = id => this.rows().find(task => task.parent.id === id)?.result
     runtime.processDelegations = () => void this.tick()

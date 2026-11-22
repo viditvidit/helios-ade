@@ -22,7 +22,7 @@ The goal is to choose where work happens without leaving the project or rebuildi
 
 The titlebar computer selector routes files, diffs, Git operations, terminals, and previews to the selected checkout. A named computer also selects the execution target for the next turn using an account on that device. **Follow active agent** uses the participant's resolved computer for follow-up turns and shows its actual working folder, including a worker worktree. **This computer** shows the original local checkout.
 
-Make switching seamless at the workspace level while preserving execution ownership: existing runs retain their recorded account, computer, and folder. Each checkout has its own branch, files, and uncommitted changes. Switching views does not synchronize files or migrate a native session. Use Git to share committed work, or the reviewed worker-patch workflow to integrate contributions. An unavailable computer must remain visibly unavailable rather than silently falling back to local execution. Setup and current routing are documented in the [device guide](docs/device-workspaces.md).
+Make switching seamless at the workspace level while preserving execution ownership: existing runs retain their recorded account, computer, and folder. Each checkout has its own branch, files, and uncommitted changes. Switching views does not synchronize files or migrate a native session. Use Git to share committed work and integrate delegated changes. An unavailable computer must remain visibly unavailable rather than silently falling back to local execution. Setup and current routing are documented in the [device guide](docs/device-workspaces.md).
 
 ### Bring subscriptions on either computer
 
@@ -39,13 +39,11 @@ Linked local or SSH source chats retain their original history and provenance. I
 
 ### Orchestration and parallel work
 
-Independent chats can run alongside one another. Within a shared chat, the first participant is the lead. Users assign work through **Team**, and the lead can use the context bridge to assign bounded tasks to existing workers and inspect team status. Participants can also send explicitly addressed, read-only peer questions. Peer messages are for consultation; code-writing work uses assignments.
+Delegate bounded work through **Delegate** or the context bridge. Each delegation creates a linked chat with its own account, native session, run receipt, and checkout. Use the selected checkout or an explicit Git worktree. Transfer code with Git before delegating work that depends on changes from another computer.
 
-The current scheduler admits up to three active or uncertain runs per hub, protects a participant from overlapping runs, and prevents conflicting writers in the same workspace. Contributor assignments wait for an ordinary active turn in their chat to finish, then eligible workers can run in parallel in isolated worktrees. Parallelism means separate execution workspaces, not several agents editing the same checkout unchecked.
+The hub admits up to three active or uncertain runs and prevents conflicting writers in the same workspace. Reconnect observes existing work. A settled child adds an attributed result and queues one continuation on the saved parent route. Hold continuation if the route or originating run needs attention.
 
-Local and device-owned workers support isolated contributor worktrees and reviewed integration. Preserve the account and execution ownership of each path and surface unavailable devices. Team assignments use the selected or followed computer as the integration destination. Repeat assignments and peer questions use the worker's recorded computer and worktree.
-
-Completed worker changes are captured for **Review result**. **Integrate reviewed changes** applies the approved patch to the index of a clean destination at the recorded base revision. Diverged destinations require manual integration, with the worker checkout retained. Keep assignments, approvals, results, and durable run receipts attached to the chat so reconnecting resumes observation of the original work rather than launching it again.
+**Previous Team work** preserves inspection, cancellation, review, and recovery for existing assignments. Integrate an approved legacy patch only into a clean destination at the recorded base. Preserve the worker checkout for manual integration.
 
 ## Engineering rules — apply before writing code
 
@@ -65,7 +63,7 @@ Each harness owns its native sessions and provider execution. The hub owns manag
 - **Codex routing.** Set the turn's execution environment and workspace root from the resolved checkout, including when resuming a native session.
 - **Recovery.** Persist intent before dispatch and preserve run IDs on reconnect. Keep approvals, cancellation, and workspace operation receipts tied to the original run. Queued follow-ups wait for temporary admission contention and remain held when their previous turn has an uncertain outcome. Inspect uncertain outcomes before reconciliation. Never replay an uncertain turn or Git operation automatically.
 - **Data ownership.** Keep provider credentials and source histories in their original stores. The hub persists managed chat state and keeps large results in its artifact store. Read saved transcripts through the orchestration store, including when preparing side-chat context. Shared context carries bounded, attributed excerpts and keeps the current request distinct from quoted history.
-- **Integration.** Keep worker edits in their worktree until review. Integrate the approved patch only into a clean destination at the recorded base. Preserve the worker checkout when changes need manual integration.
+- **Integration.** Preserve explicit worktrees for inspection and Git integration. Legacy approved patches require a clean destination at the recorded base.
 
 Read the [hub README](hub/README.md) before changing execution, account routing, storage, recovery, or SSH packaging.
 

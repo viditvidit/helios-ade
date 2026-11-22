@@ -16,7 +16,7 @@ Open **Settings → Agents** and choose **This computer** or a connected device.
 
 For capabilities, executable overrides, supported versions, and authentication methods, use the [hub account reference](../../hub/README.md#accounts-and-source-chats) and [Cursor and Antigravity setup](../../hub/README.md#cursor-and-antigravity).
 
-On a connected Linux computer, a device-owned account runs with credentials and native history on Linux. **Use local account** keeps the Codex login and session on the hub and sends file and tool operations to the Linux checkout through the Codex executor. [Set up a device](../device-workspaces.md#connect-and-map-a-project)
+On a connected Linux computer, a device-owned account runs with credentials and native history on Linux. [Set up a device](../device-workspaces.md#connect-and-map-a-project)
 
 ## Set a project default
 
@@ -30,7 +30,7 @@ The project default is stored with the account as well as the model. If a differ
 
 | What you see | What to check |
 | --- | --- |
-| An expected provider or model is missing from the picker | Confirm the computer in the titlebar and the account under **Agents**. Refresh detection or finish sign-in. On a device using a local account, the executor route offers compatible Codex models. |
+| An expected provider or model is missing from the picker | Confirm the computer in the titlebar and the account under **Agents**. Refresh detection or finish sign-in. |
 | The project default says **Default unavailable** | Check that the saved account still exists on the selected computer and still offers that model. Keep the draft and choose another option in the composer. |
 | Two participants use the account you want | Keep the current participant when it is the one you intend to resume. If Helios asks you to choose, select the participant with the native conversation you need. |
 | The model works, but a mode or command is absent | Modes, effort, Fast, and provider commands depend on the active account's capabilities and the execution route. The model picker and composer show the controls Helios can use. |

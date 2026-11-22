@@ -36,7 +36,7 @@ export class DeviceWorkbench {
   }
   async operation(input: Scope & { id?: string; directory: string; command: string; [key: string]: unknown }) {
     const location = this.target(input)
-    if (input.command === 'project_git_action' && (this.runtime.workspaceActive(input.directory) || this.runtime.workspaceLocked(input.directory) || this.runtime.view().runs.some(run => activeRun(run.state) && run.hostId === location.hostId && run.executionDirectory === location.directory))) throw new Error('Stop or reconcile active workspace work before changing Git state')
+    if (input.command === 'project_git_action' && (this.runtime.workspaceActive(input.directory) || this.runtime.workspaceLocked(input.directory) || this.runtime.workspaceActive(location.directory, false, location.hostId))) throw new Error('Stop or reconcile active workspace work before changing Git state')
     return this.hosts.at(location, input)
   }
   preview(input: Scope & { url: string }) { return this.hosts.preview(this.target(input).hostId, input.url) }

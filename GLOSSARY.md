@@ -21,5 +21,8 @@ One managed execution of an agent turn. It has a specific participant, account, 
 **Handoff**
 The attributed context a participant receives from work already recorded in the shared chat.
 
+**Delegated chat**
+A linked chat with its own run and checkout that returns a result to its parent.
+
 **Linked history**
 A source conversation Helios associates with a project. The source retains its original account and session identity.
