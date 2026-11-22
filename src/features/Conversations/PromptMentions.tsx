@@ -55,13 +55,13 @@ export function PromptMentions({ directory, computers, value, change, commands, 
   const [skills, setSkills] = useState<{ load: typeof loadSkills; entries?: Skill[]; error?: true }>()
   const prefix = caret === undefined || dismissed ? undefined : value.slice(0, caret)
   const mention = prefix === undefined ? null : /(?:^|\s)@((?:(?:file|folder):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
-  const slash = prefix === undefined || caret !== value.length ? null : /^[ \t]*\/([\w.:-]*)$/.exec(prefix)
-  const skillTag = prefix === undefined || !loadSkills ? null : /(?:^|\s)\$([\w.:-]*)$/.exec(prefix)
-  const trigger = mention ?? slash ?? skillTag
+  const slash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
+  const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
+  const trigger = mention ?? (commandSlash || loadSkills ? slash : null)
   const skillList = skills?.load === loadSkills ? skills : undefined
   const query = mention?.[1] ?? ""
   const filter = /^(device|file|folder):/.exec(query)?.[1]
-  const wantSkills = Boolean((skillTag || slash || (mention && !filter)) && loadSkills)
+  const wantSkills = Boolean(slash && loadSkills)
   const quoted = query.slice(filter ? filter.length + 1 : 0).startsWith('"')
   const term = query.slice((filter ? filter.length + 1 : 0) + Number(quoted))
   const needle = term.toLowerCase()
@@ -81,7 +81,7 @@ export function PromptMentions({ directory, computers, value, change, commands, 
     .filter(entry => filter !== "file" || !entry.directory)
     .slice(0, 8)
   const options: Option[] = [
-    ...(slash ? (commands ?? []).filter(command => command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
+    ...(commandSlash ? (commands ?? []).filter(command => command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
       label: "/" + command.name, path: "", detail: command.description,
       icon: <Icon icon={CommandLineIcon} size={14} />, token: "/" + command.name, select: command.select,
     })) : []),
@@ -91,7 +91,7 @@ export function PromptMentions({ directory, computers, value, change, commands, 
     })),
     ...(wantSkills ? (skillList?.entries ?? [])
       .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i)
-        .filter(skill => skill.name.toLowerCase().includes((skillTag?.[1] ?? slash?.[1] ?? needle).toLowerCase())).slice(0, 12).map(skill => {
+        .filter(skill => skill.name.toLowerCase().includes((slash?.[1] ?? "").toLowerCase())).slice(0, 12).map(skill => {
         const separator = skill.name.lastIndexOf(":")
         return { label: skill.name.slice(separator + 1), author: separator > 0 ? skill.name.slice(0, separator) : undefined,
           path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} />, token: "$" + skill.name }
@@ -152,7 +152,7 @@ export function PromptMentions({ directory, computers, value, change, commands, 
 
   return <>
     {trigger && <div className="prompt-mentions">
-      <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : skillTag ? "Skills" : "File, folder, skill, and device mentions"}>
+      <div id={id} role="listbox" aria-label={commandSlash ? "Commands and skills" : slash ? "Skills" : "File, folder, and device mentions"}>
         {options.map((option, position) => <div
           id={`${id}-${position}`} key={option.token} ref={index === position ? selectedOption : undefined}
           role="option" aria-selected={index === position}
