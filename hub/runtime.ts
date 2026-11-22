@@ -387,7 +387,10 @@ export class Runtime {
   workspaceActive(directory: string, readOnly = false, hostId?: string) {
     if (hostId) return [...this.runs.values()].some(run => activeRun(run.state) && run.hostId === hostId &&
       run.executionDirectory === directory && (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
-    return [...this.runs.values()].some(run => activeRun(run.state) && !run.hostId && (run.executionDirectory ?? run.request.directory) === realpathSync(directory) && (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
+    const checkout = realpathSync(directory)
+    return [...this.runs.values()].some(run => activeRun(run.state) && !run.hostId &&
+      (run.executionDirectory ?? realpathSync(run.request.directory)) === checkout &&
+      (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
   }
   async skillCatalog(accountId: string, directory: string, forceReload = false) {
     if (typeof directory !== "string" || !directory.startsWith("/") || !this.accounts().some(account => account.id === accountId)) throw new Error("Select an available Codex account and workspace")
@@ -471,7 +474,7 @@ export class Runtime {
       if (source?.archive && candidate.nativeId === source.native_id && (device?.hostId ?? "local") !== source.host) return false
       const previous = previousRuns.find(run => run.participantId === candidate.id)
       if (!previous) return true
-      const folder = previous.runtimeHostId || !previous.hostId ? previous.executionDirectory ?? previous.request.directory : previous.request.directory
+      const folder = previous.runtimeHostId || !previous.hostId ? previous.executionDirectory ?? realpathSync(previous.request.directory) : realpathSync(previous.request.directory)
       return (previous.runtimeHostId ?? "local") === (device?.hostId ?? "local") && folder === physicalDirectory
     }, previousRuns.flatMap(run => run.participantId ? [run.participantId] : []), participantLabel(undefined, account.providerKind))
     if (operation?.kind === "compact" && !member.nativeId) throw new Error("Send a message before compacting this participant’s context")
