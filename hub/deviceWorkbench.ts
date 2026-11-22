@@ -16,6 +16,12 @@ export class DeviceWorkbench {
     store.db.exec('CREATE TABLE IF NOT EXISTS device_terminals(id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL)')
   }
   private target(input: Scope) {
+    const child = this.runtime.delegatedWorkspace(input.threadId)
+    if (child && child.computerId !== "local") {
+      if (input.hostId && input.hostId !== child.computerId) throw new Error("This delegated chat is bound to its recorded computer")
+      return { hostId: child.computerId, directory: child.directory }
+    }
+
     if (input.hostId) return this.devices.location(input.threadId, input.hostId)
     const members = this.runtime.participants.list(input.threadId)
     const member = input.participantId ? members.find(m => m.id === input.participantId) : members[0]

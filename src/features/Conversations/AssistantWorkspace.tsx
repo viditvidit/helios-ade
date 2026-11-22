@@ -8,6 +8,7 @@ import { MessageFiles } from "./MessageText"
 import { SourceImageContext } from "./ChatImage"
 import { PromptMentions } from "./PromptMentions"
 import { useComposerCommands } from "./useComposerCommands"
+import { DelegateButton, DelegationResults } from "./DelegationControls"
 import { TeamPanel } from "./TeamPanel"
 import { useParticipants } from "./useParticipants"
 import type { ReactNode } from "react"
@@ -33,6 +34,8 @@ const unavailableSourceImage = async (): Promise<string> => { throw new Error("S
 
 type Props = {
   computer?: import("@/shared/hosts").WorkspaceComputer
+  openDelegation?: (id: string) => void
+  delegationComputerName?: (id: string) => string
   teamComputer?: Props["computer"]
   directory: string
   branch?: string
@@ -60,7 +63,7 @@ type Props = {
   isSideChat?: boolean
 }
 
-export function AssistantWorkspace({ computer, teamComputer = computer, directory, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
+export function AssistantWorkspace({ computer, teamComputer = computer, openDelegation, delegationComputerName, directory, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, recent, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
@@ -94,7 +97,10 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
   const native = selectedModel?.providerKind === "cursor" || selectedModel?.providerKind === "antigravity"
   const nativeModes = selectedModel?.capabilities?.modes ?? []
   const agentMode = nativeModes.some(mode => mode.id === session.agentMode) ? session.agentMode : undefined
-  const canRun = !!runner && participantReady && !running && !updatingFiles
+  const delegationViews = runner?.delegations?.views() ?? []
+  const childTask = delegationViews.find(task => task.child.id === session.id)
+  const childTasks = delegationViews.filter(task => task.parentThreadId === session.id)
+  const canRun = !!runner && (!childTask || session.turns.length > 0) && computer?.available !== false && participantReady && !running && !updatingFiles
   const sideChat = Boolean(isSideChat || session.parentThreadId)
   const commandModel = computer?.available === false ? undefined :
     selectedModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId) : undefined)
@@ -150,8 +156,11 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
     </div>
   </header>
 
-  const controls = (runner?.team || createSideChat) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
+  const controls = (runner?.team || createSideChat || openDelegation) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
     <div className="chat-control-actions">
+      {childTask && openDelegation && <Button type="button" size="xs" variant="ghost" onClick={() => openDelegation(childTask.parentThreadId)}>Open parent chat</Button>}
+      {!childTask && openDelegation && runner?.delegations && !sideChat && lastTurn && <DelegateButton runner={runner} directory={directory} threadId={session.id} computerId={computer?.id} modelId={memberModel} />}
+
       {createSideChat && <Button type="button" variant="ghost" size="xs" onClick={() => createSideChat(memberModel ?? models[0]?.id)}>Open side chat</Button>}
       {runner?.team && <TeamPanel access={runner.team} threadId={session.id} members={participants.members} computerId={teamComputer?.available === false ? undefined : teamComputer?.id ?? (runner.computerFor ? undefined : "local")} />}
     </div>
@@ -165,6 +174,7 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
     <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
   </div> : <div className="composer-position">
     {runtimeRequests}
+    {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
     {blocked && <p role="status" className="mb-2 text-xs text-muted-foreground">{blocked}</p>}
     {controls}
     <div className="chat-composer">
@@ -241,6 +251,7 @@ export function AssistantWorkspace({ computer, teamComputer = computer, director
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} />
         </SourceImageContext.Provider></MessageFiles.Provider>
+        {openDelegation && runner?.delegations && <DelegationResults access={runner.delegations} tasks={childTasks} open={openDelegation} models={runner.models} computerName={delegationComputerName} />}
         {sourceLoading && !session.turns.length && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />
           <span>Loading linked conversation…</span>
