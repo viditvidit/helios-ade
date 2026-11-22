@@ -124,8 +124,8 @@ export class Runtime {
             if (!device) throw new Error("This follow-up used a retired executor route. Send it again with an account on the destination computer.")
             if (this.devices!.connection(device.hostId).status !== "connected") throw new Error("The original computer is unavailable.")
           }
-          const directory = this.delegatedWorkspace(request.threadId)?.directory ?? (request.computerId === "local" ? realpathSync(request.directory) :
-            this.devices!.location(request.threadId, request.computerId!).directory)
+          const directory = this.delegatedWorkspace(request.threadId)?.directory ?? (request.computerId === "local" ? realpathSync(request.projectFolder === undefined ? request.directory : this.store.threadFolder(request.threadId, "local", request.projectFolder)) :
+            this.devices!.location(request.threadId, request.computerId!, request.projectFolder).directory)
           if (directory !== checkout) throw new Error("The original checkout changed. Send a new follow-up to the selected workspace.")
           const participant = this.participants.list(request.threadId).find(member => member.id === request.participantId)
           if (!participant || participant.accountId !== request.modelId.split("/")[0]) throw new Error("The original participant is unavailable.")
@@ -387,7 +387,7 @@ export class Runtime {
     const result = await rpc.inspect<{ data: { cwd: string; skills: { name: string; description: string; path: string; enabled: boolean }[] }[] }>("skills/list", { cwds: [cwd], forceReload }, Date.now() + 15_000)
     return result.data.find(entry => entry.cwd === cwd)?.skills.filter(skill => skill.enabled) ?? []
   }
-  async skills(input: { threadId: string; modelId: string; computerId?: string }) {
+  async skills(input: { threadId: string; modelId: string; computerId?: string; projectFolder?: string }) {
     if (typeof input.threadId !== "string" || typeof input.modelId !== "string") throw new Error("Select a chat and model")
     const project = this.store.db.prepare("SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!project) throw new Error("Save the chat before loading skills")
@@ -396,16 +396,17 @@ export class Runtime {
     if (device) {
       if (input.computerId && input.computerId !== device.hostId) throw new Error("Select the computer that owns this account")
       if (this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
-      const { directory } = this.devices!.location(input.threadId, device.hostId)
+      const { directory } = this.devices!.location(input.threadId, device.hostId, input.projectFolder)
       return this.devices!.call<import("../src/shared/runner.ts").Skill[]>(device.hostId, "/device/skills", { accountId: device.accountId, directory })
     }
     if (input.computerId ? input.computerId !== "local" : this.executionHosts?.location(input.threadId)) throw new Error("Skill discovery is unavailable for remote execution using a local account")
-    return (await this.skillCatalog(account, String(project.directory), true)).map(({ name, description }) => ({ name, description }))
+    return (await this.skillCatalog(account, this.delegatedWorkspace(input.threadId)?.directory ?? this.store.threadFolder(input.threadId, "local", input.projectFolder), true)).map(({ name, description }) => ({ name, description }))
   }
   start(input: RunRequest, assignment?: Assignment, injectedContext?: string, deviceSideChat = false, parentRunId?: string) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
     if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
     if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
+    if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) throw new Error("Invalid project folder")
     const operation = input.operation
     if (operation !== undefined && (!operation || !["compact", "review", "goal"].includes(operation.kind) || assignment)) throw new Error("Invalid chat command")
     if (operation?.kind === "goal" && input.prompt.length > 4000) throw new Error("Keep the goal within 4,000 characters")
@@ -416,26 +417,26 @@ export class Runtime {
     if (previous) { if (this.store.orchestration.receipt(input.id) !== this.runDigest(input)) throw new Error("Run identity reused"); return this.view() }
     if ([...this.runs.values()].filter(r => activeRun(r.state)).length >= 3) throw new AdmissionBusyError("Three runs are already active or awaiting reconciliation")
     const thread = this.store.db.prepare("SELECT p.directory,t.data FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
-    if (!thread || (!assignment && realpathSync(String(thread.directory)) !== realpathSync(input.directory))) throw new Error("Save this thread in its project before running")
+    if (!thread || (!assignment && thread.directory !== input.directory && realpathSync(String(thread.directory)) !== realpathSync(input.directory))) throw new Error("Save this thread in its project before running")
     const sideChat = deviceSideChat || Boolean(JSON.parse(String(thread.data)).parentThreadId)
-    const source = this.store.db.prepare("SELECT archive,native_id,host,home FROM imports WHERE thread_id=?").get(input.threadId)
+    const source = this.store.db.prepare("SELECT archive,native_id,host,home,source_directory FROM imports WHERE thread_id=?").get(input.threadId)
     const accountId = input.modelId.split("/")[0]
     const device = accountDevice(accountId)
     let execution: { hostId: string; directory: string } | undefined
     if (input.computerId === undefined) {
-      execution = device ? this.devices!.location(input.threadId, device.hostId) : undefined
+      execution = device ? this.devices!.location(input.threadId, device.hostId, input.projectFolder) : undefined
     } else {
       const host = input.computerId === "local" ? undefined : this.executionHosts?.host(input.computerId)
       if (input.computerId !== "local" && !host) throw new Error("Selected computer unavailable")
       const accountHost = host?.id
       if (device?.hostId !== accountHost) throw new Error("Select an account on the computer where this turn will run.")
-      if (host) execution = this.devices!.location(input.threadId, host.id)
+      if (host) execution = this.devices!.location(input.threadId, host.id, input.projectFolder)
     }
     const delegated = this.delegatedWorkspace(input.threadId)
     if (delegated && delegated.computerId !== (device?.hostId ?? "local")) throw new Error("This delegated chat is bound to its original computer")
     if (delegated && input.id !== delegated.firstRunId && !this.runs.has(delegated.firstRunId)) throw new Error("Wait for the delegated task to start first")
     if (delegated && !device && realpathSync(delegated.directory) !== delegated.directory) throw new Error("The delegated workspace moved")
-    const physicalDirectory = delegated?.directory ?? (execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? realpathSync(input.directory))
+    const physicalDirectory = delegated?.directory ?? (execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? realpathSync(input.projectFolder === undefined ? input.directory : this.store.threadFolder(input.threadId, "local", input.projectFolder)))
     if (device && (operation || input.serviceTier || sideChat) && this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
     const preparation = this.delegationPreparation(physicalDirectory, device?.hostId ?? "local")
     if (preparation === "uncertain") throw new Error("Reconcile the worktree preparation before starting another turn")
@@ -475,11 +476,12 @@ export class Runtime {
       if (latest?.hostId && !latest.runtimeHostId) throw new Error("Send a message on This computer before running this command locally")
     }
     const originalNativeId = source?.archive && member.nativeId === source.native_id ? member.nativeId : undefined
-    if (originalNativeId && (device?.hostId ?? "local") !== source?.host) throw new Error("Select the original session’s computer and account")
+    if (originalNativeId && ((device?.hostId ?? "local") !== source?.host ||
+      (source?.source_directory && source.source_directory !== physicalDirectory))) throw new Error("Select the original session’s computer, folder, and account")
     if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
-    const run: StoredRun = { parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+    const run: StoredRun = { parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, providerKind: account.providerKind, senderName: assignment?.senderName, prompt: input.prompt, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
@@ -500,7 +502,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     if (run.runtimeHostId) {
       const device = accountDevice(run.accountId)!
       const input: DeviceRun = { parentRunId: run.parentRunId, coordinatorId: this.store.hubId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
-        request: { ...run.request, computerId: "local", participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
+        request: { ...run.request, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)
       const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/runs", input)
       this.acceptDevice(run.runtimeHostId, result)

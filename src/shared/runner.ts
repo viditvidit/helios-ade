@@ -37,11 +37,11 @@ export interface WorkspaceRunner {
   queueFollowUp?: (id: string, runId: string, prompt: string) => Promise<void>
   steer?: (request: import("./runtime.js").SteerRequest) => Promise<void>
   stop?: (threadId: string) => Promise<void>
-  skills?: (threadId: string, modelId: string, computerId?: string) => Promise<Skill[]>
+  skills?: (threadId: string, modelId: string, computerId?: string, projectFolder?: string) => Promise<Skill[]>
   modelCatalogReady?: boolean
   models?: readonly Model[]
   run(
-    request: { computerId?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; fast?: boolean; operation?: ChatOperation },
+    request: { computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; fast?: boolean; operation?: ChatOperation },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }

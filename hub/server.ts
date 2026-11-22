@@ -7,6 +7,7 @@ import { Devices } from "./devices.ts"
 import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
 import { activeRun } from "../src/shared/runtime.ts"
 import { createServer } from "node:http"
+import { realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { createHash, timingSafeEqual } from "node:crypto"
@@ -35,7 +36,7 @@ const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https:/
 const store = new Store(directory)
 const hosts = new Hosts(store)
 const github = new DeviceGithub(hosts)
-const previews = new PreviewShares(hosts)
+const previews = new PreviewShares(hosts, store)
 const devices = new Devices(store, hosts)
 hosts.connected = id => devices.discover(id)
 const runtime = new Runtime(store, directory, hosts, devices)
@@ -51,9 +52,9 @@ async function delegationTool(caller: { threadId: string; id: string }, input: {
     return delegations.start({ ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.start>[0], caller.id)
   }
   if (input.tool === "helios_delegation_status") {
-    const mapped = store.db.prepare("SELECT w.host_id AS hostId FROM device_workspaces w JOIN threads t ON w.project_id=t.project_id WHERE t.id=?").all(caller.threadId)
+    const projectId = String(store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(caller.threadId)?.project_id ?? "")
     const catalog = await runtime.catalog()
-    const targets = [{ id: "local", name: "This computer" }, ...hosts.hosts().filter(host => mapped.some(row => row.hostId === host.id))]
+    const targets = [{ id: "local", name: "This computer" }, ...hosts.hosts().filter(host => store.projectFolders(projectId, host.id).length)]
     return { delegations: delegations.list(caller.threadId), targets: targets.map(target => ({
       id: target.id, name: target.name, models: catalog.models.filter(model => modelRunsOn(model.id, target.id)).map(model => ({ id: model.id, name: model.name, account: model.provider })),
     })) }
@@ -94,7 +95,7 @@ const server = createServer(async (request, response) => {
     let result: unknown
     if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: deviceTerminals.active() || deviceService.busy() || runtime.agentSetup.active() || runtime.view().runs.some(r => activeRun(r.state)) }
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
-    else if (request.method === "GET" && url.pathname === "/devices") result = devices.catalog()
+    else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check() : devices.catalog()
     else if (request.method === "GET" && url.pathname === "/runtime") {
       const after = Number(url.searchParams.get("after") ?? 0)
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
@@ -115,7 +116,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/context/team", "/team/action", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/context/team", "/team/action", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -128,6 +129,15 @@ const server = createServer(async (request, response) => {
         const input = JSON.parse(body.toString("utf8"))
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
+          case "/project/folder": {
+            if (typeof input.hostId !== "string" || typeof input.directory !== "string" || input.directory.includes("\0") || (!input.directory.startsWith("/") && !(input.hostId !== "local" && input.directory.startsWith("~/")))) throw new Error("Choose a computer and enter an absolute folder path")
+            if (input.hostId === "local") {
+              const directory = await realpath(input.directory)
+              if (!(await stat(directory)).isDirectory()) throw new Error("Choose an existing directory")
+              result = { directory }
+            } else result = await devices.verifyFolder(input.hostId, input.directory)
+            break
+          }
           case "/project/previews/start": result = previews.start(input); break
           case "/project/previews/stop": result = previews.stop(input.directory, input.id); break
           case "/devices/connect": result = await devices.connect(input.hostId); break
@@ -202,6 +212,7 @@ const server = createServer(async (request, response) => {
           }
           case "/workspace": result = store.save(input); break
           case "/accounts": result = await runtime.addAccount(input.name, input.kind, input.hostId, input.key); break
+          case "/imports/preview": result = await history.preview(input); break
           case "/imports/sync": result = await history.sync(input); break
           case "/device/imports/discover": result = await history.discover(input.accountId, input.cwd); break
           case "/device/imports/read": result = await history.replay(input.accountId, input.cwd, input.nativeId); break

@@ -5,7 +5,7 @@ import type { Hosts } from './hosts.ts'
 import { activeRun } from '../src/shared/runtime.ts'
 import { accountDevice } from '../src/shared/devices.ts'
 
-type Scope = { threadId: string; participantId?: string; modelId?: string; hostId?: string }
+type Scope = { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string }
 export class DeviceWorkbench {
   private store: Store
   private runtime: Runtime
@@ -22,7 +22,7 @@ export class DeviceWorkbench {
       return { hostId: child.computerId, directory: child.directory }
     }
 
-    if (input.hostId) return this.devices.location(input.threadId, input.hostId)
+    if (input.hostId) return this.devices.location(input.threadId, input.hostId, input.projectFolder)
     const members = this.runtime.participants.list(input.threadId)
     const member = input.participantId ? members.find(m => m.id === input.participantId) : members[0]
     if (input.participantId && !member) throw new Error('Selected participant unavailable')
@@ -31,8 +31,8 @@ export class DeviceWorkbench {
     const run = runs.findLast(r => activeRun(r.state)) ?? runs.at(-1)
     const hostId = device?.hostId ?? run?.hostId
     if (!hostId) throw new Error('The participant has no remote workspace')
-    const location = this.devices.location(input.threadId, hostId)
-    return { hostId, directory: run?.hostId === hostId ? run.executionDirectory ?? location.directory : location.directory }
+    if (run?.hostId === hostId && run.executionDirectory) return { hostId, directory: run.executionDirectory }
+    return this.devices.location(input.threadId, hostId)
   }
   async operation(input: Scope & { id?: string; directory: string; command: string; [key: string]: unknown }) {
     const location = this.target(input)
