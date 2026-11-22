@@ -1,19 +1,21 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react"
-import type { ClipboardEvent, ComponentProps, RefObject } from "react"
+import type { ClipboardEvent, ComponentProps, KeyboardEvent, RefObject } from "react"
 import { createPortal } from "react-dom"
 import { PromptTokenLabel } from "./PromptTokenLabel"
 import { promptTokens, type PromptToken } from "./promptTokens"
 
-function editorText(root: Node): string {
+function editorText(root: Node, tokenRange?: (start: number, end: number) => void, offset = 0): string {
   let text = ""
   let afterBlock = false
   for (const node of root.childNodes) {
     if (node instanceof HTMLElement && node.hasAttribute("data-token")) {
       if (afterBlock) text += "\n"
-      text += node.dataset.token
+      const token = node.dataset.token!
+      tokenRange?.(offset + text.length, offset + text.length + token.length)
+      text += token
     } else if (node instanceof HTMLDivElement || node instanceof HTMLParagraphElement) {
       if (text || afterBlock) text += "\n"
-      text += editorText(node)
+      text += editorText(node, tokenRange, offset + text.length)
     } else {
       if (afterBlock) text += "\n"
       if (node instanceof HTMLBRElement) {
@@ -34,7 +36,9 @@ function editorSelection(editor: HTMLElement) {
   const contents = prefix.cloneContents()
   if (selection.anchorNode?.childNodes[selection.anchorOffset - 1] instanceof HTMLBRElement &&
       selection.anchorNode.childNodes[selection.anchorOffset] !== undefined) contents.append(document.createTextNode(""))
-  return { caret: editorText(contents).length, selection }
+  let lastToken: { start: number; end: number } | undefined
+  const beforeCaret = editorText(contents, (start, end) => { lastToken = { start, end } })
+  return { caret: beforeCaret.length, beforeCaret, selection, lastToken }
 }
 
 type Props = Pick<ComponentProps<"div">, "aria-label" | "aria-controls" | "aria-activedescendant" | "onKeyDown"> & {
@@ -49,7 +53,7 @@ type Props = Pick<ComponentProps<"div">, "aria-label" | "aria-controls" | "aria-
   readOnly?: boolean
 }
 
-export function PromptEditor({ field, nextCaret, value, change, track, computerName, placeholder, autoFocus, readOnly, ...props }: Props) {
+export function PromptEditor({ field, nextCaret, value, change, track, computerName, placeholder, autoFocus, readOnly, onKeyDown, ...props }: Props) {
   const [chips, setChips] = useState<{ host: HTMLSpanElement; mention: PromptToken }[]>([])
 
   useLayoutEffect(() => { if (autoFocus) field.current?.focus() }, [autoFocus, field])
@@ -93,7 +97,7 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
 
   function reportSelection(editor: HTMLDivElement) {
     const current = editorSelection(editor)
-    track(current?.selection.isCollapsed ? current.caret : undefined)
+    track(current?.selection.isCollapsed && current.lastToken?.end !== current.caret ? current.caret : undefined)
   }
   const trackSelection = useEffectEvent(() => {
     const editor = field.current
@@ -104,6 +108,21 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
     document.addEventListener("selectionchange", select)
     return () => document.removeEventListener("selectionchange", select)
   }, [])
+
+  function keyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!readOnly && event.key === "Backspace" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 &&
+        !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      const current = editorSelection(event.currentTarget)
+      const token = current?.lastToken
+      if (current?.selection.isCollapsed && token && /^[ \u00a0]?$/.test(current.beforeCaret.slice(token.end))) {
+        event.preventDefault()
+        nextCaret.current = token.start
+        change(current.beforeCaret.slice(0, token.start) + editorText(event.currentTarget).slice(current.caret))
+        return
+      }
+    }
+    onKeyDown?.(event)
+  }
 
   function copy(event: ClipboardEvent<HTMLDivElement>, cut = false) {
     const selection = editorSelection(event.currentTarget)?.selection
@@ -121,6 +140,7 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
         reportSelection(event.currentTarget)
         change(editorText(event.currentTarget))
       }}
+      onKeyDown={keyDown}
       onBlur={() => track()}
       onCopy={event => copy(event)}
       onCut={event => copy(event, true)} />
