@@ -2,7 +2,7 @@ import { terminalFolderKey } from "./workspaceAccess"
 import type { WorkspaceAccess } from '@/shared/hosts'
 import type { HubClient } from './client'
 
-export function deviceWorkspace(client: HubClient, scope: { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string }, hostId: string, identity: string): WorkspaceAccess {
+export function deviceWorkspace(client: HubClient, scope: { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string; projectDirectory?: string }, hostId: string, identity: string): WorkspaceAccess {
   const polls = new Map<string, { owner: number; timer: ReturnType<typeof setInterval> }>()
   const folderKey = scope.projectFolder && terminalFolderKey(scope.projectFolder)
   const terminalId = async (id: unknown) => `${id}_${scope.hostId ? `checkout_${hostId}${folderKey ? "-" + await folderKey : ""}` : scope.participantId ?? hostId}`

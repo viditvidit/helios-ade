@@ -12,4 +12,6 @@ The runtime client looks up enabled Codex skills for the composer and sends nati
 
 [ProjectAgentDefaults](ProjectAgentDefaults.tsx) stores an account-qualified default model per computer in the hub snapshot. The workspace client routes files, terminals, skills, and runs to the chosen folder. Imports checks available history when Settings opens. **Import chats** links that history to registered projects. The provider stays responsible for its source history.
 
+The device workspace carries the registered project identity for new-session drafts, so files, Git, terminals, and previews resolve the selected remote folder before the first turn creates a chat.
+
 The model catalog loads independently of saved chats. The composer checks model availability after the hub returns its first compatible catalog.

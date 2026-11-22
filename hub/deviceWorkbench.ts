@@ -5,7 +5,7 @@ import type { Hosts } from './hosts.ts'
 import { activeRun } from '../src/shared/runtime.ts'
 import { accountDevice } from '../src/shared/devices.ts'
 
-type Scope = { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string }
+type Scope = { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string; projectDirectory?: string }
 export class DeviceWorkbench {
   private store: Store
   private runtime: Runtime
@@ -22,7 +22,14 @@ export class DeviceWorkbench {
       return { hostId: child.computerId, directory: child.directory }
     }
 
-    if (input.hostId) return this.devices.location(input.threadId, input.hostId, input.projectFolder)
+    if (input.hostId) {
+      const thread = this.store.db.prepare('SELECT project_id FROM threads WHERE id=?').get(input.threadId)
+      if (thread) return this.devices.location(input.threadId, input.hostId, input.projectFolder)
+      if (!input.projectDirectory) throw new Error('Choose an available project folder on the selected computer')
+      const project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=? AND COALESCE(registration,'added')='added'").get(input.projectDirectory)
+      if (!project) throw new Error('Choose an available project folder on the selected computer')
+      return { hostId: input.hostId, directory: this.store.projectFolder(String(project.id), input.hostId, input.projectFolder) }
+    }
     const members = this.runtime.participants.list(input.threadId)
     const member = input.participantId ? members.find(m => m.id === input.participantId) : members[0]
     if (input.participantId && !member) throw new Error('Selected participant unavailable')

@@ -108,13 +108,17 @@ export class HubClient implements WorkspaceRunner {
       }
       return this.deviceWorkspaces.get(key)!
     }
-    const recordedLocal = !computer && this.runtime.runs.filter(run => run.threadId === threadId &&
-      (!participantId || run.participantId === participantId) && (!modelId || run.accountId === modelId.split("/")[0]) &&
-      run.turn.runState !== "failed").at(-1)
+    const previous = computer ? undefined : this.runtime.runs.filter(r => r.threadId === threadId && (!participantId || r.participantId === participantId)).at(-1)
+    const hostId = computer?.id ?? accountDevice(modelId?.split("/")[0] ?? previous?.accountId ?? "")?.hostId ?? previous?.hostId
     const saved = this.threadProjects.get(threadId)
-    const source = saved ? this.identities.get(saved)?.sources?.[threadId] : undefined
-    const localFolder = computer?.kind === "local" ? computer.projectFolder :
-      recordedLocal && !recordedLocal.hostId ? recordedLocal.executionDirectory : source?.sourceHost === "local" ? source.sourceDirectory : undefined
+    let localFolder = computer?.kind === "local" ? computer.projectFolder : undefined
+    if (!computer && !hostId) {
+      const recorded = this.runtime.runs.filter(run => run.threadId === threadId &&
+        (!participantId || run.participantId === participantId) && (!modelId || run.accountId === modelId.split("/")[0]) &&
+        run.turn.runState !== "failed").at(-1)
+      const source = saved ? this.identities.get(saved)?.sources?.[threadId] : undefined
+      localFolder = recorded && !recorded.hostId ? recorded.executionDirectory : source?.sourceHost === "local" ? source.sourceDirectory : undefined
+    }
     const project = computer?.projectDirectory ?? saved
     if (localFolder && project && localFolder !== project) {
       const key = `local-checkout:${project}:${localFolder}`
@@ -134,11 +138,9 @@ export class HubClient implements WorkspaceRunner {
       }
       return this.deviceWorkspaces.get(key)!
     }
-    const previous = this.runtime.runs.filter(r => r.threadId === threadId && (!participantId || r.participantId === participantId)).at(-1)
-    const hostId = computer?.id ?? accountDevice(modelId?.split("/")[0] ?? previous?.accountId ?? "")?.hostId ?? previous?.hostId
     if (!hostId) return this.workspace
     const key = computer ? `${threadId}:checkout:${hostId}:${computer.directory}` : `${threadId}:${participantId ?? ""}:${hostId}:${previous?.executionDirectory ?? "project"}`
-    if (!this.deviceWorkspaces.has(key)) this.deviceWorkspaces.set(key, deviceWorkspace(this, computer ? { threadId, hostId, projectFolder: computer.projectFolder } : { threadId, participantId, modelId }, hostId, key))
+    if (!this.deviceWorkspaces.has(key)) this.deviceWorkspaces.set(key, deviceWorkspace(this, computer ? { threadId, hostId, projectFolder: computer.projectFolder, projectDirectory: computer.projectDirectory } : { threadId, participantId, modelId }, hostId, key))
     return this.deviceWorkspaces.get(key)!
   }
   private remoteTerminals = new Set<string>()
