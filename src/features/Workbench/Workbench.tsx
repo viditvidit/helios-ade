@@ -138,8 +138,10 @@ export function Workbench({ directory, session, edit, workingTree, sideChats, re
     </TabsContent>
     {tabs.map(tab => {
       if (tab.kind === "file") return <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount={tab.directory ? undefined : true}>
-          <ProjectFile key={String(tab.staged)} directory={tab.directory ?? directory} path={tab.path} staged={tab.staged}
-            revision={tab.directory ? undefined : fileRevision(tab.path, tab.staged)} refreshKey={tab.directory ? 0 : workingTree.revision} />
+          <ProjectFile key={`${tab.staged}:${tab.fragment ?? ""}`} directory={tab.directory ?? directory} path={tab.path} staged={tab.staged}
+            revision={tab.directory ? undefined : fileRevision(tab.path, tab.staged)} refreshKey={tab.directory ? 0 : workingTree.revision}
+            fragment={active === tab.id ? tab.fragment : undefined} openFile={(path, fragment) =>
+              open({ id: uid(), kind: "file", path, directory: tab.directory, fragment })} />
         </TabsContent>
       if (active !== tab.id) return null
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined

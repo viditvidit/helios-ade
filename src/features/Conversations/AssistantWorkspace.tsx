@@ -126,8 +126,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const canSend = !steering && (submitSide || (deviceMention ? allowDelegation : Boolean(commands.submit) || canRun && !!session.draft.trim()))
   const discoverSkills = runner?.skills
   const skillModel = commandModel?.id
-  const skillComputer = computer?.id
-  const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer), [discoverSkills, session.id, skillModel, skillComputer])
+  const skillComputer = commandComputer?.id
+  const skillFolder = commandComputer?.projectFolder
+  const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer, skillFolder), [discoverSkills, session.id, skillModel, skillComputer, skillFolder])
   const maySteer = !!runner?.steer && selectedModel?.capabilities?.steer && running && lastTurn?.runState === "running" &&
     !deviceMention && !prompt.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
   const mayQueue = !deviceMention && (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
@@ -179,7 +180,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <HeliosMark cubesOnly size={88} loading={loading || running} monochrome={sideChat} />
     <h1>{sideChat ? "Side chat" : "Start a session"}</h1>
     <div className="session-metadata">
-      <span title={directory}><Icon icon={Folder01Icon} size={15} />{projectName(directory)}</span>
+      <span title={computer?.directory || directory}><Icon icon={Folder01Icon} size={15} />{projectName(computer?.directory || directory)}</span>
       {branch && <WorkspaceBranch branch={branch} />}
       <span><Icon icon={ComputerTerminal01Icon} size={14} />{workspaceAccess.label(directory)}</span>
     </div>
@@ -200,7 +201,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const reviewDelegation = Boolean(deviceMention && allowDelegation)
   const executionLabel = deviceMention && !mentionsCurrentComputer
     ? `Delegates to ${delegationComputerName?.(deviceMention.name) ?? runner?.computerName?.(deviceMention.name) ?? deviceMention.name}`
-    : `${running ? "Running on" : "Runs on"} ${executionHost}`
+    : `${running ? "Running on" : "Runs on"} ${executionHost}${!running && commandComputer?.directory ? " · " + projectName(commandComputer.directory) : ""}`
   const composer = historyOnlyAcp ? <div className="composer-position">
     <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
   </div> : <div className="composer-position">

@@ -21,7 +21,7 @@ export type Turn = {
 export type SidePanel = "changes" | "files" | "browser"
 
 export type WorkbenchTab =
-  | { id: string; kind: "file"; path: string; directory?: string; staged?: true }
+  | { id: string; kind: "file"; path: string; directory?: string; staged?: true; fragment?: string }
   | { id: string; kind: "browser"; url?: string }
   | { id: string; kind: "side-chat"; chatId: string }
   | { id: string; kind: "plan"; markdown: string }
@@ -167,7 +167,9 @@ export function uid() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16)).join("-")
 }
 
-export function projectName(directory: string) {
+export function projectName(project: string | Pick<Project, "directory" | "name">) {
+  if (typeof project !== "string" && project.name) return project.name
+  const directory = typeof project === "string" ? project : project.directory
   return directory.split(/[\\/]/).filter(Boolean).at(-1) ?? directory
 }
 

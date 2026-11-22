@@ -1,7 +1,7 @@
 import { common, createLowlight } from "lowlight"
 import dockerfile from "highlight.js/lib/languages/dockerfile"
 import { Markdown } from "@tanstack/markdown/react"
-import { useMemo } from "react"
+import { useLayoutEffect, useMemo, useRef } from "react"
 import type { ComponentPropsWithoutRef, ReactNode } from "react"
 import { CodeLines, markMatch } from "./CodeLines"
 import type { CodeLine, SourceMatch } from "./CodeLines"
@@ -96,13 +96,67 @@ const markdownComponents = {
       {tokens?.map((token, index) => renderToken(token, index, (value) => value)) ?? children}
     </code>
   },
-  a(props: ComponentPropsWithoutRef<"a">) {
-    return <a {...props} target={props.href?.startsWith("#") ? undefined : "_blank"} rel="noreferrer" />
-  },
 }
 
-export function FileMarkdown({ text }: { text: string }) {
-  return <article className="message-markdown file-markdown" tabIndex={0} aria-label="Markdown preview">
-    <Markdown components={markdownComponents}>{text}</Markdown>
+function markdownDestination(href: string, path: string) {
+  if (!href || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return
+  const [target, ...hash] = href.split("#")
+  try {
+    const fragment = decodeURIComponent(hash.join("#"))
+    const file = decodeURIComponent(target.split("?")[0])
+    const parts = file.startsWith("/") ? [] : path.split("/").slice(0, -1)
+    for (const part of file.split("/")) {
+      if (!part || part === ".") continue
+      if (part.includes("\0") || part.includes("\\")) return
+      if (part === "..") {
+        if (!parts.length) return
+        parts.pop()
+      } else parts.push(part)
+    }
+    return { path: file ? parts.join("/") : path, fragment }
+  } catch {
+    return
+  }
+}
+
+function scrollToHeading(preview: HTMLElement | null, fragment: string) {
+  if (!fragment) { preview?.scrollIntoView({ block: "start" }); return }
+  const used = new Set<string>()
+  for (const heading of preview?.querySelectorAll("h1, h2, h3, h4, h5, h6") ?? []) {
+    const base = (heading.textContent ?? "").trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}_\- ]/gu, "").replace(/ /g, "-")
+    let slug = base
+    for (let suffix = 1; used.has(slug); suffix++) slug = `${base}-${suffix}`
+    used.add(slug)
+    if (slug === fragment || heading.id === fragment) {
+      heading.scrollIntoView({ block: "start" })
+      break
+    }
+  }
+}
+
+export function FileMarkdown({ text, path, fragment, openFile }: {
+  text: string; path: string; fragment?: string; openFile: (path: string, fragment?: string) => void
+}) {
+  const preview = useRef<HTMLElement>(null)
+  const navigate = useRef(openFile)
+  useLayoutEffect(() => { navigate.current = openFile }, [openFile])
+  useLayoutEffect(() => {
+    if (fragment !== undefined) scrollToHeading(preview.current, fragment)
+  }, [text, fragment])
+  const components = useMemo(() => ({
+    ...markdownComponents,
+    a({ href, ...props }: ComponentPropsWithoutRef<"a">) {
+      const destination = href && markdownDestination(href, path)
+      return <a {...props} href={href} target={destination ? undefined : "_blank"} rel="noreferrer"
+        onClick={destination ? event => {
+          if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          if (destination.path === path) scrollToHeading(preview.current, destination.fragment)
+          else if (destination.path) navigate.current(destination.path, destination.fragment)
+        } : undefined} />
+    },
+  }), [path])
+  return <article ref={preview} className="message-markdown file-markdown" tabIndex={0} aria-label="Markdown preview">
+    <Markdown components={components}>{text}</Markdown>
   </article>
 }

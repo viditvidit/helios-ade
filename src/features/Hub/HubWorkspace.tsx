@@ -1,15 +1,18 @@
 import { useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Desktop } from "@/app/Desktop"
-import { Badge } from "@/components/ui/badge"
+import { HubConnectionStatus } from "./HubConnectionStatus"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
-import { desktopForStorage, loadDesktop } from "../Sessions/workspaceState"
+import { addProject, desktopForStorage, editProject, loadDesktop } from "../Sessions/workspaceState"
 import type { DesktopState } from "../Sessions/workspaceState"
+import { modelRunsOn } from "@/shared/devices"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { WorkspaceAccessContext } from "./workspaceAccess"
+import { ProjectsSettings } from "@/features/Settings/ProjectsSettings"
+import { usePreferences } from "@/shared/PreferencesProvider"
 import { ProjectSettings } from "./ProjectSettings"
 import { HostSettings } from "./HostSettings"
 import { RemoteImportSettings } from "./RemoteImportSettings"
@@ -33,6 +36,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [error, setError] = useState("")
   const [, hostChanged] = useState(0)
   const controls = useRuntimeControls(client)
+  const { preferences } = usePreferences()
 
   useEffect(() => {
     if (!autoConnect) return
@@ -60,17 +64,33 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
     settingsPanels={(state, restore, hostId) => ({
-      project: client && state.directory ? <ProjectSettings key={state.directory} client={client} directory={state.directory} hostId={hostId} defaults={state.projects.find(project => project.directory === state.directory)?.agentDefaults}
-        chooseDefault={(id, model) => restore({ ...state, projects: state.projects.map(project => {
-          if (project.directory !== state.directory) return project
-          const agentDefaults = { ...project.agentDefaults }
-          if (model) agentDefaults[id] = model
-          else delete agentDefaults[id]
-          return { ...project, agentDefaults }
-        }) })} /> : <p>Connect your hub to manage project devices.</p>,
+      project: <ProjectsSettings projects={state.projects} computerNames={project => {
+        const hosts = new Set([
+          ...(project.folders ?? []).map(folder => folder.hostId),
+          ...controls.devices.workspaces.filter(folder => folder.projectId === project.id).map(folder => folder.hostId),
+        ])
+        hosts.delete("local")
+        return [...new Set([...hosts].map(id => client?.computerName(id) ?? id))]
+      }}
+        add={async directories => {
+          const checked = client ? await Promise.all(directories.map(directory => client.verifyProjectFolder("local", directory))) : directories
+          const [directory, ...others] = checked
+          restore(current => {
+            const next = addProject(current, directory, { mode: preferences.defaultMode, modelId: preferences.defaultModel && modelRunsOn(preferences.defaultModel, "local") ? preferences.defaultModel : undefined })
+            return editProject(next, directory, project => ({ ...project, folders: [...(project.folders ?? []),
+              ...[...new Set(others)].filter(path => path !== directory && !project.folders?.some(folder => folder.hostId === "local" && folder.directory === path))
+                .map(directory => ({ hostId: "local", directory }))] }))
+          })
+          return directory
+        }}
+        update={(directory, changes) => restore(current => editProject(
+          changes.registration === "removed" && current.directory === directory ? { ...current, directory: undefined } : current,
+          directory, project => ({ ...project, ...changes })))}
+        renderProject={project => <ProjectSettings key={project.directory} client={client} project={project} hostId={hostId}
+          update={async changes => { restore(current => editProject(current, project.directory, target => ({ ...target, ...changes }))) }} />} />,
       connections: <>
       <div className="settings-card min-w-0 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Helios hub</h3><Badge variant={client ? "success" : "neutral"}>{client ? "Connected" : "Device storage"}</Badge></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Helios hub</h3><HubConnectionStatus client={client} /></div>
         <p className="mt-1 text-sm text-muted-foreground">{client ? "Projects and conversations are saved in the hub on this computer." : "Connect to detect coding agents and save conversations in your hub. Your local conversations will be imported, with a recovery copy kept on this device."}</p>
         {!client && <form className="mt-4 flex flex-col gap-3" onSubmit={event => { event.preventDefault(); void connect(state, restore) }}>
           {!autoConnect && <Label htmlFor="hub-token">Hub access token</Label>}
