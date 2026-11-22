@@ -6,7 +6,7 @@ For the current feature guide and usage examples, see [Helios features](features
 
 Helios is a **multi-agent ADE (agentic development environment)**. Its goal is to let a user develop one project with several coding agents, using the accounts, subscriptions, and computers they already own. Planning, implementation, delegation, and review belong in one workspace, with chat, files, diffs, terminals, and previews connected to the agent doing the work.
 
-The product direction is a shared environment for multiple coding harnesses. **The current managed runtime supports Codex**, including multiple accounts and participants. Build on native harness execution and session management; Helios owns the shared project experience and coordination around them. Do not describe other harnesses as supported until their execution path exists.
+Helios runs Codex through app-server and Cursor and Antigravity through ACP. Each harness owns its native execution and sessions. Helios owns the shared project experience and coordination.
 
 ### One project, several agents
 
@@ -31,10 +31,10 @@ Account ownership and execution location are separate choices. The **hub compute
 | Mode | Account and native session live on | Files and commands live on |
 | --- | --- | --- |
 | Local account, local work | Hub computer | Local project checkout |
-| Device-owned account | Remote device, using its own Codex login/subscription | Device's mapped checkout or worker worktree |
+| Device-owned account | Remote device, using its own provider account | Device's mapped checkout or worker worktree |
 | **Use local account** on a device | Hub computer, using its selected Codex account | Remote checkout through a compatible Codex executor |
 
-**Settings → Agents** discovers the existing local Codex login in place and can add separately authenticated accounts with isolated homes. **Settings → Devices** connects remote computers and chooses their account mode. It also shows each device’s GitHub CLI account and can authorize HTTPS Git on that device using the local browser. Device-owned credentials and native histories stay on the device; using that device's subscription does not require copying the hub's credentials there. **Use local account** requires the remote `codex exec-server` setup described in the [hub guide](hub/README.md). Show which account supplies access and where the work executes before dispatch.
+**Settings → Agents** manages accounts on the selected computer. See [Codex accounts](hub/README.md#accounts-and-source-chats) and [Cursor and Antigravity setup](hub/README.md#cursor-and-antigravity). **Settings → Devices** connects remote computers and chooses their account mode. It also shows each device’s GitHub CLI account and can authorize HTTPS Git on that device using the local browser. Device-owned credentials and native histories stay on the device; using that device's subscription does not require copying the hub's credentials there. **Use local account** requires the remote `codex exec-server` setup described in the [hub guide](hub/README.md). Show which account supplies access and where the work executes before dispatch.
 
 Linked local or SSH source chats retain their original history and provenance. Importing a chat does not transfer its credentials or native session ownership; these chats remain read-only unless exclusive ownership can be established.
 
@@ -60,9 +60,10 @@ Completed worker changes are captured for **Review result**. **Integrate reviewe
 
 ## Runtime and data principles
 
-Codex owns its native sessions and provider execution. The hub owns managed chat state, run admission, durable receipts, and remote coordination. The renderer owns drafts and layout preferences. Tauri owns local native workspace operations.
+Each harness owns its native sessions and provider execution. The hub owns managed chat state, run admission, durable receipts, and remote coordination. The renderer owns drafts and layout preferences. Tauri owns local native workspace operations.
 
 - **Identity.** Reuse the bound native session on continuation. Keep the selected account, model, computer, and project folder explicit. An unavailable device surfaces an error. A handoff between accounts keeps each native session on its owning computer.
+- **Permissions.** Offer Helios **Read-only Plan** only when the backend can enforce it. ACP modes use provider permissions and take the workspace write lock. Show modes and actions that the selected provider supports.
 - **Recovery.** Persist intent before dispatch and preserve run IDs on reconnect. Keep approvals, cancellation, and workspace operation receipts tied to the original run. Inspect uncertain outcomes before reconciliation. Never replay an uncertain turn or Git operation automatically.
 - **Data ownership.** Keep provider credentials and source histories in their original stores. The hub persists managed chat state and keeps large results in its artifact store. Shared context carries bounded, attributed excerpts and keeps the current request distinct from quoted history.
 - **Integration.** Keep worker edits in their worktree until review. Integrate the approved patch only into a clean destination at the recorded base. Preserve the worker checkout when changes need manual integration.
