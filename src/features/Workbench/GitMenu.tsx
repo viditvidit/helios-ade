@@ -131,7 +131,7 @@ export function GitMenu({ directory, workingTree, running }: {
             {offerCreate && <CommandItem value="create-branch" className="git-menu-option font-medium" data-action="create"
               disabled={busy || running} onSelect={() => void createBranch()}>
               <Icon icon={Add01Icon} />
-              <span className="min-w-0 flex-1 truncate" title={name}>Create branch “{name}”</span>
+              <span className="min-w-0 flex-1 truncate">Create branch “{name}”</span>
               <CommandShortcut aria-hidden="true"><Kbd>Enter</Kbd></CommandShortcut>
             </CommandItem>}
             {branches.error ? <p className="git-menu-note" role="alert">{branches.error}</p>
@@ -145,16 +145,16 @@ export function GitMenu({ directory, workingTree, running }: {
                   <CommandItem value={`${title} ${name}`} data-checked={current || undefined}
                     className="git-menu-option" disabled={busy || running || current} onSelect={() => void switchBranch(name, remote)}>
                     <Icon icon={GitBranchIcon} />
-                    <span className="truncate" title={name}>{name}</span>
+                    <span className="truncate">{name}</span>
                     {current && <span className="sr-only">Current branch</span>}
                     {protectedBranch && <span className="sr-only">Protected branch</span>}
                   </CommandItem>
                   {!remote && !protectedBranch && <div className="git-branch-controls" onKeyDown={(event) => event.stopPropagation()}>
-                    <IconButton size="icon-xs" label={`Rename branch ${name}`} tooltip={false} title="Rename branch"
+                    <IconButton size="icon-xs" label={`Rename branch ${name}`}
                       disabled={busy || running} onClick={() => openForm({ kind: "rename", name })}>
                       <Icon icon={Edit03Icon} size={14} />
                     </IconButton>
-                    <IconButton size="icon-xs" label={`Delete branch ${name}`} tooltip={false} title="Delete branch"
+                    <IconButton size="icon-xs" label={`Delete branch ${name}`}
                       data-action="delete" disabled={busy || running || current} onClick={() => openForm({ kind: "delete", name })}>
                       <Icon icon={Delete02Icon} size={14} />
                     </IconButton>

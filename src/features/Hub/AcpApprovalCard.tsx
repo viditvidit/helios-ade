@@ -54,8 +54,12 @@ export function AcpApprovalCard({ approval, answer }: { approval: Approval; answ
       {q.options && <div className="flex flex-wrap gap-2">{q.options.map(option => {
         const key = option.id ?? option.label
         const selected = values[q.id]?.includes(key) ?? false
-        return <Button key={key} type="button" size="sm" variant={selected ? "secondary" : "outline"} aria-pressed={selected} title={option.description} disabled={busy}
-          onClick={() => setValues(current => ({ ...current, [q.id]: q.multiple ? selected ? (current[q.id] ?? []).filter(value => value !== key) : [...(current[q.id] ?? []), key] : [key] }))}>{option.label}</Button>
+        return <Button key={key} type="button" size="sm" variant={selected ? "secondary" : "outline"} aria-pressed={selected} disabled={busy}
+          className={option.description ? "h-auto min-h-7 min-w-0 flex-col items-start gap-0 rounded-md px-2.5 py-1.5 text-start whitespace-normal wrap-anywhere" : undefined}
+          onClick={() => setValues(current => ({ ...current, [q.id]: q.multiple ? selected ? (current[q.id] ?? []).filter(value => value !== key) : [...(current[q.id] ?? []), key] : [key] }))}>
+          {option.label}
+          {option.description && <small className="text-xs text-muted-foreground">{option.description}</small>}
+        </Button>
       })}</div>}
       {!q.options?.some(option => option.id !== undefined) && <Input id={`${approval.id}-${q.id}`} type={q.isSecret ? "password" : "text"} required disabled={busy} value={values[q.id]?.[0] ?? ""} onChange={event => setValues(v => ({ ...v, [q.id]: [event.target.value] }))} />}
     </div>)}

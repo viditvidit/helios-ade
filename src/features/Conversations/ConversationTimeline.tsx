@@ -24,13 +24,13 @@ function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "too
   const trailing = status && <span className="text-xs">{status === "inProgress" ? "Running" : status}</span>
 
   return output ? <Collapsible>
-    <CollapsibleTrigger asChild><ActivityRow label={name} title={name} trailing={trailing} /></CollapsibleTrigger>
+    <CollapsibleTrigger asChild><ActivityRow label={name} trailing={trailing} /></CollapsibleTrigger>
     <CollapsibleContent>
       <pre className="tool-output" tabIndex={0} aria-label={`${name} output`}>{output}</pre>
     </CollapsibleContent>
   </Collapsible> : <div className="activity-row">
     <Icon icon={CommandLineIcon} className="shrink-0" />
-    <span className="flex-1 truncate" title={name}>{name}</span>
+    <span className="flex-1 truncate">{name}</span>
     {trailing}
   </div>
 }

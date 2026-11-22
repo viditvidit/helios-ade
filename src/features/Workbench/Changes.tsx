@@ -76,7 +76,7 @@ function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile, s
     <div className="change-row">
       <button type="button" className="change-disclosure" aria-labelledby={id + "-name"} aria-description={pathHint}
         aria-expanded={expanded} aria-controls={expanded ? id : undefined} onClick={toggle} />
-      <span className="change-file-name" title={pathHint}>
+      <span className="change-file-name">
         <FileTypeIcon path={entry.path} />
         <span className="change-path">
           {expanded && folder && <span className="change-directory" aria-hidden="true">{folder}</span>}
@@ -143,7 +143,7 @@ export function Changes({ directory, reported, openFile, workingTree }: {
           <span>{data?.repository || useReported ? `${fileCount.toLocaleString()} changed ${fileCount === 1 ? "file" : "files"}` : "Working tree"}</span>
           {fileCount > 0 && total && <DiffCounts {...total} label={useReported ? "Reported line totals" : "Tracked line totals"} />}
         </div>
-        <IconButton label="Refresh changes" tooltip={false} onClick={refresh} size="icon-xs"><Icon icon={ReloadIcon} size={14} /></IconButton>
+        <IconButton label="Refresh changes" onClick={refresh} size="icon-xs"><Icon icon={ReloadIcon} size={14} /></IconButton>
       </div>
       <ProjectSearchInput target="changed files" query={query} setQuery={setQuery} />
     </div>
