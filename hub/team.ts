@@ -23,7 +23,11 @@ export class Team {
       assignment.state = "uncertain"; this.save(assignment)
     }
     store.threadBusy = id => this.list(id).some(open)
-    runtime.workspaceLocked = directory => this.locks.has(realpathSync(directory)) || this.list().some(a => a.directory === realpathSync(directory) && ["preparing", "integrating", "uncertain"].includes(a.state))
+    runtime.workspaceLockState = directory => {
+      const checkout = realpathSync(directory)
+      if (this.list().some(a => a.directory === checkout && a.state === "uncertain")) return "uncertain"
+      if (this.locks.has(checkout)) return "busy"
+    }
     runtime.participantWorkspace = id => this.list().find(a => a.workerId === id && a.workspace && !a.senderId)?.workspace
     this.timer = setInterval(() => void this.tick(), 1000)
     this.timer.unref()
@@ -32,7 +36,7 @@ export class Team {
     return this.store.db.prepare("SELECT data FROM assignments ORDER BY rowid").all().map(row => JSON.parse(String(row.data)) as Assignment).filter(a => !threadId || a.threadId === threadId)
   }
   private save(a: Assignment) { this.store.db.prepare("INSERT INTO assignments VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(a.id, a.threadId, JSON.stringify(a)) }
-  assign(input: AssignmentInput) {
+  assign(input: AssignmentInput, parentRunId?: string) {
     if (!input || !/^[\w-]{1,100}$/.test(input.id) || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000 || !["plan", "build"].includes(input.mode)) throw new Error("Enter a bounded assignment")
     const previous = this.list().find(a => a.id === input.id)
     if (previous) {
@@ -55,7 +59,7 @@ export class Team {
     const executionHost = previousWorktree ? previousWorktree.executionHostId ?? previousWorktree.runtimeHostId : workerHost ?? computeHost
     const workerDirectory = previousWorktree?.deviceDirectory ?? (executionHost ? this.runtime.devices!.location(input.threadId, executionHost).directory : undefined)
     const leadLocation = integrationHost ? this.runtime.devices!.location(input.threadId, integrationHost) : undefined
-    this.save({ ...input, runtimeHostId: workerHost, executionHostId: executionHost, deviceDirectory: workerDirectory, integrationHostId: integrationHost, integrationDirectory: leadLocation?.directory, directory: realpathSync(String(project.directory)), state: "queued", createdAt: Date.now() })
+    this.save({ ...input, parentRunId, runtimeHostId: workerHost, executionHostId: executionHost, deviceDirectory: workerDirectory, integrationHostId: integrationHost, integrationDirectory: leadLocation?.directory, directory: realpathSync(String(project.directory)), state: "queued", createdAt: Date.now() })
     void this.tick(); return this.list(input.threadId)
   }
   message(input: { id: string; threadId: string; recipientId: string; prompt: string }, sender?: { id: string; runId: string }) {
@@ -78,7 +82,7 @@ export class Team {
     if (!project) throw new Error("Save this chat before messaging peers")
     const runtimeHostId = accountDevice(recipient.accountId)?.hostId
     const location = runtimeHostId ? this.runtime.devices!.location(input.threadId, runtimeHostId) : undefined
-    this.save({ runtimeHostId, deviceDirectory: location?.directory, id: input.id, threadId: input.threadId, leadId: members[0].id, workerId: recipient.id, prompt: input.prompt, mode: "plan", senderId: sender?.id ?? "user", senderName: author?.name ?? "You", depth, rootId, directory: realpathSync(String(project.directory)), state: "queued", createdAt: Date.now() })
+    this.save({ parentRunId: sender?.runId, runtimeHostId, deviceDirectory: location?.directory, id: input.id, threadId: input.threadId, leadId: members[0].id, workerId: recipient.id, prompt: input.prompt, mode: "plan", senderId: sender?.id ?? "user", senderName: author?.name ?? "You", depth, rootId, directory: realpathSync(String(project.directory)), state: "queued", createdAt: Date.now() })
     void this.tick(); return this.list(input.threadId)
   }
   private async tick() {

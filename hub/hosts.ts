@@ -134,7 +134,7 @@ export class Hosts {
   async probe(id: string) {
     const host=this.host(id)
     host.updateRequired=false
-    try { const result=await this.credentials(id); host.codexVersion=result.version.replace(/^codex-cli /,"");host.requiredCodexVersion=CODEX_VERSION;host.updateRequired=result.version!==`codex-cli ${CODEX_VERSION}`; if(result.version!==`codex-cli ${CODEX_VERSION}`)throw new Error(`SSH connected, but the agent adapter requires Codex ${CODEX_VERSION}; found ${result.version}`);host.status="connected";host.error=undefined }
+    try { await this.call(id, { command: "health" }); host.status = "connected"; host.error = undefined }
     catch(error){host.status="unavailable";host.error=String(error)}
     this.persist(host)
     if (host.status === "connected") this.connected(id)

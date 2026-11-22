@@ -5,11 +5,15 @@ export const DEVICE_PROTOCOL = 1
 export type Device = { kind?: DeviceKind; hostId: string; deviceId: string; status: 'connected' | 'unavailable'; error?: string; accounts: AccountView[] }
 export type DeviceWorkspace = { projectId: string; hostId: string; directory: string }
 export type DeviceCatalog = { checks?: { hostId: string; state: 'checking' | 'failed'; error?: string }[]; devices: Device[]; workspaces: DeviceWorkspace[] }
-export type DeviceRun = { coordinatorId: string; request: RunRequest; participantName: string; context: string; nativeId?: string; sourceHome?: string; sideChat?: true }
+export type DeviceRun = { parentRunId?: string; coordinatorId: string; request: RunRequest; participantName: string; context: string; nativeId?: string; sourceHome?: string; sideChat?: true }
 export type DevicePoll = { runtime: RuntimeView; requests: { id: string; runId: string; remainingMs: number; path: 'read' | 'team'; input: unknown }[] }
 export type DeviceConnection = Device & { port: number; token: string; catalog?: Catalog }
 // Account IDs carry the runtime owner; selecting a model can never silently select another device.
 export const deviceAccount = (hostId: string, accountId: string) => `device:${hostId}:${accountId}`
+export function modelRunsOn(modelId: string, computerId: string) {
+  return (accountDevice(modelId.split("/")[0])?.hostId ?? "local") === computerId
+}
+
 export function accountDevice(id: string) {
   const match = /^device:([\w-]+):([\w-]+)$/.exec(id)
   return match ? { hostId: match[1], accountId: match[2] } : undefined

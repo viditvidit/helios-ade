@@ -45,7 +45,7 @@ const deviceService = new DeviceService(store, runtime, directory)
 const deviceRuns = new DeviceRuns(devices, runtime)
 async function teamTool(caller: { threadId: string; participantId?: string; sideChat?: true; id: string }, input: { tool: string; args?: Record<string, unknown> }) {
   if (input.tool === "helios_team_status") return { participants: runtime.participants.list(caller.threadId), assignments: team.list(caller.threadId) }
-  if (input.tool === "helios_assign_task") return team.assign({ ...input.args, threadId: caller.threadId, leadId: caller.participantId, computerId: runtime.view().runs.find(run => run.id === caller.id)?.hostId ?? "local" } as Parameters<typeof team.assign>[0])
+  if (input.tool === "helios_assign_task") return team.assign({ ...input.args, threadId: caller.threadId, leadId: caller.participantId, computerId: runtime.view().runs.find(run => run.id === caller.id)?.hostId ?? "local" } as Parameters<typeof team.assign>[0], caller.id)
   if (input.tool === "helios_message_peer") return team.message({ ...input.args, threadId: caller.threadId } as Parameters<typeof team.message>[0], { id: caller.participantId!, runId: caller.id })
   throw new Error("Unknown team tool")
 }
@@ -105,7 +105,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/team/message", "/context/team", "/team/assign", "/team/action", "/context/read", "/participants", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -123,7 +123,7 @@ const server = createServer(async (request, response) => {
           case "/devices/connect": result = await devices.connect(input.hostId); break
           case "/devices/setup-project":
             result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory)
-            if (input.useDeviceAccount === true) hosts.accountSource(input.hostId, "device")
+            hosts.accountSource(input.hostId, "device")
             break
           case "/devices/bind":
             result = await devices.bind(input.projectId, input.hostId, input.directory)
@@ -204,6 +204,8 @@ const server = createServer(async (request, response) => {
           case "/accounts/remove": result = await runtime.removeAccount(input.id); break;
           case "/accounts/restore": result = await runtime.restoreAccount(input.id); break;
           case "/login": result = await runtime.login(input.id, input.code); break
+          case "/runs/queue": result = runtime.queueFollowUp(input); break
+          case "/runs/queue/action": result = runtime.changeFollowUp(input); break
           case "/runs": result = runtime.start(input); break
           case "/steer": result = await runtime.steer(input); break
           case "/stop": result = await runtime.stop(input.threadId, input.runId); break
@@ -246,7 +248,7 @@ async function shutdown() {
   hosts.close()
   await runtime.close()
   await stopped
-  store.db.close(); process.exit(0)
+  store.close(); process.exit(0)
 }
 process.on("SIGTERM", shutdown)
 process.on("SIGINT", shutdown)

@@ -8,6 +8,7 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import type { DeviceCatalog } from "@/shared/devices"
 import { AgentSetupFields } from "./AgentSetupFields"
+import { useToast } from "@/components/ui/toast"
 import { ApprovalCard } from "./ApprovalCard"
 import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
@@ -217,18 +218,33 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
 
 export function RuntimeRequests({ client, controls, threadId }: { client: HubClient; controls: Controls; threadId: string }) {
   const { view } = controls
-  const [error, setError] = useState("")
+  const toast = useToast()
   const [busy, setBusy] = useState(false)
   const uncertain = view.runs.filter(r => r.threadId === threadId && r.state === "uncertain")
   const approvals = view.approvals.filter(approval => approval.threadId === threadId)
-  if (!approvals.length && !uncertain.length && !client.connectionError && !error) return null
+  const queued = view.queued?.filter(item => item.threadId === threadId) ?? []
+  async function updateQueue(id: string, action: "resume" | "discard") {
+    setBusy(true)
+    try { await client.api("/runs/queue/action", { id, action }) }
+    catch (error) { toast(String(error), true) }
+    finally { setBusy(false) }
+  }
+  if (!approvals.length && !uncertain.length && !queued.length && !client.connectionError) return null
   return <aside aria-label="Agent requests" className="mb-3 max-h-[min(42dvh,420px)] min-w-0 overflow-auto overscroll-contain">
-    {(error || client.connectionError) && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error || client.connectionError}</p>}
+    {client.connectionError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{client.connectionError}</p>}
+    {queued.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs">
+      <div className="min-w-0 flex-1">
+        <p className="truncate" title={item.prompt}>{item.state === "held" ? "Held" : "Queued"} · {item.prompt}</p>
+        {item.reason && <p className="wrap-anywhere text-muted-foreground">{item.reason}</p>}
+      </div>
+      {item.state === "held" && <Button size="xs" variant="outline" disabled={busy} onClick={() => void updateQueue(item.id, "resume")}>Resume</Button>}
+      <Button size="xs" variant="ghost" disabled={busy} onClick={() => void updateQueue(item.id, "discard")}>Discard</Button>
+    </div>)}
     {uncertain.map(run => <div key={run.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
       <span className="min-w-0 flex-1 wrap-anywhere">{run.participantName ?? "Codex"}: {run.turn.error}</span>
       <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
-        setBusy(true); setError("")
-        try { await client.api("/reconcile", { id: run.id }) } catch (error) { setError(String(error)) } finally { setBusy(false) }
+        setBusy(true)
+        try { await client.api("/reconcile", { id: run.id }) } catch (error) { toast(String(error), true) } finally { setBusy(false) }
       }}>Reconcile</Button>
     </div>)}
     <div className="flex flex-col gap-2">{approvals.map(approval => <ApprovalCard key={approval.id} approval={approval} answer={async body => { await client.api("/answer", body) }} />)}</div>
