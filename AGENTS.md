@@ -75,6 +75,7 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 - Keep common actions within reach and use concise labels. Match the surrounding screen's spacing and controls when changing a feature.
 - Show plans, work details, and results next to the conversation or workspace action they belong to. Keep approvals and pending questions visible until resolved. Preserve drafts, run identity, and workspace selection during navigation and reconnects.
 - Use Settings to manage connections and accounts. Use the title bar and chat controls for computer, workspace, and participant selection.
+- Scope slash suggestions to the selected agent and its execution route. Use chat controls for Helios workspace actions and `$` for Codex skills.
 
 ## Repository map and READMEs
 

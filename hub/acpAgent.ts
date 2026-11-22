@@ -61,7 +61,7 @@ export class AcpAgent {
   private authInProgress = false
   private stopping?: ReturnType<typeof setTimeout>
   sessionId?: string
-  commands: AgentCommand[] = []
+  commands?: AgentCommand[]
 
   constructor(account: AcpAccount, binary: string, cwd: string, env: NodeJS.ProcessEnv, receive: (message: AcpMessage) => void) {
     this.account = account

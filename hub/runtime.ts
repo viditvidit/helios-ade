@@ -581,9 +581,16 @@ export class Runtime {
       run.turn.commands = agent.commands
       this.persist(run)
       await agent.configure(run.request.modelId.slice(run.accountId.length + 1), run.request.reasoningEffort, run.request.agentMode)
+      run.turn.commands = agent.commands
       const commandName = /^\/([\w-]+)(?:\s|$)/.exec(run.request.prompt)?.[1]
-      const nativeCommand = Boolean(!run.assignmentId && commandName && (agent.commands.some(command => command.name === commandName) ||
-        (account.providerKind === "antigravity" && commandName === "plan")))
+      const advertised = agent.commands ?? (commandName && !run.assignmentId
+        ? [...this.runs.values()].findLast(previous => previous !== run &&
+            previous.participantId === run.participantId && previous.accountId === run.accountId &&
+            previous.nativeThreadId === sessionId && previous.turn.commands !== undefined)?.turn.commands
+        : undefined)
+      const nativeCommand = !run.assignmentId && Boolean(commandName &&
+        (advertised?.some(command => command.name === commandName) ||
+          (account.providerKind === "antigravity" && commandName === "plan")))
       const media = nativeCommand ? [] : await acpAttachments(run.request.prompt, cwd, agent.capabilities, account.providerKind === "antigravity")
       const prompt = nativeCommand ? [{ type: "text", text: run.request.prompt }] : [
         { type: "text", text: run.context!.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...media,

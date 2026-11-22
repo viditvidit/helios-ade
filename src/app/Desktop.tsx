@@ -310,16 +310,16 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
     setSettingsOpen(false)
   }
 
-  function createSideChat(draft: string, modelId?: string) {
+  function createSideChat(modelId?: string) {
     if (!directory || !session) return
     const id = uid()
     const parentThreadId = session.id
     const sideChat: Session = { id, parentThreadId, title: "Side chat", mode: session.mode, modelId, reasoningEffort: session.reasoningEffort, fast: session.fast,
-      draft, turns: [], files: [], updatedAt: Date.now() }
+      draft: "", turns: [], files: [], updatedAt: Date.now() }
     setDesktop(state => editProject(state, directory, project => {
       if (!project.sessions.some(chat => chat.id === parentThreadId)) return project
       const withSideChat = { ...project, sessions: [sideChat, ...project.sessions] }
-      return openChat(editSession(withSideChat, parentThreadId, parent => ({ ...parent, draft: "" })), id, hasChanges)
+      return openChat(withSideChat, id, hasChanges)
     }))
     updatePreferences({ contextVisible: true })
   }
