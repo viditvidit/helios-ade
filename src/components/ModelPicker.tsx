@@ -19,13 +19,11 @@ type Props = {
   label?: string
   inline?: boolean
   effort?: { preferred?: string; choose: (effort?: string) => void }
-  openPicker?: "model" | "reasoning"
-  closePicker?: () => void
   fast?: boolean
   onAgentSettings?: () => void
 }
 
-export function ModelPicker({ models, model, disabled, choose, label = "Model", inline = false, effort, openPicker, closePicker, fast, onAgentSettings }: Props) {
+export function ModelPicker({ models, model, disabled, choose, label = "Model", inline = false, effort, fast, onAgentSettings }: Props) {
   const [open, setOpen] = useState(false)
   const [provider, setProvider] = useState<Agent>()
   const selected = models.find((item) => item.id === model)
@@ -40,9 +38,8 @@ export function ModelPicker({ models, model, disabled, choose, label = "Model", 
     if (!effort) setOpen(false)
   }
 
-  return <Popover.Root open={(open || Boolean(openPicker)) && !disabled} onOpenChange={(next) => {
+  return <Popover.Root open={open && !disabled} onOpenChange={(next) => {
     if (next) setProvider(selected?.providerKind ?? models[0]?.providerKind ?? "codex")
-    else closePicker?.()
     setOpen(next)
   }}>
     <Popover.Trigger asChild>
@@ -52,11 +49,6 @@ export function ModelPicker({ models, model, disabled, choose, label = "Model", 
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} aria-label="Choose a model"
-        onOpenAutoFocus={event => {
-          if (openPicker !== "reasoning") return
-          const slider = event.currentTarget instanceof HTMLElement ? event.currentTarget.querySelector<HTMLElement>('[role="slider"]') : null
-          if (slider) { event.preventDefault(); slider.focus() }
-        }}
         className={`z-50 flex w-[min(23rem,calc(100vw-1.5rem))] max-h-(--radix-popover-content-available-height) flex-col overflow-y-auto overscroll-contain rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none`}>
         <div className="flex">
           <nav aria-label="Providers" className="m-2 flex h-fit shrink-0 flex-col gap-1 rounded-lg border bg-muted/45 p-1">
@@ -79,7 +71,7 @@ export function ModelPicker({ models, model, disabled, choose, label = "Model", 
             </CommandList>
           </Command>
         </div>
-        {onAgentSettings && !visible.length && <Button type="button" variant="ghost" size="sm" className="m-2 self-end" onClick={() => { setOpen(false); closePicker?.(); onAgentSettings() }}>Open Agent Settings</Button>}
+        {onAgentSettings && !visible.length && <Button type="button" variant="ghost" size="sm" className="m-2 self-end" onClick={() => { setOpen(false); onAgentSettings() }}>Open Agent Settings</Button>}
         {effort && selected && <ReasoningEffortSlider model={selected} {...effort} />}
       </Popover.Content>
     </Popover.Portal>

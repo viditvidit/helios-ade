@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Desktop } from "@/app/Desktop"
 import { Badge } from "@/components/ui/badge"
@@ -33,8 +33,6 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [error, setError] = useState("")
   const [, hostChanged] = useState(0)
   const controls = useRuntimeControls(client)
-  const refreshHistory = useMemo(() => client?.refreshHistory.bind(client), [client])
-  const historyKey = controls.catalog.accounts.filter(account => account.identity && !account.error).map(account => account.id).sort().join(",")
 
   useEffect(() => {
     if (!autoConnect) return
@@ -59,7 +57,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
 
   if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
 
-  const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource} refreshHistory={refreshHistory} historyKey={historyKey}
+  const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
     settingsPanels={(state, restore, hostId) => ({
       project: client && state.directory ? <ProjectSettings key={state.directory} client={client} directory={state.directory} hostId={hostId} defaults={state.projects.find(project => project.directory === state.directory)?.agentDefaults}

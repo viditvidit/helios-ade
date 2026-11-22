@@ -12,6 +12,7 @@ import { validateProjects } from "@/shared/hub"
 
 export class HubClient implements WorkspaceRunner {
   models: Model[] = []
+  modelCatalogReady = false
   hosts: HostCatalog = { hosts: [], locations: [] }
   workspace: WorkspaceAccess = this.workspaceAccess()
   private deviceWorkspaces = new Map<string, WorkspaceAccess>()
@@ -24,14 +25,13 @@ export class HubClient implements WorkspaceRunner {
     const [devices] = await Promise.all([this.api<DeviceCatalog>("/devices"), this.refreshHosts()])
     const result: WorkspaceComputer[] = [{ id: "local", name: "This computer", directory, kind: "local", available: true }]
     for (const host of this.hosts.hosts) {
-      if (!host.accountSource) throw new Error("Restart the Helios hub to select a computer for execution.")
       const projects: NonNullable<WorkspaceComputer["projects"]> = {}
       for (const [local, identity] of this.identities) {
         const location = devices.workspaces.find(l => l.projectId === identity.id && l.hostId === host.id)
-        if (location) projects[local] = { directory: location.directory, kind: host.accountSource === "local" ? "executor" : "device" }
+        if (location) projects[local] = { directory: location.directory, kind: "device" }
       }
       const checkout = projects[directory]
-      result.push({ id: host.id, name: host.name, available: host.status === "connected",
+      result.push({ id: host.id, name: host.name, available: devices.devices.some(device => device.hostId === host.id && device.status === "connected"),
         kind: checkout?.kind ?? "device", directory: checkout?.directory ?? "", projects })
     }
     return result
@@ -179,9 +179,11 @@ export class HubClient implements WorkspaceRunner {
     const catalog = await this.api<Catalog>("/catalog")
     if (catalog.version !== CATALOG_VERSION || !catalog.detection || !Array.isArray(catalog.accounts) || !Array.isArray(catalog.models) || !Array.isArray(catalog.removedAccounts)) {
       this.models = []
+      this.modelCatalogReady = false
       throw new Error("The hub is running an incompatible version. Restart the Helios hub, then choose Detect again.")
     }
     this.models = catalog.models
+    this.modelCatalogReady = true
     return catalog
   }
   private async refreshRuntime() {
@@ -192,7 +194,7 @@ export class HubClient implements WorkspaceRunner {
       const update = await this.api<RuntimeView>(`/runtime?after=${cursor}`)
       const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
       for (const run of update.runs) runs.set(run.id, run)
-      this.runtime = { runs: [...runs.values()], approvals: update.approvals }; this.connectionError = ""
+      this.runtime = { runs: [...runs.values()], approvals: update.approvals, queued: update.queued }; this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
     finally { this.polling = false; for (const listener of this.listeners) listener(this.runtime.runs) }
   }
@@ -200,6 +202,10 @@ export class HubClient implements WorkspaceRunner {
     this.listeners.add(listener)
     if (!this.poll) { void this.refreshRuntime(); this.poll = setInterval(() => void this.refreshRuntime(), 1000) }
     return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearInterval(this.poll); this.poll = undefined } }
+  }
+  queueFollowUp: NonNullable<WorkspaceRunner["queueFollowUp"]> = async (id, runId, prompt) => {
+    await this.api("/runs/queue", { id, runId, prompt })
+    await this.refreshRuntime()
   }
   steer: NonNullable<WorkspaceRunner["steer"]> = async input => { await this.api("/steer", input); await this.refreshRuntime() }
   async stop(threadId: string) { await this.api("/stop", { threadId }); await this.refreshRuntime() }
