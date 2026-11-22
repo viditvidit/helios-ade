@@ -409,8 +409,6 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
 
   async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ChatOperation, keepDraft = false) {
     if (!directory || !runner || workingTree.updatingFiles || inflight.current.has(session.id) || running.has(session.id)) return
-    const localSource = session.importInfo?.sourceHost === "local"
-    const computerId = target?.id ?? (session.modelId ? accountDevice(session.modelId.split("/")[0])?.hostId ?? "local" : localSource ? "local" : undefined)
     const firstSourceTurn = session.importInfo?.continuation === "history-only" && !session.participantId
     const resume = firstSourceTurn ? runner.resumeSource : undefined
     if (firstSourceTurn && !resume) return
@@ -477,7 +475,12 @@ export function Desktop({ runner, initialState, persistence, settingsPanels, run
       }
       if (controller.signal.aborted) return
       const modelId = binding?.modelId ?? session.modelId
-      await runner.run({ directory, computerId, sessionId: id, participantId: binding?.participantId ?? session.participantId, turnId: turn.id, prompt, mode, modelId, agentMode, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
+      const participantId = binding?.participantId ?? session.participantId
+      const executionComputer = target ?? await runner.computerFor?.(directory, id, participantId ?? session.turns.at(-1)?.participantId, modelId)
+      if (controller.signal.aborted) return
+      if (executionComputer?.available === false) throw new Error(`${executionComputer.name} is unavailable. Reconnect it to continue.`)
+      const computerId = executionComputer?.id ?? (modelId ? accountDevice(modelId.split("/")[0])?.hostId ?? "local" : session.importInfo?.sourceHost === "local" ? "local" : undefined)
+      await runner.run({ directory, computerId, sessionId: id, participantId, turnId: turn.id, prompt, mode, modelId, agentMode, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, error: error instanceof Error ? error.message : String(error) }))
     } finally {

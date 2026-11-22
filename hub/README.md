@@ -186,7 +186,9 @@ configures HTTPS Git on the device.
   file path. The hub reads the token into memory for the connection.
 - **Routing.** A project mapping selects a checkout on each computer. Choosing a
   computer in the title bar selects the workbench target and the execution
-  location for the next turn. For a device-owned account, Helios uses a
+  location for the next turn. **Follow active agent** sends the resolved
+  computer ID for the next turn, including for SSH executors using a local
+  account. For a device-owned account, Helios uses a
   participant tied to that device. Earlier runs keep their recorded locations.
   An unavailable device surfaces an error.
 - **Reconnection.** The device service keeps running after SSH disconnects.
