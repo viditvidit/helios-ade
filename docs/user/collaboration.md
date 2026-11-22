@@ -9,7 +9,7 @@ Choose how to collaborate based on whether agents need to edit files at the same
 | Cursor inspects a bug, then Codex fixes it | Switch models after the first turn. Both can use the same checkout in sequence. |
 | A peer checks how an API works while you keep the current task moving | Use **Team → Message peer** with a participant that supports enforced read-only access. |
 | Two agents need to edit files independently | Assign work to workers with isolated worktrees. Review each result before integrating it. |
-| You want to ask a separate question about a chat | Use `/side` to open a side chat with its own native session and access to bounded parent context. Workspace restrictions still apply. |
+| You want to ask a separate question about a chat | Choose **Open side chat** to open a chat with its own native session and access to bounded parent context. Workspace restrictions still apply. |
 
 [Provider switching](agents-and-chats.md#switch-agents-in-the-same-chat)
 

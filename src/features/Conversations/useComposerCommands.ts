@@ -1,43 +1,39 @@
 import { useToast } from "@/components/ui/toast"
-import { useState } from "react"
 import type { Model, SendPrompt } from "@/shared/runner"
 import type { Session } from "@/features/Sessions"
 
 const commands = [
-  { name: "model", description: "Choose a model" },
-  { name: "reasoning", description: "Adjust reasoning effort" },
   { name: "fast", description: "Toggle Fast mode" },
   { name: "plan", description: "Toggle Plan mode or send a planning prompt" },
   { name: "goal", description: "Set a persistent goal" },
   { name: "compact", description: "Compact this participant’s context" },
   { name: "review", description: "Review changes, optionally against a base branch" },
-  { name: "side", description: "Open a side chat about this conversation" },
 ] as const
 
 type CommandName = typeof commands[number]["name"]
 
-export function useComposerCommands({ session, model, hasModels, canRun, nativeCommands, running, edit, send, createSideChat }: {
+export function useComposerCommands({ session, model, canRun, nativeCommands, running, edit, send }: {
   session: Session
   model?: Model
-  hasModels: boolean
   canRun: boolean
   nativeCommands: boolean
   running: boolean
   edit: (update: Partial<Session>) => void
   send: SendPrompt
-  createSideChat?: (prompt: string) => void
 }) {
-  const [picker, setPicker] = useState<"model" | "reasoning">()
   const toast = useToast()
   const setNotice = ({ text, error }: { text: string; error?: boolean }) => toast(text, error)
   const match = /^\s*\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(session.draft)
-  const command = commands.find(entry => entry.name === match?.[1].toLowerCase())
+  const codex = model && (model.providerKind === undefined || model.providerKind === "codex")
+  const available = codex ? commands.filter(({ name }) => {
+    if (name === "fast") return model.supportsFast
+    if (name === "plan") return true
+    return nativeCommands
+  }) : []
+  const command = codex && commands.find(entry => entry.name === match?.[1].toLowerCase())
 
   function unavailable(name: CommandName) {
-    if (name === "side") return createSideChat ? undefined : "Open a primary chat to start a side chat."
     if (running) return "Finish or stop the current turn first."
-    if (name === "model" && !hasModels) return "Connect an agent in Settings to choose a model."
-    if (name === "reasoning" && !model?.reasoningEfforts?.length) return "Choose a model with adjustable reasoning effort."
     if (name === "fast" && !model?.supportsFast) return "This model does not offer Fast mode."
     if (name === "goal" || name === "compact" || name === "review") {
       if (!nativeCommands) return "Use local execution or a device-owned account."
@@ -49,19 +45,11 @@ export function useComposerCommands({ session, model, hasModels, canRun, nativeC
   function execute(name: CommandName, args = "") {
     const reason = unavailable(name)
     if (reason) { setNotice({ text: reason, error: true }); return }
-    if ((name === "model" || name === "reasoning" || name === "compact") && args) {
+    if (name === "compact" && args) {
       setNotice({ text: `Use /${name} without arguments.`, error: true })
       return
     }
     switch (name) {
-      case "side":
-        createSideChat?.(args)
-        break
-      case "model":
-      case "reasoning":
-        edit({ draft: "" })
-        setPicker(name)
-        break
       case "fast": {
         const setting = args.toLowerCase()
         if (setting && setting !== "on" && setting !== "off") {
@@ -104,8 +92,7 @@ export function useComposerCommands({ session, model, hasModels, canRun, nativeC
   }
 
   return {
-    picker, closePicker: () => setPicker(undefined),
-    items: commands.map(({ name, description }) => ({ name, description: unavailable(name) ?? description, select: () => execute(name) })),
+    items: available.map(({ name, description }) => ({ name, description: unavailable(name) ?? description, select: () => execute(name) })),
     submit: command ? () => execute(command.name, match?.[2]?.trim()) : undefined,
   }
 }
