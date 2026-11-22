@@ -53,6 +53,20 @@ export class HubClient implements WorkspaceRunner {
     const hostId = current ? current.hostId ?? current.runtimeHostId : accountDevice(account ?? recorded?.accountId ?? "")?.hostId
     return hostId ? this.hosts.hosts.find(host => host.id === hostId)?.name ?? "Remote computer" : undefined
   }
+  commandsFor: NonNullable<WorkspaceRunner["commandsFor"]> = (directory, threadId, modelId, participantId, computer) => {
+    const account = modelId.split("/")[0]
+    const host = accountDevice(account)?.hostId ?? "local"
+    if (computer?.available === false || (computer?.id ?? "local") !== host) return
+    const child = this.delegations.views().find(task => task.child.id === threadId)
+    const checkout = child?.directory ?? (host === "local" ? directory : computer?.directory)
+    if (!checkout) return
+    const matches = this.runtime.runs.filter(run => run.threadId === threadId && run.accountId === account &&
+      (!participantId || run.participantId === participantId) && !run.assignmentId && run.nativeThreadId &&
+      (run.runtimeHostId ?? "local") === host && (run.executionDirectory ?? directory) === checkout).reverse()
+    const latest = matches[0]
+    return latest && matches.find(run => run.participantId === latest.participantId &&
+      run.nativeThreadId === latest.nativeThreadId && run.turn.commands !== undefined)?.turn.commands
+  }
   computerFor: NonNullable<WorkspaceRunner["computerFor"]> = async (directory, threadId, participantId, modelId) => {
     const runs = this.runtime.runs.filter(run => run.threadId === threadId && (!participantId || run.participantId === participantId))
     const current = runs.find(run => activeRun(run.state) && !run.assignmentId)

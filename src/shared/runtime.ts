@@ -11,6 +11,7 @@ export function participantLabel(name?: string, provider?: ProviderKind) {
 
 export type AgentMode = { id: string; name: string }
 export type AgentCommand = { name: string; description: string }
+export const antigravityPlanCommand = { name: "plan", description: "Draft an implementation plan with Antigravity" } satisfies AgentCommand
 export type ProviderCapabilities = { readOnlyPlan?: boolean; nativeChatOperations?: boolean; skills?: boolean; modes: AgentMode[]; commands?: AgentCommand[]; steer?: boolean; images?: boolean; audio?: boolean; embeddedContext?: boolean }
 export type SteerRequest = { id: string; runId: string; prompt: string }
 export type RunSteer = { id: string; prompt: string; state: "sending" | "accepted" | "uncertain" }
