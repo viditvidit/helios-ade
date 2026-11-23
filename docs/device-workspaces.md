@@ -30,7 +30,7 @@ For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to se
 
 ## Use the titlebar computer selector
 
-The computer selector appears immediately before the branch control. It lists saved computers and shows the project’s registered folders. The sidebar lists every registered project. A project opened after restart starts from its first folder. An offline computer remains visible with its folder marked unavailable.
+The computer selector appears immediately before the branch control. Open it to see the Git branch on each computer and the added or deleted line counts for uncommitted changes on this computer. If a computer has several project folders, each folder has its own branch row. The sidebar lists every registered project. A project opened after restart starts from its first folder. An offline computer remains visible with its folder marked unavailable.
 
 - **Follow active agent**: inspect the selected participant's execution workspace, including its worker worktree when present.
 - **This computer**: choose a registered local folder.
