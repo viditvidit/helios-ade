@@ -1,3 +1,4 @@
+import { useFileScroll } from "./useWorkbenchViewState"
 import { highlightCode, type CodeNode } from "@/shared/highlightCode"
 import { Markdown } from "@tanstack/markdown/react"
 import { useLayoutEffect, useMemo, useRef } from "react"
@@ -130,6 +131,7 @@ export function FileMarkdown({ text, path, fragment, openFile }: {
   text: string; path: string; fragment?: string; openFile: (path: string, fragment?: string) => void
 }) {
   const preview = useRef<HTMLElement>(null)
+  useFileScroll(preview, "markdown")
   const navigate = useRef(openFile)
   useLayoutEffect(() => { navigate.current = openFile }, [openFile])
   useLayoutEffect(() => {

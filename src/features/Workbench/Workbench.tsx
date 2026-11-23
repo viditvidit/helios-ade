@@ -139,10 +139,10 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     </header>
     {closeError && <p className="inspector-note" role="alert">{closeError}</p>}
     {hasChanges && <TabsContent value="changes" className="workbench-view" forceMount>
-      <Changes directory={directory} reported={session.files} openFile={openFile} workingTree={workingTree} />
+      <Changes key={directory + inherited.id} viewKey={JSON.stringify([session.id, directory, inherited.id])} directory={directory} reported={session.files} openFile={openFile} workingTree={workingTree} />
     </TabsContent>}
     <TabsContent value="files" className="workbench-view" forceMount>
-      <ProjectFiles directory={directory} revision={workingTree.filesRevision} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}
+      <ProjectFiles chatId={session.id} directory={directory} revision={workingTree.filesRevision} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}
         openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
     </TabsContent>
     {tabs.map(tab => {
@@ -151,7 +151,7 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
         const canShowDiff = !tab.directory && (!tab.root || tab.root.computerId === activeRoot?.computerId && tab.root.directory === activeRoot?.directory)
         return <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount={tab.directory ? undefined : true}>
           {access ? <WorkspaceAccessContext.Provider value={access}>
-            <ProjectFile key={`${tab.staged}:${tab.fragment ?? ""}`} directory={tab.root?.directory ?? tab.directory ?? directory} path={tab.path} staged={tab.staged}
+            <ProjectFile tabId={tab.id} active={active === tab.id} key={`${tab.staged}:${tab.fragment ?? ""}`} directory={tab.root?.directory ?? tab.directory ?? directory} path={tab.path} staged={tab.staged}
               revision={canShowDiff ? fileRevision(tab.path, tab.staged) : undefined} refreshKey={workingTree.revision}
               fragment={active === tab.id ? tab.fragment : undefined} openFile={(path, fragment) =>
                 open({ id: uid(), kind: "file", path, directory: tab.directory, root: tab.root, fragment })} />

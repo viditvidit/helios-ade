@@ -4,6 +4,10 @@
 
 A relative link in a Markdown preview opens a file from the original root in a Workbench tab. Heading fragments scroll to the destination section.
 
-The Preview tab accepts HTTP and HTTPS URLs, local development server addresses, and search queries. The last address is saved with the tab.
+Each chat remembers workbench visibility, width, and expanded folders. Recently visited tabs also retain their file view options and scroll positions. Recent text previews are cached by computer, root, path, and revision. Use the refresh control to read the file again.
+
+Choose **+** to open a browser tab. The Preview tab accepts HTTP and HTTPS URLs, local development server addresses, and search queries. The last address is saved with the tab.
+
+The titlebar preloads branches for the selected checkout. With a signed-in GitHub CLI on its computer, branches can show open, draft, merged, and closed states from the latest 500 pull requests on the GitHub origin.
 
 [Sessions](../Sessions/README.md) owns tab state. The [native shell](../../../src-tauri/README.md) serves local file, Git, and preview operations. The [Hub feature](../Hub/README.md) routes the same requests to a remote workspace when selected.

@@ -11,6 +11,7 @@ export type Preferences = {
   contextVisible: boolean
   showAgentNativeThreads: boolean
   sendOn: "ctrlEnter" | "enter"
+  chatContextVisible?: Record<string, boolean>
   defaultMode: Mode
   defaultModel?: string
   terminalFont: number

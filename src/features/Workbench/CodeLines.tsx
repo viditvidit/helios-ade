@@ -1,3 +1,4 @@
+import { useFileScroll } from "./useWorkbenchViewState"
 import { useLayoutEffect, useRef } from "react"
 import type { CSSProperties, ReactNode } from "react"
 
@@ -20,6 +21,7 @@ export function CodeLines({ lines, className, label, wrap, match, renderLine }: 
   renderLine?: (index: number, match?: SourceMatch) => ReactNode
 }) {
   const viewport = useRef<HTMLDivElement>(null)
+  useFileScroll(viewport, className)
 
   useLayoutEffect(() => {
     const scroller = viewport.current

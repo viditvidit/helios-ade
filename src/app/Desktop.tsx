@@ -183,7 +183,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const session = source.session ?? draft
   const relatedChats = useMemo(() => session?.id ? chatProject?.sessions.filter(item => sideChatParent(chatProject, item)?.id === session.id) ?? [] : [], [chatProject, session?.id])
   const activeId = session?.id
-  const sidePane = Boolean(activeId && contextVisible)
+  const chatVisibility = preferences.chatContextVisible
+  const sidePane = Boolean(activeId && (chatVisibility?.[activeId] ?? contextVisible))
+  const setWorkbenchVisible = useCallback((visible: boolean, id = activeId) => {
+    if (id && chatVisibility?.[id] !== visible) updatePreferences({ chatContextVisible: { ...chatVisibility, [id]: visible } })
+  }, [activeId, chatVisibility, updatePreferences])
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
   const terminal = activeId ? terminalDocks.has(activeId) : false
@@ -245,10 +249,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const legacySideChat = parentSession ? selectedSession?.id : undefined
   useEffect(() => {
     if (!projectId || !legacySideChat) return
-    updatePreferences({ contextVisible: true })
+    setWorkbenchVisible(true)
     setDesktop(state => editProject(state, projectId, project =>
       project.active === legacySideChat ? openChat(project, legacySideChat, hasChanges) : project))
-  }, [projectId, legacySideChat, hasChanges, updatePreferences])
+  }, [projectId, legacySideChat, hasChanges, setWorkbenchVisible])
 
   const openSettings = useCallback((section: SettingsSection = "general") => {
     if (!settingsOpen && document.activeElement instanceof HTMLElement) settingsReturnFocus.current = document.activeElement
@@ -271,8 +275,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [])
 
   const toggleWorkbench = useCallback(() => {
-    if (activeId) updatePreferences({ contextVisible: !sidePane })
-  }, [activeId, sidePane, updatePreferences])
+    setWorkbenchVisible(!sidePane)
+  }, [setWorkbenchVisible, sidePane])
 
   const toggleTerminal = useCallback(() => {
     if (!activeId) return
@@ -434,7 +438,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       if (!chat || !chatVisible(chat, showAgentNativeThreads)) return
       const parent = sideChatParent(target, chat)
       const openInWorkbench = parent && chatVisible(parent, showAgentNativeThreads)
-      if (openInWorkbench) updatePreferences({ contextVisible: true })
+      if (openInWorkbench) setWorkbenchVisible(true, parent.id)
       const idOfProject = projectKey(target)
       setDesktop(state => editProject({ ...state, projectId: idOfProject, draftProjectId: undefined }, idOfProject, current =>
         openInWorkbench ? openChat(current, id, idOfProject === projectId && hasChanges) : openSession(current, id)))
@@ -453,7 +457,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const withSideChat = { ...project, sessions: [sideChat, ...project.sessions] }
       return openChat(withSideChat, id, hasChanges)
     }))
-    updatePreferences({ contextVisible: true })
+    setWorkbenchVisible(true)
   }
 
   function findReferencedThread(nativeId: string) {
@@ -753,7 +757,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                         changeCount={chat.files.length} reviewChanges={() => { setReviewChatId(chat.id); updateSession(projectId, session.id, current => selectWorkbenchTab(current, "changes", true)) }}
                          edit={update => updateSession(projectId, chat.id, current => ({ ...current, ...(typeof update === "function" ? update(current) : update) }))}
                         send={(prompt, mode, operation, keepDraft, attachments) => run(chat, prompt, mode, sideComputer ?? null, operation, keepDraft, attachments)} stop={() => stop(chat)} />}
-                      showWorkbench={() => updatePreferences({ contextVisible: true })}
+                      showWorkbench={() => setWorkbenchVisible(true)}
                       edit={editCurrent}
                       send={(prompt, mode, operation, keepDraft, attachments) => run(session, prompt, mode, computer, operation, keepDraft, attachments)} editFrom={editFrom} stop={() => {
                         if (session.queued) updateSession(projectId, session.id, current => ({ ...current, queued: current.queued && { ...current.queued, held: true } }))
@@ -761,7 +765,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       }}
                       showChanges={() => {
                         setReviewChatId(undefined)
-                        updatePreferences({ contextVisible: true })
+                        setWorkbenchVisible(true)
                         editCurrent(current => selectWorkbenchTab(current, "changes", hasChanges))
                       }}
                       closeTerminal={toggleTerminal} /></FindReferencedThread.Provider>
