@@ -1,0 +1,23 @@
+import { common, createLowlight } from "lowlight"
+import dockerfile from "highlight.js/lib/languages/dockerfile"
+
+const syntax = createLowlight({ ...common, dockerfile })
+export type CodeNode = ReturnType<typeof syntax.highlight>["children"][number]
+
+export function highlightCode(text: string, grammar?: string) {
+  if (!grammar || !syntax.registered(grammar)) return
+  try { return syntax.highlight(grammar, text).children }
+  catch { return undefined }
+}
+
+export function guessCodeLanguage(text: string) {
+  if (!text.trim()) return
+  if (/^\s*[{\[]/.test(text)) {
+    try { JSON.parse(text); return "json" } catch { /* The snippet may be incomplete. */ }
+  }
+  try {
+    return syntax.highlightAuto(text.slice(0, 4096), {
+      subset: ["typescript", "javascript", "python", "bash", "sql", "xml", "css", "rust", "go", "json"],
+    }).data?.language
+  } catch { return undefined }
+}

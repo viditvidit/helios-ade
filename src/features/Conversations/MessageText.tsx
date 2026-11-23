@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm"
 import { Icon } from "@/components/ui/icon"
 import { isRasterImageData } from "@/shared/chatImages"
 import { ChatImage, isImagePath } from "./ChatImage"
+import { MessageCode } from "./MessageCode"
 import { PromptTokenLabel } from "./PromptTokenLabel"
 import { promptTokens, type PromptToken } from "./promptTokens"
 import type { Root } from "mdast"
@@ -174,6 +175,15 @@ const markdownComponents: Components = {
     return path ? <FileMention path={path} /> : <span className={href && isCodexMention(href) ? "text-(--file-mention)" : undefined}>{children}</span>
   },
   img: ({ src, alt }) => <MarkdownImage source={typeof src === "string" ? src : undefined} alt={alt || "Attachment"} />,
+  pre: ({ node, children }) => {
+    const code = node?.children[0]
+    const source = code?.type === "element" && code.tagName === "code" ? code.children[0] : undefined
+    if (source?.type !== "text" || code?.type !== "element") return <pre>{children}</pre>
+    const classes = code.properties.className
+    const language = Array.isArray(classes) ? classes.find(name => typeof name === "string" && name.startsWith("language-")) : undefined
+    // The Markdown renderer adds a newline after the source for its default pre element.
+    return <MessageCode text={source.value.replace(/\n$/, "")} language={typeof language === "string" ? language.slice("language-".length) : undefined} />
+  },
 }
 const transformUrl = (url: string, key: string) =>
   (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:"))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)

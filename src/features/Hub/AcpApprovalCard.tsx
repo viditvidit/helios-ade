@@ -11,6 +11,10 @@ import type { Approval } from "@/shared/runtime"
 
 hljs.registerLanguage("bash", bash)
 
+export function CommandPreview({ command }: { command: string }) {
+  return <pre tabIndex={0} aria-label="Requested command" className="terminal-command rounded-md p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text"><code dangerouslySetInnerHTML={{ __html: hljs.highlight(command, { language: "bash" }).value }} /></pre>
+}
+
 function requestFields(details: string): Record<string, unknown> {
   try {
     const value: unknown = JSON.parse(details)
@@ -52,9 +56,7 @@ export function AcpApprovalCard({ approval, answer }: { approval: Approval; answ
         {toolTitle && toolTitle !== command && <p className="whitespace-pre-wrap wrap-anywhere select-text">{toolTitle}</p>}
         {reason && <p className="max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere text-xs text-muted-foreground">{reason}</p>}
       </div>
-      {command && <pre tabIndex={0} aria-label="Requested command" className={cn("rounded-md p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text", cursorPermission ? "terminal-command" : "max-h-28 overflow-auto bg-muted")}>
-        {cursorPermission && displayCommand ? <code dangerouslySetInnerHTML={{ __html: hljs.highlight(displayCommand, { language: "bash" }).value }} /> : command}
-      </pre>}
+      {command && (cursorPermission && displayCommand ? <CommandPreview command={displayCommand} /> : <pre tabIndex={0} aria-label="Requested command" className="max-h-28 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text">{command}</pre>)}
       {location && <p className="wrap-anywhere text-xs text-muted-foreground"><span className="font-medium">{fields.grantRoot ? "Requested write access" : "Working directory"}</span> · <span className="select-text">{location}</span></p>}
       <details open={!command && !reason && !toolTitle ? true : undefined} className="text-xs text-muted-foreground">
         <summary className="w-fit cursor-pointer rounded-sm focus-visible:bg-accent focus-visible:text-foreground">{cursorPermission ? "Technical details" : "Request details"}</summary>
