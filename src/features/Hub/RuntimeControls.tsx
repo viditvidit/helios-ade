@@ -11,6 +11,7 @@ import type { DeviceCatalog } from "@/shared/devices"
 import { AgentSetupFields } from "./AgentSetupFields"
 import { useToast } from "@/components/ui/toast"
 import { ApprovalCard } from "./ApprovalCard"
+import { isCursorPermission } from "./AcpApprovalCard"
 import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
@@ -318,11 +319,11 @@ export function RuntimeRequests({ client, controls, threadId }: { client: HubCli
     finally { setBusy(false) }
   }
   if (!approvals.length && !uncertain.length && !queued.length && !client.connectionError) return null
-  const hasQuestions = approvals.some(approval => approval.questions)
-  const singleQuestion = hasQuestions && approvals.length === 1 && !uncertain.length && !queued.length && !client.connectionError
-  return <aside aria-label="Agent requests" data-agent-questions={hasQuestions || undefined} className={cn("mb-3 flex min-h-0 min-w-0 flex-col gap-2",
-    !singleQuestion && "overflow-auto overscroll-contain [&>*]:shrink-0",
-    !singleQuestion && (hasQuestions ? "-mx-3 -mt-5 -mb-2 max-h-[min(60dvh,30rem)] px-3 py-5" : "max-h-[min(42dvh,420px)]"))}>
+  const hasFloatingRequest = approvals.some(approval => approval.questions || isCursorPermission(approval))
+  const singleFloatingRequest = hasFloatingRequest && approvals.length === 1 && !uncertain.length && !queued.length && !client.connectionError
+  return <aside aria-label="Agent requests" data-floating-agent-requests={hasFloatingRequest || undefined} className={cn("mb-3 flex min-h-0 min-w-0 flex-col gap-2",
+    !singleFloatingRequest && "overflow-auto overscroll-contain [&>*]:shrink-0",
+    !singleFloatingRequest && (hasFloatingRequest ? "-mx-3 -mt-5 -mb-2 max-h-[min(60dvh,30rem)] px-3 py-5" : "max-h-[min(42dvh,420px)]"))}>
     {client.connectionError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{client.connectionError}</p>}
     {queued.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs">
       <div className="min-w-0 flex-1">

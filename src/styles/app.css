@@ -296,11 +296,11 @@ body { -webkit-user-select: none; user-select: none; }
 .code-lines[data-wrap] .code-line-content { white-space: pre-wrap; overflow-wrap: anywhere; }
 .code-row.hunk > .code-line-number { display: none; }
 .code-row.hunk > .code-line-content { grid-column: 1 / -1; }
-:is(.file-source, .file-markdown, .patch) :is(.hljs-comment, .hljs-quote) { color: var(--muted-foreground); }
-:is(.file-source, .file-markdown, .patch) :is(.hljs-keyword, .hljs-selector-tag, .hljs-name, .hljs-meta, .hljs-section) { color: var(--syntax-keyword); }
-:is(.file-source, .file-markdown, .patch) :is(.hljs-string, .hljs-regexp) { color: var(--syntax-string); }
-:is(.file-source, .file-markdown, .patch) :is(.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet) { color: var(--syntax-literal); }
-:is(.file-source, .file-markdown, .patch) :is(.hljs-title, .hljs-attr, .hljs-attribute, .hljs-type, .hljs-built_in, .hljs-property, .hljs-variable) { color: var(--syntax-name); }
+:is(.file-source, .file-markdown, .patch, .terminal-command) :is(.hljs-comment, .hljs-quote) { color: var(--muted-foreground); }
+:is(.file-source, .file-markdown, .patch, .terminal-command) :is(.hljs-keyword, .hljs-selector-tag, .hljs-name, .hljs-meta, .hljs-section) { color: var(--syntax-keyword); }
+:is(.file-source, .file-markdown, .patch, .terminal-command) :is(.hljs-string, .hljs-regexp) { color: var(--syntax-string); }
+:is(.file-source, .file-markdown, .patch, .terminal-command) :is(.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet) { color: var(--syntax-literal); }
+:is(.file-source, .file-markdown, .patch, .terminal-command) :is(.hljs-title, .hljs-attr, .hljs-attribute, .hljs-type, .hljs-built_in, .hljs-property, .hljs-variable) { color: var(--syntax-name); }
 :is(.file-source, .file-markdown, .patch) .hljs-addition { color: var(--success); }
 :is(.file-source, .file-markdown, .patch) .hljs-deletion { color: var(--destructive); }
 :is(.file-source, .file-markdown, .patch) :is(.hljs-strong, .hljs-section) { font-weight: 600; }
@@ -349,10 +349,11 @@ body { -webkit-user-select: none; user-select: none; }
 }
 .conversation-footer > .composer-position { padding-block-end: 20px; }
 .conversation-footer > .composer-position > * { pointer-events: auto; }
-.conversation-footer:has(> .composer-position > [data-agent-questions]) { display: flex; flex-direction: column; max-height: 100%; }
-.conversation-footer > .composer-position:has(> [data-agent-questions]) { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; }
-.conversation-footer > .composer-position:has(> [data-agent-questions]) > :not([data-agent-questions]) { flex-shrink: 0; }
-.agent-question-card, .conversation-footer .chat-composer { box-shadow: 0 8px 24px rgb(0 0 0 / .15); }
+.conversation-footer:has(> .composer-position > [data-floating-agent-requests]) { display: flex; flex-direction: column; max-height: 100%; }
+.conversation-footer > .composer-position:has(> [data-floating-agent-requests]) { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; }
+.conversation-footer > .composer-position:has(> [data-floating-agent-requests]) > :not([data-floating-agent-requests]) { flex-shrink: 0; }
+.agent-question-card, .cursor-approval-card, .conversation-footer .chat-composer { box-shadow: 0 8px 24px rgb(0 0 0 / .15); }
+.terminal-command { background: var(--terminal-surface); }
 .agent-question-card input[type="radio"] { appearance: none; border: 1px solid color-mix(in srgb, var(--muted-foreground) 70%, transparent); border-radius: 50%; }
 .agent-question-card input[type="radio"]:checked { background-image: radial-gradient(circle, var(--foreground) 2px, transparent 2.5px); }
 .agent-question-card input[type="radio"]:disabled { opacity: .55; }
