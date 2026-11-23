@@ -9,7 +9,7 @@ export const sameProjectFolder = (a: ProjectFolder, b: ProjectFolder) => a.hostI
 export const compareProjectFolders = (a: ProjectFolder, b: ProjectFolder) =>
   Number(b.hostId === "local") - Number(a.hostId === "local") || a.hostId.localeCompare(b.hostId) || a.directory.localeCompare(b.directory)
 export const projectFolderSetKey = (folders: ProjectFolder[]) =>
-  JSON.stringify(folders.map(folder => JSON.stringify([folder.hostId, folder.directory])).sort())
+  JSON.stringify([...new Set(folders.map(folder => JSON.stringify([folder.hostId, folder.directory])))].sort())
 export type ProjectPreferences = {
   registration?: "added" | "suggested" | "removed"
   name?: string

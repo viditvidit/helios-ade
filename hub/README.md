@@ -31,7 +31,7 @@ The orchestration store separates thread metadata, turns, messages, activity, na
 
 On first connection, the hub imports device conversations by identity. Existing hub threads take precedence. Project names and folder registrations are saved together in the workspace snapshot. Each project keeps a stable ID and a host-qualified registration path for compatibility with saved runs. Removing a project hides its registration while preserving its folders and chats. The desktop keeps a recovery copy in webview storage under `helios.workspace.pre-hub` and retains drafts and layout locally. Later connections use the hub snapshot. Offline edits after the first import stay local. A stale shared save fails and preserves the recovery copy. Reload the current snapshot before making further shared edits.
 
-Projects can share folders. Active projects have distinct sets of registered folders. On upgrade the hub copies existing project records with their IDs and verifies foreign-key references before committing the schema change. Use project IDs to address each project's chats and settings.
+Projects can share folders. Active projects have distinct folder sets, including checkouts created by device setup or linked to a device. On upgrade the hub copies existing project records with their IDs and verifies foreign-key references before committing the schema change. Use project IDs to address each project's chats and settings.
 
 ## Accounts and source chats
 

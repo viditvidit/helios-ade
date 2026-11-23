@@ -33,7 +33,6 @@ export class Hosts {
     this.savedPasswords = new SshPasswords(store.hubId)
     store.db.exec("CREATE TABLE IF NOT EXISTS hosts(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS workspace_locations(project_id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL); CREATE TABLE IF NOT EXISTS host_commands(id TEXT PRIMARY KEY,directory TEXT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,result TEXT)")
     store.db.exec(`CREATE TABLE IF NOT EXISTS device_account_sources(host_id TEXT PRIMARY KEY, source TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS device_workspaces(project_id TEXT NOT NULL,host_id TEXT NOT NULL,directory TEXT NOT NULL,PRIMARY KEY(project_id,host_id));
       INSERT OR IGNORE INTO device_account_sources SELECT DISTINCT host_id,'local' FROM workspace_locations;
       INSERT OR IGNORE INTO device_workspaces SELECT project_id,host_id,directory FROM workspace_locations;`)
   }
@@ -179,6 +178,7 @@ export class Hosts {
       if (participants.some(p => accountDevice(String(p.account_id))?.hostId === hostId)) throw new Error("This computer has participants in the existing folder. Keep their original workspace.")
       if (this.store.runtimeTurns().some(run => run.hostId === hostId && run.executionDirectory === existing.directory && activeRun(run.state))) throw new Error("Finish or reconcile active work before changing its folder.")
     }
+    this.store.checkMappedProjectFolder(projectId, { hostId, directory })
     this.store.db.prepare("INSERT INTO device_workspaces VALUES (?,?,?) ON CONFLICT(project_id,host_id) DO UPDATE SET directory=excluded.directory").run(projectId, hostId, directory)
   }
   async loginForward(hostId: string, port: number, onClose: () => void) {

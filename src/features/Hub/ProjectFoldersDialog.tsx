@@ -11,10 +11,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { compareProjectFolders, projectFolderSetKey, projectVisible, sameProjectFolder, type ProjectFolder } from "@/shared/hub"
 import { projectKey, projectName, registeredProjectFolders, type Project } from "@/features/Sessions"
 import type { WorkspaceComputer } from "@/shared/hosts"
+import type { DeviceWorkspace } from "@/shared/devices"
 import { RemoteFolderPicker } from "./RemoteFolderPicker"
 import type { HubClient } from "./client"
 
-export type ProjectFolderClient = Pick<HubClient, "computers" | "verifyProjectFolder" | "listProjectFolders" | "addProjectToDevice">
+export type ProjectFolderClient = Pick<HubClient, "computers" | "folderCatalog" | "verifyProjectFolder" | "listProjectFolders" | "addProjectToDevice">
 
 export function projectFolderGroups(project: Project, computers: WorkspaceComputer[]) {
   const groups = new Map<string, string[]>()
@@ -28,13 +29,15 @@ export function projectFolderGroups(project: Project, computers: WorkspaceComput
 
 type DialogProps = { client?: ProjectFolderClient; close: () => void; returnFocus: HTMLElement | null }
 
-export function findProjectByFolders(projects: Project[], folders: ProjectFolder[]) {
+function findProjectByFolders(projects: Project[], folders: ProjectFolder[], workspaces: DeviceWorkspace[]) {
   const key = projectFolderSetKey(folders)
-  return projects.filter(project => projectFolderSetKey(registeredProjectFolders(project)) === key)
+  return projects.filter(project => projectFolderSetKey([
+    ...registeredProjectFolders(project), ...workspaces.filter(workspace => workspace.projectId === project.id && workspace.hostId !== "local"),
+  ]) === key)
     .sort((a, b) => Number(projectVisible(b)) - Number(projectVisible(a)))[0]
 }
 
-export function CreateProjectDialog(props: DialogProps & { projects: Project[]; save: (folders: ProjectFolder[], name: string) => Promise<void> }) {
+export function CreateProjectDialog(props: DialogProps & { projects: Project[]; save: (folders: ProjectFolder[], name: string, existing?: Project) => Promise<void> }) {
   return <FolderDialog {...props} submit={props.save} />
 }
 
@@ -55,11 +58,11 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   project?: Project
   projects?: Project[]
   editing?: ProjectFolder
-  submit: (folders: ProjectFolder[], name: string) => Promise<void>
+  submit: (folders: ProjectFolder[], name: string, existing?: Project) => Promise<void>
   onCheckoutAdded?: (computers: WorkspaceComputer[]) => void
 }) {
   const id = project ? projectKey(project) : ""
-  const [rows, setRows] = useState<WorkspaceComputer[]>([])
+  const [catalog, setCatalog] = useState<Awaited<ReturnType<ProjectFolderClient["folderCatalog"]>>>()
   const [hostId, setHostId] = useState(editing?.hostId ?? "local")
   const [folders, setFolders] = useState<ProjectFolder[]>([])
   const [remoteFolder, setRemoteFolder] = useState<ProjectFolder>()
@@ -76,12 +79,12 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   useEffect(() => {
     if (!client) return
     let live = true
-    void client.computers(id).then(computers => { if (live) setRows(computers) })
+    void client.folderCatalog(id).then(value => { if (live) setCatalog(value) })
       .catch(error => { if (live) setCatalogError(String(error)) })
     return () => { live = false }
   }, [client, id])
 
-  const computers = rows.length ? rows : [{ id: "local", name: "This computer", directory: "", kind: "local" as const, available: true }]
+  const computers = catalog?.computers ?? [{ id: "local", name: "This computer", directory: "", kind: "local" as const, available: true }]
   const computer = computers.find(row => row.id === hostId)
   const groups = project ? projectFolderGroups(project, computers) : undefined
   const currentRemote = !checkout && remoteFolder && !sameProjectFolder(remoteFolder, removedRemote ?? { hostId: "", directory: "" }) &&
@@ -89,7 +92,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
     (!groups?.get(remoteFolder.hostId)?.includes(remoteFolder.directory) || (editing && sameProjectFolder(editing, remoteFolder))) ? remoteFolder : undefined
   const selectedFolders = currentRemote ? [...folders, currentRemote] : folders
   const showSelectedFolders = selectedFolders.some(folder => folder.hostId !== selectedFolders[0]?.hostId)
-  const existing = selectedFolders.length && !project ? findProjectByFolders(projects, selectedFolders) : undefined
+  const existing = selectedFolders.length && !project ? findProjectByFolders(projects, selectedFolders, catalog?.workspaces ?? []) : undefined
   const suggestedFolder = [...selectedFolders].sort(compareProjectFolders)[0]
   const suggested = suggestedFolder ? projectName(suggestedFolder.directory).trim().slice(0, 120) : ""
   const projectLabel = existing ? projectName(existing) : name ?? suggested
@@ -151,7 +154,9 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
     } else {
       const verified = await Promise.all(selectedFolders.map(verify))
       if (verified.some((folder, index) => !sameProjectFolder(folder, selectedFolders[index]))) throw new Error("A folder moved. Select its new location before saving.")
-      await submit(verified, projectLabel.trim())
+      const workspaces = !project && client ? (await client.folderCatalog(id)).workspaces : []
+      const match = project ? undefined : findProjectByFolders(projects, verified, workspaces)
+      await submit(verified, (match ? projectName(match) : name ?? suggested).trim(), match)
       setFolders(verified)
       setRemoteFolder(undefined)
     }
@@ -162,7 +167,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
     : `${editing ? "Edit folder in" : "Add folders to"} ${projectName(project)}`
   const action = checkout ? "Set up checkout" : editing ? "Save folder" : project ? "Add folders"
     : existing ? "Open project" : "Create project"
-  const canSave = !busy && !saved && (checkout ? canClone && (!destination.trim() || destination.trim().startsWith("/"))
+  const canSave = !busy && !saved && Boolean(project || !client || catalog || catalogError) && (checkout ? canClone && (!destination.trim() || destination.trim().startsWith("/"))
     : selectedFolders.length > 0 && selectedFolders.length <= (project ? 64 : 65) && Boolean(project || projectLabel.trim()))
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) close() }}>
