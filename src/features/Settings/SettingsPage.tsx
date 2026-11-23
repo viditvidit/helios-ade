@@ -4,7 +4,6 @@ import { ArrowLeft01Icon, ComputerIcon, Moon02Icon, Sun01Icon } from "@hugeicons
 import { RadioGroup } from "radix-ui"
 import type { FormEvent, ReactNode } from "react"
 import { TitlebarBrand } from "@/components/HeliosMark"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -16,7 +15,6 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { resolveBrowserAddress } from "@/features/Workbench"
-import { ModelPicker } from "@/components/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { SettingRow } from "./SettingRow"
@@ -134,6 +132,9 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 <p className="text-muted-foreground">{description}</p>
               </header>}
               {id === "general" && <FieldGroup className="settings-card gap-0">
+                <SettingRow id="temporary-hours" title="Temporary chat lifetime" description="Starts when you send the first message.">
+                  <PreferenceSelect id="temporary-hours" value={prefs.temporaryHours} options={[["1", "1 hour"], ["3", "3 hours"], ["5", "5 hours"]]} onChange={temporaryHours => update({ temporaryHours })} />
+                </SettingRow>
                 <SettingRow id="preference-send" title="Send prompt with" description="Choose how Enter behaves in the composer.">
                   <PreferenceSelect id="preference-send" value={prefs.sendOn} options={[[ "ctrlEnter", `${modifier}+Enter` ], ["enter", "Enter"]]} onChange={(sendOn) => update({ sendOn })} />
                 </SettingRow>
@@ -154,17 +155,6 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 </SettingRow>
               </FieldGroup></section>}
               {(id === "agent" || id === "devices" || id === "connections" || id === "imports" || id === "project") && panels?.[id]}
-              {id === "agent" && <FieldGroup className="settings-card gap-0">
-                <SettingRow title="Runner status" description={runner ? "Helios sends prompts to the connected runner." : "You can draft prompts while a runner is disconnected."}>
-                  <Badge variant={runner ? "success" : "neutral"}>{runner ? "Connected" : "Disconnected"}</Badge>
-                </SettingRow>
-                <SettingRow id="preference-mode" title="Default agent mode" description="Applies when you create a session.">
-                  <PreferenceSelect id="preference-mode" value={prefs.defaultMode} options={[["plan", "Plan"], ["build", "Build"]]} onChange={(defaultMode) => update({ defaultMode })} />
-                </SettingRow>
-                <SettingRow title="Default model" description="Available models come from the connected runner.">
-                  <ModelPicker models={runner?.models ?? []} model={prefs.defaultModel} disabled={!runner} choose={(defaultModel) => update({ defaultModel })} label="Default model" />
-                </SettingRow>
-              </FieldGroup>}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-terminal">
                 <h3 id="settings-terminal" className="font-medium">Terminal</h3>
                 <FieldGroup className="settings-card gap-0">
