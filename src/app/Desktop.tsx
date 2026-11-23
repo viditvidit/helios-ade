@@ -689,7 +689,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }}>
       {!settingsOpen && <Titlebar workspaceKey={workspace.id} project={project} session={session} sidebar={sidebar} sidePane={sidePane}
         computerSelector={<ComputerSelector projectId={projectId ?? ""} label={workspace.label(directory ?? "")} selected={computer} list={runner?.computers ?? (async () => checkoutComputer ? [checkoutComputer] : [])}
-          canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />}
+          workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />}
         workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
         loading={connecting || opening || source.loading}
         terminal={terminal} nativeOverlay={nativeOverlay}
