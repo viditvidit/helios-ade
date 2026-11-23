@@ -83,7 +83,8 @@ export function useDeviceGithub(client: HubClient, host: Host) {
       default: status = 'Checking…'
     }
   }
-  return { available, state, status, busy, code, browserError, act }
+  const statusColor = available && state?.state === 'error' ? 'text-(--attention)' : 'text-muted-foreground'
+  return { available, state, status, statusColor, busy, code, browserError, act }
 }
 
 export function DeviceGithubSettings({ github, computerName }: { github: ReturnType<typeof useDeviceGithub>; computerName: string }) {
@@ -94,7 +95,7 @@ export function DeviceGithubSettings({ github, computerName }: { github: ReturnT
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0">
         <h4 className="text-sm font-medium">GitHub</h4>
-        <p role="status" className="wrap-anywhere text-xs text-muted-foreground">{status}</p>
+        <p role="status" className={`wrap-anywhere text-xs ${github.statusColor}`}>{status}</p>
       </div>
       {available && state && <div className="flex flex-wrap gap-2">
         {pending ? <Button size="xs" variant="ghost" disabled={busy} onClick={() => void act('cancel')}>Cancel sign-in</Button> : <>

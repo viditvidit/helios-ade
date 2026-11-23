@@ -11,6 +11,7 @@ import { projectFolderSetKey, projectVisible, validateProjects } from "../src/sh
 import type { HubCommand, HubSnapshot, ProjectFolder, SavedProject } from "../src/shared/hub.ts"
 
 export class Conflict extends Error {}
+export class ChatDeletionBusy extends Conflict {}
 export class DuplicateProjectFolders extends Conflict {
   constructor() { super("A project already has these folders") }
 }
@@ -67,6 +68,7 @@ export class Store {
         throw error
       } finally { db.exec("PRAGMA foreign_keys=ON") }
     }
+    if (!fields.some(row => row.name === "default_mode")) db.exec("ALTER TABLE projects ADD COLUMN default_mode TEXT")
     db.exec("CREATE INDEX IF NOT EXISTS projects_opening_folder ON projects(host_id,directory)")
     this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('hub_id',?)").run(randomUUID())
     this.hubId = String(this.db.prepare("SELECT value FROM metadata WHERE key='hub_id'").get()!.value)
@@ -83,6 +85,7 @@ export class Store {
       registration: row.registration === "removed" ? "removed" as const : row.registration === "suggested" ? "suggested" as const : "added" as const,
       name: row.name ? String(row.name) : undefined,
       folders: row.folders ? JSON.parse(String(row.folders)) : undefined,
+      defaultMode: row.default_mode === "plan" ? "plan" as const : row.default_mode === "build" ? "build" as const : undefined,
       agentDefaults: row.agent_defaults ? JSON.parse(String(row.agent_defaults)) : undefined,
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
@@ -183,14 +186,14 @@ export class Store {
         const saved = command.projects.find(p => p.id === project.id)
         if (saved && (saved.hostId !== project.hostId || saved.directory !== project.directory)) throw new Conflict("Saved runs depend on the original project registration path")
         for (const thread of project.sessions) {
-          if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new Conflict("Resolve delegated work before deleting this chat")
+          if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new ChatDeletionBusy("Resolve delegated work before deleting this chat")
           if (thread.importInfo?.continuation === "resumed" && command.projects.some(p => p.id !== project.id && p.sessions.some(t => t.id === thread.id))) throw new Conflict("A resumed Codex chat stays in its original project folder")
         }
       }
       for (const run of this.runtimeTurns()) {
         const nextProject = command.projects.find(p => p.sessions.some(t => t.id === run.threadId))
         const currentProject = current.projects.find(p => p.sessions.some(t => t.id === run.threadId))
-        if (activeRun(run.state) && !nextProject && !(this.retainChild(run.threadId) && command.projects.some(p => p.id === currentProject?.id))) throw new Conflict("Stop or reconcile active work before deleting its thread")
+        if (activeRun(run.state) && !nextProject && !(this.retainChild(run.threadId) && command.projects.some(p => p.id === currentProject?.id))) throw new ChatDeletionBusy("Stop or reconcile active work before deleting its thread")
         if (nextProject && currentProject && nextProject.id !== currentProject.id) throw new Conflict("Native workspace relocation is not supported yet")
       }
       const linked = new Set(this.db.prepare("SELECT thread_id FROM imports").all().map(row => row.thread_id))
@@ -205,12 +208,12 @@ export class Store {
       for (const row of this.db.prepare("SELECT id FROM threads").all()) if (!keep.has(String(row.id))) this.orchestration.removeThread(String(row.id))
       const nextProjects = new Set(projects.map(project => project.id))
       for (const row of this.db.prepare("SELECT id FROM projects").all()) if (!nextProjects.has(String(row.id))) this.db.prepare("DELETE FROM projects WHERE id=?").run(row.id)
-      const project = this.db.prepare(`INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults,name,folders) VALUES (?,?,?,?,?,?,?,?)
+      const project = this.db.prepare(`INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults,name,folders,default_mode) VALUES (?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id,host_id=excluded.host_id,directory=excluded.directory,
-        registration=excluded.registration,agent_defaults=excluded.agent_defaults,name=excluded.name,folders=excluded.folders`)
+        registration=excluded.registration,agent_defaults=excluded.agent_defaults,name=excluded.name,folders=excluded.folders,default_mode=COALESCE(excluded.default_mode,projects.default_mode)`)
       const runIds = new Set(this.runtimeTurns().map(run => run.id))
       for (const p of projects) {
-        project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? current.projects.find(old => old.id === p.id)?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null, p.name ?? null, p.folders?.length ? JSON.stringify(p.folders) : null)
+        project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? current.projects.find(old => old.id === p.id)?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null, p.name ?? null, p.folders?.length ? JSON.stringify(p.folders) : null, p.defaultMode ?? null)
         for (const t of p.sessions) this.writeThread({ ...t, turns: t.turns.filter(turn => !runIds.has(turn.id)) }, p.id)
       }
       this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(projects), Date.now())

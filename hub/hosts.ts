@@ -122,7 +122,7 @@ export class Hosts {
     return this.at(location, input)
   }
   async at(location: {hostId: string; directory: string}, input: {id?:string;directory:string;command:string;[key:string]:unknown}, legacyDirectory: string | null = input.directory) {
-    if(!["project_file","project_files","project_search","project_changes","project_branches","project_diff","project_git_action","chat_image"].includes(input.command))throw new Error("Unsupported workspace operation")
+    if(!["project_file","project_files","project_search","project_changes","project_branches","project_branch_prs","project_diff","project_git_action","chat_image"].includes(input.command))throw new Error("Unsupported workspace operation")
     const call = () => this.call(location.hostId, {...input, directory: location.directory})
     return input.command === 'project_git_action' ? this.write(location, input, legacyDirectory, call) : call()
   }

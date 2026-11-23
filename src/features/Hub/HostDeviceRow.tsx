@@ -30,11 +30,11 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
       <DeviceIcon kind={device?.kind} className="size-4 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5"><span className="truncate text-sm font-medium">{host.name}</span><span className="truncate text-xs text-muted-foreground">{host.target}</span>
         <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {checking ? <><Spinner /><span>Checking agents…</span></> : check?.state === 'failed' ? 'Agent check failed' : device?.accounts.length ? <><span>{device.accounts.length} {device.accounts.length === 1 ? 'account' : 'accounts'}{device.status === 'unavailable' ? ' · Unavailable' : ''}</span></> : device?.status === 'unavailable' ? 'Agents unavailable' : device ? 'No agent accounts found' : 'Agents not checked'}
+          {checking ? <><Spinner /><span>Checking agents…</span></> : check?.state === 'failed' ? <span className="text-destructive">Agent check failed</span> : device?.accounts.length ? <><span>{device.accounts.length} {device.accounts.length === 1 ? 'account' : 'accounts'}{device.status === 'unavailable' ? ' · Unavailable' : ''}</span></> : device?.status === 'unavailable' ? 'Agents unavailable' : device ? 'No agent accounts found' : 'Agents not checked'}
         </span>
-        <span className="mt-1 wrap-anywhere text-xs text-muted-foreground">GitHub · {github.status}</span>
+        <span className={`mt-1 wrap-anywhere text-xs ${github.statusColor}`}>GitHub · {github.status}</span>
       </span>
-      {working&&<Spinner />}<Badge variant={host.status==='connected'&&!working&&device?.status!=='unavailable'?'success':'neutral'}>{status}</Badge>
+      {working&&<Spinner />}<Badge variant={!working && (host.status === 'unavailable' || device?.status === 'unavailable') ? 'error' : 'neutral'}>{status}</Badge>
       <Icon icon={ArrowDown01Icon} className="shrink-0 transition-transform group-data-[state=open]:rotate-180" />
     </CollapsibleTrigger>
     <CollapsibleContent className="px-3 pb-3">

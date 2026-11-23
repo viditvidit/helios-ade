@@ -22,19 +22,20 @@ export function ConnectionCard({ account, busy, active, signingIn, rename, signI
   const [home, setHome] = useState(account.home)
   const [homeError, setHomeError] = useState("")
   const id = useId()
-  return <div className="min-w-0 rounded-lg border p-3">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0 flex-1 basis-48">
+  return <details className="min-w-0 p-3">
+    <summary className="cursor-pointer">
+      <div className="inline-block w-[calc(100%-1.5rem)] align-middle">
         <div className="flex flex-wrap items-center gap-2">
           <AgentIcon agent={account.providerKind ?? "codex"} compact />
           <strong className="wrap-anywhere text-sm">{account.name}</strong>
-          <Badge variant={account.identity && !account.error ? "success" : "neutral"}>{account.identity && !account.error ? "Connected" : "Needs attention"}</Badge>
+          <Badge className="ml-auto" variant={account.error ? "error" : account.identity ? "success" : "neutral"}>{account.identity && !account.error ? "Connected" : "Needs attention"}</Badge>
         </div>
-        <p className="mt-1 wrap-anywhere text-sm text-muted-foreground">{account.identity ?? account.error ?? (account.authRequired ? "Sign in to this account" : "Checking account") }</p>
+        <p className={`mt-1 wrap-anywhere text-sm ${!account.identity && account.error ? "text-destructive" : "text-muted-foreground"}`}>{account.identity ?? account.error ?? (account.authRequired ? "Sign in to this account" : "Checking account") }</p>
         {account.identity && account.error && <p role="alert" className="mt-1 wrap-anywhere text-sm text-destructive">{account.error}</p>}
         <p className="mt-1 text-xs text-muted-foreground">{account.plan && <span>Plan: <span className="capitalize">{account.plan}</span> · </span>}{account.hostName ? `${account.hostName} · ` : "This computer · "}{account.providerKind === "cursor" ? "Cursor CLI" : account.providerKind === "antigravity" ? "Antigravity CLI" : account.source === "detected" ? "Uses your existing Codex login." : "Separate Codex account."}</p>
       </div>
-      <div className="flex flex-wrap gap-2">
+    </summary>
+      <div className="mt-3 flex flex-wrap gap-2">
         {account.authRequired && !account.error && !(account.providerKind === "antigravity" && account.source === "detected") && <>
           <Button size="sm" variant="outline" disabled={busy || signingIn || active} onClick={signIn}>Sign in</Button>
           {deviceSignIn && <Button size="sm" variant="ghost" disabled={busy || signingIn || active} onClick={deviceSignIn}>Use device code</Button>}
@@ -63,7 +64,6 @@ export function ConnectionCard({ account, busy, active, signingIn, rename, signI
         </Dialog>
         <Button size="sm" variant="ghost" disabled={busy || active} aria-label={`Remove ${account.name}`} onClick={remove}>Remove</Button>
       </div>
-    </div>
     {setup}
     {active && <p className="mt-2 text-xs text-muted-foreground">Stop or reconcile active work before removing this connection.</p>}
     <details className="mt-3 text-xs text-muted-foreground">
@@ -87,5 +87,5 @@ export function ConnectionCard({ account, busy, active, signingIn, rename, signI
         setHome(account.home); setHomeError(""); setEditingHome(true)
       }}>Change location</Button>)}
     </details>
-  </div>
+  </details>
 }

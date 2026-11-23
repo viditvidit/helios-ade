@@ -98,7 +98,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   }
   const native = selectedModel?.providerKind === "cursor" || selectedModel?.providerKind === "antigravity"
   const nativeModes = selectedModel?.capabilities?.modes ?? []
-  const agentMode = nativeModes.some(mode => mode.id === session.agentMode) ? session.agentMode : undefined
+  const agentMode = nativeModes.some(mode => mode.id === session.agentMode) ? session.agentMode : (selectedModel?.providerKind === "cursor" ? ["agent"] : ["default", "supervised"]).find(id => nativeModes.some(mode => mode.id === id))
   const delegationViews = runner?.delegations?.views() ?? []
   const childTask = delegationViews.find(task => task.child.id === session.id)
   const childTasks = delegationViews.filter(task => task.parentThreadId === session.id)
@@ -192,7 +192,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
 
   const identity = <header className="thread-heading">
     <HeliosMark cubesOnly size={88} loading={loading || running} monochrome={sideChat} />
-    <h1>{sideChat ? "Side chat" : <>What do you want to build in {projectSelector ?? projectName(directory)}?</>}</h1>
+    <h1>{sideChat ? "Side chat" : <>{session.temporary ? "Start a temporary chat in" : "What do you want to build in"} {projectSelector ?? projectName(directory)}{session.temporary ? "" : "?"}</>}</h1>
     <div className="session-metadata">
       {branch && <WorkspaceBranch branch={branch} />}
       <span><Icon icon={ComputerTerminal01Icon} size={14} />{workspaceAccess.label(directory)}</span>
@@ -290,22 +290,23 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         <InputGroupAddon align="block-end" className="composer-toolbar" role="group" aria-label="Prompt controls">
           <InputGroupButton type="button" className="composer-attach" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
             aria-label="Attach files" onClick={() => picker.current?.click()}><Icon icon={PlusSignIcon} /></InputGroupButton>
-          {native ? <Select value={agentMode ?? "__default"} disabled={running}
-            onValueChange={value => edit({ mode: "build", agentMode: value === "__default" ? undefined : value })}>
+          {native ? nativeModes.length > 0 && <Select value={agentMode} disabled={running}
+            onValueChange={value => edit({ mode: "build", agentMode: value })}>
             <SelectTrigger size="sm" className="composer-select" aria-label="Native mode and permissions"><SelectValue /></SelectTrigger>
-            <SelectContent position="popper"><SelectItem value="__default">Provider default</SelectItem>
-              {nativeModes.map(mode => <SelectItem key={mode.id} value={mode.id}>{mode.name} · Native</SelectItem>)}
+            <SelectContent position="popper" className="[&_[data-slot=select-item]]:rounded-full"><SelectGroup>
+              {nativeModes.map(mode => <SelectItem key={mode.id} value={mode.id}>{mode.name}</SelectItem>)}
+            </SelectGroup>
             </SelectContent>
           </Select> : <Select value={session.mode} disabled={running} onValueChange={mode => edit({ mode: mode as Mode, agentMode: undefined })}>
             <SelectTrigger size="sm" className="composer-select" aria-label="Agent mode"><SelectValue /></SelectTrigger>
-            <SelectContent position="popper"><SelectGroup><SelectItem value="plan">Read-only Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
+            <SelectContent position="popper" className="[&_[data-slot=select-item]]:rounded-full"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>}
           {!native && <Select value={session.mode === "plan" ? "ask" : session.permission ?? "ask"} disabled={running || session.mode === "plan" || !commandModel}
             onValueChange={permission => edit({ permission: permission as CodexPermission })}>
             <SelectTrigger size="sm" className="composer-select" aria-label="Codex permissions" aria-description={session.mode === "plan" ? "Read-only Plan uses Ask permissions" : undefined}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent position="popper"><SelectGroup>
+            <SelectContent position="popper" className="[&_[data-slot=select-item]]:rounded-full"><SelectGroup>
               <SelectItem value="ask" aria-description="Use workspace access and ask before going outside it">Ask</SelectItem>
               <SelectItem value="auto" aria-description="Use workspace access without prompting for escalation">Auto (sandboxed)</SelectItem>
               <SelectItem value="full" aria-description="Run without workspace or network sandboxing">Full access</SelectItem>
@@ -314,7 +315,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           <span className="ms-auto" aria-hidden="true" />
           {running && (reviewDelegation || submitSide) && <Button size="xs" type="submit" variant="ghost" disabled={!canSend}>{reviewDelegation ? "Review delegation" : "Send"}</Button>}
           {mayQueue && !submitSide && (maySteer || !queued) && <Button size="xs" type="submit" variant="ghost" disabled={steering || !session.draft.trim()}>{maySteer ? "Send live" : "Queue"}</Button>}
-          <ModelPicker inline models={models} model={memberModel} disabled={running}
+          <ModelPicker usage={runner?.usage} inline models={models} model={memberModel} disabled={running}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
           {running

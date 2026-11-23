@@ -23,6 +23,7 @@ function MenuContent({ children }: { children: ReactNode }) {
 }
 
 type TitlebarProps = {
+  newSession: () => void
   workspaceKey?: string
   computerSelector?: ReactNode
   project?: Project
@@ -42,7 +43,7 @@ type TitlebarProps = {
   toggleTerminal: () => void
 }
 
-export function Titlebar({ workspaceKey, computerSelector, project, session, workingTree, running, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, onSideChatAction, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
+export function Titlebar({ newSession, workspaceKey, computerSelector, project, session, workingTree, running, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, onSideChatAction, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
   const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
   const title = chat?.title ?? (session ? "New session" : project ? "Sessions" : "Workspace")
   const titleClip = useRef<HTMLSpanElement>(null)
@@ -66,7 +67,7 @@ export function Titlebar({ workspaceKey, computerSelector, project, session, wor
       </IconButton>
       <div className="workspace-location" data-tauri-drag-region={nativeOverlay || undefined}>
         {project && <>
-          <span className="titlebar-project-name">{projectName(project)}</span>
+          <button type="button" className="titlebar-project-name" onClick={newSession} title={`New session in ${projectName(project)}`}>{projectName(project)}</button>
           <Icon icon={ArrowRight01Icon} size={14} />
         </>}
         <span ref={titleClip} className="titlebar-chat-title" aria-current={chat ? "page" : undefined}><span>{title}</span></span>
