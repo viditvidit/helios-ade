@@ -24,7 +24,7 @@ The project dialog shows the selected folder list only when the selection spans 
 
 The device workspace carries the registered project identity for new-session drafts, so files, Git, terminals, and previews resolve the selected remote folder before the first turn creates a chat.
 
-Local Git mutations use the hub when connected so they share checkout locks with agent commands. If the hub rejects a duplicate project folder set, the dialog can show the error and accept a correction while subsequent saves remain available.
+Local Git mutations use the hub when connected so they share checkout locks with agent commands. If the hub rejects a duplicate project folder set, the dialog can show the error and accept a correction while subsequent saves remain available. A busy-chat conflict also defers automatic expiry and leaves the workspace save queue available.
 
 The model catalog loads independently of saved chats. The composer checks model availability after the hub returns its first compatible catalog.
 
