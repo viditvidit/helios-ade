@@ -16,4 +16,4 @@ The device workspace carries the registered project identity for new-session dra
 
 The model catalog loads independently of saved chats. The composer checks model availability after the hub returns its first compatible catalog.
 
-[HubUsage](usage.ts) prefetches quota data after the first catalog request and keeps it in memory for the connection. The runtime client queues a check for the responding account when a run completes. Results update the cache in the background, and Settings reads the same snapshot across tab switches.
+[HubUsage](usage.ts) prefetches quota data after the first catalog request and keeps it in memory for the connection. Catalog updates reconcile connected accounts while preserving unchanged quotas and checking newly available accounts. The runtime client queues a check for the responding account when a run completes. Results update the cache in the background, and Settings reads the same snapshot across tab switches.
