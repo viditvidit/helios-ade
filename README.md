@@ -28,9 +28,11 @@ npm ci
 npm run tauri dev
 ```
 
-Tauri development mode starts and connects to the local hub on port 1421. Stop any manually started hub on that port before launching it. The desktop can keep drafts even if an agent account is unavailable. See the [hub guide](hub/README.md) for the required Codex version, account setup, and standalone hub instructions.
+Tauri development mode starts and connects to the local hub on port 1421. Stop any manually started hub on that port before launching it. The desktop can keep drafts even if an agent account is unavailable. See the [hub guide](hub/README.md) for Codex compatibility, account setup, and standalone hub instructions.
 
-Build the renderer with `npm run build` or a native desktop package with `npm run tauri build`.
+Build the renderer with `npm run build`. On an Apple Silicon Mac, use an arm64 Node.js 24 distribution with its `LICENSE` and run `npm run tauri build -- --bundles app`. The app includes that Node executable and its license with the hub. Open **Helios.app** to start the hub and connect automatically using the existing `~/.helios/hub` state.
+
+Local builds use ad hoc signing. To share outside the build Mac, install your Developer ID Application certificate in the build Mac’s keychain, set `APPLE_SIGNING_IDENTITY` to that identity, and configure Tauri notarization credentials. Build on the recipient’s target architecture or cross-build using an architecture-matched Node runtime. Each recipient selects their own provider accounts in Settings. [Tauri macOS signing and notarization](https://v2.tauri.app/distribute/sign/macos/)
 
 ## Read more
 

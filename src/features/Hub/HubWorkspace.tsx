@@ -25,10 +25,12 @@ async function connectHub(token: string, state: DesktopState) {
 }
 
 export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
-  const autoConnect = import.meta.env.DEV && import.meta.env.MODE === "tauri" && isTauri() && !runner
+  const devHub = import.meta.env.DEV && import.meta.env.MODE === "tauri"
+  const automaticHub = isTauri() && !runner && (devHub || !import.meta.env.DEV && navigator.platform.startsWith("Mac"))
+  const hubTokenCommand = devHub ? "dev_hub_token" : "managed_hub_token"
   const [client, setClient] = useState<HubClient>()
   const [initialState, setInitialState] = useState<DesktopState>()
-  const [starting, setStarting] = useState(autoConnect)
+  const [starting, setStarting] = useState(automaticHub)
   const [token, setToken] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -36,21 +38,21 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const controls = useRuntimeControls(client)
 
   useEffect(() => {
-    if (!autoConnect) return
+    if (!automaticHub) return
     let cancelled = false
-    void invoke<string>("dev_hub_token").then(token => connectHub(token, loadDesktop())).then(({ client, state }) => {
+    void invoke<string>(hubTokenCommand).then(token => connectHub(token, loadDesktop())).then(({ client, state }) => {
       if (cancelled) return
       setInitialState(state); setClient(client); setToken("")
     }).catch(error => {
       if (!cancelled) setError(error instanceof Error ? error.message : String(error))
     }).finally(() => { if (!cancelled) setStarting(false) })
     return () => { cancelled = true }
-  }, [autoConnect])
+  }, [automaticHub, hubTokenCommand])
 
-  async function connect(state: DesktopState, restore: (state: DesktopState) => void) {
+  async function connect(state: DesktopState, restore: (state: DesktopState) => void, automatic = false) {
     setBusy(true); setError("")
     try {
-      const next = await connectHub(autoConnect ? await invoke<string>("dev_hub_token") : token, state)
+      const next = await connectHub(automatic ? await invoke<string>(hubTokenCommand) : token, state)
       restore(next.state); setClient(next.client); setToken("")
     } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
@@ -93,12 +95,13 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Helios hub</h3><HubConnectionStatus client={client} /></div>
         <p className="mt-1 text-sm text-muted-foreground">{client ? "Projects and conversations are saved in the hub on this computer." : "Connect to detect coding agents and save conversations in your hub. Your local conversations will be imported, with a recovery copy kept on this device."}</p>
         {!client && <form className="mt-4 flex flex-col gap-3" onSubmit={event => { event.preventDefault(); void connect(state, restore) }}>
-          {!autoConnect && <Label htmlFor="hub-token">Hub access token</Label>}
+          {automaticHub && <Button className="self-start" type="button" variant="outline" disabled={busy} onClick={() => void connect(state, restore, true)}>Retry local hub</Button>}
+          <Label htmlFor="hub-token">Standalone hub access token</Label>
           <div className="flex flex-wrap gap-2">
-            {!autoConnect && <Input className="min-w-0 flex-1 basis-48" id="hub-token" type="password" autoComplete="off" required minLength={32} disabled={busy} value={token} onChange={event => setToken(event.target.value)} />}
+            <Input className="min-w-0 flex-1 basis-48" id="hub-token" type="password" autoComplete="off" required minLength={32} disabled={busy} value={token} onChange={event => setToken(event.target.value)} />
             <Button type="submit" size="sm" disabled={busy}>{busy ? "Connecting…" : "Connect"}</Button>
           </div>
-          <p className="text-xs text-muted-foreground">{autoConnect ? "Retry the connection, or restart Tauri dev if the hub stopped." : "Start your hub, then enter its access token. You can keep drafting without connecting."}</p>
+          <p className="text-xs text-muted-foreground">Start a standalone hub to use a different data directory. You can keep drafting while the hub is unavailable.</p>
           {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p>}
         </form>}
       </div>
