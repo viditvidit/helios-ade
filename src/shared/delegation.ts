@@ -6,7 +6,9 @@ export type DelegationInput = {
   threadId: string
   prompt: string
   computerId?: string
+  projectFolder?: string
   modelId?: string
+  mode?: "plan" | "build"
   worktree?: boolean
 }
 

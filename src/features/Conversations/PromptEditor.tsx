@@ -5,7 +5,7 @@ import { createPortal } from "react-dom"
 import { PromptTokenLabel } from "./PromptTokenLabel"
 import { promptTokens, type PromptToken } from "./promptTokens"
 import { composerCaret, composerMarkdown, listContinuation } from "./composerMarkdown"
-import { codeBodyEnd, codeFences, inCodeFence } from "./codeFences"
+import { codeBodyEnd, codeFences, inCodeFence } from "@/shared/codeFences"
 
 const arrowKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const
 const legacyArrowKeys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"] as const

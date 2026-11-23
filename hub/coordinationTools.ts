@@ -1,13 +1,15 @@
 export const delegateTool = {
   name: "helios_delegate_task",
-  description: "Start a linked chat for a bounded task in this project. It returns a receipt immediately. End your turn if you need the result; Helios will resume this chat when the child settles. The target checkout must already contain any code the child needs.",
+  description: "Start a linked chat for a bounded task only when the user asks for another agent. Use plan for a read-only review. It returns a receipt immediately. End your turn if you need the result; Helios will resume this chat when the child settles.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["id", "prompt"],
     properties: {
       id: { type: "string", description: "Stable request ID for retries" },
       prompt: { type: "string" },
       computerId: { type: "string", description: "Mapped computer ID; defaults to the current computer" },
+      projectFolder: { type: "string", description: "Exact registered directory on the target computer" },
       modelId: { type: "string", description: "Account-qualified model ID on the target computer; defaults to the current model" },
+      mode: { enum: ["plan", "build"], description: "Use plan for a read-only task on a supported agent" },
       worktree: { type: "boolean", description: "Use a dedicated Git worktree when requested" },
     },
   },
@@ -18,4 +20,31 @@ export const delegationStatusTool = {
   description: "Read this chat’s delegations and available targets. No agent is launched. Do not poll in a loop.",
   annotations: { readOnlyHint: true },
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
+}
+
+const projectTarget = {
+  hostId: { type: "string", description: "Computer ID from the Helios project folder list" },
+  directory: { type: "string", description: "Exact registered directory on that computer" },
+}
+
+export const projectReadTool = {
+  name: "helios_project_read",
+  description: "Inspect a folder in the current Helios project on its owning computer. Use a root-relative path for file, diff, or listing. Use changes to discover modified paths before reading diffs.",
+  annotations: { readOnlyHint: true },
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["hostId", "directory", "operation"],
+    properties: { ...projectTarget, operation: { enum: ["list", "search", "file", "changes", "diff"] }, path: { type: "string" },
+      query: { type: "string" }, contents: { type: "boolean" }, staged: { type: "boolean" }, untracked: { type: "boolean" } },
+  },
+}
+
+export const projectExecTool = {
+  name: "helios_project_exec",
+  description: "Run one bounded sandboxed edit or command in another registered project folder. Native tools are used in the active checkout. If pending, repeat the exact same call with the same ID to get its result. Never retry an uncertain command with a new ID.",
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["hostId", "directory", "id", "command"],
+    properties: { ...projectTarget, id: { type: "string", description: "Stable operation ID for this turn" },
+      cwd: { type: "string", description: "Working directory relative to the registered folder, defaults to its root" },
+      command: { type: "array", items: { type: "string" }, description: "Executable and arguments as an argv array" } },
+  },
 }

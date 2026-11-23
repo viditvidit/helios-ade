@@ -94,13 +94,17 @@ export class Store {
     return row ? String(row.id) : undefined
   }
 
-  projectFolders(projectId: string, hostId: string): string[] {
+  projectRoots(projectId: string): ProjectFolder[] {
     const project = this.db.prepare("SELECT host_id,directory,folders FROM projects WHERE id=?").get(projectId)
     if (!project) return []
-    const registered = (JSON.parse(String(project.folders ?? "[]")) as ProjectFolder[])
-      .filter(folder => folder.hostId === hostId).map(folder => folder.directory)
-    const mapped = hostId === "local" ? undefined : this.db.prepare("SELECT directory FROM device_workspaces WHERE project_id=? AND host_id=?").get(projectId, hostId)?.directory
-    return [...new Set([...(project.host_id === hostId ? [String(project.directory)] : []), ...(mapped ? [String(mapped)] : []), ...registered])]
+    const mapped = this.db.prepare("SELECT host_id AS hostId,directory FROM device_workspaces WHERE project_id=? AND host_id<>'local'").all(projectId) as ProjectFolder[]
+    const folders = [{ hostId: String(project.host_id), directory: String(project.directory) }, ...mapped,
+      ...JSON.parse(String(project.folders ?? "[]")) as ProjectFolder[]]
+    return [...new Map(folders.map(folder => [JSON.stringify([folder.hostId, folder.directory]), folder])).values()]
+  }
+
+  projectFolders(projectId: string, hostId: string): string[] {
+    return this.projectRoots(projectId).filter(folder => folder.hostId === hostId).map(folder => folder.directory)
   }
 
   projectFolder(projectId: string, hostId: string, selected?: string) {

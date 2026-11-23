@@ -16,7 +16,7 @@ function requestFields(details: string): Record<string, unknown> {
 
 export function ApprovalCard({ approval, answer }: { approval: Approval; answer: (body: unknown) => Promise<void> }) {
   if (approval.questions) return <QuestionCard approval={approval} questions={approval.questions} answer={answer} />
-  if (approval.providerKind) return <AcpApprovalCard approval={approval} answer={answer} />
+  if (approval.providerKind && approval.method !== "helios/projectCommand") return <AcpApprovalCard approval={approval} answer={answer} />
   return <CodexApprovalCard approval={approval} answer={answer} />
 }
 
@@ -27,7 +27,8 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
   const command = typeof fields.command === "string" ? fields.command : undefined
   const reason = typeof fields.reason === "string" ? fields.reason : undefined
   const location = typeof fields.cwd === "string" ? fields.cwd : typeof fields.grantRoot === "string" ? fields.grantRoot : undefined
-  const title = approval.method === "item/commandExecution/requestApproval" ? "Run this command?" : approval.method === "item/fileChange/requestApproval" ? "Allow file changes?" : "Allow this action?"
+  const computer = typeof fields.computer === "string" ? fields.computer : undefined
+  const title = computer ? `Run this command on ${computer}?` : approval.method === "item/commandExecution/requestApproval" ? "Run this command?" : approval.method === "item/fileChange/requestApproval" ? "Allow file changes?" : "Allow this action?"
   async function submit(decision: string) {
     if (busy) return
     setBusy(true); setError("")
@@ -36,7 +37,7 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
   }
   return <section aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className="cursor-approval-card flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-border/30 bg-card p-4 text-sm [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-ring">
     <div className="flex shrink-0 flex-wrap items-center gap-2">
-      <AgentIcon agent="codex" compact />
+      <AgentIcon agent={approval.providerKind ?? "codex"} compact />
       <span className="min-w-0 flex-1 wrap-anywhere font-medium">{approval.participantName ?? "Codex"}</span>
       <Badge variant="waiting">Approval needed</Badge>
     </div>

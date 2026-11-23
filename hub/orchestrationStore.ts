@@ -8,7 +8,7 @@ import type { Approval, NativeItem, RunRequest, RunView } from "../src/shared/ru
 export type StoredRun = RunView & {
   request: RunRequest; items: NativeItem[]; injectedContext?: string; deviceSequence?: number
   context?: ContextPacket; runtimePid?: number; dispatched?: boolean; goalStatus?: string; goalTurnActive?: boolean
-  parentRunId?: string; sideChatRootId?: string; stopRequested?: boolean
+  parentRunId?: string; sideChatRootId?: string; stopRequested?: boolean; projectHostId?: string
 }
 
 export function isProviderChild(item: NativeItem) {
