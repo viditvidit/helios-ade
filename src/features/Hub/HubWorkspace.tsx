@@ -64,8 +64,8 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
 
   const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
-    settingsPanels={(state, restore, saveFolders, browse, hostId) => ({
-      project: <ProjectsSettings projects={state.projects} computerNames={project => {
+    settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId) => ({
+      project: <ProjectsSettings initialProjectId={initialProjectId} projects={state.projects} computerNames={project => {
         const hosts = new Set([
           project.hostId ?? "local",
           ...(project.folders ?? []).map(folder => folder.hostId),

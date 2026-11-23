@@ -2,6 +2,8 @@
 
 [HubWorkspace](HubWorkspace.tsx) wraps the desktop shell and connects it to the loopback hub. The client implements the shared workspace runner and supplies snapshots, runs, source chats, and device operations. The packaged macOS app starts its bundled hub and connects over authenticated loopback. Connections also accepts a standalone hub token for a custom data directory. The desktop can open projects and save drafts before connecting.
 
+Agents settings groups accounts and sign-in actions under the selected computer. Expand a row to manage an account or use the separate add-account bar.
+
 Resuming a linked local Codex chat binds its native session through the hub. The source reader supplies the original transcript and the runner supplies new turns.
 
 This feature supplies the connection, agent, import, device, and project panels to Settings. It routes file requests to the root that owns the file and routes Git, terminals, and previews to the selected checkout. It also shows runtime approval and recovery controls. Agent settings discover the installed CLIs and open provider sign-in in the desktop browser. Local Codex accounts can use a user-specified home, with location changes limited to connections without native chats. The selected account’s computer completes authorization and returns its sign-in status. The [hub service](../../../hub/README.md) owns persisted accounts, sessions, receipts, and device connections. The device list shows each connected computer’s GitHub CLI account. Expand a device to sign in with a one-time code, open GitHub in the system browser, or check the account again.
@@ -18,7 +20,7 @@ The runtime client looks up enabled Codex skills for the composer and sends nati
 
 The project dialog shows the selected folder list only when the selection spans multiple computers.
 
-[ProjectAgentDefaults](ProjectAgentDefaults.tsx) stores an account-qualified default model per computer in the hub snapshot. The workspace client routes files, terminals, skills, and runs to the chosen folder. Imports checks available history when Settings opens. **Import chats** links that history to registered projects. The provider stays responsible for its source history.
+[ProjectAgentDefaults](ProjectAgentDefaults.tsx) stores a project-wide Codex mode and an account-qualified default model per computer in the hub snapshot. The workspace client routes files, terminals, skills, and runs to the chosen folder. Imports checks available history when Settings opens. **Import chats** links that history to registered projects. The provider stays responsible for its source history.
 
 The device workspace carries the registered project identity for new-session drafts, so files, Git, terminals, and previews resolve the selected remote folder before the first turn creates a chat.
 

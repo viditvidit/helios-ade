@@ -180,112 +180,104 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
   const status = checking || deviceChecking ? "Checking" : checkError || deviceError ? "Check failed" : local
     ? !detection ? "Not checked" : detection.error ? "Unavailable" : "Detected"
     : !device ? "Not checked" : device.status === "unavailable" ? "Unavailable" : "Detected"
-  return <div className="settings-card min-w-0 divide-y divide-border" aria-busy={checking || deviceChecking}>
-    <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-      <div className="min-w-0 flex-1">
-        <h3 className="font-medium">Coding agents</h3>
-        <p className="mt-1 text-sm text-muted-foreground">Codex, Cursor, and Antigravity connections on this computer and your connected devices. Each account keeps its own login and subscription.</p>
-      </div>
-      <Button size="sm" type="button" variant="outline" disabled={busy || checking} onClick={() => void action(refresh)}>{checking && <Spinner aria-label="Checking coding agents" className="motion-reduce:animate-none" />}{checking ? "Checking…" : "Detect again"}</Button>
-    </div>
-    <Tabs value={hostId} onValueChange={setSelected} className="gap-0">
-      <div className="overflow-x-auto px-4 pt-4">
-        <TabsList aria-label="Agent devices">
-          <TabsTrigger value="local"><DeviceIcon kind={catalog.deviceKind} />This computer</TabsTrigger>
-          {client.hosts.hosts.map(host => <TabsTrigger key={host.id} value={host.id}>
-            <DeviceIcon kind={devices.devices.find(device => device.hostId === host.id)?.kind} />{host.name}
-          </TabsTrigger>)}
-        </TabsList>
-      </div>
-      <TabsContent key={hostId} value={hostId} className="flex flex-col gap-3 p-4">
-        {!local && <div className="flex flex-wrap items-center justify-between gap-2">
-          {deviceChecking ? <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Spinner />Checking agents…</span> : (deviceError || device?.status === "unavailable") && <Button size="xs" variant="outline" disabled={busy || checking} onClick={() => void action(async () => {
-            await client.api("/devices/connect", { hostId }, AbortSignal.timeout(120_000)); await refresh()
-          })}>{busy && <Spinner />}Retry check</Button>}
-        </div>}
-        <div className="flex items-center gap-3">
-          <strong className="text-sm">Accounts</strong>
-          {(checking || deviceChecking || checkError || deviceError || !connected) && <Badge variant={status === "Detected" ? "success" : "neutral"} aria-live="polite">
-            {(checking || deviceChecking) && <Spinner />} {status}
-          </Badge>}
+  return <div className="min-w-0 space-y-4" aria-busy={checking || deviceChecking}>
+    <Tabs value={hostId} onValueChange={setSelected} className="gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 overflow-x-auto">
+          <TabsList aria-label="Agent devices">
+            <TabsTrigger value="local"><DeviceIcon kind={catalog.deviceKind} />This computer</TabsTrigger>
+            {client.hosts.hosts.map(host => <TabsTrigger key={host.id} value={host.id}>
+              <DeviceIcon kind={devices.devices.find(device => device.hostId === host.id)?.kind} />{host.name}
+            </TabsTrigger>)}
+          </TabsList>
         </div>
-        {detection?.error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{detection.error}</p>}
-        {detection && !detection.error && !detection.homeFound && <p className="text-sm text-muted-foreground">No existing Codex account home found. Add an account below to sign in.</p>}
-        {!local && !checking && !deviceChecking && !accounts.length && !device?.accounts.length && <p className="text-sm text-muted-foreground">{!device ? "Agents are checked automatically when this device connects." : device.status === "unavailable" ? "This device is unavailable. Reconnect to check its accounts." : "Add an account to use an agent on this device."}</p>}
-        {!local && !deviceChecking && deviceError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{deviceError}</p>}
-        {accounts.map(account => <ConnectionCard key={account.id} account={account} busy={busy}
-          active={view.runs.some(run => run.accountId === account.id && activeRun(run.state))} signingIn={Boolean(login)}
-          setup={account.providerKind && account.providerKind !== "codex" && !(account.providerKind === "antigravity" && account.source === "detected") ? <AgentSetupFields account={account} client={client}
-            disabled={busy || view.runs.some(run => run.accountId === account.id && activeRun(run.state))} refresh={refresh} /> : undefined}
-          rename={name => renameAccount(account.id, name)} remove={() => void action(() => changeAccount(account.id, true))}
-          changeHome={local && account.providerKind === "codex" ? async home => {
-            await client.api("/accounts/configure", { id: account.id, settings: { action: "codexHome", home } })
-            await refresh().catch(() => {}) // The catalog reports refresh errors independently of the saved location.
-          } : undefined}
-          signIn={() => void action(() => beginLogin(account.id, account.name))}
-          deviceSignIn={account.providerKind === "codex" ? () => void action(() => beginLogin(account.id, account.name, "deviceCode")) : undefined} />)}
-        {detection?.antigravity && !accounts.some(account => account.providerKind === "antigravity" && (account.identity || account.source === "managed")) &&
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
-            <AgentIcon agent="antigravity" compact />
-            <span className="min-w-0 flex-1">Antigravity CLI detected</span>
-            <Button size="sm" variant="outline" disabled={busy || Boolean(login)} onClick={() => void action(async () => {
-              const created = await client.api<{ id?: string }>("/accounts", { name: "Antigravity", kind: "antigravity", hostId })
-              await refresh()
-              if (created.id) await beginLogin(created.id, "Antigravity")
-            })}>Sign in</Button>
-          </div>}
-        {activeLogin && <div className="flex min-w-0 flex-col gap-3 rounded-lg border p-3 text-sm">
-          <strong>Sign in to {activeLogin.accountName} on {activeLogin.hostName}</strong>
-          <p className="text-muted-foreground">{activeLogin.needsCode ? "Paste the code from the Antigravity page below." : activeLogin.userCode ? "Enter the code shown here in your browser." : "Use your work browser profile or a private window if you need a different account."}</p>
-          {!loginEnded && <>
-            <Input aria-label="Sign-in link" readOnly value={activeLogin.verificationUrl} onFocus={event => event.currentTarget.select()} />
-            {activeLogin.userCode && <code className="w-fit select-all rounded bg-muted px-3 py-2 text-base tracking-widest">{activeLogin.userCode}</code>}
-            {activeLogin.needsCode && <Input aria-label="Antigravity sign-in code" type="password" autoComplete="off" value={loginCode} onChange={event => setLoginCode(event.target.value)} />}
-          </>}
-          {loginError && <p role="alert" className="text-destructive">{loginError}</p>}
-          <div className="flex flex-wrap gap-2">
-            {!loginEnded && <>
-              <Button size="sm" type="button" variant="outline" onClick={() => void openLogin(activeLogin.verificationUrl)}>Open in browser</Button>
-              <Button size="sm" type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(activeLogin.verificationUrl).catch(() => setLoginError("Select the sign-in link to copy it."))}>Copy link</Button>
-              {activeLogin.needsCode && <Button size="sm" type="button" disabled={busy || !loginCode.trim()} onClick={() => void action(async () => {
-                await client.api("/login", { id: activeLogin.accountId, code: loginCode }); setLoginCode(""); await checkLogin(activeLogin.accountId)
-              })}>Submit code</Button>}
-              <Button size="sm" type="button" disabled={busy} onClick={() => void checkLogin(activeLogin.accountId)}>Check sign-in</Button>
-            </>}
-            <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => void action(cancelLogin)}>{loginEnded ? "Dismiss" : "Cancel sign-in"}</Button>
+      </div>
+      <TabsContent key={hostId} value={hostId} className="flex flex-col gap-4">
+        <section className="settings-card divide-y divide-border [&>p]:p-3">
+          <div className="flex items-center gap-3 p-3">
+            <strong className="text-sm">Accounts</strong>
+            {(checking || deviceChecking || checkError || deviceError || !connected) && <Badge variant={status === "Check failed" || detection?.error ? "error" : "neutral"} aria-live="polite">
+              {(checking || deviceChecking) && <Spinner />} {status}
+            </Badge>}
           </div>
-        </div>}
-        {(local || device?.status === "connected") && <details className="text-sm">
-          <summary className="cursor-pointer font-medium focus-visible:bg-accent focus-visible:text-foreground">Add a separate account</summary>
-          <form className="mt-3 flex flex-col gap-3" onSubmit={event => {
-            event.preventDefault()
-            void action(async () => {
-              await client.api("/accounts", { name, kind, hostId, key: kind === "cursor" && key ? key : undefined,
-                home: local && kind === "codex" ? home.trim() || undefined : undefined })
-              setName(""); setKey(""); setHome(""); await refresh()
-            })
-          }}>
-            <Label htmlFor="agent-kind">Coding agent</Label>
-            <Select value={kind} disabled={busy} onValueChange={value => { setKind(value as ProviderKind); setKey(""); setHome("") }}>
-              <SelectTrigger id="agent-kind" className="w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="codex">Codex</SelectItem>
-                <SelectItem value="cursor">Cursor</SelectItem>
-                <SelectItem value="antigravity">Antigravity</SelectItem>
-              </SelectContent>
-            </Select>
-            {kind === "cursor" && <Input aria-label="Cursor API key" type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder="API key (optional with CLI sign-in)" />}
-            {local && kind === "codex" && <>
-              <Label htmlFor="new-codex-home">Existing Codex home folder (optional)</Label>
-              <Input id="new-codex-home" autoComplete="off" placeholder="/Users/name/.codex" value={home} onChange={event => setHome(event.currentTarget.value)} />
+          {detection?.error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{detection.error}</p>}
+          {detection && !detection.error && !detection.homeFound && <p className="text-sm text-muted-foreground">No existing Codex account home found. Add an account below to sign in.</p>}
+          {!local && !checking && !deviceChecking && !accounts.length && !device?.accounts.length && <p className="text-sm text-muted-foreground">{!device ? "Agents are checked automatically when this device connects." : device.status === "unavailable" ? "This device is unavailable. Reconnect to check its accounts." : "Add an account to use an agent on this device."}</p>}
+          {!local && !deviceChecking && deviceError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{deviceError}</p>}
+          {accounts.map(account => <ConnectionCard key={account.id} account={account} busy={busy}
+            active={view.runs.some(run => run.accountId === account.id && activeRun(run.state))} signingIn={Boolean(login)}
+            setup={account.providerKind && account.providerKind !== "codex" && !(account.providerKind === "antigravity" && account.source === "detected") ? <AgentSetupFields account={account} client={client}
+              disabled={busy || view.runs.some(run => run.accountId === account.id && activeRun(run.state))} refresh={refresh} /> : undefined}
+            rename={name => renameAccount(account.id, name)} remove={() => void action(() => changeAccount(account.id, true))}
+            changeHome={local && account.providerKind === "codex" ? async home => {
+              await client.api("/accounts/configure", { id: account.id, settings: { action: "codexHome", home } })
+              await refresh().catch(() => {}) // The catalog reports refresh errors independently of the saved location.
+            } : undefined}
+            signIn={() => void action(() => beginLogin(account.id, account.name))}
+            deviceSignIn={account.providerKind === "codex" ? () => void action(() => beginLogin(account.id, account.name, "deviceCode")) : undefined} />)}
+          {local && detection?.antigravity && !accounts.some(account => account.providerKind === "antigravity" && (account.identity || account.source === "managed")) &&
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
+              <AgentIcon agent="antigravity" compact />
+              <span className="min-w-0 flex-1">Antigravity CLI detected</span>
+              <Button size="sm" variant="outline" disabled={busy || Boolean(login)} onClick={() => void action(async () => {
+                const created = await client.api<{ id?: string }>("/accounts", { name: "Antigravity", kind: "antigravity", hostId })
+                await refresh()
+                if (created.id) await beginLogin(created.id, "Antigravity")
+              })}>Sign in</Button>
+            </div>}
+          {activeLogin && <div className="flex min-w-0 flex-col gap-3 rounded-lg border p-3 text-sm">
+            <strong>Sign in to {activeLogin.accountName} on {activeLogin.hostName}</strong>
+            <p className="text-muted-foreground">{activeLogin.needsCode ? "Paste the code from the Antigravity page below." : activeLogin.userCode ? "Enter the code shown here in your browser." : "Use your work browser profile or a private window if you need a different account."}</p>
+            {!loginEnded && <>
+              <Input aria-label="Sign-in link" readOnly value={activeLogin.verificationUrl} onFocus={event => event.currentTarget.select()} />
+              {activeLogin.userCode && <code className="w-fit select-all rounded bg-muted px-3 py-2 text-base tracking-widest">{activeLogin.userCode}</code>}
+              {activeLogin.needsCode && <Input aria-label="Antigravity sign-in code" type="password" autoComplete="off" value={loginCode} onChange={event => setLoginCode(event.target.value)} />}
             </>}
-            <Label htmlFor="codex-account-name">Account name</Label>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input className="min-w-0 flex-1 basis-48" id="codex-account-name" required maxLength={80} value={name} onChange={event => setName(event.target.value)} placeholder="Personal or work" />
-              <Button size="sm" disabled={busy || !name.trim()}>Add account</Button>
+            {loginError && <p role="alert" className="text-destructive">{loginError}</p>}
+            <div className="flex flex-wrap gap-2">
+              {!loginEnded && <>
+                <Button size="sm" type="button" variant="outline" onClick={() => void openLogin(activeLogin.verificationUrl)}>Open in browser</Button>
+                <Button size="sm" type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(activeLogin.verificationUrl).catch(() => setLoginError("Select the sign-in link to copy it."))}>Copy link</Button>
+                {activeLogin.needsCode && <Button size="sm" type="button" disabled={busy || !loginCode.trim()} onClick={() => void action(async () => {
+                  await client.api("/login", { id: activeLogin.accountId, code: loginCode }); setLoginCode(""); await checkLogin(activeLogin.accountId)
+                })}>Submit code</Button>}
+                <Button size="sm" type="button" disabled={busy} onClick={() => void checkLogin(activeLogin.accountId)}>Check sign-in</Button>
+              </>}
+              <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => void action(cancelLogin)}>{loginEnded ? "Dismiss" : "Cancel sign-in"}</Button>
             </div>
-          </form>
-        </details>}
+          </div>}
+        </section>
+          {(local || device?.status === "connected") && <details className="settings-card p-4 text-sm">
+            <summary className="cursor-pointer font-medium focus-visible:bg-accent focus-visible:text-foreground">Add a separate account</summary>
+            <form className="mt-3 flex flex-col gap-3" onSubmit={event => {
+              event.preventDefault()
+              void action(async () => {
+                await client.api("/accounts", { name, kind, hostId, key: kind === "cursor" && key ? key : undefined,
+                  home: local && kind === "codex" ? home.trim() || undefined : undefined })
+                setName(""); setKey(""); setHome(""); await refresh()
+              })
+            }}>
+              <Label htmlFor="agent-kind">Coding agent</Label>
+              <Select value={kind} disabled={busy} onValueChange={value => { setKind(value as ProviderKind); setKey(""); setHome("") }}>
+                <SelectTrigger id="agent-kind" className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="codex">Codex</SelectItem>
+                  <SelectItem value="cursor">Cursor</SelectItem>
+                  <SelectItem value="antigravity">Antigravity</SelectItem>
+                </SelectContent>
+              </Select>
+              {kind === "cursor" && <Input aria-label="Cursor API key" type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder="API key (optional with CLI sign-in)" />}
+              {local && kind === "codex" && <>
+                <Label htmlFor="new-codex-home">Existing Codex home folder (optional)</Label>
+                <Input id="new-codex-home" autoComplete="off" placeholder="/Users/name/.codex" value={home} onChange={event => setHome(event.currentTarget.value)} />
+              </>}
+              <Label htmlFor="codex-account-name">Account name</Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input className="min-w-0 flex-1 basis-48" id="codex-account-name" required maxLength={80} value={name} onChange={event => setName(event.target.value)} placeholder="Personal or work" />
+                <Button size="sm" disabled={busy || !name.trim()}>Add account</Button>
+              </div>
+            </form>
+          </details>}
         {removed && (local ? !removed.hostId : removed.hostId === hostId) && <div className="flex flex-wrap items-center gap-2 text-sm">
           <span role="status" className="min-w-0 flex-1 wrap-anywhere">{removed.name} removed.</span>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => void action(() => changeAccount(removed.id, false))}>Undo</Button>
@@ -295,12 +287,6 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
 
       </TabsContent>
     </Tabs>
-    <div className="grid gap-3 p-4 sm:grid-cols-3">
-      {([['opencode', 'OpenCode']] as const).map(([agent, name]) => <div key={agent} className="flex min-w-0 items-center gap-2">
-        <AgentIcon agent={agent} />
-        <div className="min-w-0"><p className="text-sm font-medium">{name}</p><p className="text-xs text-muted-foreground">Not available yet</p></div>
-      </div>)}
-    </div>
   </div>
 }
 

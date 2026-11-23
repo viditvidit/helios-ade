@@ -447,9 +447,9 @@ body { -webkit-user-select: none; user-select: none; }
 [data-mention-kind="skill"] { color: var(--skill-mention); }
 .prompt-token-label > :is(svg, img) { display: inline-block; margin-inline-end: 4px; vertical-align: -0.125em; }
 .composer-toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 7px 6px; }
-.composer-toolbar .composer-select { min-width: 0; padding-inline: 6px; border-color: transparent; background: transparent; border-radius: var(--radius-sm); font-weight: 400; }
+.composer-toolbar .composer-select { min-width: 0; padding-inline: 6px; border-color: transparent; background: transparent; border-radius: 9999px; font-weight: 400; }
 .composer-toolbar .composer-select:disabled { color: var(--muted-foreground); }
-.composer-toolbar .composer-select:hover:not(:disabled) { background: var(--secondary); }
+.composer-toolbar .composer-select:is(:hover, [data-state="open"]):not(:disabled) { background: var(--secondary); }
 .composer-toolbar .composer-action { flex: none; border-radius: var(--radius-pill); }
 .composer-toolbar .composer-attach { flex: none; color: var(--muted-foreground); border-radius: var(--radius-pill); }
 .effort-slider-fill { background-image: linear-gradient(90deg, var(--helios-mark-start), var(--helios-mark-middle) 52%, var(--helios-mark-end)); }

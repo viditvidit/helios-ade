@@ -1,6 +1,7 @@
 import { ArrowDown01Icon, FlashIcon } from "@hugeicons/core-free-icons"
 import { Popover } from "radix-ui"
-import { useState } from "react"
+import type { UsageSource } from "@/shared/usage"
+import { useState, useSyncExternalStore } from "react"
 import { AgentIcon } from "./AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -17,7 +18,11 @@ function modelAccount(model: Model) {
   return model.id.includes("/") ? model.id.split("/", 1)[0] : ""
 }
 
+const noSubscription = () => () => {}
+const noSnapshot = () => undefined
+
 type Props = {
+  usage?: UsageSource
   models: readonly Model[]
   model?: string
   disabled: boolean
@@ -29,9 +34,11 @@ type Props = {
   onAgentSettings?: () => void
 }
 
-export function ModelPicker({ models, model, disabled, choose, label = "Model", inline = false, effort, fast, onAgentSettings }: Props) {
+export function ModelPicker({ usage, models, model, disabled, choose, label = "Model", inline = false, effort, fast, onAgentSettings }: Props) {
   const [open, setOpen] = useState(false)
   const [accountTab, setAccountTab] = useState<string>()
+  const usageAccounts = useSyncExternalStore(usage?.subscribe ?? noSubscription, usage?.getSnapshot ?? noSnapshot)?.accounts
+  const identities = new Map(usageAccounts?.map(account => [account.id, account.accountKey]))
   const selected = models.find((item) => item.id === model)
   const effectiveEffort = effort && resolveReasoningEffort(selected, effort.preferred)
   const reasoning = effort && (effectiveEffort || selected?.reasoningEfforts?.length) ? effortLabel(effectiveEffort) : undefined
@@ -39,14 +46,20 @@ export function ModelPicker({ models, model, disabled, choose, label = "Model", 
     const accounts = new Map<string, Model[]>()
     for (const item of models) {
       if ((item.providerKind ?? "codex") !== agent) continue
-      const id = modelAccount(item)
-      const entries = accounts.get(id)
-      if (entries) entries.push(item)
-      else accounts.set(id, [item])
+      const account = modelAccount(item)
+      const key = identities.get(account) ?? account
+      const entries = accounts.get(key)
+      if (!entries) accounts.set(key, [item])
+      else {
+        const nativeId = item.id.slice(account.length)
+        const match = entries.findIndex(entry => entry.id.slice(modelAccount(entry).length) === nativeId)
+        if (match < 0) entries.push(item)
+        else if (selected && account === modelAccount(selected)) entries[match] = item
+      }
     }
     if (!accounts.size) return [{ key: agent, agent, name: agents[agent], multiple: false, models: [] as Model[] }]
     return Array.from(accounts, ([id, entries]) => ({
-      key: `${agent}/${id}`, agent, name: entries[0].provider ?? agents[agent], multiple: accounts.size > 1, models: entries,
+      key: `${agent}/${id}`, agent, name: (entries.find(item => item.id === model) ?? entries[0]).provider ?? agents[agent], multiple: accounts.size > 1, models: entries,
     }))
   })
   const selectedTab = tabs.find(tab => tab.models.some(item => item.id === model))
