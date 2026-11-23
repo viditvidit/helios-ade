@@ -15,7 +15,7 @@ Use folders from the same repository to share changes through Git. You can also 
 ## Create a project from local or SSH folders
 
 1. For SSH folders, establish SSH access from the hub computer, including accepting the machine’s host key. Connect the host or alias in **Settings → Devices**. Helios installs its device service. Reconnect an older device to update the service for folder browsing.
-2. Choose **Open project** or **Settings → Projects → Add project**. Add local folders with the native picker. For a connected device, browse from its SSH user’s home directory or enter an absolute path or a path starting with `~/`.
+2. Choose **Open project** or **Settings → Projects → Add project**. Add local folders with the native picker. For a connected device, browse from its SSH user’s home directory or enter an absolute path or a path starting with `~/` and choose **Browse**. The folder currently shown is selected.
 3. Review the folders. The first folder determines where a new project opens. To reopen an existing project, select its opening folder first. You can select other folders in the same dialog to attach them to that project.
 4. To link more folders later, choose **Add folders** from the project’s sidebar menu or the **Computers** tab in Settings. A project that opens locally also offers **Set up a checkout of the original project** on a device without a linked folder.
 5. Select a registered computer and folder in the title bar. To run an agent over SSH, configure its account on that device in **Settings → Agents**, then choose the account and model in the composer. [Provider setup](user/accounts-and-models.md#connect-the-account-on-the-right-computer)

@@ -166,7 +166,7 @@ body { -webkit-user-select: none; user-select: none; }
 .workspace-sidebar .sidebar-project-toggle { flex: 1; gap: 6px; height: 32px; font-weight: 600; }
 .workspace-sidebar :is(.sidebar-project-toggle, .sidebar-project-menu) { background: transparent; }
 .sidebar-project:is(:hover, :has(:focus-visible, .sidebar-project-menu[data-state="open"])) { background: var(--muted); }
-.sidebar-project-menu, .sidebar-pin { flex: none; }
+.sidebar-project-menu, .sidebar-project-new-session, .sidebar-pin { flex: none; }
 .sidebar-project-chats { margin-block: 2px 6px; margin-inline-start: 22px; }
 .sidebar-project-chats li + li { margin-block-start: 2px; }
 .workspace-sidebar .sidebar-chat { flex: 1; height: 30px; font-weight: 400; }
@@ -176,8 +176,9 @@ body { -webkit-user-select: none; user-select: none; }
 .sidebar-chat-row[data-pinned] .session-time { display: none; }
 .sidebar-empty { padding: 4px 9px; color: var(--muted-foreground); font-size: 12px; }
 @media (hover: hover) {
-  .sidebar-project-menu, .sidebar-pin { opacity: 0; pointer-events: none; }
-  .sidebar-project:is(:hover, :has(:focus-visible)) .sidebar-project-menu,
+  .sidebar-project-menu, .sidebar-project-new-session, .sidebar-pin { opacity: 0; pointer-events: none; }
+  .sidebar-project:is(:hover, :has(:focus-visible)) :is(.sidebar-project-menu, .sidebar-project-new-session),
+  .sidebar-project:has(.sidebar-project-menu[data-state="open"]) .sidebar-project-new-session,
   .sidebar-project-menu[data-state="open"],
   .sidebar-chat-row:is(:hover, :has(:focus-visible), [data-pinned]:not([data-current])) .sidebar-pin { opacity: 1; pointer-events: auto; }
   .sidebar-chat-row:not([data-pinned]) .sidebar-pin { position: absolute; inset-inline-end: 0; }
@@ -193,7 +194,7 @@ body { -webkit-user-select: none; user-select: none; }
 .session-status[data-tone="running"] .status-dot { background: #eab308; }
 .status-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
 .session-status[data-tone="neutral"] .status-dot { opacity: .65; }
-.workspace-sidebar-footer { display: flex; flex-direction: column; gap: 4px; margin-inline: 10px; padding-block: 8px; border-block-start: 1px solid var(--sidebar-border); }
+.workspace-sidebar-footer { display: flex; flex-direction: column; gap: 4px; margin-inline: 10px; padding-block: 8px; }
 .sidebar-runner { display: flex; align-items: center; gap: 8px; min-height: 27px; padding-inline: 9px; font-size: 12px; }
 @container (max-width: 230px) {
   .sidebar-command:not(.sidebar-settings) [data-slot="kbd"] { display: none; }

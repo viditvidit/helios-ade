@@ -1,5 +1,5 @@
 import {
-  Add01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon,
+  Add01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
   MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon,
 } from "@hugeicons/core-free-icons"
 import { DropdownMenu } from "radix-ui"
@@ -104,10 +104,13 @@ export function ProjectSidebar({ projects, project, drafting, opening, running, 
                 aria-expanded={open} aria-controls={chatListId} onClick={() => {
                   setExpanded(key, legacyKey, !open)
                 }}>
-                <Icon icon={Folder01Icon} />
+                <Icon icon={open ? FolderOpenIcon : Folder01Icon} />
                 <span className="truncate">{name}</span>
               </Button>
               <ProjectMenu project={item} onAction={onProjectAction} newSession={newProjectSession} />
+              <IconButton className="sidebar-project-new-session" label={`New session in ${name}`} onClick={() => newProjectSession(item)}>
+                <Icon icon={Add01Icon} />
+              </IconButton>
             </div>
             <div id={chatListId} hidden={!open} className="sidebar-project-chats">
               {open && (sessions.length ? <ul>{sessions.map(session => {
