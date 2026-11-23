@@ -18,9 +18,11 @@ import { ImportSettings } from "./ImportSettings"
 import { HubClient } from "./client"
 import { RuntimeRequests, RuntimeSettings, useRuntimeControls } from "./RuntimeControls"
 
-async function connectHub(token: string, state: DesktopState) {
+const managedHubPort = 1422
+
+async function connectHub(token: string, state: DesktopState, port?: number) {
   if (!localStorage.getItem("helios.workspace.pre-hub")) localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(desktopForStorage(state)))
-  const client = new HubClient(token)
+  const client = new HubClient(token, port)
   return { client, state: await client.connect(state) }
 }
 
@@ -40,19 +42,19 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   useEffect(() => {
     if (!automaticHub) return
     let cancelled = false
-    void invoke<string>(hubTokenCommand).then(token => connectHub(token, loadDesktop())).then(({ client, state }) => {
+    void invoke<string>(hubTokenCommand).then(token => connectHub(token, loadDesktop(), devHub ? undefined : managedHubPort)).then(({ client, state }) => {
       if (cancelled) return
       setInitialState(state); setClient(client); setToken("")
     }).catch(error => {
       if (!cancelled) setError(error instanceof Error ? error.message : String(error))
     }).finally(() => { if (!cancelled) setStarting(false) })
     return () => { cancelled = true }
-  }, [automaticHub, hubTokenCommand])
+  }, [automaticHub, devHub, hubTokenCommand])
 
   async function connect(state: DesktopState, restore: (state: DesktopState) => void, automatic = false) {
     setBusy(true); setError("")
     try {
-      const next = await connectHub(automatic ? await invoke<string>(hubTokenCommand) : token, state)
+      const next = await connectHub(automatic ? await invoke<string>(hubTokenCommand) : token, state, automatic && !devHub ? managedHubPort : undefined)
       restore(next.state); setClient(next.client); setToken("")
     } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
@@ -101,7 +103,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
             <Input className="min-w-0 flex-1 basis-48" id="hub-token" type="password" autoComplete="off" required minLength={32} disabled={busy} value={token} onChange={event => setToken(event.target.value)} />
             <Button type="submit" size="sm" disabled={busy}>{busy ? "Connecting…" : "Connect"}</Button>
           </div>
-          <p className="text-xs text-muted-foreground">Start a standalone hub to use a different data directory. You can keep drafting while the hub is unavailable.</p>
+          <p className="text-xs text-muted-foreground">Use a standalone hub on port 1421 to connect with a token. You can keep drafting while the hub is unavailable.</p>
           {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p>}
         </form>}
       </div>
