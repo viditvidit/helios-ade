@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Kbd } from "@/components/ui/kbd"
 import { IconButton } from "@/components/IconButton"
+import { HeliosMark } from "@/components/HeliosMark"
 import { projectKey, projectName, recentSessions, SessionStatus, sessionStatus, SessionTime, sideChatParent, ThreadMenu } from "@/features/Sessions"
 import type { Project, Session, ThreadAction } from "@/features/Sessions"
 import { usePreferences } from "@/shared/PreferencesProvider"
@@ -89,6 +90,12 @@ export function ProjectSidebar({ projects, project, drafting, opening, running, 
           const open = expanded.has(key) || expanded.has(legacyKey)
           const selected = project && projectKey(project) === key
           const chatListId = `${id}-project-${index}`
+          const runningSideChatParents = new Set<string>()
+          if (open) for (const chat of item.sessions) {
+            if (!running.has(chat.id)) continue
+            const parent = sideChatParent(item, chat)
+            if (parent) runningSideChatParents.add(parent.id)
+          }
           const sessions = open ? recentSessions(item.sessions).filter(session => !sideChatParent(item, session))
             .sort((a, b) => Number(pins.has(b.id)) - Number(pins.has(a.id))) : []
           return <li key={key}>
@@ -107,17 +114,19 @@ export function ProjectSidebar({ projects, project, drafting, opening, running, 
                 const host = remoteHost(item, session)
                 const pinned = pins.has(session.id)
                 const isCurrent = selected && project.active === session.id
-                const status = sessionStatus(session, running.has(session.id))
+                const chatRunning = running.has(session.id)
+                const activity = chatRunning ? "Running" : runningSideChatParents.has(session.id) ? "Side chat running" : undefined
+                const status = sessionStatus(session, chatRunning)
                 const togglePin = () => update({ pinnedChats: pinned ? pinnedChats.filter(id => id !== session.id) : [...pinnedChats, session.id] })
                 return <li key={session.id} className="sidebar-chat-row" data-current={isCurrent || undefined} data-pinned={pinned || undefined}>
                   <ThreadMenu closeable={item.tabs.includes(session.id)} pin={{ pinned, toggle: togglePin }}
                     onAction={(action, trigger) => onChatAction(session.id, action, trigger, item)}>
                     <Button variant="ghost" className="sidebar-chat" type="button" aria-current={isCurrent ? "page" : undefined}
                       onClick={() => selectSession(session.id, item)}>
-                      {status.tone !== "neutral" && <SessionStatus session={session} running={running.has(session.id)} dotOnly />}
+                      {!chatRunning && status.tone !== "neutral" && <SessionStatus session={session} running={false} dotOnly />}
                       {host && <span className="inline-flex shrink-0" role="img" aria-label={`Execution on ${host}`}><Icon icon={ComputerTerminal01Icon} size={14} /></span>}
                       <span className="sidebar-chat-name truncate">{session.title}</span>
-                      <SessionTime timestamp={session.updatedAt} />
+                      {activity ? <span role="img" aria-label={activity} title={activity} className="shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span> : <SessionTime timestamp={session.updatedAt} />}
                     </Button>
                   </ThreadMenu>
                   <IconButton className="sidebar-pin" label={`${pinned ? "Unpin" : "Pin"} ${session.title}`}
