@@ -1,5 +1,5 @@
 import { guessCodeLanguage, highlightCode, type CodeNode } from "@/shared/highlightCode"
-import { codeBodyEnd, codeFences } from "./codeFences"
+import { codeBodyEnd, codeFences } from "@/shared/codeFences"
 
 // Hidden delimiters stay in text nodes: the draft, clipboard, and mention offsets
 // always use Markdown source, while the composer displays the formatted content.

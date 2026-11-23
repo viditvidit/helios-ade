@@ -5,11 +5,11 @@ Switch agents in the composer when you want to continue the same chat. Mention a
 ## Delegate a task
 
 1. Send a turn in the parent chat to establish its account and checkout.
-2. Choose a different computer with a mapped project folder from the `@` menu. Describe the task and its expected result, then send to review the delegation. Choose an account and model on the mentioned computer and select **Delegate task**. You can also ask the current agent to delegate through its Helios tools.
+2. Ask the current agent in ordinary language, such as “Ask Codex on the Linux computer to review the backend changes.” It can select the requested account and folder and start a read-only review. You can also mention a different computer with `@`, send to open the delegation dialog, then choose its account and model and select **Delegate task**.
 3. Use **Open chat** on the task card to follow progress or answer an approval. Use **Stop** to interrupt the child. If it disconnects and its state becomes uncertain, inspect the original run and checkout before choosing **Reconcile**.
 4. When the child settles, the result appears on the task card. Helios queues one follow-up on the parent’s original route, behind user follow-ups. If that route is unavailable or the parent was stopped, resume or discard the held follow-up from the card.
 
-Each computer has its own checkout. For remote validation, commit and transfer the exact changes with Git, then verify the revision on the target computer before delegating the test.
+Each computer has its own checkout. A reviewer can inspect changes where they were made, including folders on the other computer. For validation that requires the edits to exist in another checkout, transfer the exact changes with Git and verify the revision on that computer.
 
 ## Run independent work
 

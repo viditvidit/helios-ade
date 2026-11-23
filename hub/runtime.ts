@@ -37,10 +37,16 @@ import type { Store } from "./store.ts"
 import type { UsageAccount } from "../src/shared/usage.ts"
 import { antigravityUsageLimits, codexUsageAccountKey, codexUsageLimits, supportsAntigravityUsage } from "./usageLimits.ts"
 import { activeRun, antigravityPlanCommand, itemParts, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { agentProjectPrompt } from "../src/shared/projectReference.ts"
+import { overlappingDirectories } from "./projectCommandRunner.ts"
 import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
 type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
 export class Runtime {
+  projectContext: (run: StoredRun) => string = () => ""
+  projectWorkspaceLock: (directory: string, hostId: string) => "busy" | "uncertain" | undefined = () => undefined
+  projectRunEnded: (runId: string) => void = () => {}
+  answerProjectCommand: (id: string, approve: boolean) => void = () => {}
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
   delegationEvidence: (runId: string) => string | undefined = () => undefined
@@ -171,6 +177,10 @@ export class Runtime {
     return createHash("sha256").update(JSON.stringify(request)).digest("hex")
   }
   private persist(run: StoredRun, event: unknown = { state: run.state }) {
+    if (run.stopRequested || !activeRun(run.state) || run.state === "uncertain") {
+      for (const [id, approval] of this.approvals) if (approval.runId === run.id && approval.method === "helios/projectCommand") this.approvals.delete(id)
+      this.projectRunEnded(run.id)
+    }
     run.turn.contextStatus = run.contextStatus
     run.turn.runState = run.state
     this.store.db.exec("BEGIN IMMEDIATE")
@@ -189,7 +199,7 @@ export class Runtime {
       this.store.db.exec("COMMIT")
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
   }
-  view(after = 0): RuntimeView { return { queued: this.followUps.view(), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, context: _context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
+  view(after = 0): RuntimeView { return { queued: this.followUps.view(), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, context: _context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectHostId: _projectHostId, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
   usageAccounts(): UsageAccount[] {
     const local = this.accounts().map(account => this.usageAccount(account, account.providerKind === "cursor" ? "dashboard" : "checking"))
     const remote = this.devices?.catalog().devices.flatMap(device => device.accounts.map(account => this.usageAccount(account,
@@ -647,6 +657,7 @@ export class Runtime {
     return (models.find(model => model.id === `${account.id}/${thread.model}`) ?? models[0]).id
   }
   workspaceActive(directory: string, readOnly = false, hostId?: string) {
+    if (this.projectWorkspaceLock(directory, hostId ?? "local")) return true
     if (this.delegationPreparation(directory, hostId ?? "local")) return true
     if (hostId) return [...this.runs.values()].some(run => activeRun(run.state) && run.hostId === hostId &&
       run.executionDirectory === directory && (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
@@ -654,6 +665,18 @@ export class Runtime {
     return [...this.runs.values()].some(run => activeRun(run.state) && !run.hostId &&
       (run.executionDirectory ?? realpathSync(run.request.directory)) === checkout &&
       (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
+  }
+  activeProjectWriter(directory: string, hostId: string) {
+    return [...this.runs.values()].some(run => activeRun(run.state) &&
+      (run.hostId ?? "local") === hostId && overlappingDirectories(directory, run.executionDirectory ?? run.request.directory))
+  }
+  addProjectApproval(run: StoredRun, id: string, details: object) {
+    if (run.state !== "running" || run.stopRequested) throw new Error("The requesting turn is no longer active")
+    const approval: PendingApproval = { id, rpcId: id, accountId: run.accountId, runId: run.id, threadId: run.threadId,
+      participantId: run.participantId, participantName: run.participantName, method: "helios/projectCommand",
+      providerKind: run.turn.providerKind, details: JSON.stringify(details, null, 2) }
+    this.approvals.set(id, approval)
+    this.persist(run, { approval })
   }
   async skillCatalog(accountId: string, directory: string, forceReload = false) {
     if (typeof directory !== "string" || !directory.startsWith("/") || !this.accounts().some(account => account.id === accountId)) throw new Error("Select an available Codex account and workspace")
@@ -683,7 +706,7 @@ export class Runtime {
   }
 
   start(input: RunRequest, { assignment, injectedContext, deviceChat, parentRunId, allowFolderSwitch }: {
-    assignment?: Assignment; injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean }
+    assignment?: Assignment; injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean; projectHostId?: string }
     parentRunId?: string; allowFolderSwitch?: boolean
   } = {}) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
@@ -747,6 +770,7 @@ export class Runtime {
       thread.host_id === "local" ? this.workspaceLockState(input.directory) : undefined,
       !execution && (thread.host_id !== "local" || physicalDirectory !== input.directory) ? this.workspaceLockState(physicalDirectory) : undefined,
     ]
+    locks.push(this.projectWorkspaceLock(physicalDirectory, execution?.hostId ?? "local"))
     if (locks.includes("uncertain") || conflicts.some(run => run.state === "uncertain")) throw new Error("This workspace has uncertain work; reconcile it first")
     if (locks.includes("busy") || conflicts.length) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
     const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
@@ -788,7 +812,7 @@ export class Runtime {
     if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
-    const run: StoredRun = { parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+    const run: StoredRun = { parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, providerKind: account.providerKind, senderName: assignment?.senderName, prompt: input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
@@ -804,12 +828,16 @@ export class Runtime {
     const evidence = this.delegationEvidence(run.id)
     if (evidence) run.context.text += `
 Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
+    if (!run.injectedContext) {
+      const project = this.projectContext(run)
+      if (project) run.context.text += "\n\n" + project
+    }
 
     if (run.state !== "starting") return
     run.contextStatus = "ready"; this.persist(run)
     if (run.runtimeHostId) {
       const device = accountDevice(run.accountId)!
-      const input: DeviceRun = { parentRunId: run.parentRunId, coordinatorId: this.store.hubId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
+      const input: DeviceRun = { parentRunId: run.parentRunId, coordinatorId: this.store.hubId, projectHostId: run.runtimeHostId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
         parentThreadId: run.sideChat ? run.sideChatRootId : undefined,
         attachmentData: run.request.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")),
         request: { ...run.request, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
@@ -838,7 +866,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
-      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" } } }
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" } } }
     const operation = run.request.operation
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"
@@ -870,7 +898,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
       cwd: directory,
       ...(modern ? { environments: [{ environmentId: "local", cwd: directory, runtimeWorkspaceRoots: [directory] }] } : { effort: run.request.reasoningEffort }),
-      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: context.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...attachments, ...skillInputs], model,
+      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: context.text }, { type: "text", text: `Current user message:\n${agentProjectPrompt(run.request.prompt)}` }, ...attachments, ...skillInputs], model,
       serviceTierForTurn: run.request.serviceTier,
       approvalPolicy, approvalsReviewer: "user",
       sandboxPolicy: plan ? { type: "readOnly", networkAccess: false } : full ? { type: "dangerFullAccess" } : { type: "workspaceWrite", writableRoots: [directory], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
@@ -900,7 +928,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       run.context!.nativeId = sessionId
       run.turn.commands = agent.commands
       this.persist(run)
-      await agent.configure(run.request.modelId.slice(run.accountId.length + 1), run.request.reasoningEffort, run.request.agentMode)
+      run.agentMode = await agent.configure(run.request.modelId.slice(run.accountId.length + 1), run.request.reasoningEffort, run.request.agentMode)
       run.turn.commands = agent.commands
       const commandName = /^\/([\w-]+)(?:\s|$)/.exec(run.request.prompt)?.[1]
       const advertised = agent.commands ?? (commandName && !run.assignmentId
@@ -913,9 +941,9 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
           (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
       if (nativeCommand && run.request.attachments?.length) throw new Error("Send attachments in a regular message")
       const attachments = attachmentInputs(this.store, run.request.attachments, "acp", agent.capabilities.images === true)
-      const media = nativeCommand ? [] : await acpAttachments(run.request.prompt, cwd, agent.capabilities, account.providerKind === "antigravity")
+      const media = nativeCommand ? [] : await acpAttachments(run.request.prompt, cwd, agent.capabilities, account.providerKind === "antigravity", run.projectHostId ?? "local")
       const prompt = nativeCommand ? [{ type: "text", text: run.request.prompt }] : [
-        { type: "text", text: run.context!.text }, { type: "text", text: `Current user message:\n${run.request.prompt}` }, ...attachments, ...media,
+        { type: "text", text: run.context!.text }, { type: "text", text: `Current user message:\n${agentProjectPrompt(run.request.prompt)}` }, ...attachments, ...media,
       ]
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.state = "running"; run.dispatched = true
@@ -1072,6 +1100,14 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
   async answer(input: ApprovalAnswer) {
     const approval = this.approvals.get(input.id)
     if (!approval || (approval.providerKind && this.runs.get(approval.runId)?.state !== "running")) throw new Error("This approval is no longer pending")
+    if (approval.method === "helios/projectCommand") {
+      const run = this.runs.get(approval.runId)
+      if (!run || run.stopRequested || run.state !== "running" || !["accept", "decline", "cancel"].includes(input.decision ?? "")) throw new Error("This project command approval is no longer pending")
+      this.approvals.delete(input.id)
+      this.answerProjectCommand(input.id, input.decision === "accept")
+      this.persist(run, { approvalId: input.id, responding: true })
+      return input.decision === "cancel" ? this.stop(run.threadId, run.id) : this.view()
+    }
     let response: unknown
     if (approval.questions) {
       if (!(approval.providerKind && input.decision === "cancel")) for (const q of approval.questions) {
@@ -1125,7 +1161,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     const steers = run.turn.steers ??= []
     steers.push(steer)
     this.persist(run)
-    void agent.steer(steer.prompt).then(
+    void agent.steer(agentProjectPrompt(steer.prompt)).then(
       () => { steer.state = "accepted"; this.persist(run) },
       () => { steer.state = "uncertain"; this.persist(run) },
     )
@@ -1199,7 +1235,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
   }
   acceptDevice(hostId: string, update: RuntimeView) {
     const affected = new Set<string>()
-    for (const [id, approval] of this.approvals) if (accountDevice(approval.accountId)?.hostId === hostId) {
+    for (const [id, approval] of this.approvals) if (approval.method !== "helios/projectCommand" && accountDevice(approval.accountId)?.hostId === hostId) {
       this.approvals.delete(id)
       affected.add(approval.runId)
     }
@@ -1215,6 +1251,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       if (!run || run.runtimeHostId !== hostId || incoming.sequence < (run.deviceSequence ?? 0)) continue
       if (run.nativeThreadId && incoming.nativeThreadId && run.nativeThreadId !== incoming.nativeThreadId) throw new Error("Device changed the native session identity")
       run.nativeThreadId = incoming.nativeThreadId; run.nativeTurnId = incoming.nativeTurnId
+      run.agentMode = incoming.agentMode
       run.deviceSequence = incoming.sequence; run.state = incoming.state; run.contextStatus = run.request.operation ? undefined : incoming.contextStatus
       run.turn = { ...incoming.turn, id: run.id, prompt: run.request.prompt, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"

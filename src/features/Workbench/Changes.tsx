@@ -39,7 +39,7 @@ export function workingTreeFileRevision(data: GitChanges, path: string, stage: C
     .find((entry) => entry.revision.stage === stage)?.revision
 }
 
-function DiffCounts({ additions, deletions, label, compact }: Counts & { label?: string; compact?: boolean }) {
+export function DiffCounts({ additions, deletions, label, compact }: Counts & { label?: string; compact?: boolean }) {
   if (additions == null || deletions == null || !Number.isFinite(additions) || !Number.isFinite(deletions) || (compact && !additions && !deletions)) return null
   return <span className="diff-counts" role="group" aria-label={(label ? label + ": " : "") + additions + " additions, " + deletions + " deletions"}>
     {(!compact || additions > 0) && <span className="diff-additions" aria-hidden="true">+{additions.toLocaleString()}</span>}

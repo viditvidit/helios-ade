@@ -14,7 +14,7 @@ Before launching a provider, the hub checks these boundaries.
 | --- | --- |
 | Submission identity | The same run ID and request digest return the existing runtime view. A changed request with the same ID is rejected. |
 | Account and route | The account must be available on the selected route. Device-owned accounts use their owning device. New remote work uses an account on the destination computer. |
-| Workspace | The chat must belong to the saved project. The runtime checks for active work in the execution folder, pending remote workspace operations, and Team locks. |
+| Workspace | The chat must belong to the saved project. The runtime checks for active work in the execution folder and locks from direct project commands, remote workspace operations, and Team work. |
 | Concurrency | Up to three active or uncertain runs per hub. The same participant and ordinary chat turn cannot overlap. Runs in separate worktrees can proceed independently when slots are available. |
 
 A side chat and its direct parent can run together on the same checkout with their selected permissions. Device-owned runs use the coordinator’s chat identities to recognize that relationship. The scheduler also permits overlapping, enforceably read-only Plan turns in specific cases. Cursor and Antigravity native modes reserve the folder as writers because the provider owns their tool permissions. An uncertain run can continue occupying both a slot and its workspace reservation.
@@ -55,7 +55,7 @@ The hub saves the native identity before sending the first prompt. If the provid
 
 ## Approval routing
 
-An approval or question has a UI identity and an underlying provider request identity. The hub associates both with the original run. A response is checked against the offered options before being sent to the owning process. On a device-owned route, the coordinator prefixes the approval identity with the host and forwards the answer to `/device/control` with the original device request ID.
+The hub associates each approval or question with its original run. For provider requests, it checks the response against the offered options and sends it to the owning process. On a device-owned route, the coordinator prefixes the approval identity with the host and forwards the answer to `/device/control` with the original device request ID. For direct project commands, the coordinator owns the approval and shows the target computer and directory before dispatch.
 
 For example, if a Cursor turn on **Dev Linux** asks for permission, changing the viewed computer to your Mac keeps the pending approval tied to the Linux run. If the original process has ended, the request expires. The hub will not send an answer to a replacement session. [Runtime answer handler](../../hub/runtime.ts) · [Device controls](../../hub/deviceService.ts)
 

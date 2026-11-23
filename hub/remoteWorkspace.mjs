@@ -1,13 +1,80 @@
 // Executed over SSH using the selected remote Node. Only a fixed operation vocabulary is accepted.
 import { realpath, readdir, readFile, stat, open } from 'node:fs/promises'
-import { resolve, relative, dirname, isAbsolute, sep } from 'node:path'
+import { join, resolve, relative, dirname, isAbsolute, sep } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { constants } from 'node:fs'
 const execute = promisify(execFile)
-const input = JSON.parse(Buffer.from(process.argv[1], 'base64').toString('utf8'))
+const input = JSON.parse(Buffer.from(process.argv[2] ?? process.argv[1], 'base64').toString('utf8'))
+const localGit = process.argv[3] === '--local-git'
 const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,maxBuffer:8*1024*1024,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',LC_ALL:'C'}})).stdout
-const git = (args) => run('git',['-c','core.hooksPath=/dev/null',...args],input.directory)
+let git = (args) => run('git',['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',...args],input.directory)
+const ignored = new Set(['.git','node_modules','target','.venv','dist'])
+const visible = name => !name.startsWith('.') && !ignored.has(name)
+async function ignoredPaths(root, entries) {
+  if (!entries.length) return new Set()
+  const request = execute('git', ['check-ignore', '-z', '--stdin'], {cwd:root, timeout:5000, maxBuffer:8*1024*1024})
+  request.child.stdin.on('error', () => {})
+  request.child.stdin.end(entries.map(({path, directory}) => './' + path + (directory ? '/' : '') + '\0').join(''))
+  const {stdout} = await request.catch(() => ({stdout:''}))
+  return new Set(stdout.split('\0').filter(path => path.startsWith('./')).map(path => path.slice(2).replace(/\/$/, '')))
+}
+
+async function mentionSearch(root, query, limit) {
+  let folders = [''], visited = 0
+  const matches = []
+  while (folders.length && visited < limit) {
+    const candidates = []
+    level: for (const folder of folders) {
+      const entries = await readdir(join(root, folder), {withFileTypes:true}).catch(error => {
+        if (!folder) throw error
+        return []
+      })
+      for (const entry of entries) {
+        if (!visible(entry.name) || !(entry.isFile() || entry.isDirectory())) continue
+        candidates.push({path: folder ? folder + '/' + entry.name : entry.name, directory: entry.isDirectory()})
+        if (candidates.length + visited === limit) break level
+      }
+    }
+    visited += candidates.length
+    folders = []
+    const excluded = await ignoredPaths(root, candidates)
+    for (const {path, directory} of candidates) {
+      if (excluded.has(path)) continue
+      if (directory) folders.push(path)
+      if (path.toLowerCase().includes(query)) matches.push({path, directory, line:null, excerpt:null})
+    }
+  }
+  const name = entry => entry.path.split('/').at(-1).toLowerCase()
+  matches.sort((a, b) => Number(b.directory) - Number(a.directory) ||
+    Number(name(b) === query) - Number(name(a) === query) ||
+    Number(name(b).startsWith(query)) - Number(name(a).startsWith(query)) || a.path.localeCompare(b.path))
+  let foldersFound = 0, filesFound = 0
+  const entries = matches.filter(match => match.directory ? ++foldersFound <= 100 : ++filesFound <= 100)
+  return {entries, limited:visited === limit || entries.length < matches.length}
+}
+
+async function searchPaths(root, limit) {
+  const pending = ['']
+  const paths = []
+  let visited = 0
+  for (const folder of pending) {
+    const entries = await readdir(join(root, folder), {withFileTypes:true}).catch(error => {
+      if (!folder) throw error
+      return []
+    })
+    for (const entry of entries) {
+      if (++visited > limit) return { paths, limited: true }
+      if (ignored.has(entry.name)) continue
+      const path = folder ? folder + '/' + entry.name : entry.name
+      if (entry.isFile()) paths.push(path)
+      if (entry.isDirectory()) pending.push(path)
+    }
+  }
+  return { paths, limited: false }
+}
 async function main() {
+  if (localGit && input.command !== 'project_git_action') throw Error('Unsupported local Git action')
   if (input.command === 'health') {
     if (process.platform !== 'linux') throw Error('This workspace adapter supports Linux devices')
     await run('git', ['--version'])
@@ -19,8 +86,9 @@ async function main() {
     return {version, token:input.tokenFile?(await readFile(input.tokenFile,'utf8')).trim():undefined}
   }
   const root=await realpath(input.directory)
+  if(input.restrictRoot && root!==input.directory) throw Error('The registered folder has moved')
   // Keep Git discovery inside a copied project even if its parent is a repository.
-  if (await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {
+  if (!localGit && await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {
     process.env.GIT_CEILING_DIRECTORIES = dirname(root)
   }
   const safe=async(path='',missing=false)=>{
@@ -31,7 +99,7 @@ async function main() {
     if(rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel))throw Error('Path is outside the selected workspace')
     return canonical
   }
-  const text=async path=>{const file=await safe(path);if(!(await stat(file)).isFile())throw Error('Choose a regular file');const handle=await open(file,'r');try{const buffer=Buffer.alloc(131073),{bytesRead}=await handle.read(buffer,0,buffer.length,0),b=buffer.subarray(0,bytesRead);return {text:b.includes(0)?null:b.subarray(0,131072).toString('utf8'),truncated:bytesRead>131072}}finally{await handle.close()}}
+  const text=async path=>{const file=await safe(path);const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{if(!(await handle.stat()).isFile())throw Error('Choose a regular file');const buffer=Buffer.alloc(131073),{bytesRead}=await handle.read(buffer,0,buffer.length,0),b=buffer.subarray(0,bytesRead);return {text:b.includes(0)?null:b.subarray(0,131072).toString('utf8'),truncated:bytesRead>131072}}finally{await handle.close()}}
   if(input.command==='verify')return {directory:root}
   if (input.command === 'context' || input.command === 'project_changes') {
     const repository = await git(['rev-parse', '--is-inside-work-tree']).catch(error => {
@@ -44,10 +112,17 @@ async function main() {
     }
   }
   if(input.command==='context')return {directory:root,head:(await git(['rev-parse','HEAD'])).trim(),status:(await git(['status','--porcelain'])).slice(0,5000),diff:(await git(['diff','--stat'])).slice(0,3000)}
-  if(input.command==='project_files') {const entries=await readdir(await safe(input.path),{withFileTypes:true});return {entries:entries.filter(e=>e.name!=='.git').slice(0,500).map(e=>({name:e.name,directory:e.isDirectory(),ignored:['node_modules','target','.venv','dist'].includes(e.name)})),truncated:entries.length>500}}
+  if(input.command==='project_files') {
+    const directory = await safe(input.path)
+    const contents = await readdir(directory, {withFileTypes:true})
+    const entries = contents.filter(entry => input.visible === true
+      ? visible(entry.name) && (entry.isDirectory() || entry.isFile()) : entry.name !== '.git').slice(0,500)
+    const excluded = input.visible === true && await ignoredPaths(directory, entries.map(entry => ({path:entry.name, directory:entry.isDirectory()})))
+    return {entries:entries.map(entry => ({name:entry.name, directory:entry.isDirectory(), ignored:ignored.has(entry.name) || Boolean(excluded && excluded.has(entry.name))})), truncated:contents.length>500}
+  }
   if(input.command==='project_file') {
     await safe(input.path,true)
-    if(input.staged){const t=await git(['show',':'+input.path]);return {text:t.includes('\0')?null:t.slice(0,131072),truncated:t.length>131072}}
+    if(input.staged){const t=await git(['show',':./'+input.path]);return {text:t.includes('\0')?null:t.slice(0,131072),truncated:t.length>131072}}
     return text(input.path)
   }
   if(input.command==='chat_image'){const path=await safe(input.path),info=await stat(path);if(!info.isFile()||info.size>8*1024*1024)throw Error('Image is unavailable or exceeds 8 MB');const b=await readFile(path);if(b.length>8*1024*1024)throw Error('Image exceeds 8 MB');return [...b]}
@@ -58,29 +133,68 @@ async function main() {
     return {patch:patch.slice(0,131072),preview:null,truncated:patch.length>131072}
   }
   if(input.command==='project_changes') {
-    const status=await git(['status','--porcelain=v1','-z','--untracked-files=all'])
+    const prefix=input.restrictRoot ? (await git(['rev-parse','--show-prefix'])).replace(/\n$/, '') : ''
+    const status=await git(['status','--porcelain=v1','-z','--untracked-files=all',...(input.restrictRoot?['--','.']:[])])
     const records=status.split('\0').filter(Boolean),entries=[]
-    for(let i=0;i<records.length;i++){const r=records[i],index=r[0],worktree=r[1],path=r.slice(3),previous_path=index==='R'||index==='C'?records[++i]:null;entries.push({path,previous_path,index,worktree,deleted:index==='D'||worktree==='D',staged_counts:null,unstaged_counts:null})}
+    for(let i=0;i<records.length;i++){
+      const r=records[i],index=r[0],worktree=r[1],file=r.slice(3)
+      const previous=index==='R'||index==='C'||worktree==='R'||worktree==='C'?records[++i]:null
+      if(!file.startsWith(prefix))continue
+      const path=file.slice(prefix.length),previous_path=previous?.startsWith(prefix)?previous.slice(prefix.length):null
+      entries.push({path,previous_path,index,worktree,deleted:index==='D'||worktree==='D',staged_counts:null,unstaged_counts:null})
+    }
     const branch=await git(['symbolic-ref','--quiet','--short','HEAD']).catch(()=>null)
     return {repository:true,branch:branch?.trim()??(await git(['rev-parse','--short','HEAD'])).trim(),detached:!branch,has_staged:entries.some(e=>![' ','?'].includes(e.index)),entries:entries.slice(0,2000),total_files:entries.length,truncated:entries.length>2000,totals:null}
   }
   if(input.command==='project_branches')return {local:(await git(['for-each-ref','--format=%(refname:short)','refs/heads'])).trim().split('\n').filter(Boolean),remote:(await git(['for-each-ref','--format=%(refname:short)','refs/remotes'])).trim().split('\n').filter(Boolean),protected_branches:['main','master'],has_remote:!!(await git(['remote'])).trim()}
   if(input.command==='project_search') {
-    const candidates=input.paths??(await git(['ls-files','-co','--exclude-standard','-z'])).split('\0').filter(Boolean)
     if(typeof input.query!=='string'||input.query.length>1000)throw Error('Invalid search')
-    const entries=[],query=input.query.toLowerCase();let scanned=0
-    for(const path of candidates.slice(0,5000)) {
+    const limit = input.contents ? 2000 : 16000
+    const directories = input.directories === true && !input.contents
+    const query=input.query.toLowerCase()
+    if (directories && !input.paths) {
+      return query.trim() ? mentionSearch(root, query.trim(), limit) : {entries:[], limited:false}
+    }
+    const collected = input.paths ? { paths: input.paths, limited: false }
+      : await git(['ls-files','-co','--exclude-standard','-z','--','.'])
+        .then(value => ({ paths: [...new Set(value.split('\0').filter(Boolean))], limited: false }), () => searchPaths(root, limit))
+    const candidates = collected.paths
+    const entries=[];let scanned=0
+    for(const path of candidates.slice(0,limit)) {
       scanned++;if(entries.length>=200)break
-      if(!input.contents){if(path.toLowerCase().includes(query))entries.push({path,line:null,excerpt:null});continue}
+      if(!input.contents){
+        if(!path.toLowerCase().includes(query))continue
+        const info=await safe(path).then(file=>stat(file)).catch(()=>null)
+        if(info?.isFile()||(directories&&info?.isDirectory()))entries.push({path,line:null,excerpt:null,...(info.isDirectory()?{directory:true}:{})})
+        continue
+      }
       try {const preview=await text(path);if(!preview.text)continue;const lines=preview.text.split('\n'),line=lines.findIndex(l=>l.toLowerCase().includes(query));if(line>=0)entries.push({path,line:line+1,excerpt:lines[line].slice(0,300)})}catch{}
     }
-    return {entries,limited:scanned<candidates.length||entries.length>=200}
+    return {entries,limited:collected.limited||scanned<candidates.length||entries.length>=200}
   }
   if(input.command==='project_git_action') {
+    if (localGit) git = async args => {
+      const request = execute('git', ['--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], {
+        cwd: root, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }, maxBuffer: 32 * 1024 * 1024,
+      })
+      request.child.stdin.on('error', () => {})
+      request.child.stdin.end()
+      return (await request).stdout
+    }
     const a=input.action;let args
-    if(a.kind==='stage'||a.kind==='unstage'){await safe(a.path,true);if(a.previousPath)await safe(a.previousPath,true);args=[...(a.kind==='stage'?['add','-A']:(await git(['rev-parse','--verify','HEAD']).then(()=>true,()=>false)?['restore','--staged']:['rm','--cached','-f'])),'--',a.path,...(a.previousPath?[a.previousPath]:[])]}
-    else if(a.kind==='commit'){if(typeof a.message!=='string'||!a.message.trim())throw Error('Enter a commit message');args=['commit','-m',a.message]}
-    else if(a.kind==='fetch'||a.kind==='pull')args=a.kind==='pull'?['pull','--ff-only']:['fetch']
+    if(a.kind==='stage'||a.kind==='unstage') {
+      const files = [a.path, ...(a.previousPath == null || (!localGit && !a.previousPath) ? [] : [a.previousPath])]
+      for (const file of files) {
+        if (localGit) {
+          if (typeof file !== 'string' || !file || isAbsolute(file) || file.split('/').some(part => part === '..' || part === '.git') || file.startsWith('./') || file === '.') throw Error('Choose a file inside the project')
+        } else await safe(file, true)
+      }
+      const staged = a.kind === 'stage' ? ['add', '-A'] : (await git(['rev-parse', '--verify', 'HEAD']).then(() => true, () => false) ? ['restore', '--staged'] : ['rm', '--cached', '-f'])
+      args = [...staged, '--', ...files]
+    }
+    else if(a.kind==='commit'){if(typeof a.message!=='string'||!a.message.trim())throw Error('Enter a commit message');args=['commit','-m',localGit?a.message.trim():a.message]}
+    else if(a.kind==='fetch')args=localGit?['fetch','--all']:['fetch']
+    else if(a.kind==='pull')args=localGit?['pull','--ff-only','--no-rebase','--no-autostash','--no-recurse-submodules']:['pull','--ff-only']
     else if(a.kind==='push'){
       const branch=(await git(['symbolic-ref','--quiet','HEAD'])).trim(),name=branch.replace(/^refs\/heads\//,''),remotes=(await git(['remote'])).trim().split('\n').filter(Boolean)
       const configured=(await git(['config','--get',`branch.${name}.remote`]).catch(()=>'' )).trim(),remote=remotes.includes(configured)?configured:remotes.includes('origin')?'origin':remotes.length===1?remotes[0]:null
@@ -90,14 +204,30 @@ async function main() {
     }
     else if(['switchBranch','createBranch','renameBranch','deleteBranch'].includes(a.kind)){
       const name=a.name;if(typeof name!=='string'||name.startsWith('-'))throw Error('Enter a valid branch name')
-      const ref=`refs/${a.remote?'remotes':'heads'}/${name}`;await git(['check-ref-format',ref])
+      const ref=`refs/${a.kind==='switchBranch' && a.remote?'remotes':'heads'}/${name}`;await git(['check-ref-format',ref])
       if(a.kind==='switchBranch'){await git(['show-ref','--verify','--',ref]);args=['switch','--no-overwrite-ignore','--no-recurse-submodules',a.remote?'--track':'--no-guess',a.remote?ref:name]}
       else if(a.kind==='createBranch')args=['switch','--no-overwrite-ignore','--no-recurse-submodules','-c',name]
-      else {if(['main','master'].includes(name.toLowerCase()))throw Error('Protected branches cannot be renamed or deleted');if(a.kind==='deleteBranch')args=['branch','-d','--',name];else {if(typeof a.newName!=='string'||a.newName.startsWith('-'))throw Error('Enter a valid branch name');await git(['check-ref-format',`refs/heads/${a.newName}`]);args=['branch','-m','--',name,a.newName]}}
+      else {
+        const protectedNames = ['main', 'master']
+        if (localGit) {
+          const refs = await git(['for-each-ref', '--format=%(refname)%00%(symref)', 'refs/remotes'])
+          for (const line of refs.split('\n')) {
+            const [ref, target] = line.split('\0')
+            const prefix = ref.endsWith('/HEAD') && ref.slice(0, -4)
+            if (prefix && target?.startsWith(prefix)) protectedNames.push(target.slice(prefix.length))
+          }
+        }
+        if (protectedNames.some(protectedName => protectedName.toLowerCase() === name.toLowerCase())) throw Error('Protected branches cannot be renamed or deleted')
+        if (a.kind==='deleteBranch') args=['branch','-d','--',name]
+        else {if(typeof a.newName!=='string'||a.newName.startsWith('-'))throw Error('Enter a valid branch name');await git(['check-ref-format',`refs/heads/${a.newName}`]);args=['branch','-m','--',name,a.newName]}
+      }
     }
     else throw Error('Unsupported Git action')
     await git(args);return null
   }
   throw Error('Unsupported remote workspace operation')
 }
-try {console.log(JSON.stringify({result:await main()}))}catch(error){console.log(JSON.stringify({error:error.message}));process.exitCode=1}
+try {console.log(JSON.stringify({result:await main()}))}catch(error){
+  console.log(JSON.stringify({error:localGit ? error.stderr?.trim() || error.message : error.message}))
+  if (!localGit || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') process.exitCode=1
+}

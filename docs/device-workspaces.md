@@ -8,7 +8,7 @@ Helios keeps one logical project and shared chat in the hub. A project can start
 | Linux development machine | `/home/you/projects/my-app` | That machine's Codex login |
 | Linux build machine | `/srv/projects/my-app` | That machine's Codex login |
 
-Use folders from the same repository to share changes through Git. You can also attach separate repositories, such as a local frontend and a remote backend. For a project that opens locally, Helios can set up a checkout of the original repository on a device. Later edits stay in each checkout. Use Git to share committed work, or review and integrate a worker's captured changes through the team workflow. Switching the workspace view does not move an existing native session.
+Use folders from the same repository to share changes through Git. You can also attach separate repositories, such as a local frontend and a remote backend. Helios can set up a device checkout from any registered local folder. Later edits stay in each checkout. Use Git to share committed work, or review and integrate a worker's captured changes through the team workflow. Switching the workspace view does not move an existing native session.
 
 [User guide](user/README.md) · [Execution ownership](internals/architecture.md)
 
@@ -16,11 +16,13 @@ Use folders from the same repository to share changes through Git. You can also 
 
 1. For SSH folders, establish SSH access from the hub computer, including accepting the machine’s host key. Connect the host or alias in **Settings → Devices**. Helios installs its device service. Reconnect an older device to update the service for folder browsing.
 2. Choose **Open project** or **Settings → Projects → Add project**. Add local folders with the native picker. For a connected device, browse from its SSH user’s home directory or enter an absolute path or a path starting with `~/` and choose **Browse**. The folder currently shown is selected.
-3. Review the folders. The first folder determines where a new project opens. To reopen an existing project, select its opening folder first. You can select other folders in the same dialog to attach them to that project.
-4. To link more folders later, choose **Add folders** from the project’s sidebar menu or the **Computers** tab in Settings. A project that opens locally also offers **Set up a checkout of the original project** on a device without a linked folder.
+3. Review the folders. Selecting the same set of folders reopens its project in any order.
+4. To link more folders later, choose **Add folders** from the project’s sidebar menu or the **Computers** tab in Settings. Choose **Set up a checkout from a local folder** to copy a registered local folder or clone its repository to a device without a linked folder.
 5. Select a registered computer and folder in the title bar. To run an agent over SSH, configure its account on that device in **Settings → Agents**, then choose the account and model in the composer. [Provider setup](user/accounts-and-models.md#connect-the-account-on-the-right-computer)
 
-For example, choose your local frontend first, then select your connected Linux computer and browse to the backend. Both folders appear under one project. The frontend opens first, and you can switch to the backend from the title bar. To create an SSH-only project, select a folder on the device as the first and only folder.
+For example, add a local frontend and a backend from your connected Linux computer. Expand either folder in Files, or reference files and folders from both with `@` in the composer. The computer name identifies each root and result. To create an SSH-only project, add folders from the device.
+
+To use either folder as its own project, choose **Open project** and select just that folder. Selecting the same set of registered folders opens the existing project. The projects have their own chats and settings. Edits in a shared checkout appear in both projects.
 
 New remote turns use a device-owned account. Earlier **Use local account** runs can be inspected, stopped, or reconciled using their original route.
 
@@ -30,16 +32,20 @@ For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to se
 
 ## Use the titlebar computer selector
 
-The computer selector appears immediately before the branch control. It lists saved computers and shows the project’s registered folders. The sidebar lists every registered project. A project opened after restart starts from its first folder. An offline computer remains visible with its folder marked unavailable.
+The computer selector appears immediately before the branch control. Open it to see the Git branch on each computer and the added or deleted line counts for uncommitted changes on this computer. If a computer has several project folders, each folder has its own branch row. By default, a saved chat follows its participant. A new chat uses the configured model’s computer if it has a project folder, then a local checkout or a connected device. An offline computer remains visible with its folder marked unavailable.
 
 - **Follow active agent**: inspect the selected participant's execution workspace, including its worker worktree when present.
 - **This computer**: choose a registered local folder.
 - **A named computer**: choose a registered folder on that computer.
   Sending a follow-up from another folder on the same computer uses a participant for that checkout. Returning to the original folder resumes its saved native session when compatible.
 
-The selection changes files, diffs, branch operations, terminals, and preview routing. A named computer also sets the execution target for the next turn, using an account configured for that device. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist.
+The selection sets the checkout for diffs, branch operations, terminals, and previews. A named computer also sets the execution target for the next turn, using an account configured for that device. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist. The Files tree shows all registered roots and the active worktree.
 
 Side chats follow their parent chat's selected computer for new turns and can run alongside the parent on the same checkout. A running side chat keeps the computer and folder recorded when it started. Reconnect a device in **Settings → Devices** when Helios asks to update its service.
+
+## Work in both folders from the same chat
+
+Ask the selected agent to make the related edits on each computer. Helios runs commands from the target folder in a project sandbox. This requires Codex CLI 0.171.0 or later on the computer executing the command. The sandbox runner uses no model session on that computer. Approvals show the chosen computer and working directory. To use a different agent, ask in the same prompt, for example “Ask Codex to review both sets of changes.” [Command permissions and recovery](../hub/README.md#direct-project-access)
 
 ## Example · Continue a local diagnosis on Linux
 
@@ -62,10 +68,10 @@ If the original turn edited an untracked file on the Mac, that file belongs to t
 
 Use a disposable repository or branch for the editing checks.
 
-Before checking execution, create a project from a single SSH folder and a separate project from mixed local and SSH folders. Reopen the mixed project by selecting its opening folder and attach another folder. Its project name and chats should be preserved. If any selected folder fails verification, the dialog should retain the selection and the project should remain unchanged.
+Before checking execution, create a project from a single SSH folder and a separate project from mixed local and SSH folders. Reopen the mixed project by selecting both folders. Use **Add folders** to attach another folder. Its project name and chats should be preserved. If any selected folder fails verification, the dialog should retain the selection and the project should remain unchanged.
 
 1. **Verify the computer and path.** Select each mapped computer, open the terminal, and run `hostname`, `pwd`, `git remote -v`, and `git rev-parse HEAD`. Expect the selected computer's mapped path and repository. For a new collaboration, align the base commit on the checkouts before assigning work.
-2. **Verify view isolation.** Create a small untracked file in the selected remote checkout. It should appear in that computer's Files/Changes view. Select **This computer**: the remote-only file should not appear locally. Switch back: it should still be present remotely. Remove the disposable file when finished.
+2. **Verify folder routing.** Create distinguishable disposable files with the same relative path in the local and remote checkout. Open each from Files and from its sent file mention. Check the computer label and contents. Select **This computer** to review its changes and verify the remote file is still accessible under the remote root in Files. Remove the disposable files when finished.
 3. **Verify account ownership.** Add a participant using the remote device's labeled account. Ask it to report its hostname and working directory. Compare those with the terminal. Check the account identity in Settings → Agents. Switch computers between turns and confirm the earlier run retains its recorded account and execution location.
 4. **Verify worker isolation.** Give a worker a small edit, then use **Follow active agent** to inspect its worktree. The mapped main checkout should stay unchanged until you review and integrate the result. Integration requires a clean, compatible base; a divergent checkout should be rejected rather than overwritten.
 5. **Verify reconnect.** During a harmless remote task, temporarily disconnect the network and restore it. Expect a disconnected/uncertain state followed by reconciliation of the original run. Do not resubmit the prompt to recover it. The terminal may report a gap if older output is unavailable; input must not be replayed. Confirm there is only one run/result for the original submission.

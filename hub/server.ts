@@ -11,7 +11,7 @@ import { realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { createHash, timingSafeEqual } from "node:crypto"
-import { Store, Conflict } from "./store.ts"
+import { Store, Conflict, DuplicateProjectFolders } from "./store.ts"
 import { RemoteImports } from "./remoteImports.ts"
 import { ProviderHistory } from "./providerHistory.ts"
 import { Imports } from "./imports.ts"
@@ -23,6 +23,10 @@ import { Team } from "./team.ts"
 import { Delegations } from "./delegations.ts"
 import { modelRunsOn } from "../src/shared/devices.ts"
 import { Runtime } from "./runtime.ts"
+import type { StoredRun } from "./orchestrationStore.ts"
+import { ProjectAccess } from "./projectAccess.ts"
+import { ProjectCommandRunner, projectCommandId } from "./projectCommandRunner.ts"
+import { ProjectOperations, projectWritesAllowed } from "./projectOperations.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
 if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--data-dir requires a path")
@@ -45,26 +49,48 @@ const deviceTerminals = new HostTerminals(store, hosts, true)
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
 const team = new Team(store, runtime)
 const deviceService = new DeviceService(store, runtime, directory)
+const projectAccess = new ProjectAccess(store, hosts, devices)
+const projectCommandRunner = new ProjectCommandRunner(store, runtime, directory)
+const projectOperations = new ProjectOperations(store, runtime, projectAccess, projectCommandRunner, devices, hosts)
+const projectLock = runtime.projectWorkspaceLock
+runtime.projectWorkspaceLock = (folder, hostId) => {
+  const project = projectLock(folder, hostId)
+  const git = hostId === "local" ? hosts.localGitLock(folder) : undefined
+  return project === "uncertain" || git === "uncertain" ? "uncertain" : project ?? git
+}
+runtime.projectContext = run => projectAccess.describe(run)
 const deviceRuns = new DeviceRuns(devices, runtime)
 const delegations = new Delegations(store, runtime, directory)
-async function delegationTool(caller: { threadId: string; id: string }, input: { tool: string; args?: Record<string, unknown> }) {
+const hostCatalog = () => {
+  const catalog = hosts.catalog()
+  return { ...catalog, pending: [...catalog.pending, ...projectOperations.uncertain()] }
+}
+async function coordinationTool(caller: StoredRun, input: { tool: string; args?: Record<string, unknown> }) {
+  if (caller.state !== "running" || caller.stopRequested) throw new Error("The requesting turn is no longer active")
+  if (input.tool === "helios_project_read") return projectAccess.read(caller, input.args)
+  if (input.tool === "helios_project_exec") return projectOperations.start(caller, input.args)
   if (input.tool === "helios_delegate_task") {
+    if (!projectWritesAllowed(caller) && (input.args?.mode !== "plan" || input.args.worktree)) throw new Error("This mode can only delegate a read-only task")
     return delegations.start({ ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.start>[0], caller.id)
   }
   if (input.tool === "helios_delegation_status") {
-    const projectId = String(store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(caller.threadId)?.project_id ?? "")
+    const project = store.db.prepare("SELECT p.id,p.agent_defaults FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(caller.threadId)
+    const projectId = String(project?.id ?? "")
+    const defaults = JSON.parse(String(project?.agent_defaults ?? "{}")) as Record<string, string>
     const catalog = await runtime.catalog()
-    const targets = [{ id: "local", name: "This computer" }, ...hosts.hosts()].filter(host => store.projectFolders(projectId, host.id).length)
-    return { delegations: delegations.list(caller.threadId), targets: targets.map(target => ({
-      id: target.id, name: target.name, models: catalog.models.filter(model => modelRunsOn(model.id, target.id)).map(model => ({ id: model.id, name: model.name, account: model.provider })),
+    const hosts = [...new Set(store.projectRoots(projectId).map(folder => folder.hostId))]
+    return { delegations: delegations.list(caller.threadId), targets: hosts.map(id => ({
+      id, name: projectAccess.name(id), available: projectAccess.available(id), folders: store.projectFolders(projectId, id),
+      defaultModelId: defaults[id], models: catalog.models.filter(model => modelRunsOn(model.id, id))
+        .map(model => ({ id: model.id, name: model.name, account: model.provider, provider: model.providerKind ?? "codex", readOnly: model.capabilities?.readOnlyPlan === true })),
     })) }
   }
-  throw new Error("Unknown delegation tool")
+  throw new Error("Unknown Helios context tool")
 }
 deviceRuns.handle = async (hostId, runId, path, input) => {
-  const caller = runtime.view().runs.find(r => r.id === runId && r.runtimeHostId === hostId && activeRun(r.state))
-  if (!caller) throw new Error("Shared context access expired")
-  return path === "read" ? runtime.context.read(caller.threadId, input) : delegationTool(caller, input as Parameters<typeof delegationTool>[1])
+  const caller = runtime.recordedRun(runId)
+  if (!caller || caller.runtimeHostId !== hostId || caller.state !== "running" || caller.stopRequested) throw new Error("Shared context access expired")
+  return path === "read" ? runtime.context.read(caller.threadId, input) : coordinationTool(caller, input as Parameters<typeof coordinationTool>[1])
 }
 const remoteImports = new RemoteImports(store, hosts, devices)
 const imports = new Imports(store, runtime, remoteImports)
@@ -93,7 +119,7 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", "http://localhost")
     let result: unknown
-    if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: deviceTerminals.active() || deviceService.busy() || runtime.signingIn || runtime.view().runs.some(r => activeRun(r.state)) }
+    if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: deviceTerminals.active() || deviceService.busy() || projectCommandRunner.busy() || runtime.signingIn || runtime.view().runs.some(r => activeRun(r.state)) }
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
     else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check(url.searchParams.get("hostId") ?? undefined) : devices.catalog()
     else if (request.method === "GET" && url.pathname === "/runtime") {
@@ -104,7 +130,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname === "/hosts/terminal/read") result = terminals.read(url.searchParams.get("id") ?? "", Number(url.searchParams.get("owner")), Number(url.searchParams.get("after")))
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")
-    else if (request.method === "GET" && url.pathname === "/hosts") result = hosts.catalog()
+    else if (request.method === "GET" && url.pathname === "/hosts") result = hostCatalog()
     else if (request.method === "GET" && url.pathname === "/team") result = team.list(url.searchParams.get("threadId") ?? "")
     else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
     else if (request.method === "GET" && url.pathname === "/usage/limits") result = url.searchParams.get("accounts") === "1"
@@ -119,7 +145,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/context/team", "/team/action", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/context/team", "/team/action", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -144,11 +170,19 @@ const server = createServer(async (request, response) => {
             } else result = await devices.projectFolder(input.hostId, input.directory, "verify")
             break
           }
+          case "/project/git":
+            if (process.env.HELIOS_DEVICE === "1") throw new Error("Local Git actions belong to the desktop hub")
+            result = await hosts.localGit(input, checkout => {
+              if (runtime.activeProjectWriter(checkout, "local") || runtime.workspaceActive(checkout) || runtime.workspaceLocked(checkout)) {
+                throw new Error("Stop or reconcile active workspace work before changing Git state")
+              }
+            })
+            break
           case "/project/previews/start": result = previews.start(input); break
           case "/project/previews/stop": result = previews.stop(store.registeredProjectId(input.projectId, input.directory) ?? "", input.id); break
           case "/devices/connect": result = await devices.connect(input.hostId); break
           case "/devices/setup-project":
-            result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory)
+            result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory, input.sourceDirectory)
             hosts.accountSource(input.hostId, "device")
             break
           case "/devices/bind":
@@ -173,15 +207,31 @@ const server = createServer(async (request, response) => {
           case "/device/control": result = await deviceService.control(input); break
           case "/device/reply": result = deviceService.reply(input); break
           case "/device/workspace": result = await deviceService.workspace(input); break
+          case "/device/project-command":
+            if (process.env.HELIOS_DEVICE !== "1" || !projectCommandId(input.id)) throw new Error("Invalid device project command")
+            if (input.action === "start") {
+              let command: ReturnType<typeof projectCommandRunner.start> | undefined
+              try { command = projectCommandRunner.start(input) }
+              catch (error) { result = { state: "failed", error: error instanceof Error ? error.message : String(error) } }
+              if (command) result = await command
+            } else if (input.action === "stop") result = await projectCommandRunner.stop(input.id)
+            else if (input.action === "reconcile") result = await projectCommandRunner.reconcile(input.id)
+            else throw new Error("Invalid device project command action")
+            break
           case "/device/shutdown":
-            if (process.env.HELIOS_DEVICE !== "1" || deviceTerminals.active() || deviceService.busy() || runtime.signingIn || runtime.view().runs.some(r => activeRun(r.state))) throw new Error("Resolve active device work before updating")
+            if (process.env.HELIOS_DEVICE !== "1" || deviceTerminals.active() || deviceService.busy() || projectCommandRunner.busy() || runtime.signingIn || runtime.view().runs.some(r => activeRun(r.state))) throw new Error("Resolve active device work before updating")
             result = {}; setTimeout(() => void shutdown(), 200); break
           case "/imports/remote/image": result = await remoteImports.image(input.id, input.path); break
           case "/imports/remote/discover": result = await remoteImports.discover(input); break
           case "/imports/remote/link": result = await remoteImports.link(input); break
           case "/hosts/terminal/attach": result = await terminals.attach(input); break
           case "/hosts/terminal/control": result = terminals.control(input) ?? {}; break
-          case "/hosts/reconcile": if (input.reviewed !== true) throw new Error("Inspect remote changes before reconciling"); result = hosts.reconcile(input.id); break
+          case "/hosts/reconcile":
+            if (input.reviewed !== true) throw new Error("Inspect workspace changes before reconciling")
+            if (projectCommandId(input.id)) await projectOperations.reconcile(input.id)
+            else hosts.reconcile(input.id)
+            result = hostCatalog()
+            break
           case "/hosts/github": result = await github.request(input.id, input.action); break
           case "/hosts/update": result = await devices.updateCodex(input.id); break
           case "/hosts/password": hosts.password(input.id,input.password); result = input.password ? await hosts.probe(input.id) : hosts.catalog(); break
@@ -196,7 +246,8 @@ const server = createServer(async (request, response) => {
           case "/hosts/workspace": {
             const location = hosts.workspace(input.directory, input.hostId)
             if (!location) throw new Error("Remote workspace mapping unavailable")
-            if (input.command === "project_git_action" && (runtime.workspaceActive(input.directory) || runtime.workspaceLocked(input.directory))) throw new Error("Stop or reconcile active workspace work first")
+            if (input.command === "project_git_action" && (runtime.workspaceActive(input.directory) || runtime.workspaceLocked(input.directory) ||
+              runtime.workspaceActive(location.directory, false, location.hostId))) throw new Error("Stop or reconcile active workspace work first")
             result = await hosts.operation(input); break
           }
           case "/hosts/preview": {
@@ -209,7 +260,7 @@ const server = createServer(async (request, response) => {
           case "/team/action": result = await team.action(input.id, input.action); break
           case "/context/team": {
             const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
-            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "team", input) : await delegationTool(caller, input)
+            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "team", input) : await coordinationTool(caller, input)
             break
           }
           case "/context/read": {
@@ -245,7 +296,8 @@ const server = createServer(async (request, response) => {
     response.writeHead(200, { "Content-Type": "application/json" }); response.end(JSON.stringify(result))
   } catch (error) {
     response.writeHead(error instanceof Conflict ? 409 : 400, { "Content-Type": "application/json" })
-    response.end(JSON.stringify({ error: error instanceof Error ? error.message : "Hub request failed" }))
+    response.end(JSON.stringify({ error: error instanceof Error ? error.message : "Hub request failed",
+      ...(error instanceof DuplicateProjectFolders ? { code: "duplicate_project_folders" } : {}) }))
   }
 })
 server.requestTimeout = 30_000
@@ -277,6 +329,8 @@ async function shutdown() {
   const stopped = new Promise<void>(resolve => server.close(() => resolve()))
   server.closeIdleConnections()
   deviceRuns.close()
+  await projectOperations.close()
+  await projectCommandRunner.close()
   team.close()
   terminals.close()
   deviceTerminals.close()

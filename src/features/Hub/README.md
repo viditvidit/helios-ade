@@ -4,21 +4,25 @@
 
 Resuming a linked local Codex chat binds its native session through the hub. The source reader supplies the original transcript and the runner supplies new turns.
 
-This feature supplies the connection, agent, import, device, and project panels to Settings. It routes workbench requests to the selected local or remote workspace and shows runtime approval and recovery controls. Agent settings discover the installed CLIs and open provider sign-in in the desktop browser. Local Codex accounts can use a user-specified home, with location changes limited to connections without native chats. The selected account’s computer completes authorization and returns its sign-in status. The [hub service](../../../hub/README.md) owns persisted accounts, sessions, receipts, and device connections. The device list shows each connected computer’s GitHub CLI account. Expand a device to sign in with a one-time code, open GitHub in the system browser, or check the account again.
+This feature supplies the connection, agent, import, device, and project panels to Settings. It routes file requests to the root that owns the file and routes Git, terminals, and previews to the selected checkout. It also shows runtime approval and recovery controls. Agent settings discover the installed CLIs and open provider sign-in in the desktop browser. Local Codex accounts can use a user-specified home, with location changes limited to connections without native chats. The selected account’s computer completes authorization and returns its sign-in status. The [hub service](../../../hub/README.md) owns persisted accounts, sessions, receipts, and device connections. The device list shows each connected computer’s GitHub CLI account. Expand a device to sign in with a one-time code, open GitHub in the system browser, or check the account again.
 
 [QuestionCard](QuestionCard.tsx) handles Codex and ACP questions above the composer. It displays one question at a time and keeps answer drafts while the header chevrons or Left and Right arrow keys move between questions. **Continue** takes the user to the next unanswered question. Once every question has an answer, the card can send them together to the originating request. Choices use radio buttons or checkboxes and retain their descriptions. Codex offers a custom answer.
 
 [AcpApprovalCard](AcpApprovalCard.tsx) shows Cursor permission requests above the composer. It shows the tool’s command or action first and keeps the provider’s payload under **Technical details**. The buttons use the choices supplied by Cursor.
 
-Codex approval requests use the same floating card and terminal-styled, syntax-highlighted command preview in main and side chats. Approval actions remain tied to their originating run.
+Codex approval requests use the same floating card and terminal-styled, syntax-highlighted command preview in main and side chats. The card identifies the computer and directory for direct project commands. Approval actions remain tied to their originating run.
 
 The runtime client looks up enabled Codex skills for the composer and sends native goal, compaction, and review requests through the ordinary run queue. Fast uses the selected model’s advertised service tier. The runtime client also supplies saved ACP command lists for the selected account, chat, and checkout when switching agents.
 
 [ProjectSettings](ProjectSettings.tsx) groups registered folders by computer. The shared [project dialog](ProjectFoldersDialog.tsx) opens or creates a project and adds folders to existing projects. It uses the native local picker and the [SSH folder picker](RemoteFolderPicker.tsx), which selects the folder currently shown, starts at the SSH user’s home directory, and also accepts typed paths. The hub verifies folders on their owning computer before saving the registration. The Computers tab can watch app ports and show the receiving address for a preview on a linked computer. [Preview tunnel usage](../../../features.md#preview-tunnels-for-cross-device-testing)
 
+The project dialog shows the selected folder list only when the selection spans multiple computers.
+
 [ProjectAgentDefaults](ProjectAgentDefaults.tsx) stores an account-qualified default model per computer in the hub snapshot. The workspace client routes files, terminals, skills, and runs to the chosen folder. Imports checks available history when Settings opens. **Import chats** links that history to registered projects. The provider stays responsible for its source history.
 
 The device workspace carries the registered project identity for new-session drafts, so files, Git, terminals, and previews resolve the selected remote folder before the first turn creates a chat.
+
+Local Git mutations use the hub when connected so they share checkout locks with agent commands. If the hub rejects a duplicate project folder set, the dialog can show the error and accept a correction while subsequent saves remain available.
 
 The model catalog loads independently of saved chats. The composer checks model availability after the hub returns its first compatible catalog.
 

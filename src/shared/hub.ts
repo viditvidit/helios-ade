@@ -6,6 +6,10 @@ export type SavedThread = { agentMode?: string; permission?: CodexPermission; pa
 export type ProjectFolder = { hostId: string; directory: string }
 export type ProjectFolderListing = { directory: string; folders: string[]; truncated: boolean }
 export const sameProjectFolder = (a: ProjectFolder, b: ProjectFolder) => a.hostId === b.hostId && a.directory === b.directory
+export const compareProjectFolders = (a: ProjectFolder, b: ProjectFolder) =>
+  Number(b.hostId === "local") - Number(a.hostId === "local") || a.hostId.localeCompare(b.hostId) || a.directory.localeCompare(b.directory)
+export const projectFolderSetKey = (folders: ProjectFolder[]) =>
+  JSON.stringify([...new Set(folders.map(folder => JSON.stringify([folder.hostId, folder.directory])))].sort())
 export type ProjectPreferences = {
   registration?: "added" | "suggested" | "removed"
   name?: string
@@ -22,7 +26,6 @@ export type HubCommand = { id: string; expectedRevision: number; projects: Saved
 // Validate imported and network data before it becomes durable state.
 export function validateProjects(value: unknown): asserts value is SavedProject[] {
   const ids = new Set<string>()
-  const roots = new Set<string>()
   function object(v: unknown): Record<string, unknown> {
     if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Expected an object")
     return v as Record<string, unknown>
@@ -39,11 +42,14 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
         typeof directory !== "string" || !directory.startsWith("/") || directory.includes("\0")) throw new Error("Invalid project folder")
     return hostId + "\0" + directory
   }
+  const projectIds = new Set<unknown>()
+  const workspaceIds = new Set<unknown>()
   for (const input of array(value)) {
     const p = object(input); id(p.id); id(p.workspaceId)
+    if (projectIds.has(p.id) || workspaceIds.has(p.workspaceId)) throw new Error("Duplicate project identity")
+    projectIds.add(p.id)
+    workspaceIds.add(p.workspaceId)
     const root = folderKey(p.hostId, p.directory)
-    if (roots.has(root)) throw new Error("A project already opens from this folder")
-    roots.add(root)
     if (p.registration !== undefined && p.registration !== "added" && p.registration !== "suggested" && p.registration !== "removed") throw new Error("Invalid project registration")
     if (p.name !== undefined && (typeof p.name !== "string" || !p.name.trim() || p.name.length > 120)) throw new Error("Invalid project name")
     if (p.folders !== undefined) {
