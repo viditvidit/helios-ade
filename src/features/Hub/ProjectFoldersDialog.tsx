@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { sameProjectFolder, type ProjectFolder } from "@/shared/hub"
+import { projectFolderSetKey, projectVisible, sameProjectFolder, type ProjectFolder } from "@/shared/hub"
 import { openingFolder, projectKey, projectName, type Project } from "@/features/Sessions"
 import type { WorkspaceComputer } from "@/shared/hosts"
 import { RemoteFolderPicker } from "./RemoteFolderPicker"
@@ -27,6 +27,12 @@ export function projectFolderGroups(project: Project, computers: WorkspaceComput
 }
 
 type DialogProps = { client?: ProjectFolderClient; close: () => void; returnFocus: HTMLElement | null }
+
+export function findProjectByFolders(projects: Project[], folders: ProjectFolder[]) {
+  const key = projectFolderSetKey(folders)
+  return projects.filter(project => projectFolderSetKey([openingFolder(project), ...project.folders ?? []]) === key)
+    .sort((a, b) => Number(projectVisible(b)) - Number(projectVisible(a)))[0]
+}
 
 export function CreateProjectDialog(props: DialogProps & { projects: Project[]; save: (folders: ProjectFolder[], name: string) => Promise<void> }) {
   return <FolderDialog {...props} submit={props.save} />
@@ -83,7 +89,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   const selectedFolders = currentRemote ? [...folders, currentRemote] : folders
   const showSelectedFolders = selectedFolders.some(folder => folder.hostId !== selectedFolders[0]?.hostId)
   const first = selectedFolders[0]
-  const existing = first && !project ? projects.find(item => sameProjectFolder(first, openingFolder(item))) : undefined
+  const existing = first && !project ? findProjectByFolders(projects, selectedFolders) : undefined
   const suggested = first ? projectName(first.directory).trim().slice(0, 120) : ""
   const projectLabel = existing ? projectName(existing) : name ?? suggested
   const canClone = Boolean(client && project && openingFolder(project).hostId === "local" && !editing && !folders.length &&
@@ -121,7 +127,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
       if (groups?.get(folder.hostId)?.includes(folder.directory) && (!editing || !sameProjectFolder(editing, folder))) continue
       next.push(folder)
     }
-    if (next.length === (editing ? 0 : folders.length)) throw new Error("These folders are already selected or linked.")
+    if (project && next.length === (editing ? 0 : folders.length)) throw new Error("These folders are already selected or linked.")
     if (next.length > (project ? 64 : 65)) throw new Error("A project can have up to 65 folders.")
     setFolders(next)
   }
@@ -152,7 +158,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   const title = !project ? "Open or create project" : saved ? editing ? "Project folder updated" : "Project folders added"
     : `${editing ? "Edit folder in" : "Add folders to"} ${projectName(project)}`
   const action = checkout ? "Set up checkout" : editing ? "Save folder" : project ? "Add folders"
-    : existing ? selectedFolders.length > 1 ? "Add folders" : "Open project" : "Create project"
+    : existing ? "Open project" : "Create project"
   const canSave = !busy && !saved && (checkout ? canClone && (!destination.trim() || destination.trim().startsWith("/"))
     : selectedFolders.length > 0 && selectedFolders.length <= (project ? 64 : 65) && Boolean(project || projectLabel.trim()))
 
@@ -165,7 +171,6 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
           <Label htmlFor="new-project-name">Project name</Label>
           <Input id="new-project-name" className="border-border/50" value={projectLabel} maxLength={120} disabled={busy || Boolean(existing)}
             placeholder="Project name" onChange={event => setName(event.target.value)} />
-          {existing && selectedFolders.length > 1 && <p className="text-sm text-muted-foreground">Add the selected folders to {projectName(existing)}.</p>}
         </div>}
         {!saved && <div className="space-y-2">
           <Label htmlFor="project-folder-computer">Add a folder from</Label>

@@ -1,5 +1,5 @@
 import type { TerminalRoutes } from "@/features/Terminal/TerminalPane"
-import { projectVisible, sameProjectFolder, type ProjectFolder } from "@/shared/hub"
+import { projectVisible, type ProjectFolder } from "@/shared/hub"
 import { localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Alert02Icon } from "@hugeicons/core-free-icons"
@@ -10,7 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { useSourceChat } from "@/features/Hub/useSourceChat"
 import { SideChatPane } from "@/features/Hub/SideChatPane"
-import { CreateProjectDialog, ProjectFoldersDialog, type ProjectFolderClient } from "@/features/Hub/ProjectFoldersDialog"
+import { CreateProjectDialog, findProjectByFolders, ProjectFoldersDialog, type ProjectFolderClient } from "@/features/Hub/ProjectFoldersDialog"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
@@ -34,7 +34,7 @@ import { Workspace } from "./Workspace"
 import { FindReferencedThread } from "@/features/Conversations/MessageText"
 import {
   addSession, closeSession, deleteSession, editProject, editSession, loadDesktop,
-  openSession, openingFolder, projectKey, saveDesktop, SessionSearch, sideChatParent, uid, workbenchTabs,
+  openSession, projectKey, saveDesktop, SessionSearch, sideChatParent, uid, workbenchTabs,
 } from "@/features/Sessions"
 import { projectName, type Project, type Session, type ThreadAction, type Turn } from "@/features/Sessions"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
@@ -339,18 +339,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [connecting, opening])
 
   async function registerProject(folders: ProjectFolder[], name: string) {
-    const [first, ...rest] = folders
-    if (!first) return
-    const previous = desktop.projects.find(project => sameProjectFolder(openingFolder(project), first))
-    const existingFolders = previous?.folders ?? []
-    const mapped = previous && rest.length && projectFolderClient ? await projectFolderClient.computers(projectKey(previous)) : []
-    const additions = rest.filter(folder => !existingFolders.some(saved => sameProjectFolder(saved, folder)) &&
-      !mapped.some(computer => computer.id === folder.hostId && computer.folders?.includes(folder.directory)))
-    const nextFolders = [...existingFolders, ...additions]
-    if (nextFolders.length > 64) throw new Error("A project can have up to 64 additional folders.")
-    const next: Project = previous ? { ...previous, registration: "added", folders: nextFolders }
-      : { ...first, id: uid(), workspaceId: uid(), registration: "added", name, folders: nextFolders, sessions: [], tabs: [] }
-    if (!previous || !projectVisible(previous) || additions.length) await saveProject(next, previous)
+    const [recorded, ...rest] = folders
+    if (!recorded) return
+    const previous = findProjectByFolders(desktop.projects, folders)
+    if (rest.length > 64) throw new Error("A project can have up to 64 additional folders.")
+    const next: Project = previous ? { ...previous, registration: "added" }
+      : { ...recorded, id: uid(), workspaceId: uid(), registration: "added", name, folders: rest, sessions: [], tabs: [] }
+    if (!previous || !projectVisible(previous)) await saveProject(next, previous)
     setSelection(undefined)
     setDesktop(state => ({ ...state, projectId: projectKey(next), draftProjectId: undefined }))
     setOpening(false)
