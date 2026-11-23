@@ -193,6 +193,10 @@ body { -webkit-user-select: none; user-select: none; }
   .sidebar-chat-row:not([data-pinned]):is(:hover, :has(:focus-visible)) .sidebar-chat { padding-inline-end: 28px; }
   .sidebar-chat-row:is(:hover, :has(:focus-visible)) .session-time { display: none; }
 }
+/* Keep the visual gutter traversable on the way to a PR link. */
+.chat-hover-card::before { content: ""; position: absolute; inset-block: 0; width: 8px; }
+.chat-hover-card[data-side="right"]::before { right: 100%; }
+.chat-hover-card[data-side="left"]::before { left: 100%; }
 .chat-hover-title {
   -webkit-mask-image: linear-gradient(to right, black calc(100% - 2rem), transparent);
   mask-image: linear-gradient(to right, black calc(100% - 2rem), transparent);

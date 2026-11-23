@@ -2,12 +2,11 @@ import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { WebLink } from "@/components/WebLink"
 import { prColor, prIcons } from "@/features/Workbench/pullRequestStatus"
-import { createPortal } from "react-dom"
 import { useChatGitStatus, type GitQuery } from "./useChatGitStatus"
 
-export function ChatGitRows({ query, mentioned, container }: { query: GitQuery; mentioned: Set<string>; container: HTMLDivElement | null }) {
+export function ChatGitRows({ query, mentioned, visible }: { query: GitQuery; mentioned: Set<string>; visible: boolean }) {
   const status = useChatGitStatus(query)
-  if (!container || (status && status.data === undefined && status.nextRead === 0)) return null
+  if (!visible || (status && status.data === undefined && status.nextRead === 0)) return null
   const { path } = query
   const data = status?.data
   const explicit = path.startsWith("https://github.com/")
@@ -19,7 +18,7 @@ export function ChatGitRows({ query, mentioned, container }: { query: GitQuery; 
   })
   const branchState = (matches.find(pr => pr.state === "open" || pr.state === "draft") ?? matches[0])?.state
   const links = explicit ? [{ url: path, state: matches[0]?.state }] : matches.filter(pr => !mentioned.has(pr.url))
-  return createPortal(<>
+  return <>
     {!explicit && <div title={branchState ? `${path} · ${branchState} PR` : path}>
       {branchState ? <Icon icon={prIcons[branchState]} className={prColor(branchState)} /> : <WorkspaceBranch branch="" />}
       <span className="truncate">{path}</span>
@@ -30,5 +29,5 @@ export function ChatGitRows({ query, mentioned, container }: { query: GitQuery; 
       <span className="sr-only">{state ?? "Unknown status"} pull request</span>
       <WebLink href={url}>{url.slice("https://github.com/".length).replace("/pull/", "#")}</WebLink>
     </div>)}
-  </>, container)
+  </>
 }
