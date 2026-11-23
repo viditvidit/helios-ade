@@ -107,6 +107,9 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname === "/hosts") result = hosts.catalog()
     else if (request.method === "GET" && url.pathname === "/team") result = team.list(url.searchParams.get("threadId") ?? "")
     else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
+    else if (request.method === "GET" && url.pathname === "/usage/limits") result = url.searchParams.get("accounts") === "1"
+      ? runtime.usageAccounts() : await runtime.usage(true, url.searchParams.get("accountId") ?? undefined)
+    else if (request.method === "GET" && url.pathname === "/device/usage/limits") result = await runtime.usage(false, url.searchParams.get("accountId") ?? undefined)
     else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
     else if (request.method === "GET" && url.pathname === "/events") {

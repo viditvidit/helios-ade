@@ -42,7 +42,7 @@ Hide linked, source-only chats from workspace navigation by default. **Settings 
 
 Delegate bounded work through a computer `@mention` in the composer or the context bridge. Each delegation creates a linked chat with its own account, native session, run receipt, and checkout. Use the selected checkout or an explicit Git worktree. Transfer code with Git before delegating work that depends on changes from another computer.
 
-The hub admits up to three active or uncertain runs and prevents conflicting writers in the same workspace. Reconnect observes existing work. A settled child adds an attributed result and queues one continuation on the saved parent route. Hold continuation if the route or originating run needs attention.
+The hub admits up to three active or uncertain runs and prevents conflicting writers in the same workspace. A side chat and its direct parent may run together on their shared checkout with their selected permissions. Side-chat context directs the agent to make workspace changes only when explicitly asked in that chat. Reconnect observes existing work. A settled child adds an attributed result and queues one continuation on the saved parent route. Hold continuation if the route or originating run needs attention.
 
 **Previous Team work** preserves inspection, cancellation, review, and recovery for existing assignments. Integrate an approved legacy patch only into a clean destination at the recorded base. Preserve the worker checkout for manual integration.
 
@@ -75,15 +75,18 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 - Reuse Helios's components, theme tokens, and patterns, including established uses of gradients, shadows, and borders. Check that new UI works in light and dark themes and that focused, active, and disabled controls are distinguishable.
 - Keep terminal tabs scoped to the chat and checkout. Switching tabs or hiding the dock preserves the shell.
 - Keep the composer prompt and dock free of focus rings. Keep common actions within reach and use concise labels. Match the surrounding screen's spacing and controls when changing a feature.
+- Keep Markdown list markers before the composer caret. Open an editable, full-width code block on the third backtick. Keep Markdown fences in the draft source, use Enter for a newline inside the block, and let Up and Down leave it at the first or last line. Use theme syntax colors and offer a copy control on message code blocks.
 - Give icon controls accessible names. Use visible labels or inline descriptions for information people need.
 - Show a badge for each account when a provider has multiple accounts, and include the chosen account in the composer model label.
 - Show plans, work details, and results next to the conversation or workspace action they belong to. Keep approvals and pending questions visible until resolved. Preserve drafts, run identity, and workspace selection during navigation and reconnects.
 - Show pending agent questions in a floating card above the composer. Display one numbered question at a time for multi-question requests. Use header chevrons and Left and Right arrow keys to move between questions while preserving answers and normal cursor movement in text fields. Offer Continue after answering a question when more answers are needed.
 - Show Cursor permission requests in a floating card with the requested action visible and the provider’s detailed payload available on demand.
 - Use Settings to manage connections, accounts, and project registrations. Share the project dialog with the sidebar and Open Project shortcut. Let users choose local folders with the native picker and browse or enter paths on connected SSH devices. Load Devices, Connections, and Imports once per Settings visit. Use the title bar and chat controls for computer, workspace, and model selection.
+- Settings → Usage reports provider subscription limits by agent and account. Cache the initial results for the hub connection and refresh the affected account after a completed response. Read limits on the owning runtime and group duplicate connections by verified subscription identity. List computers on hover or focus of the account’s device count, omit signed-out and unavailable connections from the comparison, and show reset windows in local time.
 - Preserve the project sidebar width when opening Settings. The workspace and Settings share the title bar surface.
 - Expanding or collapsing a sidebar project preserves the active chat. Deleting a project requires confirmation and leaves its folders on their computers.
 - List all registered projects in the sidebar. Keep groups collapsed by default and remember open groups and chat pins on the device. Put rename and folder actions in the project's three-dot menu and share the dialogs with project settings.
+- In the sidebar, replace a chat’s timestamp with the Helios activity mark while it or one of its side chats is running.
 - Keep unsent new-session drafts in the renderer's local view state. Register the chat with the hub when the user sends the first turn. Send attachments through the hub artifact store and honor the selected agent's media capabilities.
 - Scope provider commands and skill suggestions to the selected agent and its execution route. Offer Antigravity’s native `/plan` when the ACP command list omits it. Use `/side` to open side chats across providers, an `@mention` for a different computer to delegate, and `/` to find provider shortcuts and Codex skills within the prompt.
 

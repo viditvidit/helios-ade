@@ -159,7 +159,7 @@ export class Delegations {
         task.state = "queued"
         this.save(task)
       }
-      this.runtime.start(task.target, undefined, undefined, false, task.parentRunId)
+      this.runtime.start(task.target, { parentRunId: task.parentRunId })
     } catch (error) {
       if (error instanceof AdmissionBusyError) return
       task.error = error instanceof Error ? error.message : String(error)

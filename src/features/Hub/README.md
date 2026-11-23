@@ -10,6 +10,8 @@ This feature supplies the connection, agent, import, device, and project panels 
 
 [AcpApprovalCard](AcpApprovalCard.tsx) shows Cursor permission requests above the composer. It shows the tool’s command or action first and keeps the provider’s payload under **Technical details**. The buttons use the choices supplied by Cursor.
 
+Codex approval requests use the same floating card and terminal-styled, syntax-highlighted command preview in main and side chats. Approval actions remain tied to their originating run.
+
 The runtime client looks up enabled Codex skills for the composer and sends native goal, compaction, and review requests through the ordinary run queue. Fast uses the selected model’s advertised service tier. The runtime client also supplies saved ACP command lists for the selected account, chat, and checkout when switching agents.
 
 [ProjectSettings](ProjectSettings.tsx) groups registered folders by computer. The shared [project dialog](ProjectFoldersDialog.tsx) opens or creates a project and adds folders to existing projects. It uses the native local picker and the [SSH folder picker](RemoteFolderPicker.tsx), which starts at the SSH user’s home directory and also accepts typed paths. The hub verifies folders on their owning computer before saving the registration. The Computers tab can watch app ports and show the receiving address for a preview on a linked computer. [Preview tunnel usage](../../../features.md#preview-tunnels-for-cross-device-testing)
@@ -19,3 +21,5 @@ The runtime client looks up enabled Codex skills for the composer and sends nati
 The device workspace carries the registered project identity for new-session drafts, so files, Git, terminals, and previews resolve the selected remote folder before the first turn creates a chat.
 
 The model catalog loads independently of saved chats. The composer checks model availability after the hub returns its first compatible catalog.
+
+[HubUsage](usage.ts) prefetches quota data after the first catalog request and keeps it in memory for the connection. Catalog updates reconcile connected accounts while preserving unchanged quotas and checking newly available accounts. The runtime client queues a check for the responding account when a run completes. Results update the cache in the background, and Settings reads the same snapshot across tab switches.

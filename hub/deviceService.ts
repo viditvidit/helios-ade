@@ -34,6 +34,8 @@ export class DeviceService {
   async admit(input: DeviceRun) {
     if (!input || typeof input.context !== 'string' || input.context.length > 2_000_000 || typeof input.coordinatorId !== 'string' || !/^[\w-]{1,120}$/.test(input.request?.id) || !/^[\w-]{1,120}$/.test(input.request?.participantId ?? '') || typeof input.participantName !== 'string' || !input.participantName.trim() || input.participantName.length > 80) throw new Error('Invalid device run')
     if (input.parentRunId !== undefined && !/^[\w-]{1,120}$/.test(input.parentRunId)) throw new Error('Invalid parent run')
+    if (typeof input.request.threadId !== 'string' || !/^[\w-]{1,120}$/.test(input.request.threadId)) throw new Error('Invalid chat identity')
+    if (input.parentThreadId !== undefined && (input.sideChat !== true || typeof input.parentThreadId !== 'string' || !/^[\w-]{1,120}$/.test(input.parentThreadId) || input.parentThreadId === input.request.threadId)) throw new Error('Invalid side chat parent')
     if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')
     const old = this.store.db.prepare('SELECT digest FROM device_admissions WHERE id=?').get(input.request.id)
@@ -72,7 +74,11 @@ export class DeviceService {
       this.store.db.exec('COMMIT')
     } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
     // The admission is durable before Runtime can launch anything. An interrupted admission is never retried automatically.
-    return this.runtime.start({ ...input.request, threadId }, undefined, input.context, input.sideChat === true, input.parentRunId)
+    // Device threads are per participant. Side chat relationships follow the coordinator's chats.
+    const rootId = JSON.stringify([input.coordinatorId, input.parentThreadId ?? input.request.threadId])
+    return this.runtime.start({ ...input.request, threadId }, {
+      injectedContext: input.context, deviceChat: { rootId, sideChat: input.sideChat === true }, parentRunId: input.parentRunId,
+    })
   }
   poll(after: number): DevicePoll {
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid device cursor')
