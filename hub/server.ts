@@ -11,7 +11,7 @@ import { realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { createHash, timingSafeEqual } from "node:crypto"
-import { Store, Conflict, DuplicateProjectFolders } from "./store.ts"
+import { Store, Conflict, ChatDeletionBusy, DuplicateProjectFolders } from "./store.ts"
 import { RemoteImports } from "./remoteImports.ts"
 import { ProviderHistory } from "./providerHistory.ts"
 import { Imports } from "./imports.ts"
@@ -297,6 +297,7 @@ const server = createServer(async (request, response) => {
   } catch (error) {
     response.writeHead(error instanceof Conflict ? 409 : 400, { "Content-Type": "application/json" })
     response.end(JSON.stringify({ error: error instanceof Error ? error.message : "Hub request failed",
+      ...(error instanceof ChatDeletionBusy ? { code: "chat_deletion_busy" } : {}),
       ...(error instanceof DuplicateProjectFolders ? { code: "duplicate_project_folders" } : {}) }))
   }
 })

@@ -59,18 +59,21 @@ export class SharedContext {
     const turns = new Map([...this.store.orchestration.history(id), ...(source?.turns ?? []), ...this.items(id).map(item => item.turn), ...runs].map(turn => [turn.id, turn]))
     return { turns: [...turns.values()], gaps: source?.gaps ?? (linked && !source ? ["The original Codex transcript is unavailable."] : []) }
   }
-  async prepare(threadId: string, participant: Participant, cursor: number, directory: string, remoteSnapshot?: string): Promise<ContextPacket> {
+  async prepare(threadId: string, participant: Participant, cursor: number, directory: string, remoteSnapshot?: { branch?: string }): Promise<ContextPacket> {
     const items = this.items(threadId)
     const through = items.at(-1)?.sequence ?? 0
     const unseen = items.filter(item => item.sequence > cursor && (!participant.nativeId || item.participantId !== participant.id))
     // ponytail: deterministic, bounded excerpts; original evidence stays available through the reader.
-    let workspace = remoteSnapshot ?? "Git metadata unavailable; inspect the workspace before editing."
+    let branch = remoteSnapshot?.branch
+    let workspace = JSON.stringify(remoteSnapshot) ?? "Git metadata unavailable; inspect the workspace before editing."
     if (!remoteSnapshot) try {
       const options = { cwd: directory, timeout: 3000, maxBuffer: 256 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } }
-      const [head, status, unstaged, staged] = await Promise.all([
+      const [head, status, unstaged, staged, currentBranch] = await Promise.all([
         execute("git", ["rev-parse", "HEAD"], options), execute("git", ["status", "--porcelain=v1", "--untracked-files=normal"], options),
         execute("git", ["diff", "--stat", "--no-ext-diff"], options), execute("git", ["diff", "--cached", "--stat", "--no-ext-diff"], options),
+        execute("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], options).then(result => result.stdout.trim(), () => undefined),
       ])
+      branch = currentBranch
       workspace = JSON.stringify({ directory, head: head.stdout.trim(), status: status.stdout.slice(0, 2500), unstaged: unstaged.stdout.slice(0, 1500), staged: staged.stdout.slice(0, 1500), note: "Workspace metadata snapshot, not a checkpoint. Inspect actual files; external edits may occur." })
     } catch { /* Non-Git folders and bounded failures remain usable with an explicit gap. */ }
     const anchor = items[0] ? `Original user objective (excerpt; full text via itemId ${items[0].id}):\n${items[0].turn.prompt.slice(0, 3000)}` : "No earlier shared Helios messages."
@@ -101,7 +104,7 @@ export class SharedContext {
       selected.unshift(text); itemIds.unshift(item.id); remaining -= text.length
     }
     const omitted = unseen.length - selected.length
-    return { text: `${header}\nQuoted shared history since position ${cursor}, through ${through}:\n${selected.join("\n\n") || "No unseen peer messages."}\n${omitted} earlier items omitted by the context budget. The original objective and individual items may also be excerpted; retrieve originals when needed.`, through, itemIds, omitted, delivery: "pending" }
+    return { branch, text: `${header}\nQuoted shared history since position ${cursor}, through ${through}:\n${selected.join("\n\n") || "No unseen peer messages."}\n${omitted} earlier items omitted by the context budget. The original objective and individual items may also be excerpted; retrieve originals when needed.`, through, itemIds, omitted, delivery: "pending" }
   }
   async read(threadId: string, args: unknown) {
     if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Use an object with after, or itemId and offset")

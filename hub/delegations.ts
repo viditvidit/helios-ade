@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { join } from "node:path"
 import { accountDevice, modelRunsOn } from "../src/shared/devices.ts"
-import { activeRun, CATALOG_VERSION, type RunRequest } from "../src/shared/runtime.ts"
+import { activeRun, delegationHoldsChat, CATALOG_VERSION, type RunRequest } from "../src/shared/runtime.ts"
 import type { DelegationAction, DelegationInput, DelegationView } from "../src/shared/delegation.ts"
 import { AdmissionBusyError } from "./queuedRuns.ts"
 import { prepareWorkspace } from "./teamWorkspace.ts"
@@ -35,8 +35,7 @@ export class Delegations {
     store.db.exec(`CREATE TABLE IF NOT EXISTS delegations(
       id TEXT PRIMARY KEY, child_id TEXT NOT NULL UNIQUE, parent_thread_id TEXT NOT NULL, data TEXT NOT NULL)`)
     const priorBusy = store.threadBusy
-    store.threadBusy = id => priorBusy(id) || this.rows(id).some(task =>
-      task.state === "queued" || task.state === "preparing" || activeRun(task.state) || ["ready", "held"].includes(task.continuation ?? ""))
+    store.threadBusy = id => priorBusy(id) || this.rows(id).some(delegationHoldsChat)
     store.retainChild = id => Boolean(store.db.prepare("SELECT 1 FROM delegations WHERE child_id=?").get(id))
     runtime.delegatedWorkspace = id => {
       const task = this.child(id)

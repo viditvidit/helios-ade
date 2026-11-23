@@ -38,7 +38,7 @@ import {
 } from "@/features/Sessions"
 import { projectName, type Project, type Session, type ThreadAction, type Turn } from "@/features/Sessions"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
-import { activeRun } from "@/shared/runtime"
+import { activeRun, delegationHoldsChat } from "@/shared/runtime"
 import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, selectWorkbenchTab, workbenchTabOrder } from "@/features/Sessions/workspaceState"
 import type { DesktopState, SessionEdit } from "@/features/Sessions/workspaceState"
 
@@ -58,9 +58,9 @@ type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promi
 export function Desktop({ runner, initialState, persistence, projectFolderClient, settingsPanels, runtimeRequests, readSource, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
-  persistence?: { save: (state: DesktopState) => Promise<void> }
+  persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
-  settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId?: string) => SettingsPanels
+  settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId?: string, initialProjectId?: string) => SettingsPanels
   runtimeRequests?: (threadId: string) => ReactNode
   readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
@@ -69,6 +69,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const { preferences, update: updatePreferences } = usePreferences()
   const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel, showAgentNativeThreads } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsProjectId, setSettingsProjectId] = useState<string>()
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general")
   const [selection, setSelection] = useState<{ projectId?: string; computer?: WorkspaceComputer }>()
   const [computerRows, setComputerRows] = useState<{ projectId: string; rows: WorkspaceComputer[] }>()
@@ -90,6 +91,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [folderError, setFolderError] = useState("")
   const [storageError, setStorageError] = useState("")
   const [cleanupError, setCleanupError] = useState(false)
+  const expiringChats = useRef(new Set<string>())
   const inflight = useRef(new Map<string, AbortController>())
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
 
@@ -175,7 +177,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const compatibleDefault = runner?.models?.some(model => model.id === defaultModel &&
     modelRunsOn(model.id, selectedHostId ?? "local")) ? defaultModel : undefined
   const draft = drafting && projectId ? savedDraft ?? newSessionDraft(draftId, {
-    mode: defaultMode, modelId: project?.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault,
+    mode: project?.defaultMode ?? defaultMode, modelId: project?.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault,
   }) : undefined
   const selectedSession = drafting ? undefined : visibleSelection
   const parentSession = sideChatParent(chatProject, selectedSession)
@@ -183,7 +185,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const session = source.session ?? draft
   const relatedChats = useMemo(() => session?.id ? chatProject?.sessions.filter(item => sideChatParent(chatProject, item)?.id === session.id) ?? [] : [], [chatProject, session?.id])
   const activeId = session?.id
-  const sidePane = Boolean(activeId && contextVisible)
+  const chatVisibility = preferences.chatContextVisible
+  const sidePane = Boolean(activeId && (chatVisibility?.[activeId] ?? contextVisible))
+  const setWorkbenchVisible = useCallback((visible: boolean, id = activeId) => {
+    if (id && chatVisibility?.[id] !== visible) updatePreferences({ chatContextVisible: { ...chatVisibility, [id]: visible } })
+  }, [activeId, chatVisibility, updatePreferences])
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
   const terminal = activeId ? terminalDocks.has(activeId) : false
@@ -245,13 +251,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const legacySideChat = parentSession ? selectedSession?.id : undefined
   useEffect(() => {
     if (!projectId || !legacySideChat) return
-    updatePreferences({ contextVisible: true })
+    setWorkbenchVisible(true)
     setDesktop(state => editProject(state, projectId, project =>
       project.active === legacySideChat ? openChat(project, legacySideChat, hasChanges) : project))
-  }, [projectId, legacySideChat, hasChanges, updatePreferences])
+  }, [projectId, legacySideChat, hasChanges, setWorkbenchVisible])
 
   const openSettings = useCallback((section: SettingsSection = "general") => {
     if (!settingsOpen && document.activeElement instanceof HTMLElement) settingsReturnFocus.current = document.activeElement
+    setSettingsProjectId(undefined)
     setSettingsSection(section); setSettingsOpen(true)
   }, [settingsOpen])
 
@@ -271,8 +278,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [])
 
   const toggleWorkbench = useCallback(() => {
-    if (activeId) updatePreferences({ contextVisible: !sidePane })
-  }, [activeId, sidePane, updatePreferences])
+    setWorkbenchVisible(!sidePane)
+  }, [setWorkbenchVisible, sidePane])
 
   const toggleTerminal = useCallback(() => {
     if (!activeId) return
@@ -366,7 +373,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 
   const newSession = useCallback(() => {
     if (!projectId) return void browse()
-    setDesktop(state => ({ ...state, draftProjectId: projectId }))
+    setDesktop(state => {
+      const saved = state.newDrafts?.[projectId]
+      return { ...state, draftProjectId: projectId, newDrafts: saved?.temporary
+        ? { ...state.newDrafts, [projectId]: { ...saved, temporary: false } } : state.newDrafts }
+    })
     setSettingsOpen(false)
     requestAnimationFrame(() => mainRef.current?.querySelector<HTMLElement>('.session-start [role="textbox"]')?.focus())
   }, [browse, projectId])
@@ -434,7 +445,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       if (!chat || !chatVisible(chat, showAgentNativeThreads)) return
       const parent = sideChatParent(target, chat)
       const openInWorkbench = parent && chatVisible(parent, showAgentNativeThreads)
-      if (openInWorkbench) updatePreferences({ contextVisible: true })
+      if (openInWorkbench) setWorkbenchVisible(true, parent.id)
       const idOfProject = projectKey(target)
       setDesktop(state => editProject({ ...state, projectId: idOfProject, draftProjectId: undefined }, idOfProject, current =>
         openInWorkbench ? openChat(current, id, idOfProject === projectId && hasChanges) : openSession(current, id)))
@@ -453,7 +464,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const withSideChat = { ...project, sessions: [sideChat, ...project.sessions] }
       return openChat(withSideChat, id, hasChanges)
     }))
-    updatePreferences({ contextVisible: true })
+    setWorkbenchVisible(true)
   }
 
   function findReferencedThread(nativeId: string) {
@@ -477,6 +488,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   function chatAction(id: string, kind: ThreadAction, trigger: HTMLElement, owner = project) {
     const target = owner?.sessions.find(chat => chat.id === id)
     if (!owner || !target) return
+    if (kind === "archive") {
+      const archived = preferences.archivedChats
+      updatePreferences({ archivedChats: archived.includes(id) ? archived.filter(chat => chat !== id) : [...archived, id] })
+      return
+    }
     if (kind === "delete" && runner?.delegations?.views().some(task => task.child.id === id)) {
       setFolderError("Close a delegated chat to leave its result linked from the parent.")
       return
@@ -502,14 +518,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       return
     }
     if (runner?.subscribe && running.has(id)) { setStorageError("Stop or reconcile this thread before deleting it."); setChatDialog(undefined); return }
+    removeChat(ownerId, id)
+    setChatDialog(undefined)
+  }
+
+  function removeChat(ownerId: string, id: string) {
     inflight.current.get(id)?.abort()
     inflight.current.delete(id)
-    setRunning(new Set(inflight.current.keys()))
     const shells = [...terminalRoutes.current.get(id)?.values() ?? []].flatMap(group => group.shells)
     terminalRoutes.current.delete(id)
     setTerminalDocks((docks) => new Set([...docks].filter((sessionId) => sessionId !== id)))
     setDesktop((state) => editProject(state, ownerId, (current) => deleteSession(current, id)))
-    setChatDialog(undefined)
 
     if (isTauri()) {
       const target = desktop.projects.find((project) => projectKey(project) === ownerId)?.sessions.find((session) => session.id === id)
@@ -519,6 +538,38 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       })
     }
   }
+
+  useEffect(() => {
+    const busy = (id: string) => inflight.current.has(id) || running.has(id) || expiringChats.current.has(id) ||
+      runner?.delegations?.views().some(task => task.parentThreadId === id && delegationHoldsChat(task))
+    const candidates = desktop.projects.flatMap(owner => owner.sessions
+      .filter(chat => preferences.expiresAt[chat.id] && !busy(chat.id))
+      .map(chat => ({ owner, id: chat.id, expiry: preferences.expiresAt[chat.id] })))
+    if (!candidates.length || connecting) return
+    const { owner, id, expiry } = candidates.reduce((first, next) => next.expiry < first.expiry ? next : first)
+    const timer = window.setTimeout(async () => {
+      if (busy(id)) return
+      expiringChats.current.add(id)
+      try {
+        const ownerId = projectKey(owner)
+        const next = editProject(desktop, ownerId, current => deleteSession(current, id))
+        if (persistence) {
+          if (!await persistence.expireChat(next, id)) return
+        } else saveDesktop(next)
+        removeChat(ownerId, id)
+        updatePreferences(current => {
+          const expiresAt = { ...current.expiresAt }
+          delete expiresAt[id]
+          return { expiresAt }
+        })
+      } catch (error) {
+        setStorageError(String(error))
+      } finally {
+        expiringChats.current.delete(id)
+      }
+    }, Math.max(0, expiry - Date.now()))
+    return () => clearTimeout(timer)
+  }, [desktop, preferences.expiresAt, running, connecting, persistence, runner])
 
   function updateSession(projectId: string, id: string, update: (session: Session) => Session) {
     setDesktop((state) => editProject(state, projectId, (project) => editSession(project, id, update)))
@@ -585,6 +636,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       return editProject({ ...state, draftProjectId: undefined, newDrafts }, ownerId, project =>
         openSession({ ...project, sessions: [append(session), ...project.sessions] }, id))
     }
+    if (firstMessage && session.temporary) updatePreferences({
+      expiresAt: { ...preferences.expiresAt, [id]: Date.now() + Number(preferences.temporaryHours) * 3600000 },
+    })
     if (firstMessage) setDesktop(startChat)
     else updateSession(ownerId, id, append)
 
@@ -693,7 +747,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         event.dataTransfer.dropEffect = "none"
       }
     }}>
-      {!settingsOpen && <Titlebar workspaceKey={workspace.id} project={project} session={session} sidebar={sidebar} sidePane={sidePane}
+      {!settingsOpen && <Titlebar newSession={newSession} workspaceKey={workspace.id} project={project} session={session} sidebar={sidebar} sidePane={sidePane}
         computerSelector={<ComputerSelector projectId={projectId ?? ""} label={workspace.label(directory ?? "")} selected={computer} list={runner?.computers ?? (async () => checkoutComputer ? [checkoutComputer] : [])}
           workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />}
         workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
@@ -707,13 +761,27 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           className={settingsOpen ? "absolute inset-0 invisible" : undefined} inert={settingsOpen}>
           {sidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
-              <ProjectSidebar projects={showAgentNativeThreads ? registeredProjects : registeredProjects.map(item => ({
+              <ProjectSidebar lastChatRun={runner?.lastChatRun} projects={showAgentNativeThreads ? registeredProjects : registeredProjects.map(item => ({
                 ...item, sessions: item.sessions.filter(chat => chatVisible(chat, false)),
               }))} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
                 remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
                 connected={Boolean(runner)} running={running}
-                onProjectAction={(project, action, trigger) => setProjectDialog({ action, projectId: projectKey(project), trigger })}
-                selectSession={selectSession} addSession={newSession} newProjectSession={project => setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) }))} onChatAction={chatAction} openSettings={() => openSettings()} />
+                onProjectAction={(project, action, trigger) => {
+                  if (action === "settings") {
+                    openSettings("project")
+                    setSettingsProjectId(projectKey(project))
+                  } else setProjectDialog({ action, projectId: projectKey(project), trigger })
+                }}
+                selectSession={selectSession} temporarySession={() => {
+                  if (!projectId) return
+                  newSession()
+                  setDesktop(state => {
+                    const current = state.newDrafts?.[projectId] ?? newSessionDraft(draftId, {
+                      mode: project?.defaultMode ?? defaultMode, modelId: project?.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault,
+                    })
+                    return { ...state, newDrafts: { ...state.newDrafts, [projectId]: { ...current, temporary: true } } }
+                  })
+                }} addSession={newSession} newProjectSession={project => setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) }))} onChatAction={chatAction} openSettings={() => openSettings()} />
             </ResizablePanel>
             <ResizeHandle aria-label="Resize project sidebar" />
           </>}
@@ -735,7 +803,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       continueSource={session.importInfo?.providerKind && session.importInfo.providerKind !== "codex" ? () => {
                         const id = uid()
                         const turns = session.turns.map(turn => ({ ...turn, id: uid(), participantId: undefined }))
-                        setDesktop(state => editProject(state, projectId, current => editSession(addSession(current, id, { mode: defaultMode, modelId: current.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault }), id,
+                        setDesktop(state => editProject(state, projectId, current => editSession(addSession(current, id, { mode: current.defaultMode ?? defaultMode, modelId: current.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault }), id,
                           draft => ({ ...draft, title: session.title, turns }))))
                       } : undefined}
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
@@ -753,7 +821,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                         changeCount={chat.files.length} reviewChanges={() => { setReviewChatId(chat.id); updateSession(projectId, session.id, current => selectWorkbenchTab(current, "changes", true)) }}
                          edit={update => updateSession(projectId, chat.id, current => ({ ...current, ...(typeof update === "function" ? update(current) : update) }))}
                         send={(prompt, mode, operation, keepDraft, attachments) => run(chat, prompt, mode, sideComputer ?? null, operation, keepDraft, attachments)} stop={() => stop(chat)} />}
-                      showWorkbench={() => updatePreferences({ contextVisible: true })}
+                      showWorkbench={() => setWorkbenchVisible(true)}
                       edit={editCurrent}
                       send={(prompt, mode, operation, keepDraft, attachments) => run(session, prompt, mode, computer, operation, keepDraft, attachments)} editFrom={editFrom} stop={() => {
                         if (session.queued) updateSession(projectId, session.id, current => ({ ...current, queued: current.queued && { ...current.queued, held: true } }))
@@ -761,7 +829,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       }}
                       showChanges={() => {
                         setReviewChatId(undefined)
-                        updatePreferences({ contextVisible: true })
+                        setWorkbenchVisible(true)
                         editCurrent(current => selectWorkbenchTab(current, "changes", hasChanges))
                       }}
                       closeTerminal={toggleTerminal} /></FindReferencedThread.Provider>
@@ -786,7 +854,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         </ResizableGroup>
         {settingsOpen && <main ref={mainRef} tabIndex={-1} className="main">
           {workspaceAlerts}
-          <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId)} />
+          <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId)} />
         </main>}
       </div>
       <SessionSearch project={chatProject} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setSettingsOpen(false); selectSession(id) }} openSettings={section => {

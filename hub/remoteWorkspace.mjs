@@ -111,7 +111,7 @@ async function main() {
       return { repository: false, branch: null, detached: false, has_staged: false, entries: [], total_files: 0, truncated: false, totals: null }
     }
   }
-  if(input.command==='context')return {directory:root,head:(await git(['rev-parse','HEAD'])).trim(),status:(await git(['status','--porcelain'])).slice(0,5000),diff:(await git(['diff','--stat'])).slice(0,3000)}
+  if(input.command==='context')return {directory:root,branch:(await git(['symbolic-ref','--quiet','--short','HEAD']).catch(()=> '')).trim() || undefined,head:(await git(['rev-parse','HEAD'])).trim(),status:(await git(['status','--porcelain'])).slice(0,5000),diff:(await git(['diff','--stat'])).slice(0,3000)}
   if(input.command==='project_files') {
     const directory = await safe(input.path)
     const contents = await readdir(directory, {withFileTypes:true})
@@ -145,6 +145,17 @@ async function main() {
     }
     const branch=await git(['symbolic-ref','--quiet','--short','HEAD']).catch(()=>null)
     return {repository:true,branch:branch?.trim()??(await git(['rev-parse','--short','HEAD'])).trim(),detached:!branch,has_staged:entries.some(e=>![' ','?'].includes(e.index)),entries:entries.slice(0,2000),total_files:entries.length,truncated:entries.length>2000,totals:null}
+  }
+  if (input.command === 'project_branch_prs') {
+    const fields = 'headRefName,state,isDraft,isCrossRepository,url'
+    const row = '[.headRefName, (if .state == "OPEN" and .isDraft then "draft" else (.state | ascii_downcase) end), .url] | @tsv'
+    if (input.path?.startsWith('https://github.com/')) return run('gh', ['pr', 'view', input.path, '--json', fields, '--jq', row], root)
+    const origin = (await git(['remote', 'get-url', 'origin'])).trim()
+    const prefix = ['https://github.com/', 'git@github.com:', 'ssh://git@github.com/'].find(prefix => origin.startsWith(prefix))
+    if (!prefix) return ''
+    const repo = origin.slice(prefix.length).replace(/\/$/, '').replace(/\.git$/, '')
+    return run('gh', ['pr', 'list', '--repo', 'github.com/' + repo, '--state', 'all', '--limit', '500', ...(input.path ? ['--head', input.path] : []),
+      '--json', fields, '--jq', '.[] | select(.isCrossRepository == false) | ' + row], root)
   }
   if(input.command==='project_branches')return {local:(await git(['for-each-ref','--format=%(refname:short)','refs/heads'])).trim().split('\n').filter(Boolean),remote:(await git(['for-each-ref','--format=%(refname:short)','refs/remotes'])).trim().split('\n').filter(Boolean),protected_branches:['main','master'],has_remote:!!(await git(['remote'])).trim()}
   if(input.command==='project_search') {

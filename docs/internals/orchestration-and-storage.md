@@ -26,7 +26,7 @@ The diagram shows the concepts. The table names below follow the SQLite schema. 
 
 | Record | What it keeps | SQLite table |
 | --- | --- | --- |
-| Project | Its identity, local folder, registration, and default model by computer. Remote checkouts are mapped separately. | `projects`, `device_workspaces` |
+| Project | Its identity, local folder, registration, default Codex mode, and default model by computer. Remote checkouts are mapped separately. | `projects`, `device_workspaces` |
 | Helios thread | Title, project, and selected model and chat metadata. | `threads` |
 | Participant and provider thread | Agent identity in the chat, selected account, and the native thread ID after binding. | `participants`, `orchestration_provider_threads` |
 | Run and provider session | Submission ID, state, recorded execution route, and provider and process references when present. | `runs`, `orchestration_provider_sessions` |

@@ -8,14 +8,15 @@ import { projectVisible, type ProjectPreferences } from "@/shared/hub"
 import { projectKey, projectName, type Project } from "../Sessions/workspaceState"
 import { ProjectRenameDialog } from "./ProjectRenameDialog"
 
-export function ProjectsSettings({ projects, add, update, computerNames, renderProject }: {
+export function ProjectsSettings({ initialProjectId, projects, add, update, computerNames, renderProject }: {
+  initialProjectId?: string
   projects: Project[]
   add: () => void
   update: (projectId: string, changes: Partial<ProjectPreferences>) => void | Promise<void>
   computerNames: (project: Project) => string[]
   renderProject: (project: Project) => ReactNode
 }) {
-  const [projectId, setProjectId] = useState<string>()
+  const [projectId, setProjectId] = useState(initialProjectId)
   const heading = useRef<HTMLHeadingElement>(null)
   const lastProject = useRef<string>(undefined)
   const [rename, setRename] = useState<{ project: Project; trigger: HTMLElement }>()

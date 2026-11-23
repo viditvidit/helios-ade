@@ -7,7 +7,11 @@ export type Preferences = {
   density: "comfortable" | "compact"
   sidebarVisible: boolean
   expandedProjects: string[]
+  temporaryHours: "1" | "3" | "5"
+  expiresAt: Record<string, number>
+  archivedChats: string[]
   pinnedChats: string[]
+  chatContextVisible?: Record<string, boolean>
   contextVisible: boolean
   showAgentNativeThreads: boolean
   sendOn: "ctrlEnter" | "enter"
@@ -27,6 +31,7 @@ const defaults: Preferences = {
   density: "comfortable",
   sidebarVisible: true,
   expandedProjects: [],
+  temporaryHours: "1", expiresAt: {}, archivedChats: [],
   pinnedChats: [],
   contextVisible: true,
   showAgentNativeThreads: false,
@@ -61,7 +66,7 @@ const PreferencesContext = createContext<{
   preferences: Preferences
   dark: boolean
   storageError: boolean
-  update: (patch: Partial<Preferences>) => void
+  update: (patch: Partial<Preferences> | ((current: Preferences) => Partial<Preferences>)) => void
   reset: () => void
 } | null>(null)
 
@@ -96,7 +101,7 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
   return (
     <PreferencesContext.Provider value={{
       preferences, dark, storageError,
-      update: (patch) => setPreferences((current) => ({ ...current, ...patch })),
+      update: (patch) => setPreferences((current) => ({ ...current, ...(typeof patch === "function" ? patch(current) : patch) })),
       reset: () => setPreferences(defaults),
     }}>{children}</PreferencesContext.Provider>
   )

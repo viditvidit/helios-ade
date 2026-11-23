@@ -8,7 +8,7 @@ When a provider has multiple accounts, choose its account by the badge under the
 
 ## Connect the account on the right computer
 
-Open **Settings → Agents** and choose **This computer** or a connected device. Use **Detect again** after installing or signing in to a CLI outside Helios.
+Open **Settings → Agents** and choose **This computer** or a connected device. Expand an account row to manage sign-in or its location.
 
 | Provider | Setup path | When to add another account |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ For both local and device accounts, **Sign in** opens the browser on the desktop
 
 ## Set a project default
 
-In **Settings → Projects**, edit the project and open **Agents**. Choose a computer with a registered folder and an account, then select a model. Choose **Inherit app default** to clear that computer’s project override. The app default lives under **Settings → Agents → Default model**.
+In **Settings → Projects**, edit the project and open **Agents**. Choose a computer with a registered folder and an account, then select a model. Choose **Inherit app default** to clear that computer’s project override. Set **Default agent mode** on the same project page for new Codex sessions.
 
 For example, you can set your local Cursor account as the default on your laptop and a device-owned Codex account as the default on **Dev Linux**. When you create a chat on Dev Linux, the composer starts with the Linux choice. Existing chats retain their selections and native bindings.
 

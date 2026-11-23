@@ -1,6 +1,7 @@
 import { Add01Icon, ArrowRight01Icon, ArrowUpRight01Icon, MinusSignIcon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react"
-import { useId, useMemo, useState } from "react"
+import { useWorkbenchViewState } from "./useWorkbenchViewState"
+import { useId, useMemo } from "react"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { ScrollEdges } from "@/components/ScrollEdges"
@@ -107,16 +108,17 @@ function entryKey(entry: ChangedFile) {
   return entry.revision.stage + ":" + entry.path
 }
 
-export function Changes({ directory, reported, openFile, workingTree }: {
+export function Changes({ viewKey, directory, reported, openFile, workingTree }: {
   directory: string
+  viewKey: string
   reported: Change[]
   openFile: (path: string, revision: FileRevision) => void
   workingTree: WorkingTree
 }) {
   const { data, error, refresh, revision } = workingTree
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
-  const [collapsed, setCollapsed] = useState<ReadonlySet<ChangeStage>>(() => new Set())
-  const [query, setQuery] = useState("")
+  const [expanded, setExpanded] = useWorkbenchViewState<ReadonlySet<string>>(viewKey + ":expanded", new Set())
+  const [collapsed, setCollapsed] = useWorkbenchViewState<ReadonlySet<ChangeStage>>(viewKey + ":collapsed", new Set())
+  const [query, setQuery] = useWorkbenchViewState(viewKey + ":changes-query", "")
   const groupId = useId()
   const useReported = !data?.repository && reported.length > 0
   const entries = useMemo<ChangedFile[]>(() => useReported ? reported.map((file) => ({
