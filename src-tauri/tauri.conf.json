@@ -32,7 +32,7 @@
       "capabilities": [
         "workspace"
       ],
-      "csp": "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:1421 ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'",
+      "csp": "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:1421 http://127.0.0.1:1422 ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'",
       "devCsp": "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:1421 ipc: http://ipc.localhost ws://127.0.0.1:1420; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
     }
   },

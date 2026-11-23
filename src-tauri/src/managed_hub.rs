@@ -1,5 +1,8 @@
 use std::sync::Mutex;
 
+#[cfg(target_os = "macos")]
+const MANAGED_HUB_PORT: &str = "1422";
+
 #[derive(Default)]
 pub struct ManagedHub {
     #[cfg(target_os = "macos")]
@@ -66,15 +69,22 @@ impl ManagedHub {
             uuid::Uuid::new_v4().simple(),
             uuid::Uuid::new_v4().simple()
         );
+        let data_dir = app
+            .path()
+            .home_dir()
+            .map_err(|error| error.to_string())?
+            .join(".helios/hub-alpha");
         let child = Command::new(executable)
             .arg(resources.join("managed-hub/hub/server.js"))
+            .arg("--data-dir")
+            .arg(data_dir)
             .current_dir(resources)
             .env_remove("HELIOS_DEVICE")
             .env_remove("HELIOS_DEVICE_RELEASE")
             .env_remove("HELIOS_DEVICE_CONNECTION")
             .env_remove("NODE_OPTIONS")
             .env("HELIOS_DESKTOP_MANAGED", "1")
-            .env("HELIOS_HUB_PORT", "1421")
+            .env("HELIOS_HUB_PORT", MANAGED_HUB_PORT)
             .env("HELIOS_HUB_TOKEN", &token)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -104,7 +114,7 @@ impl ManagedHub {
             }
             Ok("HELIOS_HUB_PORT_IN_USE") => {
                 running.stop();
-                Err("Port 1421 is already in use. Stop the other hub and retry, or connect to it with its token.".into())
+                Err(format!("Port {MANAGED_HUB_PORT} is already in use. Stop the process using it and retry."))
             }
             _ => {
                 running.stop();
