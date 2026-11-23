@@ -76,8 +76,9 @@ export function recentSessions(sessions: Session[]) {
 }
 
 export function workbenchTabs(session: Session, visibleSideChats?: readonly Session[]): WorkbenchTab[] {
-  const tabs = session.workbenchTabs ?? [{ kind: "browser" as const, id: session.id, url: session.browserUrl }]
-  return visibleSideChats ? tabs.filter(tab => tab.kind !== "side-chat" || visibleSideChats.some(chat => chat.id === tab.chatId)) : tabs
+  const tabs = session.workbenchTabs ?? (session.browserUrl ? [{ kind: "browser" as const, id: session.id, url: session.browserUrl }] : [])
+  return tabs.filter(tab => !(tab.kind === "browser" && tab.id === session.id && !tab.url) &&
+    (tab.kind !== "side-chat" || !visibleSideChats || visibleSideChats.some(chat => chat.id === tab.chatId)))
 }
 
 export function openWorkbenchTab(session: Session, tab: WorkbenchTab, hasChanges: boolean): Session {

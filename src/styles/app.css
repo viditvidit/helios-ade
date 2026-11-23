@@ -223,11 +223,11 @@ body { -webkit-user-select: none; user-select: none; }
 .pane-heading label, .pane-title { display: flex; gap: 6px; align-items: center; font-size: 12px; font-weight: 500; }
 .pane-title svg { width: 15px; height: 15px; }
 .workbench { flex: 1; min-width: 0; min-height: 0; gap: 0; }
-.workbench-heading { @apply border-border/30; display: flex; align-items: center; flex: none; min-height: var(--header-height); gap: 8px; padding-inline: 9px; background: var(--sidebar); border-bottom-width: 1px; }
+.workbench-heading { @apply border-border/30; display: flex; align-items: center; flex: none; min-height: var(--header-height); gap: 4px; padding-inline: 4px; background: var(--sidebar); border-bottom-width: 1px; }
 .workbench[data-side-chat], .workbench[data-side-chat] .workbench-heading { background: var(--background); }
-.workbench-tabs { min-width: 0; min-height: calc(var(--header-height) - 1px); flex: 1; gap: 8px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; padding-block: 3px; }
+.workbench-tabs { min-width: 0; min-height: calc(var(--header-height) - 1px); flex: 1; gap: 4px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; padding-block: 3px; }
 .workbench [data-slot="tabs-trigger"] { height: 30px; padding-inline: 8px; border-radius: var(--radius-xl); font-size: 13px; font-weight: 400; }
-.workbench [data-slot="tabs-trigger"][data-state="active"] { background: var(--accent); color: var(--foreground); font-weight: 500; }
+.workbench [data-slot="tabs-trigger"][data-state="active"] { background: var(--accent); color: var(--foreground); }
 .workbench-tab { display: flex; flex: none; align-items: center; max-width: 155px; min-width: 0; border-radius: var(--radius-xl); }
 .workbench-tab[data-active] { background: var(--accent); }
 .workbench-tab > [data-slot="tabs-trigger"] { flex: 1; min-width: 0; justify-content: flex-start; }
@@ -246,7 +246,12 @@ body { -webkit-user-select: none; user-select: none; }
 .scroll-edges::before, .scroll-edges::after {
   content: ""; position: absolute; inset-inline: 0; height: 20px; z-index: 1;
   pointer-events: none; opacity: 0; background: var(--scroll-edge-surface, var(--background));
+@media (hover: hover) {
+  :is(.workbench-tab, .terminal-tab):hover { background: var(--muted); }
+  .workbench-tab:hover > [data-slot="tabs-trigger"] { background: transparent; }
+}
   mask-image: linear-gradient(var(--scroll-fade-direction), #000 0%, rgb(0 0 0 / .92) 30%, rgb(0 0 0 / .5) 60%, transparent 100%);
+.workbench [role="tab"]:focus-visible, .terminal-pane [role="tab"]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 }
 .scroll-edges::before { top: 0; --scroll-fade-direction: to bottom; }
 .scroll-edges::after { bottom: 0; --scroll-fade-direction: to top; }
@@ -502,7 +507,7 @@ body { -webkit-user-select: none; user-select: none; }
 .change-group-toggle { display: flex; flex: 1; align-self: stretch; align-items: center; gap: 6px; padding-inline: 7px; border-radius: inherit; color: var(--muted-foreground); font-size: 12px; font-weight: 500; text-align: start; cursor: pointer; }
 .change-group-toggle:hover { color: var(--foreground); background: var(--accent); }
 .change-group-toggle[aria-expanded="true"] > svg { transform: rotate(90deg); }
-.change-group-toggle > span { font-variant-numeric: tabular-nums; opacity: .7; }
+.change-group-toggle > span:not(.truncate) { font-variant-numeric: tabular-nums; opacity: .7; }
 .change-row { position: relative; isolation: isolate; display: flex; align-items: center; gap: 3px; min-height: 28px; padding-inline: 10px; border-radius: calc(var(--radius-lg) - 1px); }
 .change-card[data-expanded] .change-row { border-end-start-radius: 0; border-end-end-radius: 0; }
 .change-row:has(.change-disclosure:hover, .change-open-file:hover, .change-stage-file:hover) { background: var(--accent); }
@@ -515,6 +520,8 @@ body { -webkit-user-select: none; user-select: none; }
 @media (hover: hover) and (pointer: fine) {
   .change-row:not(:hover, :focus-within) > .change-open-file { opacity: 0; pointer-events: none; }
 }
+.file-root-header:is(:hover, :focus-within) { background: var(--accent); }
+.file-root-header:is(:hover, :focus-within) > button { background: transparent; color: var(--foreground); }
 .change-path { display: flex; align-items: baseline; min-width: 0; }
 .change-path > :last-child { min-width: 0; }
 .change-directory { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted-foreground); }
@@ -536,7 +543,7 @@ body { -webkit-user-select: none; user-select: none; }
 .patch .delete { background: var(--destructive-background); color: var(--destructive); }
 
 .terminal-pane { height: 100%; overflow: hidden; background: var(--sidebar); }
-.terminal-loading { align-items: center; justify-content: center; gap: 7px; color: var(--muted-foreground); }
+.terminal-loading { display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--muted-foreground); }
 .terminal-heading { padding-inline: 8px; }
 .terminal-tab { display: flex; flex: none; align-items: center; border-radius: var(--radius-pill); }
 .terminal-tab[data-active] { background: var(--accent); color: var(--accent-foreground); }
@@ -544,7 +551,7 @@ body { -webkit-user-select: none; user-select: none; }
 .terminal-tab [data-slot="button"] { width: 24px; height: 24px; margin-inline-end: 3px; border-radius: var(--radius-pill); }
 .terminal-tab [data-slot="button"] svg { width: 14px; height: 14px; }
 .terminal-device { display: grid; width: 28px; height: 28px; place-items: center; color: var(--muted-foreground); }
-.terminal-host { box-sizing: content-box; flex: 1; min-width: 0; min-height: 0; overflow: hidden; margin: 0 8px 8px; border-radius: var(--radius-md); background: var(--terminal-surface); }
+.terminal-host { isolation: isolate; clip-path: inset(0 round var(--radius-md)); flex: 1; min-width: 0; min-height: 0; overflow: hidden; margin: 0 8px 8px; border-radius: var(--radius-md); background: var(--terminal-surface); }
 .terminal-host .xterm { height: 100%; padding: 8px 10px; }
 .terminal-host :is(.xterm, .xterm-viewport, .composition-view) { background-color: var(--terminal-surface); }
 /* xterm sets the scrollable backdrop inline, behind the rendered terminal cells. */

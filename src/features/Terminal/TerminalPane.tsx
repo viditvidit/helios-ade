@@ -109,7 +109,7 @@ function TerminalDock({ sessionId, directory, hide, route, routes }: {
       </div>
     </header>
     {error && <p role="alert" className="px-3 text-destructive">{error}</p>}
-    <TabsContent key={active.id} value={active.id} className="flex min-h-0 flex-col">
+    <TabsContent key={active.id} value={active.id} className="relative flex min-h-0 flex-col">
       <TerminalShell shell={active} directory={directory} />
     </TabsContent>
   </Tabs>
@@ -268,7 +268,7 @@ function TerminalShell({ shell, directory }: { shell: Shell; directory: string }
 
   return (
     <>
-      {(status || ended || error) && <div className="flex min-w-0 items-center gap-1 px-2">
+      {(status || ended || error) && <div className={status && !ended && !error ? "absolute top-1 end-3 z-10 rounded bg-muted px-2" : "flex min-w-0 items-center gap-1 px-2"}>
         {status && <span className="truncate px-1 text-xs text-muted-foreground" role="status">{status}</span>}
         {(ended || error) && <Button variant="ghost" size="sm" type="button" onClick={restart} disabled={restarting}><Icon icon={ReloadIcon} data-icon="inline-start" /> Restart</Button>}
       </div>}

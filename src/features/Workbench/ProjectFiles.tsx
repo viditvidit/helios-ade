@@ -1,7 +1,8 @@
-import { ArrowDownDoubleIcon, ArrowUpDoubleIcon } from "@hugeicons/core-free-icons"
+import { FileViewKey, useWorkbenchViewState } from "./useWorkbenchViewState"
+import { ArrowRight01Icon, ReloadIcon, TextWrapIcon } from "@hugeicons/core-free-icons"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { useReducedMotion } from "motion/react"
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useContext, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { ScrollEdges } from "@/components/ScrollEdges"
@@ -29,16 +30,16 @@ const FileMarkdown = lazy(() => import("./FileSource").then(({ FileMarkdown }) =
 
 type FileList = { entries: { name: string; directory: boolean; ignored?: boolean }[]; truncated: boolean }
 
-export function ProjectFile({ directory, path, revision, staged, refreshKey, fragment, openFile }: {
-  directory: string; path: string; revision?: FileRevision; staged?: true; refreshKey: number; fragment?: string; openFile: (path: string, fragment?: string) => void
+export function ProjectFile({ tabId, active, directory, path, revision, staged, refreshKey, fragment, openFile }: {
+  tabId: string; active: boolean; directory: string; path: string; revision?: FileRevision; staged?: true; refreshKey: number; fragment?: string; openFile: (path: string, fragment?: string) => void
 }) {
   const image = isImagePath(path) && !staged
   const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image ? undefined : directory, path, { staged: staged && revision?.stage === "staged" }, refreshKey)
-  const [diff, setDiff] = useState(false)
+  const [diff, setDiff] = useWorkbenchViewState(tabId + ":diff", false)
   const showDiff = diff && revision !== undefined
   const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data, refreshKey)
-  const [wrap, setWrap] = useState(false)
-  const [preview, setPreview] = useState(true)
+  const [wrap, setWrap] = useWorkbenchViewState(tabId + ":wrap", false)
+  const [preview, setPreview] = useWorkbenchViewState(tabId + ":preview", true)
   const [match, setMatch] = useState<SourceMatch>()
   const type = fileType(path)
   const markdown = type.grammar === "markdown"
@@ -51,17 +52,17 @@ export function ProjectFile({ directory, path, revision, staged, refreshKey, fra
       <FileTypeIcon path={path} /><span className="truncate">{path}</span>
       {revision && <Button type="button" variant="ghost" size="xs" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>}
       {markdown && !showDiff && <Button type="button" variant="ghost" size="xs" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>}
-      <Button type="button" variant="ghost" size="xs" aria-pressed={!showPreview && wrap} disabled={!searchText} onClick={() => {
+      <IconButton label="Wrap lines" title="Wrap lines" size="icon-xs" aria-pressed={!showPreview && wrap} disabled={!searchText} onClick={() => {
         if (showPreview) setPreview(false)
         setWrap(showPreview || !wrap)
-      }}>Wrap</Button>
+      }}><Icon icon={TextWrapIcon} /></IconButton>
       <FileFind text={searchText} showSource={() => { if (showPreview) setPreview(false) }} onMatch={setMatch} />
-      <Button type="button" variant="ghost" size="xs" onClick={() => {
+      <IconButton label="Refresh file" title="Refresh file" size="icon-xs" onClick={() => {
         refresh()
         if (showDiff) diffSource.refresh()
-      }}>Refresh</Button>
+      }}><Icon icon={ReloadIcon} /></IconButton>
     </div>
-    <div className="file-viewer">
+    <FileViewKey.Provider value={active ? tabId : undefined}><div className="file-viewer">
       {showDiff ? <DiffSource {...diffSource} grammar={type.grammar} wrap={wrap} match={match} />
         : image ? <div className="overflow-auto p-4"><ChatImage key={`${refreshKey}:${previewRevision}`} directory={directory} source={path} alt={path} /></div>
         : error ? <p role="alert" className="inspector-note">{error}</p>
@@ -73,16 +74,14 @@ export function ProjectFile({ directory, path, revision, staged, refreshKey, fra
             : <FileSource text={data.text} grammar={type.grammar} wrap={wrap} match={match} />}
           </Suspense>}
       {!showDiff && data?.truncated && <p className="inspector-note">Showing the first 128 KB.</p>}
-    </div>
+    </div></FileViewKey.Provider>
   </>
 }
 
-function ProjectBranch({ directory, folder = "", level = 0, openFile, listings }: {
-  directory: string; folder?: string; level?: number; openFile: (path: string) => void; listings: ReadonlyMap<string, FileList>
+function ProjectBranch({ directory, folder = "", level = 0, openFile }: {
+  directory: string; folder?: string; level?: number; openFile: (path: string) => void
 }) {
-  const cached = listings.get(folder)
-  const { data: loaded, error, refresh } = useProjectRead<FileList>("project_files", cached ? undefined : directory, folder)
-  const data = cached ?? loaded
+  const { data, error, refresh } = useProjectRead<FileList>("project_files", directory, folder)
   const noteStyle = { paddingInlineStart: `min(${12 + level * 14}px, 35%)` }
 
   return <>
@@ -100,7 +99,7 @@ function ProjectBranch({ directory, folder = "", level = 0, openFile, listings }
             <TreeLabel>{entry.name}</TreeLabel>
           </TreeNodeTrigger>
           {entry.directory && <TreeNodeContent hasChildren>
-            <ProjectBranch directory={directory} folder={path} level={level + 1} openFile={openFile} listings={listings} />
+            <ProjectBranch directory={directory} folder={path} level={level + 1} openFile={openFile} />
           </TreeNodeContent>}
         </TreeNode>
       })}
@@ -111,19 +110,19 @@ function ProjectBranch({ directory, folder = "", level = 0, openFile, listings }
   </>
 }
 
-export function ProjectFiles({ directory, roots, activeRoot, revealedFolder, accessFor, openFile, onRefresh, revision }: {
-  directory: string; roots: FileRoot[]; activeRoot?: FileRoot; accessFor: (root: FileRoot) => WorkspaceAccess | undefined
+export function ProjectFiles({ chatId, directory, roots, activeRoot, revealedFolder, accessFor, openFile, onRefresh, revision }: {
+  chatId: string; directory: string; roots: FileRoot[]; activeRoot?: FileRoot; accessFor: (root: FileRoot) => WorkspaceAccess | undefined
   revealedFolder?: { root: FileRoot; path: string }
   openFile: (path: string, root?: FileRoot) => void; onRefresh: () => void; revision: number
 }) {
   const inherited = useWorkspaceAccess()
   const project = useContext(ProjectRoots)
-  const [query, setQuery] = useState("")
+  const [query, setQuery] = useWorkbenchViewState(chatId + ":files-query", "")
   useEffect(() => { if (revealedFolder) setQuery("") }, [revealedFolder])
   const searching = Boolean(parseProjectSearch(query).term)
   const grouped = roots.length > 1
   return <div className="workbench-list-pane">
-    <div className="workbench-list-header">
+    <div className="workbench-list-header pt-2">
       <ProjectSearchInput target="project files" query={query} setQuery={setQuery} />
     </div>
     <ScrollEdges label={searching ? "File search results" : "Project file tree"}>
@@ -133,7 +132,7 @@ export function ProjectFiles({ directory, roots, activeRoot, revealedFolder, acc
         const current = sameFileRoot(root, activeRoot)
         const location = root && project?.nameFor(root)
         return <WorkspaceAccessContext.Provider value={access ?? inherited} key={key}>
-          {access ? <ProjectFileTree directory={root?.directory ?? directory}
+          {access ? <ProjectFileTree stateKey={JSON.stringify([chatId, key])} directory={root?.directory ?? directory}
             grouped={grouped} initiallyOpen={current} query={query} location={location}
             offline={Boolean(root && project?.offline(root))}
             reveal={sameFileRoot(root, revealedFolder?.root) ? revealedFolder : undefined}
@@ -145,23 +144,29 @@ export function ProjectFiles({ directory, roots, activeRoot, revealedFolder, acc
   </div>
 }
 
-function ProjectFileTree({ directory, grouped, initiallyOpen, query, location, offline, reveal, revisionKey, openFile, onRefresh }: {
-  directory: string; grouped: boolean; initiallyOpen: boolean; query: string; revisionKey: number
+function readTreeState(key: string): { rootOpen: boolean; expanded: string[] } | undefined {
+  try {
+    const value = JSON.parse(localStorage.getItem("helios:tree:" + key) ?? "null")
+    if (typeof value?.rootOpen === "boolean" && Array.isArray(value.expanded)) return value
+  } catch { /* Start with the active root open when storage is unavailable. */ }
+}
+
+function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, location, offline, reveal, revisionKey, openFile, onRefresh }: {
+  stateKey: string; directory: string; grouped: boolean; initiallyOpen: boolean; query: string; revisionKey: number
   location?: string; offline: boolean; reveal?: { path: string }
   openFile: (path: string) => void; onRefresh?: () => void
 }) {
-  const { invoke } = useWorkspaceAccess()
+  const [saved] = useState(() => readTreeState(stateKey))
   const [revision, setRevision] = useState(0)
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
-  const [animateFolders, setAnimateFolders] = useState(true)
-  const [listings, setListings] = useState<ReadonlyMap<string, FileList>>(() => new Map())
-  const [expanding, setExpanding] = useState(false)
-  const [expandNote, setExpandNote] = useState("")
-  const [rootOpen, setRootOpen] = useState(initiallyOpen)
+  const [expanded, setExpanded] = useState(() => new Set(saved?.expanded ?? []))
+  const [rootOpen, setRootOpen] = useState(saved?.rootOpen ?? initiallyOpen)
+  useEffect(() => {
+    try { localStorage.setItem("helios:tree:" + stateKey, JSON.stringify({ rootOpen, expanded: [...expanded] })) }
+    catch { /* Folder navigation remains available without storage. */ }
+  }, [stateKey, expanded, rootOpen])
   const { term, scope } = parseProjectSearch(query)
   const searching = Boolean(term)
   const results = useProjectSearch(directory, term, scope, revision + revisionKey)
-  const traversal = useRef<AbortController | null>(null)
   const reduceMotion = useReducedMotion()
 
   useEffect(() => {
@@ -171,84 +176,19 @@ function ProjectFileTree({ directory, grouped, initiallyOpen, query, location, o
     setExpanded(previous => new Set([...previous, ...segments.map((_, index) => segments.slice(0, index + 1).join("/"))]))
   }, [reveal])
 
-  useEffect(() => {
-    const operation = traversal.current
-    operation?.abort()
-    traversal.current = null
-    setExpanding(false)
-    setListings(new Map())
-    return () => traversal.current?.abort()
-  }, [directory, revisionKey])
-
-  function cancelExpansion() {
-    traversal.current?.abort()
-    traversal.current = null
-    setExpanding(false)
-    setExpandNote("")
-  }
-
-  async function expandFolders() {
-    if (traversal.current) return
-    const controller = new AbortController()
-    traversal.current = controller
-    setExpanding(true)
-    setExpandNote("")
-    const pending = [""]
-    const found = new Map<string, FileList>()
-    let entriesRead = 0
-    let limited = false
-    let failed = false
-
-    // ponytail: reuse the lazy folder loader and bound bulk expansion for large dependency trees.
-    for (let index = 0; index < pending.length && !controller.signal.aborted; index++) {
-      if (index >= 200 || entriesRead >= 5_000) {
-        limited = true
-        break
-      }
-      const path = pending[index]
-      try {
-        const listing = await invoke<FileList>("project_files", { directory, path })
-        found.set(path, listing)
-        entriesRead += listing.entries.length
-        limited ||= listing.truncated
-        for (const entry of listing.entries) {
-          if (entry.directory && !entry.ignored) pending.push(path ? `${path}/${entry.name}` : entry.name)
-        }
-      } catch {
-        failed = true
-      }
-    }
-    if (controller.signal.aborted) return
-    traversal.current = null
-    setExpanding(false)
-    setListings((current) => new Map([...current, ...found]))
-    setAnimateFolders(false)
-    setExpanded((current) => new Set([...current, ...Array.from(found.keys()).filter(Boolean)]))
-    if (failed || limited) setExpandNote("Some folders couldn’t be expanded in bulk. Open them individually.")
-  }
-
   const showTree = !grouped || rootOpen
   return <section aria-label={location ? `${directory} on ${location}` : directory}>
-    <div className="inspector-toolbar" aria-busy={expanding}>
+    <div className="change-group-header file-root-header">
       {grouped && !searching
-        ? <Button size="xs" variant="ghost" className="min-w-0 flex-1 justify-start" aria-expanded={rootOpen} title={directory} onClick={() => setRootOpen(!rootOpen)}>
-            <span aria-hidden="true">{rootOpen ? "▾" : "▸"}</span><span className="truncate">{projectName(directory)}</span>
-          </Button>
-        : <span className="flex-1 truncate" title={directory}>{projectName(directory)}</span>}
+        ? <button type="button" className="change-group-toggle min-w-0" aria-expanded={rootOpen} title={directory} onClick={() => setRootOpen(!rootOpen)}>
+            <Icon icon={ArrowRight01Icon} size={14} /><span className="truncate">{projectName(directory)}</span>
+          </button>
+        : <span className="flex-1 truncate px-2 text-xs" title={directory}>{projectName(directory)}</span>}
       {location && <small className="truncate text-muted-foreground" title={location}>{location}{offline && " · Offline"}</small>}
-      <IconButton label="Expand all folders" size="icon-xs" disabled={expanding || searching} onClick={() => { setRootOpen(true); void expandFolders() }}>
-        <Icon icon={ArrowDownDoubleIcon} />
-      </IconButton>
-      <IconButton label="Collapse all folders" size="icon-xs" disabled={searching || (!expanded.size && !expanding)}
-        onClick={() => { cancelExpansion(); setAnimateFolders(false); setExpanded(new Set()) }}>
-        <Icon icon={ArrowUpDoubleIcon} />
-      </IconButton>
-      <Button variant="ghost" size="xs" onClick={() => {
-        cancelExpansion()
-        setListings(new Map())
-        setRevision((value) => value + 1)
+      <IconButton label={`Refresh ${projectName(directory)}`} title="Refresh folder" size="icon-xs" onClick={() => {
+        setRevision(value => value + 1)
         onRefresh?.()
-      }}>Refresh</Button>
+      }}><Icon icon={ReloadIcon} /></IconButton>
     </div>
       {searching ? <>
         {results.pending && <p role="status" className="inspector-note">Searching files…</p>}
@@ -268,11 +208,10 @@ function ProjectFileTree({ directory, grouped, initiallyOpen, query, location, o
           {results.data.limited && <p className="inspector-note">Search was limited by project or file size. Try a more specific query or use Find in an open file.</p>}
         </>}
       </> : showTree && <>
-        {(expanding || expandNote) && <p role="status" className="inspector-note">{expanding ? "Expanding folders…" : expandNote}</p>}
-        <TreeProvider className="project-tree" showLines={false} indent={14} animateExpand={animateFolders && !reduceMotion}
-          selectable={false} expandedIds={expanded} onExpandedChange={(next) => { setAnimateFolders(true); setExpanded(next) }}>
+        <TreeProvider className="project-tree" showLines={false} indent={14} animateExpand={!reduceMotion}
+          selectable={false} expandedIds={expanded} onExpandedChange={setExpanded}>
           <TreeView role="group" aria-label="Project files" className="project-tree-list px-1.5 py-0.5">
-            <ProjectBranch key={`${revision}:${revisionKey}`} directory={directory} openFile={openFile} listings={listings} />
+            <ProjectBranch key={`${revision}:${revisionKey}`} directory={directory} openFile={openFile} />
           </TreeView>
         </TreeProvider>
       </>}
