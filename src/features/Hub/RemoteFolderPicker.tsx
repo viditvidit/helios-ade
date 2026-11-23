@@ -7,13 +7,13 @@ import { Label } from "@/components/ui/label"
 import type { ProjectFolderListing } from "@/shared/hub"
 import type { HubClient } from "./client"
 
-export function RemoteFolderPicker({ client, hostId, name, initialPath = "~/", busy, add }: {
+export function RemoteFolderPicker({ client, hostId, name, initialPath = "~/", busy, onFolderChange }: {
   client: Pick<HubClient, "listProjectFolders">
   hostId: string
   name: string
   initialPath?: string
   busy: boolean
-  add: (path: string) => void
+  onFolderChange: (path: string | undefined) => void
 }) {
   const [path, setPath] = useState(initialPath)
   const [browse, setBrowse] = useState({ path: initialPath })
@@ -25,14 +25,15 @@ export function RemoteFolderPicker({ client, hostId, name, initialPath = "~/", b
   useEffect(() => {
     let live = true
     void client.listProjectFolders(hostId, browse.path).then(result => {
-      if (live) { setListing(result); setPath(current => current === browse.path ? result.directory : current) }
+      if (live) { setListing(result); setPath(current => current === browse.path ? result.directory : current); onFolderChange(result.directory) }
     }).catch(error => {
       if (live) setError(error instanceof Error ? error.message : String(error))
     }).finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [browse, client, hostId])
+  }, [browse, client, hostId, onFolderChange])
 
   function navigate(path: string) {
+    onFolderChange(undefined)
     setPath(path)
     setError("")
     setListing(undefined)
@@ -44,7 +45,7 @@ export function RemoteFolderPicker({ client, hostId, name, initialPath = "~/", b
   return <div className="space-y-2">
     <Label htmlFor="remote-folder-path">Folder on {name}</Label>
     <div className="flex gap-2">
-      <Input id="remote-folder-path" value={path} disabled={busy} placeholder="~/projects/my-app"
+      <Input id="remote-folder-path" className="border-border/50" value={path} disabled={busy} placeholder="~/projects/my-app"
         onChange={event => setPath(event.target.value)}
         onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (valid && !busy) navigate(path) } }} />
       <Button type="button" variant="outline" onClick={() => navigate(path)} disabled={!valid || busy}>Browse</Button>
@@ -57,7 +58,7 @@ export function RemoteFolderPicker({ client, hostId, name, initialPath = "~/", b
       </div>
       <ul className="max-h-40 overflow-auto p-1" aria-label={`Folders on ${name}`}>
         {listing.folders.map(folder => <li key={folder}>
-          <Button type="button" size="sm" variant="ghost" className="w-full min-w-0 justify-start" disabled={busy}
+          <Button type="button" size="sm" variant="ghost" className="project-tree-row w-full min-w-0 justify-start" data-hidden={folder.startsWith(".") || undefined} disabled={busy}
             onClick={() => navigate(`${directory === "/" ? "" : directory}/${folder}`)}><Icon icon={Folder01Icon} /><span className="truncate">{folder}</span></Button>
         </li>)}
         {!listing.folders.length && <li className="px-2 py-1 text-sm text-muted-foreground">No subfolders</li>}
@@ -66,6 +67,5 @@ export function RemoteFolderPicker({ client, hostId, name, initialPath = "~/", b
     </div>}
     {loading && <p role="status" className="text-sm text-muted-foreground">Loading folders…</p>}
     {error && <p role="alert" className="text-sm text-destructive wrap-anywhere">{error} You can still enter a folder path.</p>}
-    <Button type="button" size="sm" variant="outline" disabled={!valid || busy} onClick={() => add(path)}>Select folder</Button>
   </div>
 }
