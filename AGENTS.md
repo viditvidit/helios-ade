@@ -10,7 +10,7 @@ Helios runs Codex through app-server and Cursor and Antigravity through ACP. Eac
 
 ### One project, several agents
 
-A project groups chats and folders across computers, including folders from different repositories. A stable project ID owns its chats and settings. The first registered folder determines where it opens and can be local or remote. A chat can bind separate native sessions to its accounts and checkouts. Preserve each binding when the user switches agents.
+A project groups chats and folders across computers, including folders from different repositories. A stable project ID owns its chats and settings. Choose the execution checkout from the chat route or model and registered folders, independently of folder selection order. Preserve native session bindings when the user switches agents.
 
 A folder can open a standalone project while also belonging to another project. Reopen a project when the same set of registered folders is selected. Use the project ID for chats and settings, and the computer and checkout for write admission.
 
@@ -20,7 +20,7 @@ Read the [glossary](GLOSSARY.md) before changing project, checkout, or participa
 
 ### Move between local and cloud work
 
-The goal is to choose where work happens without leaving the project or rebuilding its conversational context. Today, a cloud computer means a **user-provided Linux VM or other Linux machine connected over SSH**. Helios installs its device service. A connected device can supply the opening folder for a new project or additional folders for an existing project. A project with a local opening folder can also reuse or set up its checkout on a device.
+The goal is to choose where work happens without leaving the project or rebuilding its conversational context. Today, a cloud computer means a **user-provided Linux VM or other Linux machine connected over SSH**. Helios installs its device service. A connected device can supply folders for any project. Users can set up a device checkout from a registered local folder.
 
 The titlebar computer selector groups folders under their computer and shows the Git branch for each checkout. Files shows all registered folders and the active worktree, with each file tab tied to its computer and root. Diffs, Git operations, terminals, and previews use the selected checkout. A named computer also selects the execution target for the next turn using an account on that device. **Follow active agent** uses the participant's resolved computer for follow-up turns and shows its actual working folder, including a worker worktree. **This computer** is selectable when the project has a registered local folder.
 

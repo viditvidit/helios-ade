@@ -1,5 +1,5 @@
 import type { TerminalRoutes } from "@/features/Terminal/TerminalPane"
-import { projectVisible, type ProjectFolder } from "@/shared/hub"
+import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Alert02Icon } from "@hugeicons/core-free-icons"
@@ -128,17 +128,30 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }), [project, showAgentNativeThreads])
   const directory = project?.directory
   const projectId = project && projectKey(project)
-  const primary = project?.hostId ?? "local"
+  const recordedHost = project?.hostId ?? "local"
   const additionalFolders = project?.folders
-  const projectFolders = useMemo(() => directory ? [{ hostId: primary, directory }, ...additionalFolders ?? []] : [], [directory, primary, additionalFolders])
+  const projectFolders = useMemo(() => directory
+    ? [{ hostId: recordedHost, directory }, ...additionalFolders ?? []].sort(compareProjectFolders) : [], [directory, recordedHost, additionalFolders])
   const rows = computerRows?.projectId === projectId ? computerRows?.rows : undefined
-  const chosen = selection && selection.projectId === projectId ? selection.computer : undefined
+  const activeSelection = selection?.projectId === projectId ? selection : undefined
+  const chosen = activeSelection?.computer
   const visibleSelection = chatProject?.sessions.find(chat => chat.id === project?.active)
   const drafting = Boolean(chatProject && (desktop.draftProjectId === projectId || !chatProject.sessions.length ||
     (project?.active && !visibleSelection)))
-  const follow = Boolean(visibleSelection && !drafting && selection && selection.projectId === projectId && !selection.computer)
-  const selectedHostId = follow ? undefined : chosen?.id ?? (project ? primary : undefined)
-  const selectedFolder = chosen?.projectFolder
+  const savedDraft = projectId ? desktop.newDrafts?.[projectId] : undefined
+  const follow = Boolean(visibleSelection && !drafting && runner?.computerFor && (activeSelection ? !chosen :
+    visibleSelection.participantId || visibleSelection.turns.at(-1)?.participantId || visibleSelection.importInfo))
+  const preferredModel = (drafting ? savedDraft?.modelId : visibleSelection?.modelId) ?? defaultModel
+  const preferredHost = preferredModel ? accountDevice(preferredModel.split("/")[0])?.hostId ?? "local" : undefined
+  const foldersForSelection = useMemo(() => [
+    ...projectFolders,
+    ...(rows ?? []).flatMap(row => (row.folders ?? []).map(directory => ({ hostId: row.id, directory }))),
+  ].sort(compareProjectFolders), [projectFolders, rows])
+  const defaultFolder = foldersForSelection.find(folder => folder.hostId === preferredHost) ??
+    foldersForSelection.find(folder => folder.hostId === "local" || rows?.some(row => row.id === folder.hostId && row.available)) ??
+    foldersForSelection[0]
+  const selectedHostId = follow ? undefined : chosen?.id ?? defaultFolder?.hostId
+  const selectedFolder = chosen ? chosen.projectFolder ?? chosen.directory : defaultFolder?.directory
   useEffect(() => {
     if (settingsOpen || !projectId || !runner?.computers) return
     let cancelled = false
@@ -161,7 +174,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const draftId = useMemo(uid, [projectId, project?.active])
   const compatibleDefault = runner?.models?.some(model => model.id === defaultModel &&
     modelRunsOn(model.id, selectedHostId ?? "local")) ? defaultModel : undefined
-  const draft = drafting && projectId ? desktop.newDrafts?.[projectId] ?? newSessionDraft(draftId, {
+  const draft = drafting && projectId ? savedDraft ?? newSessionDraft(draftId, {
     mode: defaultMode, modelId: project?.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault,
   }) : undefined
   const selectedSession = drafting ? undefined : visibleSelection
@@ -210,14 +223,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [computer, directory, source.session?.id, session?.modelId, parentParticipant, followKey, runner])
   const followedComputer = followingComputer?.key === followKey ? followingComputer : undefined
   const sideComputer = computer ?? followedComputer?.target
-  const unavailableName = sideComputer?.available === false ? sideComputer.name : !sideComputer && primary !== "local" ? runner?.computerName?.(primary) ?? primary : undefined
+  const unavailableName = sideComputer?.available === false ? sideComputer.name : undefined
   const unavailableWorkspace = useMemo<WorkspaceAccess | undefined>(() => {
     if (!unavailableName) return
     const unavailable = async () => { throw new Error(`${unavailableName} is unavailable. Reconnect it or select another registered folder.`) }
     return { id: `unavailable:${projectId}:${unavailableName}`, remote: () => true, label: () => unavailableName, invoke: unavailable, preview: unavailable }
   }, [projectId, unavailableName])
   const workspace = unavailableWorkspace ?? runner?.workspaceFor?.(session?.id ?? "", parentParticipant, session?.modelId, sideComputer) ?? offlineWorkspace ?? inheritedWorkspace
-  const workingTree = useWorkingTree(directory, workspace)
+  const workingTree = useWorkingTree(follow && !sideComputer ? undefined : directory, workspace)
   const reviewChat = relatedChats.find(chat => chat.id === reviewChatId)
   const reviewWorkspace = reviewChat && workspace
   const reviewTree = useWorkingTree(reviewChat ? directory : undefined, reviewWorkspace ?? workspace)
@@ -339,7 +352,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [connecting, opening])
 
   async function registerProject(folders: ProjectFolder[], name: string) {
-    const [recorded, ...rest] = folders
+    const [recorded, ...rest] = [...folders].sort(compareProjectFolders)
     if (!recorded) return
     const previous = findProjectByFolders(desktop.projects, folders)
     if (rest.length > 64) throw new Error("A project can have up to 64 additional folders.")
@@ -626,8 +639,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       if (controller.signal.aborted) return
       if (executionComputer?.available === false) throw new Error(`${executionComputer.name} is unavailable. Reconnect it to continue.`)
       const computerId = executionComputer?.id ?? (modelId ? accountDevice(modelId.split("/")[0])?.hostId ?? "local" : session.importInfo?.sourceHost === "local" ? "local" : undefined)
-      const onLocalOpeningFolder = executionComputer?.id === "local" && primary === "local" && executionComputer.directory === directory
-      const projectFolder = onLocalOpeningFolder ? undefined : executionComputer?.projectFolder ?? (binding ? session.importInfo?.sourceDirectory : undefined)
+      const projectFolder = executionComputer?.projectFolder ?? (binding ? session.importInfo?.sourceDirectory : undefined)
       await runner.run({ directory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, pendingAdmission: undefined, error: error instanceof Error ? error.message : String(error) }))

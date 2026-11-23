@@ -8,8 +8,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { projectFolderSetKey, projectVisible, sameProjectFolder, type ProjectFolder } from "@/shared/hub"
-import { openingFolder, projectKey, projectName, type Project } from "@/features/Sessions"
+import { compareProjectFolders, projectFolderSetKey, projectVisible, sameProjectFolder, type ProjectFolder } from "@/shared/hub"
+import { projectKey, projectName, registeredProjectFolders, type Project } from "@/features/Sessions"
 import type { WorkspaceComputer } from "@/shared/hosts"
 import { RemoteFolderPicker } from "./RemoteFolderPicker"
 import type { HubClient } from "./client"
@@ -19,7 +19,7 @@ export type ProjectFolderClient = Pick<HubClient, "computers" | "verifyProjectFo
 export function projectFolderGroups(project: Project, computers: WorkspaceComputer[]) {
   const groups = new Map<string, string[]>()
   for (const computer of computers) groups.set(computer.id, computer.folders ?? [computer.directory].filter(Boolean))
-  for (const { hostId, directory } of [openingFolder(project), ...project.folders ?? []]) {
+  for (const { hostId, directory } of registeredProjectFolders(project)) {
     const paths = groups.get(hostId) ?? []
     if (!paths.includes(directory)) groups.set(hostId, [...paths, directory])
   }
@@ -30,7 +30,7 @@ type DialogProps = { client?: ProjectFolderClient; close: () => void; returnFocu
 
 export function findProjectByFolders(projects: Project[], folders: ProjectFolder[]) {
   const key = projectFolderSetKey(folders)
-  return projects.filter(project => projectFolderSetKey([openingFolder(project), ...project.folders ?? []]) === key)
+  return projects.filter(project => projectFolderSetKey(registeredProjectFolders(project)) === key)
     .sort((a, b) => Number(projectVisible(b)) - Number(projectVisible(a)))[0]
 }
 
@@ -69,6 +69,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   const [error, setError] = useState("")
   const [catalogError, setCatalogError] = useState("")
   const [checkout, setCheckout] = useState(false)
+  const [sourceDirectory, setSourceDirectory] = useState<string>()
   const [destination, setDestination] = useState("")
   const [saved, setSaved] = useState(false)
 
@@ -88,11 +89,13 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
     (!groups?.get(remoteFolder.hostId)?.includes(remoteFolder.directory) || (editing && sameProjectFolder(editing, remoteFolder))) ? remoteFolder : undefined
   const selectedFolders = currentRemote ? [...folders, currentRemote] : folders
   const showSelectedFolders = selectedFolders.some(folder => folder.hostId !== selectedFolders[0]?.hostId)
-  const first = selectedFolders[0]
-  const existing = first && !project ? findProjectByFolders(projects, selectedFolders) : undefined
-  const suggested = first ? projectName(first.directory).trim().slice(0, 120) : ""
+  const existing = selectedFolders.length && !project ? findProjectByFolders(projects, selectedFolders) : undefined
+  const suggestedFolder = [...selectedFolders].sort(compareProjectFolders)[0]
+  const suggested = suggestedFolder ? projectName(suggestedFolder.directory).trim().slice(0, 120) : ""
   const projectLabel = existing ? projectName(existing) : name ?? suggested
-  const canClone = Boolean(client && project && openingFolder(project).hostId === "local" && !editing && !folders.length &&
+  const localFolders = [...groups?.get("local") ?? []].sort()
+  const source = localFolders.find(path => path === sourceDirectory) ?? localFolders[0]
+  const canClone = Boolean(client && project && source && !editing && !folders.length &&
     computer?.available && hostId !== "local" && !groups?.get(hostId)?.length)
 
   function computerName(hostId: string) {
@@ -133,7 +136,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   }
 
   async function pickLocal() {
-    const defaultPath = editing?.hostId === "local" ? editing.directory : project && openingFolder(project).hostId === "local" ? project.directory : undefined
+    const defaultPath = editing?.hostId === "local" ? editing.directory : source
     const selection = editing
       ? await open({ directory: true, title: "Choose project folder", defaultPath })
       : await open({ directory: true, multiple: true, title: "Choose project folders", defaultPath })
@@ -142,7 +145,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
 
   async function save() {
     if (checkout && canClone && client) {
-      const { directory } = await client.addProjectToDevice(id, hostId, destination.trim())
+      const { directory } = await client.addProjectToDevice(id, hostId, destination.trim(), source)
       setFolders([{ hostId, directory }])
       if (onCheckoutAdded) void client.computers(id).then(onCheckoutAdded).catch(() => {})
     } else {
@@ -189,9 +192,16 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
             <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void perform(pickLocal)}>Choose folder</Button>
           </div>}
           {canClone && <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={checkout} disabled={busy} onChange={event => setCheckout(event.target.checked)} /> Set up a checkout of the original project
+            <input type="checkbox" checked={checkout} disabled={busy} onChange={event => setCheckout(event.target.checked)} /> Set up a checkout from a local folder
           </label>}
           {checkout && canClone ? <div className="space-y-2">
+            {localFolders.length > 1 && <>
+              <Label htmlFor="checkout-source">Source folder</Label>
+              <Select value={source} onValueChange={setSourceDirectory} disabled={busy}>
+                <SelectTrigger id="checkout-source" className="w-full border-border/50"><SelectValue /></SelectTrigger>
+                <SelectContent>{localFolders.map(path => <SelectItem key={path} value={path}>{path}</SelectItem>)}</SelectContent>
+              </Select>
+            </>}
             <Label htmlFor="checkout-destination">Destination folder</Label>
             <Input id="checkout-destination" className="border-border/50" value={destination} disabled={busy} placeholder="Default: Projects on the device" onChange={event => setDestination(event.target.value)} />
           </div> : hostId !== "local" && client && computer?.available &&
@@ -200,10 +210,10 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
           {catalogError && <p role="alert" className="text-sm text-destructive wrap-anywhere">{catalogError}</p>}
         </div>}
         {showSelectedFolders && <ul className="divide-y rounded-md border" aria-label={saved ? "Saved folders" : "Selected folders"}>
-          {selectedFolders.map((folder, index) => <li key={JSON.stringify(folder)} className="flex min-w-0 items-center gap-2 p-2">
+          {selectedFolders.map(folder => <li key={JSON.stringify(folder)} className="flex min-w-0 items-center gap-2 p-2">
             <Icon icon={Folder01Icon} className="shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-1 text-sm"><DeviceIcon kind={folder.hostId === "local" ? "computer" : "server"} />{computerName(folder.hostId)}{!project && index === 0 && " · Opens first"}</p>
+              <p className="flex items-center gap-1 text-sm"><DeviceIcon kind={folder.hostId === "local" ? "computer" : "server"} />{computerName(folder.hostId)}</p>
               <p className="text-xs text-muted-foreground wrap-anywhere">{folder.directory}</p>
             </div>
             {!saved && <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={`Remove ${folder.directory} on ${computerName(folder.hostId)}`}

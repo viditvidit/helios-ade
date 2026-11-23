@@ -6,6 +6,8 @@ export type SavedThread = { agentMode?: string; permission?: CodexPermission; pa
 export type ProjectFolder = { hostId: string; directory: string }
 export type ProjectFolderListing = { directory: string; folders: string[]; truncated: boolean }
 export const sameProjectFolder = (a: ProjectFolder, b: ProjectFolder) => a.hostId === b.hostId && a.directory === b.directory
+export const compareProjectFolders = (a: ProjectFolder, b: ProjectFolder) =>
+  Number(b.hostId === "local") - Number(a.hostId === "local") || a.hostId.localeCompare(b.hostId) || a.directory.localeCompare(b.directory)
 export const projectFolderSetKey = (folders: ProjectFolder[]) =>
   JSON.stringify(folders.map(folder => JSON.stringify([folder.hostId, folder.directory])).sort())
 export type ProjectPreferences = {

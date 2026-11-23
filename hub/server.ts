@@ -165,7 +165,7 @@ const server = createServer(async (request, response) => {
           case "/project/previews/stop": result = previews.stop(store.registeredProjectId(input.projectId, input.directory) ?? "", input.id); break
           case "/devices/connect": result = await devices.connect(input.hostId); break
           case "/devices/setup-project":
-            result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory)
+            result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory, input.sourceDirectory)
             hosts.accountSource(input.hostId, "device")
             break
           case "/devices/bind":

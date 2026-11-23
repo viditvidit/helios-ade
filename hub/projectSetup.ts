@@ -8,10 +8,8 @@ import type { Store } from './store.ts'
 
 const exec = promisify(execFile)
 
-export async function setupProject(store: Store, hosts: Hosts, projectId: string, hostId: string, destination?: string) {
-  const project = store.db.prepare('SELECT directory,host_id FROM projects WHERE id=?').get(projectId)
-  if (!project) throw new Error('Choose a saved project.')
-  if (project.host_id !== 'local') throw new Error('Choose an existing folder on the destination computer')
+export async function setupProject(store: Store, hosts: Hosts, projectId: string, hostId: string, destination?: string, sourceDirectory?: string) {
+  const local = store.projectFolder(projectId, 'local', sourceDirectory)
   hosts.host(hostId)
   const mapping = store.db.prepare('SELECT directory FROM device_workspaces WHERE project_id=? AND host_id=?')
   const existing = mapping.get(projectId, hostId)
@@ -19,7 +17,6 @@ export async function setupProject(store: Store, hosts: Hosts, projectId: string
     if (destination && destination !== existing.directory) throw new Error('This project already has a different checkout on this device.')
     return { directory: String(existing.directory) }
   }
-  const local = String(project.directory)
   const gitDirectory = await lstat(join(local, '.git')).catch(error => {
     if (error.code !== 'ENOENT') throw error
   })
