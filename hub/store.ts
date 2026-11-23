@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
 import { activeRun } from "../src/shared/runtime.ts"
 import type { RunView } from "../src/shared/runtime.ts"
-import { validateProjects } from "../src/shared/hub.ts"
+import { projectFolderSetKey, projectVisible, validateProjects } from "../src/shared/hub.ts"
 import type { HubCommand, HubSnapshot, ProjectFolder, SavedProject } from "../src/shared/hub.ts"
 
 export class Conflict extends Error {}
@@ -30,7 +30,7 @@ export class Store {
     this.db = db
     this.orchestration = new OrchestrationStore(db, bytes => this.putArtifact(bytes))
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
-      CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, workspace_id TEXT UNIQUE NOT NULL, host_id TEXT NOT NULL, directory TEXT NOT NULL, UNIQUE(host_id,directory));
+      CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, workspace_id TEXT UNIQUE NOT NULL, host_id TEXT NOT NULL, directory TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, digest TEXT NOT NULL, response TEXT NOT NULL);
@@ -45,6 +45,25 @@ export class Store {
     if (!fields.some(row => row.name === "agent_defaults")) this.db.exec("ALTER TABLE projects ADD COLUMN agent_defaults TEXT")
     if (!fields.some(row => row.name === "name")) this.db.exec("ALTER TABLE projects ADD COLUMN name TEXT")
     if (!fields.some(row => row.name === "folders")) this.db.exec("ALTER TABLE projects ADD COLUMN folders TEXT")
+    if (db.prepare("PRAGMA index_list(projects)").all().some(index => index.unique && index.origin === "u" &&
+      db.prepare("SELECT group_concat(name, ',') AS columns FROM pragma_index_info(?)").get(index.name)?.columns === "host_id,directory")) {
+      db.exec("PRAGMA foreign_keys=OFF")
+      try {
+        db.exec(`BEGIN IMMEDIATE;
+          CREATE TABLE projects_new (id TEXT PRIMARY KEY, workspace_id TEXT UNIQUE NOT NULL, host_id TEXT NOT NULL,
+            directory TEXT NOT NULL, registration TEXT, agent_defaults TEXT, name TEXT, folders TEXT);
+          INSERT INTO projects_new(rowid,id,workspace_id,host_id,directory,registration,agent_defaults,name,folders)
+            SELECT rowid,id,workspace_id,host_id,directory,registration,agent_defaults,name,folders FROM projects;
+          DROP TABLE projects;
+          ALTER TABLE projects_new RENAME TO projects;`)
+        if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("Could not preserve project references")
+        db.exec("COMMIT")
+      } catch (error) {
+        if (db.isTransaction) db.exec("ROLLBACK")
+        throw error
+      } finally { db.exec("PRAGMA foreign_keys=ON") }
+    }
+    db.exec("CREATE INDEX IF NOT EXISTS projects_opening_folder ON projects(host_id,directory)")
     this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('hub_id',?)").run(randomUUID())
     this.hubId = String(this.db.prepare("SELECT value FROM metadata WHERE key='hub_id'").get()!.value)
   }
@@ -132,9 +151,19 @@ export class Store {
       }
       const current = this.snapshot()
       if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
+      const key = (project: SavedProject) => projectFolderSetKey([project, ...project.folders ?? []])
+      const previousKeys = new Map(current.projects.filter(projectVisible).map(project => [project.id, key(project)]))
+      const visibleProjects = command.projects.filter(projectVisible)
+      const nextKeys = visibleProjects.map(key)
+      for (const [index, project] of visibleProjects.entries()) {
+        const folderSet = nextKeys[index]
+        if (previousKeys.get(project.id) !== folderSet && nextKeys.indexOf(folderSet) !== nextKeys.lastIndexOf(folderSet)) {
+          throw new Conflict("A project already has these folders")
+        }
+      }
       for (const project of current.projects) {
         const saved = command.projects.find(p => p.id === project.id)
-        if (saved && (saved.hostId !== project.hostId || saved.directory !== project.directory)) throw new Conflict("The opening folder belongs to the original project")
+        if (saved && (saved.hostId !== project.hostId || saved.directory !== project.directory)) throw new Conflict("Saved runs depend on the original project registration path")
         for (const thread of project.sessions) {
           if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new Conflict("Resolve delegated work before deleting this chat")
           if (thread.importInfo?.continuation === "resumed" && command.projects.some(p => p.id !== project.id && p.sessions.some(t => t.id === thread.id))) throw new Conflict("A resumed Codex chat stays in its original project folder")

@@ -12,6 +12,8 @@ Helios runs Codex through app-server and Cursor and Antigravity through ACP. Eac
 
 A project groups chats and folders across computers, including folders from different repositories. A stable project ID owns its chats and settings. The first registered folder determines where it opens and can be local or remote. A chat can bind separate native sessions to its accounts and checkouts. Preserve each binding when the user switches agents.
 
+A folder can open a standalone project while also belonging to another project. Reopen a project when the same set of registered folders is selected. Use the project ID for chats and settings, and the computer and checkout for write admission.
+
 Users select an account and model in the composer. The hub resumes a compatible native binding or starts a new session with a handoff. Handoffs supply bounded, attributed shared context and Git change summaries; the context bridge can retrieve original messages and tool output. A shared chat does not imply one shared provider session or an unlimited copy of every agent's history.
 
 Read the [glossary](GLOSSARY.md) before changing project, checkout, or participant behavior.

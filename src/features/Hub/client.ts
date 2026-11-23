@@ -420,7 +420,8 @@ export class HubClient implements WorkspaceRunner {
     const existingIds = new Set(snapshot.projects.flatMap(p => p.sessions.map(s => s.id)))
     const projects = snapshot.projects.map(p => ({ ...p, sessions: [...p.sessions] }))
     for (const p of imported) {
-      const target = projects.find(candidate => sameProjectFolder(candidate, p))
+      const target = projects.find(candidate => candidate.id === p.id) ??
+        (!local.projects.some(view => view.id === p.id) ? projects.find(candidate => sameProjectFolder(candidate, p)) : undefined)
       const sessions = p.sessions.filter(s => !existingIds.has(s.id))
       if (target) target.sessions.push(...sessions)
       else projects.push({ ...p, sessions })
@@ -438,7 +439,8 @@ export class HubClient implements WorkspaceRunner {
     for (const project of snapshot.projects) this.rememberProject(project)
     const keys = new Map<string, string>()
     const projects = snapshot.projects.map(p => {
-      const view = local.projects.find(v => v.id === p.id || sameProjectFolder({ hostId: v.hostId ?? "local", directory: v.directory }, p))
+      const view = local.projects.find(v => v.id === p.id) ?? local.projects.find(v => !v.id &&
+        sameProjectFolder({ hostId: v.hostId ?? "local", directory: v.directory }, p) && !keys.has(projectKey(v)))
       if (view) keys.set(projectKey(view), p.id)
       return { ...p, tabs: view?.tabs.filter(id => p.sessions.some(t => t.id === id)) ?? [], active: view?.active,
         sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, parentThreadId: t.parentThreadId, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
