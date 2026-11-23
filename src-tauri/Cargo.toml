@@ -16,4 +16,4 @@ tauri-plugin-dialog = "2.8"
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
 open = "5"
-uuid = "1"
+uuid = { version = "1", features = ["v4"] }

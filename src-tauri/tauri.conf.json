@@ -5,7 +5,7 @@
   "identifier": "com.helios.desktop",
   "build": {
     "beforeDevCommand": "npm run dev -- --mode tauri",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build && node scripts/stageMacHub.mjs",
     "devUrl": "http://127.0.0.1:1420",
     "frontendDist": "../dist"
   },
@@ -47,8 +47,11 @@
       "icons/icon.ico"
     ],
     "macOS": {
+      "signingIdentity": "-",
       "files": {
-        "Resources/Assets.car": "icons/Assets.car"
+        "Resources/Assets.car": "icons/Assets.car",
+        "Resources/managed-hub": "target/helios-hub/service",
+        "MacOS/helios-node": "target/helios-hub/helios-node"
       }
     },
     "resources": {

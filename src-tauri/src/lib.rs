@@ -1,4 +1,5 @@
 mod browser;
+mod managed_hub;
 mod project;
 mod terminal;
 
@@ -30,11 +31,13 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(terminal::Terminals::default())
+        .manage(managed_hub::ManagedHub::default())
         .invoke_handler(tauri::generate_handler![
             browser::browser_control,
             browser::open_codex_thread,
             browser::open_external_url,
             dev_hub_token,
+            managed_hub::managed_hub_token,
             project::project_files,
             project::project_file,
             project::chat_image,
@@ -52,6 +55,7 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<terminal::Terminals>().shutdown();
+                app.state::<managed_hub::ManagedHub>().stop();
             }
         });
 }

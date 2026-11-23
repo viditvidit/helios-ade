@@ -1,6 +1,6 @@
 # Native desktop shell
 
-Tauri hosts the React renderer and exposes native commands for local workspace operations. [`src/lib.rs`](src/lib.rs) registers the command handlers and stops local terminal processes when the app exits.
+Tauri hosts the React renderer and exposes native commands for local workspace operations. [`src/lib.rs`](src/lib.rs) registers the command handlers and stops local terminal processes and the managed hub when the app exits. [Managed hub](src/managed_hub.rs) starts the packaged Node and hub, checks readiness, and supplies the loopback token through native IPC. The hub exits when the app closes its control pipe.
 
 The main window passes file drops to the renderer so the composer can accept attachments through the webview.
 
