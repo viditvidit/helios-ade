@@ -38,7 +38,7 @@ import {
 } from "@/features/Sessions"
 import { projectName, type Project, type Session, type ThreadAction, type Turn } from "@/features/Sessions"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
-import { activeRun } from "@/shared/runtime"
+import { activeRun, delegationHoldsChat } from "@/shared/runtime"
 import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, selectWorkbenchTab, workbenchTabOrder } from "@/features/Sessions/workspaceState"
 import type { DesktopState, SessionEdit } from "@/features/Sessions/workspaceState"
 
@@ -58,7 +58,7 @@ type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promi
 export function Desktop({ runner, initialState, persistence, projectFolderClient, settingsPanels, runtimeRequests, readSource, connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
-  persistence?: { save: (state: DesktopState) => Promise<void> }
+  persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
   settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId?: string, initialProjectId?: string) => SettingsPanels
   runtimeRequests?: (threadId: string) => ReactNode
@@ -91,6 +91,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [folderError, setFolderError] = useState("")
   const [storageError, setStorageError] = useState("")
   const [cleanupError, setCleanupError] = useState(false)
+  const expiringChats = useRef(new Set<string>())
   const inflight = useRef(new Map<string, AbortController>())
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
 
@@ -539,21 +540,36 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   useEffect(() => {
+    const busy = (id: string) => inflight.current.has(id) || running.has(id) || expiringChats.current.has(id) ||
+      runner?.delegations?.views().some(task => task.parentThreadId === id && delegationHoldsChat(task))
     const candidates = desktop.projects.flatMap(owner => owner.sessions
-      .filter(chat => preferences.expiresAt[chat.id] && !running.has(chat.id) && !inflight.current.has(chat.id))
+      .filter(chat => preferences.expiresAt[chat.id] && !busy(chat.id))
       .map(chat => ({ owner, id: chat.id, expiry: preferences.expiresAt[chat.id] })))
     if (!candidates.length || connecting) return
-    const timer = window.setTimeout(() => {
-      const remaining = { ...preferences.expiresAt }
-      for (const { owner, id, expiry } of candidates) {
-        if (expiry > Date.now() || inflight.current.has(id)) continue
-        removeChat(projectKey(owner), id)
-        delete remaining[id]
+    const { owner, id, expiry } = candidates.reduce((first, next) => next.expiry < first.expiry ? next : first)
+    const timer = window.setTimeout(async () => {
+      if (busy(id)) return
+      expiringChats.current.add(id)
+      try {
+        const ownerId = projectKey(owner)
+        const next = editProject(desktop, ownerId, current => deleteSession(current, id))
+        if (persistence) {
+          if (!await persistence.expireChat(next, id)) return
+        } else saveDesktop(next)
+        removeChat(ownerId, id)
+        updatePreferences(current => {
+          const expiresAt = { ...current.expiresAt }
+          delete expiresAt[id]
+          return { expiresAt }
+        })
+      } catch (error) {
+        setStorageError(String(error))
+      } finally {
+        expiringChats.current.delete(id)
       }
-      updatePreferences({ expiresAt: remaining })
-    }, Math.max(0, Math.min(...candidates.map(item => item.expiry)) - Date.now()))
+    }, Math.max(0, expiry - Date.now()))
     return () => clearTimeout(timer)
-  }, [desktop.projects, preferences.expiresAt, running, connecting])
+  }, [desktop, preferences.expiresAt, running, connecting, persistence, runner])
 
   function updateSession(projectId: string, id: string, update: (session: Session) => Session) {
     setDesktop((state) => editProject(state, projectId, (project) => editSession(project, id, update)))

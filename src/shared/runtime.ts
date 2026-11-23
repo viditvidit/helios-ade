@@ -31,6 +31,10 @@ export type AccountView = { providerKind?: ProviderKind; capabilities?: Provider
 export const CATALOG_VERSION = 10
 export type Catalog = { deviceKind?: DeviceKind; version?: number; removedAccounts?: AccountView[]; accounts: AccountView[]; models: Model[]; detection?: { binary: string; codexVersion?: string; codexUpdate?: string; antigravity?: boolean; error?: string; homeFound: boolean } }
 export const activeRun = (state: RunState) => state === "starting" || state === "running" || state === "uncertain"
+export function delegationHoldsChat(task: Pick<import("./delegation.js").DelegationView, "state" | "continuation">) {
+  return task.state === "queued" || task.state === "preparing" || activeRun(task.state) || task.continuation === "ready" || task.continuation === "held"
+}
+
 export type NativeItem = { childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; aggregatedOutput?: string; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; query?: string | null }[] }
 export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
 

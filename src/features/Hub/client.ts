@@ -13,6 +13,7 @@ import type { HubSnapshot, ProjectFolderListing, SavedProject } from "@/shared/h
 import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
 import { HubUsage } from "./usage"
 
+class ChatDeletionBusy extends Error {}
 class DuplicateProjectFolders extends Error {}
 
 export class HubClient implements WorkspaceRunner {
@@ -415,6 +416,7 @@ export class HubClient implements WorkspaceRunner {
     if (response.status === 404) throw new Error("This hub does not support the requested action. Restart the hub to load the latest version.")
     if (response.status === 401) throw new Error("Hub access was rejected. Reconnect with the current access token.")
     const result = await response.json()
+    if (response.status === 409 && result.code === "chat_deletion_busy") throw new ChatDeletionBusy(result.error)
     if (response.status === 409 && result.code === "duplicate_project_folders") throw new DuplicateProjectFolders(result.error)
     if (!response.ok) throw new Error(result.error ?? `Hub returned ${response.status}`)
     validateProjects(result.projects)
@@ -484,7 +486,13 @@ export class HubClient implements WorkspaceRunner {
     this.revision = snapshot.revision
     return { state: this.restore(snapshot, local), warnings: snapshot.warnings ?? [] }
   }
-  save(state: DesktopState) {
+  // Snapshots queued while an expiry was in flight can still contain the deleted chat.
+  private expiredChats = new Set<string>()
+  async expireChat(state: DesktopState, id: string) {
+    try { await this.save(state, id); return true }
+    catch (error) { if (error instanceof ChatDeletionBusy) return false; throw error }
+  }
+  save(state: DesktopState, expiring?: string) {
     const captured = this.historyEpoch
     const projects = this.projectData(state)
     const save = this.queue.then(async () => {
@@ -494,16 +502,22 @@ export class HubClient implements WorkspaceRunner {
         if (!target) { projects.push(project); continue }
         target.sessions.push(...project.sessions.filter(thread => !target.sessions.some(item => item.id === thread.id)))
       }
+      if (expiring || this.expiredChats.size) {
+        const removed = (id: string) => id === expiring || this.expiredChats.has(id)
+        for (const project of projects) project.sessions = project.sessions.filter(chat => !removed(chat.id))
+          .map(chat => chat.parentThreadId && removed(chat.parentThreadId) ? { ...chat, parentThreadId: undefined } : chat)
+      }
       const encoded = JSON.stringify(projects)
-      if (encoded === this.previous) return
+      if (encoded === this.previous) { if (expiring) this.expiredChats.add(expiring); return }
       const snapshot = await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
       this.revision = snapshot.revision
       for (const project of snapshot.projects) this.rememberProject(project)
+      if (expiring) this.expiredChats.add(expiring)
       this.previous = encoded
       this.historyAdds = this.historyAdds.filter(addition => addition.epoch > captured)
     })
-    // A duplicate folder set leaves the hub revision intact. Other failures still stop later writes.
-    this.queue = save.catch(error => { if (!(error instanceof DuplicateProjectFolders)) throw error })
+    // Rejected folder duplicates and busy expirations leave the hub revision intact.
+    this.queue = save.catch(error => { if (!(error instanceof DuplicateProjectFolders || (expiring && error instanceof ChatDeletionBusy))) throw error })
     // The caller receives the save failure even when the queue can continue.
     void this.queue.catch(() => {})
     return save

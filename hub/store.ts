@@ -11,6 +11,7 @@ import { projectFolderSetKey, projectVisible, validateProjects } from "../src/sh
 import type { HubCommand, HubSnapshot, ProjectFolder, SavedProject } from "../src/shared/hub.ts"
 
 export class Conflict extends Error {}
+export class ChatDeletionBusy extends Conflict {}
 export class DuplicateProjectFolders extends Conflict {
   constructor() { super("A project already has these folders") }
 }
@@ -185,14 +186,14 @@ export class Store {
         const saved = command.projects.find(p => p.id === project.id)
         if (saved && (saved.hostId !== project.hostId || saved.directory !== project.directory)) throw new Conflict("Saved runs depend on the original project registration path")
         for (const thread of project.sessions) {
-          if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new Conflict("Resolve delegated work before deleting this chat")
+          if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new ChatDeletionBusy("Resolve delegated work before deleting this chat")
           if (thread.importInfo?.continuation === "resumed" && command.projects.some(p => p.id !== project.id && p.sessions.some(t => t.id === thread.id))) throw new Conflict("A resumed Codex chat stays in its original project folder")
         }
       }
       for (const run of this.runtimeTurns()) {
         const nextProject = command.projects.find(p => p.sessions.some(t => t.id === run.threadId))
         const currentProject = current.projects.find(p => p.sessions.some(t => t.id === run.threadId))
-        if (activeRun(run.state) && !nextProject && !(this.retainChild(run.threadId) && command.projects.some(p => p.id === currentProject?.id))) throw new Conflict("Stop or reconcile active work before deleting its thread")
+        if (activeRun(run.state) && !nextProject && !(this.retainChild(run.threadId) && command.projects.some(p => p.id === currentProject?.id))) throw new ChatDeletionBusy("Stop or reconcile active work before deleting its thread")
         if (nextProject && currentProject && nextProject.id !== currentProject.id) throw new Conflict("Native workspace relocation is not supported yet")
       }
       const linked = new Set(this.db.prepare("SELECT thread_id FROM imports").all().map(row => row.thread_id))

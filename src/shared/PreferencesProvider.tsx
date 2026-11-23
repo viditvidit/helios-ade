@@ -66,7 +66,7 @@ const PreferencesContext = createContext<{
   preferences: Preferences
   dark: boolean
   storageError: boolean
-  update: (patch: Partial<Preferences>) => void
+  update: (patch: Partial<Preferences> | ((current: Preferences) => Partial<Preferences>)) => void
   reset: () => void
 } | null>(null)
 
@@ -101,7 +101,7 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
   return (
     <PreferencesContext.Provider value={{
       preferences, dark, storageError,
-      update: (patch) => setPreferences((current) => ({ ...current, ...patch })),
+      update: (patch) => setPreferences((current) => ({ ...current, ...(typeof patch === "function" ? patch(current) : patch) })),
       reset: () => setPreferences(defaults),
     }}>{children}</PreferencesContext.Provider>
   )
