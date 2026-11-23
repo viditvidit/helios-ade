@@ -16,6 +16,8 @@ The runtime client looks up enabled Codex skills for the composer and sends nati
 
 [ProjectSettings](ProjectSettings.tsx) groups registered folders by computer. The shared [project dialog](ProjectFoldersDialog.tsx) opens or creates a project and adds folders to existing projects. It uses the native local picker and the [SSH folder picker](RemoteFolderPicker.tsx), which selects the folder currently shown, starts at the SSH user’s home directory, and also accepts typed paths. The hub verifies folders on their owning computer before saving the registration. The Computers tab can watch app ports and show the receiving address for a preview on a linked computer. [Preview tunnel usage](../../../features.md#preview-tunnels-for-cross-device-testing)
 
+The project dialog shows the selected folder list only when the selection spans multiple computers.
+
 [ProjectAgentDefaults](ProjectAgentDefaults.tsx) stores an account-qualified default model per computer in the hub snapshot. The workspace client routes files, terminals, skills, and runs to the chosen folder. Imports checks available history when Settings opens. **Import chats** links that history to registered projects. The provider stays responsible for its source history.
 
 The device workspace carries the registered project identity for new-session drafts, so files, Git, terminals, and previews resolve the selected remote folder before the first turn creates a chat.

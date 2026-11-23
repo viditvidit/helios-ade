@@ -81,6 +81,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
     !folders.some(folder => sameProjectFolder(folder, remoteFolder)) &&
     (!groups?.get(remoteFolder.hostId)?.includes(remoteFolder.directory) || (editing && sameProjectFolder(editing, remoteFolder))) ? remoteFolder : undefined
   const selectedFolders = currentRemote ? [...folders, currentRemote] : folders
+  const showSelectedFolders = selectedFolders.some(folder => folder.hostId !== selectedFolders[0]?.hostId)
   const first = selectedFolders[0]
   const existing = first && !project ? projects.find(item => sameProjectFolder(first, openingFolder(item))) : undefined
   const suggested = first ? projectName(first.directory).trim().slice(0, 120) : ""
@@ -193,7 +194,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
               busy={busy} onFolderChange={onRemoteFolderChange} />}
           {catalogError && <p role="alert" className="text-sm text-destructive wrap-anywhere">{catalogError}</p>}
         </div>}
-        {selectedFolders.length > 0 && <ul className="divide-y rounded-md border" aria-label={saved ? "Saved folders" : "Selected folders"}>
+        {showSelectedFolders && <ul className="divide-y rounded-md border" aria-label={saved ? "Saved folders" : "Selected folders"}>
           {selectedFolders.map((folder, index) => <li key={JSON.stringify(folder)} className="flex min-w-0 items-center gap-2 p-2">
             <Icon icon={Folder01Icon} className="shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
