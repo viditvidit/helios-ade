@@ -28,7 +28,8 @@ function transcriptGit(turns: Session["turns"]) {
   return { links, branch, branchTurn }
 }
 
-export function ChatHoverDetails({ project, session, lastChatRun, children }: {
+export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenChange, children }: {
+  open: boolean; onOpenChange: (open: boolean) => void
   children: ReactElement; project: Project; session: Session; lastChatRun?: WorkspaceRunner["lastChatRun"]
 }) {
   const row = useRef<HTMLAnchorElement>(null)
@@ -73,7 +74,7 @@ export function ChatHoverDetails({ project, session, lastChatRun, children }: {
     return { queries, mentioned }
   }, [project, session, lastChatRun, visible, gitContainer])
 
-  return <HoverCard.Root openDelay={0}>
+  return <HoverCard.Root open={open} onOpenChange={onOpenChange} openDelay={0}>
     <HoverCard.Trigger asChild ref={row}>{children}</HoverCard.Trigger>
     <HoverCard.Portal><HoverCard.Content side="right" align="start" sideOffset={8} className="z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
       <div className="grid max-h-[min(24rem,var(--radix-hover-card-content-available-height))] min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 overflow-x-hidden overflow-y-auto">

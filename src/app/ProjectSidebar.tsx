@@ -5,7 +5,7 @@ import {
 import { ChatHoverDetails } from "./ChatHoverDetails"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { DropdownMenu } from "radix-ui"
-import { useId, useRef } from "react"
+import { useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Kbd } from "@/components/ui/kbd"
@@ -66,6 +66,7 @@ export function ProjectSidebar({ lastChatRun, projects, project, drafting, openi
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const { preferences: { expandedProjects, pinnedChats, archivedChats, expiresAt }, update } = usePreferences()
   const id = useId()
+  const [previewChat, setPreviewChat] = useState<string | null>(null)
   const current = project?.sessions.find(session => session.id === project.active)
   const currentHost = project && current && remoteHost(project, current)
   const expanded = new Set(expandedProjects)
@@ -93,7 +94,10 @@ export function ProjectSidebar({ lastChatRun, projects, project, drafting, openi
     const activity = chatRunning ? "Running" : runningSideChatParents.has(session.id) ? "Side chat running" : undefined
     const status = sessionStatus(session, chatRunning)
     const togglePin = () => update({ pinnedChats: pinned ? pinnedChats.filter(id => id !== session.id) : [...pinnedChats, session.id] })
-    return <ChatHoverDetails key={session.id} project={item} session={session} lastChatRun={lastChatRun}><li id={`${id}-chat-${session.id}`} className="sidebar-chat-row" data-current={isCurrent || undefined} data-pinned={pinned || undefined}>
+    return <ChatHoverDetails key={session.id} project={item} session={session} lastChatRun={lastChatRun}
+      open={previewChat === session.id} onOpenChange={open => {
+        setPreviewChat(current => open ? session.id : current === session.id ? null : current)
+      }}><li id={`${id}-chat-${session.id}`} className="sidebar-chat-row" data-current={isCurrent || undefined} data-pinned={pinned || undefined}>
       <ThreadMenu archived={archived.has(session.id)} closeable={item.tabs.includes(session.id)} pin={{ pinned, toggle: togglePin }}
         onAction={(action, trigger) => onChatAction(session.id, action, trigger, item)}>
         <Button variant="ghost" className="sidebar-chat" type="button" aria-current={isCurrent ? "page" : undefined}
