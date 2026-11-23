@@ -12,8 +12,11 @@ import { FileTypeIcon, fileName } from "./FileTypeIcon"
 import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { ProjectFile, ProjectFiles } from "./ProjectFiles"
-import { activeWorkbenchTab, uid, workbenchTabs } from "@/features/Sessions"
+import { activeWorkbenchTab, projectName, uid, workbenchTabs } from "@/features/Sessions"
 import type { Session, SessionEdit, WorkbenchTab } from "@/features/Sessions"
+import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import type { WorkspaceAccess } from "@/shared/hosts"
+import type { FileRoot } from "@/features/Sessions/workspaceState"
 import { closeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions/workspaceState"
 import { PlanPane, planTitle } from "@/features/Conversations/PlanView"
 
@@ -29,14 +32,18 @@ function tabTitle(tab: WorkbenchTab, sideChats: Session[]) {
   }
 }
 
-export function Workbench({ directory, session, edit, workingTree, sideChats, renderSideChat }: {
+export function Workbench({ directory, roots, activeRoot, accessFor, session, edit, workingTree, sideChats, renderSideChat }: {
   directory: string
+  roots: FileRoot[]
+  activeRoot?: FileRoot
+  accessFor: (root: FileRoot) => WorkspaceAccess | undefined
   session: Session
   edit: (update: SessionEdit) => void
   workingTree: WorkingTree
   sideChats: Session[]
   renderSideChat: (chat: Session) => ReactNode
 }) {
+  const inherited = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const tabs = workbenchTabs(session, preferences.showAgentNativeThreads ? undefined : sideChats)
   const hasChanges = workingTreeChangeCount(workingTree.data, session.files) > 0
@@ -73,7 +80,7 @@ export function Workbench({ directory, session, edit, workingTree, sideChats, re
   }
 
   function openFile(path: string, revision?: FileRevision) {
-    open({ id: uid(), kind: "file", path, staged: revision?.stage === "staged" || undefined })
+    open({ id: uid(), kind: "file", path, root: activeRoot, staged: revision?.stage === "staged" || undefined })
   }
 
   function close(tab: WorkbenchTab, restoreFocus: boolean) {
@@ -117,10 +124,10 @@ export function Workbench({ directory, session, edit, workingTree, sideChats, re
           const url = tab.kind === "browser" ? browserAddresses[tab.id] ?? (preferences.browserRemember ? tab.url : undefined) : undefined
           const title = tab.kind === "browser" && tab.id === session.id ? "Preview" : tabTitle(tab.kind === "browser" ? { ...tab, url } : tab, sideChats)
           return <div className="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
-            <TabsTrigger value={tab.id} aria-description={tab.kind === "file" ? tab.path : url} aria-keyshortcuts="Delete"
+            <TabsTrigger value={tab.id} aria-description={tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
               {tab.kind === "file" ? <FileTypeIcon path={tab.path} /> : <Icon icon={tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" ? Note01Icon : Globe02Icon} size={14} />}
-              <span className="truncate">{title}</span>
+              <span className="truncate">{title}{tab.kind === "file" && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
             </TabsTrigger>
             <IconButton className="workbench-tab-close" label={`Close ${title}`} size="icon-xs" tabIndex={-1}
               onClick={(event) => close(tab, active === tab.id || event.currentTarget === document.activeElement)}><Icon icon={Cancel01Icon} size={13} /></IconButton>
@@ -134,15 +141,22 @@ export function Workbench({ directory, session, edit, workingTree, sideChats, re
       <Changes directory={directory} reported={session.files} openFile={openFile} workingTree={workingTree} />
     </TabsContent>}
     <TabsContent value="files" className="workbench-view" forceMount>
-      <ProjectFiles key={workingTree.filesRevision} directory={directory} openFile={openFile} onRefresh={workingTree.refresh} />
+      <ProjectFiles directory={directory} revision={workingTree.filesRevision} roots={roots} activeRoot={activeRoot} accessFor={accessFor}
+        openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
     </TabsContent>
     {tabs.map(tab => {
-      if (tab.kind === "file") return <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount={tab.directory ? undefined : true}>
-          <ProjectFile key={`${tab.staged}:${tab.fragment ?? ""}`} directory={tab.directory ?? directory} path={tab.path} staged={tab.staged}
-            revision={tab.directory ? undefined : fileRevision(tab.path, tab.staged)} refreshKey={tab.directory ? 0 : workingTree.revision}
-            fragment={active === tab.id ? tab.fragment : undefined} openFile={(path, fragment) =>
-              open({ id: uid(), kind: "file", path, directory: tab.directory, fragment })} />
+      if (tab.kind === "file") {
+        const access = tab.root ? accessFor(tab.root) : inherited
+        const canShowDiff = !tab.directory && (!tab.root || tab.root.computerId === activeRoot?.computerId && tab.root.directory === activeRoot?.directory)
+        return <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount={tab.directory ? undefined : true}>
+          {access ? <WorkspaceAccessContext.Provider value={access}>
+            <ProjectFile key={`${tab.staged}:${tab.fragment ?? ""}`} directory={tab.root?.directory ?? tab.directory ?? directory} path={tab.path} staged={tab.staged}
+              revision={canShowDiff ? fileRevision(tab.path, tab.staged) : undefined} refreshKey={workingTree.revision}
+              fragment={active === tab.id ? tab.fragment : undefined} openFile={(path, fragment) =>
+                open({ id: uid(), kind: "file", path, directory: tab.directory, root: tab.root, fragment })} />
+          </WorkspaceAccessContext.Provider> : <p className="inspector-note" role="alert">This file’s original folder is unavailable.</p>}
         </TabsContent>
+      }
       if (active !== tab.id) return null
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       return <TabsContent key={tab.id} value={tab.id} className="workbench-view">
