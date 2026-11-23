@@ -15,6 +15,7 @@ import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
 import { Badge } from "@/components/ui/badge"
+import { cn } from "cn"
 import type { AccountView, AgentLogin, Catalog, LoginStatus, ProviderKind, RuntimeView } from "@/shared/runtime"
 import type { HubClient } from "./client"
 
@@ -317,7 +318,11 @@ export function RuntimeRequests({ client, controls, threadId }: { client: HubCli
     finally { setBusy(false) }
   }
   if (!approvals.length && !uncertain.length && !queued.length && !client.connectionError) return null
-  return <aside aria-label="Agent requests" className="mb-3 max-h-[min(42dvh,420px)] min-w-0 overflow-auto overscroll-contain">
+  const hasQuestions = approvals.some(approval => approval.questions)
+  const singleQuestion = hasQuestions && approvals.length === 1 && !uncertain.length && !queued.length && !client.connectionError
+  return <aside aria-label="Agent requests" data-agent-questions={hasQuestions || undefined} className={cn("mb-3 flex min-h-0 min-w-0 flex-col gap-2",
+    !singleQuestion && "overflow-auto overscroll-contain [&>*]:shrink-0",
+    !singleQuestion && (hasQuestions ? "-mx-3 -mt-5 -mb-2 max-h-[min(60dvh,30rem)] px-3 py-5" : "max-h-[min(42dvh,420px)]"))}>
     {client.connectionError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{client.connectionError}</p>}
     {queued.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs">
       <div className="min-w-0 flex-1">
@@ -334,6 +339,6 @@ export function RuntimeRequests({ client, controls, threadId }: { client: HubCli
         try { await client.api("/reconcile", { id: run.id }) } catch (error) { toast(String(error), true) } finally { setBusy(false) }
       }}>Reconcile</Button>
     </div>)}
-    <div className="flex flex-col gap-2">{approvals.map(approval => <ApprovalCard key={approval.id} approval={approval} answer={async body => { await client.api("/answer", body) }} />)}</div>
+    {approvals.map(approval => <ApprovalCard key={approval.id} approval={approval} answer={async body => { await client.api("/answer", body) }} />)}
   </aside>
 }
