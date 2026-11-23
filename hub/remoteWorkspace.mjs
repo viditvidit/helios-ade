@@ -6,8 +6,9 @@ import { promisify } from 'node:util'
 import { constants } from 'node:fs'
 const execute = promisify(execFile)
 const input = JSON.parse(Buffer.from(process.argv[2] ?? process.argv[1], 'base64').toString('utf8'))
+const localGit = process.argv[3] === '--local-git'
 const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,maxBuffer:8*1024*1024,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',LC_ALL:'C'}})).stdout
-const git = (args) => run('git',['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',...args],input.directory)
+let git = (args) => run('git',['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',...args],input.directory)
 const ignored = new Set(['.git','node_modules','target','.venv','dist'])
 const visible = name => !name.startsWith('.') && !ignored.has(name)
 async function ignoredPaths(root, entries) {
@@ -73,6 +74,7 @@ async function searchPaths(root, limit) {
   return { paths, limited: false }
 }
 async function main() {
+  if (localGit && input.command !== 'project_git_action') throw Error('Unsupported local Git action')
   if (input.command === 'health') {
     if (process.platform !== 'linux') throw Error('This workspace adapter supports Linux devices')
     await run('git', ['--version'])
@@ -86,7 +88,7 @@ async function main() {
   const root=await realpath(input.directory)
   if(input.restrictRoot && root!==input.directory) throw Error('The registered folder has moved')
   // Keep Git discovery inside a copied project even if its parent is a repository.
-  if (await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {
+  if (!localGit && await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {
     process.env.GIT_CEILING_DIRECTORIES = dirname(root)
   }
   const safe=async(path='',missing=false)=>{
@@ -171,10 +173,28 @@ async function main() {
     return {entries,limited:collected.limited||scanned<candidates.length||entries.length>=200}
   }
   if(input.command==='project_git_action') {
+    if (localGit) git = async args => {
+      const request = execute('git', ['--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], {
+        cwd: root, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }, maxBuffer: 32 * 1024 * 1024,
+      })
+      request.child.stdin.on('error', () => {})
+      request.child.stdin.end()
+      return (await request).stdout
+    }
     const a=input.action;let args
-    if(a.kind==='stage'||a.kind==='unstage'){await safe(a.path,true);if(a.previousPath)await safe(a.previousPath,true);args=[...(a.kind==='stage'?['add','-A']:(await git(['rev-parse','--verify','HEAD']).then(()=>true,()=>false)?['restore','--staged']:['rm','--cached','-f'])),'--',a.path,...(a.previousPath?[a.previousPath]:[])]}
-    else if(a.kind==='commit'){if(typeof a.message!=='string'||!a.message.trim())throw Error('Enter a commit message');args=['commit','-m',a.message]}
-    else if(a.kind==='fetch'||a.kind==='pull')args=a.kind==='pull'?['pull','--ff-only']:['fetch']
+    if(a.kind==='stage'||a.kind==='unstage') {
+      const files = [a.path, ...(a.previousPath == null || (!localGit && !a.previousPath) ? [] : [a.previousPath])]
+      for (const file of files) {
+        if (localGit) {
+          if (typeof file !== 'string' || !file || isAbsolute(file) || file.split('/').some(part => part === '..' || part === '.git') || file.startsWith('./') || file === '.') throw Error('Choose a file inside the project')
+        } else await safe(file, true)
+      }
+      const staged = a.kind === 'stage' ? ['add', '-A'] : (await git(['rev-parse', '--verify', 'HEAD']).then(() => true, () => false) ? ['restore', '--staged'] : ['rm', '--cached', '-f'])
+      args = [...staged, '--', ...files]
+    }
+    else if(a.kind==='commit'){if(typeof a.message!=='string'||!a.message.trim())throw Error('Enter a commit message');args=['commit','-m',localGit?a.message.trim():a.message]}
+    else if(a.kind==='fetch')args=localGit?['fetch','--all']:['fetch']
+    else if(a.kind==='pull')args=localGit?['pull','--ff-only','--no-rebase','--no-autostash','--no-recurse-submodules']:['pull','--ff-only']
     else if(a.kind==='push'){
       const branch=(await git(['symbolic-ref','--quiet','HEAD'])).trim(),name=branch.replace(/^refs\/heads\//,''),remotes=(await git(['remote'])).trim().split('\n').filter(Boolean)
       const configured=(await git(['config','--get',`branch.${name}.remote`]).catch(()=>'' )).trim(),remote=remotes.includes(configured)?configured:remotes.includes('origin')?'origin':remotes.length===1?remotes[0]:null
@@ -184,14 +204,30 @@ async function main() {
     }
     else if(['switchBranch','createBranch','renameBranch','deleteBranch'].includes(a.kind)){
       const name=a.name;if(typeof name!=='string'||name.startsWith('-'))throw Error('Enter a valid branch name')
-      const ref=`refs/${a.remote?'remotes':'heads'}/${name}`;await git(['check-ref-format',ref])
+      const ref=`refs/${a.kind==='switchBranch' && a.remote?'remotes':'heads'}/${name}`;await git(['check-ref-format',ref])
       if(a.kind==='switchBranch'){await git(['show-ref','--verify','--',ref]);args=['switch','--no-overwrite-ignore','--no-recurse-submodules',a.remote?'--track':'--no-guess',a.remote?ref:name]}
       else if(a.kind==='createBranch')args=['switch','--no-overwrite-ignore','--no-recurse-submodules','-c',name]
-      else {if(['main','master'].includes(name.toLowerCase()))throw Error('Protected branches cannot be renamed or deleted');if(a.kind==='deleteBranch')args=['branch','-d','--',name];else {if(typeof a.newName!=='string'||a.newName.startsWith('-'))throw Error('Enter a valid branch name');await git(['check-ref-format',`refs/heads/${a.newName}`]);args=['branch','-m','--',name,a.newName]}}
+      else {
+        const protectedNames = ['main', 'master']
+        if (localGit) {
+          const refs = await git(['for-each-ref', '--format=%(refname)%00%(symref)', 'refs/remotes'])
+          for (const line of refs.split('\n')) {
+            const [ref, target] = line.split('\0')
+            const prefix = ref.endsWith('/HEAD') && ref.slice(0, -4)
+            if (prefix && target?.startsWith(prefix)) protectedNames.push(target.slice(prefix.length))
+          }
+        }
+        if (protectedNames.some(protectedName => protectedName.toLowerCase() === name.toLowerCase())) throw Error('Protected branches cannot be renamed or deleted')
+        if (a.kind==='deleteBranch') args=['branch','-d','--',name]
+        else {if(typeof a.newName!=='string'||a.newName.startsWith('-'))throw Error('Enter a valid branch name');await git(['check-ref-format',`refs/heads/${a.newName}`]);args=['branch','-m','--',name,a.newName]}
+      }
     }
     else throw Error('Unsupported Git action')
     await git(args);return null
   }
   throw Error('Unsupported remote workspace operation')
 }
-try {console.log(JSON.stringify({result:await main()}))}catch(error){console.log(JSON.stringify({error:error.message}));process.exitCode=1}
+try {console.log(JSON.stringify({result:await main()}))}catch(error){
+  console.log(JSON.stringify({error:localGit ? error.stderr?.trim() || error.message : error.message}))
+  if (!localGit || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') process.exitCode=1
+}

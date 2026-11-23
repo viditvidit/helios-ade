@@ -14,7 +14,7 @@ export function localFolderAccess(base: WorkspaceAccess, project: string, folder
   const suffix = terminalFolderKey(folder)
   return {
     ...base, id: `local-checkout:${folder}`, label: () => "This computer",
-    invoke: async (command, args) => invoke(command, {
+    invoke: async (command, args) => (command === "project_git_action" ? base.invoke : invoke)(command, {
       ...args,
       ...(args.directory === project && { directory: folder }),
       ...(typeof args.sessionId === "string" && command.startsWith("terminal_") && { sessionId: `${args.sessionId}-${await suffix}` }),

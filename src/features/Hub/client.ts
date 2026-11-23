@@ -22,9 +22,12 @@ export class HubClient implements WorkspaceRunner {
   hosts: HostCatalog = { hosts: [], locations: [] }
   workspace: WorkspaceAccess = this.workspaceAccess()
   private deviceWorkspaces = new Map<string, WorkspaceAccess>()
+  private localInvoke: WorkspaceAccess["invoke"] = (command, args) => command === "project_git_action"
+    ? this.api("/project/git", { ...args, id: crypto.randomUUID() }, null)
+    : nativeInvoke(command, args)
   private localWorkspace: WorkspaceAccess = {
     id: "local-checkout", remote: () => false, label: () => "This computer", preview: async url => url,
-    invoke: nativeInvoke,
+    invoke: this.localInvoke,
   }
   computerName = (id: string) => this.hosts.hosts.find(host => host.id === id)?.name
   computers = async (projectId: string, checkHostId?: string): Promise<WorkspaceComputer[]> =>
@@ -113,7 +116,7 @@ export class HubClient implements WorkspaceRunner {
       const key = `delegation:${threadId}:${child.directory}`
       if (!this.deviceWorkspaces.has(key)) {
         this.deviceWorkspaces.set(key, child.computerId === "local"
-          ? { ...this.localWorkspace, id: key, invoke: (command, args) => nativeInvoke(command,
+          ? { ...this.localWorkspace, id: key, invoke: (command, args) => this.localInvoke(command,
             { ...args, ...(args.directory === child.projectDirectory && { directory: child.directory }) }) }
           : deviceWorkspace(this, { threadId, hostId: child.computerId }, child.computerId, key))
       }
@@ -183,7 +186,7 @@ export class HubClient implements WorkspaceRunner {
       return this.api<T>("/hosts/terminal/control",{...args,id:crypto.randomUUID()})
     }
     if(remote)return this.api<T>("/hosts/workspace",{...args,command,...(command==="project_git_action"?{id:crypto.randomUUID()}: {})})
-    return nativeInvoke<T>(command,args)
+    return this.localInvoke<T>(command,args)
   }
   private workspaceAccess(): WorkspaceAccess {
     return {
