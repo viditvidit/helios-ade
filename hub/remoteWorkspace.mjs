@@ -9,7 +9,51 @@ const input = JSON.parse(Buffer.from(process.argv[2] ?? process.argv[1], 'base64
 const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,maxBuffer:8*1024*1024,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',LC_ALL:'C'}})).stdout
 const git = (args) => run('git',['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',...args],input.directory)
 const ignored = new Set(['.git','node_modules','target','.venv','dist'])
-async function searchPaths(root, limit, directories = false) {
+const visible = name => !name.startsWith('.') && !ignored.has(name)
+async function ignoredPaths(root, entries) {
+  if (!entries.length) return new Set()
+  const request = execute('git', ['check-ignore', '-z', '--stdin'], {cwd:root, timeout:5000, maxBuffer:8*1024*1024})
+  request.child.stdin.on('error', () => {})
+  request.child.stdin.end(entries.map(({path, directory}) => './' + path + (directory ? '/' : '') + '\0').join(''))
+  const {stdout} = await request.catch(() => ({stdout:''}))
+  return new Set(stdout.split('\0').filter(path => path.startsWith('./')).map(path => path.slice(2).replace(/\/$/, '')))
+}
+
+async function mentionSearch(root, query, limit) {
+  let folders = [''], visited = 0
+  const matches = []
+  while (folders.length && visited < limit) {
+    const candidates = []
+    level: for (const folder of folders) {
+      const entries = await readdir(join(root, folder), {withFileTypes:true}).catch(error => {
+        if (!folder) throw error
+        return []
+      })
+      for (const entry of entries) {
+        if (!visible(entry.name) || !(entry.isFile() || entry.isDirectory())) continue
+        candidates.push({path: folder ? folder + '/' + entry.name : entry.name, directory: entry.isDirectory()})
+        if (candidates.length + visited === limit) break level
+      }
+    }
+    visited += candidates.length
+    folders = []
+    const excluded = await ignoredPaths(root, candidates)
+    for (const {path, directory} of candidates) {
+      if (excluded.has(path)) continue
+      if (directory) folders.push(path)
+      if (path.toLowerCase().includes(query)) matches.push({path, directory, line:null, excerpt:null})
+    }
+  }
+  const name = entry => entry.path.split('/').at(-1).toLowerCase()
+  matches.sort((a, b) => Number(b.directory) - Number(a.directory) ||
+    Number(name(b) === query) - Number(name(a) === query) ||
+    Number(name(b).startsWith(query)) - Number(name(a).startsWith(query)) || a.path.localeCompare(b.path))
+  let foldersFound = 0, filesFound = 0
+  const entries = matches.filter(match => match.directory ? ++foldersFound <= 100 : ++filesFound <= 100)
+  return {entries, limited:visited === limit || entries.length < matches.length}
+}
+
+async function searchPaths(root, limit) {
   const pending = ['']
   const paths = []
   let visited = 0
@@ -22,7 +66,7 @@ async function searchPaths(root, limit, directories = false) {
       if (++visited > limit) return { paths, limited: true }
       if (ignored.has(entry.name)) continue
       const path = folder ? folder + '/' + entry.name : entry.name
-      if (entry.isFile() || (directories && entry.isDirectory())) paths.push(path)
+      if (entry.isFile()) paths.push(path)
       if (entry.isDirectory()) pending.push(path)
     }
   }
@@ -66,7 +110,14 @@ async function main() {
     }
   }
   if(input.command==='context')return {directory:root,head:(await git(['rev-parse','HEAD'])).trim(),status:(await git(['status','--porcelain'])).slice(0,5000),diff:(await git(['diff','--stat'])).slice(0,3000)}
-  if(input.command==='project_files') {const entries=await readdir(await safe(input.path),{withFileTypes:true});return {entries:entries.filter(e=>e.name!=='.git').slice(0,500).map(e=>({name:e.name,directory:e.isDirectory(),ignored:['node_modules','target','.venv','dist'].includes(e.name)})),truncated:entries.length>500}}
+  if(input.command==='project_files') {
+    const directory = await safe(input.path)
+    const contents = await readdir(directory, {withFileTypes:true})
+    const entries = contents.filter(entry => input.visible === true
+      ? visible(entry.name) && (entry.isDirectory() || entry.isFile()) : entry.name !== '.git').slice(0,500)
+    const excluded = input.visible === true && await ignoredPaths(directory, entries.map(entry => ({path:entry.name, directory:entry.isDirectory()})))
+    return {entries:entries.map(entry => ({name:entry.name, directory:entry.isDirectory(), ignored:ignored.has(entry.name) || Boolean(excluded && excluded.has(entry.name))})), truncated:contents.length>500}
+  }
   if(input.command==='project_file') {
     await safe(input.path,true)
     if(input.staged){const t=await git(['show',':./'+input.path]);return {text:t.includes('\0')?null:t.slice(0,131072),truncated:t.length>131072}}
@@ -98,12 +149,15 @@ async function main() {
     if(typeof input.query!=='string'||input.query.length>1000)throw Error('Invalid search')
     const limit = input.contents ? 2000 : 16000
     const directories = input.directories === true && !input.contents
+    const query=input.query.toLowerCase()
+    if (directories && !input.paths) {
+      return query.trim() ? mentionSearch(root, query.trim(), limit) : {entries:[], limited:false}
+    }
     const collected = input.paths ? { paths: input.paths, limited: false }
-      : directories ? await searchPaths(root, limit, true)
       : await git(['ls-files','-co','--exclude-standard','-z','--','.'])
         .then(value => ({ paths: [...new Set(value.split('\0').filter(Boolean))], limited: false }), () => searchPaths(root, limit))
     const candidates = collected.paths
-    const entries=[],query=input.query.toLowerCase();let scanned=0
+    const entries=[];let scanned=0
     for(const path of candidates.slice(0,limit)) {
       scanned++;if(entries.length>=200)break
       if(!input.contents){

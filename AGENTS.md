@@ -90,7 +90,7 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 - List all registered projects in the sidebar. Keep groups collapsed by default and remember open groups and chat pins on the device. Show the project menu and new-session action on hover or focus. Put rename and folder actions in the three-dot menu and share the dialogs with project settings.
 - In the sidebar, replace a chat’s timestamp with the Helios activity mark while it or one of its side chats is running.
 - Keep unsent new-session drafts in the renderer's local view state. Register the chat with the hub when the user sends the first turn. Send attachments through the hub artifact store and honor the selected agent's media capabilities.
-- Scope provider commands and skill suggestions to the selected agent and its execution route. Offer Antigravity’s native `/plan` when the ACP command list omits it. Use `/side` for side chats and `/` for provider shortcuts and Codex skills. Search all project folders for file and folder `@mentions`, and keep the original computer, root, and path in the reference. A computer `@mention` opens the delegation flow.
+- Scope provider commands and skill suggestions to the selected agent and its execution route. Offer Antigravity’s native `/plan` when the ACP command list omits it. Use `/side` for side chats and `/` for provider shortcuts and Codex skills. Search all project roots for visible, non-ignored files and folders for `@mentions`. Show folders first and let their chevrons browse their contents. Keep the original computer, root, and path in the reference. A computer `@mention` opens the delegation flow.
 
 ## Repository map and READMEs
 
