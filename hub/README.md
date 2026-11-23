@@ -53,6 +53,10 @@ Device-owned SSH hosts run the same adapters locally. For browser OAuth loopback
 
 ## Runs, participants, and recovery
 
+The authenticated `GET /usage/limits` endpoint reads quota windows from each account’s owning runtime. Codex uses the account’s app-server `account/rateLimits/read` request. Antigravity CLI 1.1.11 and later uses the read-only `/usage` JSON command in the account’s existing profile. Device hubs serve their own accounts through `GET /device/usage/limits`. Reconnect older devices to load the current service. Cursor accounts return a dashboard state.
+
+The desktop first requests `/usage/limits?accounts=1` for the connection list without provider calls. It then requests individual quotas with `accountId`, allowing each account to render independently. The same filter is forwarded to device hubs. Codex supplies an opaque key derived from the signed-in user and ChatGPT workspace so multiple connections can share one usage row.
+
 The hub shares run admission, recovery, approvals, and workspace protection across the Codex and ACP adapters. Each user-visible chat can retain several native threads. Queued follow-ups persist with their original route and send in order after the preceding turn completes. They wait for a free run slot or a conflicting active run to finish. Stop or an uncertain outcome holds the queue until the user resumes or discards it. ACP-reported active children and background work remain correlated to the parent run. Team assignments use their existing dedicated workspace and patch review flow.
 
 
