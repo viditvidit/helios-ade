@@ -25,7 +25,7 @@ Open **Settings → Agents** and choose the computer where that account lives.
 | Cursor | Use the detected Cursor CLI login, or add a separate account with an API key. |
 | Antigravity | Add an account, install the managed CLI or set its executable path, then configure and complete sign-in. |
 
-Use **Check sign-in** or **Detect again** if models have yet to appear. [Detailed account setup and troubleshooting](accounts-and-models.md)
+Use **Check sign-in** if models have yet to appear. [Detailed account setup and troubleshooting](accounts-and-models.md)
 
 ## Open a project and send a turn
 
