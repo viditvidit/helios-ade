@@ -11,8 +11,10 @@ import { resolveReasoningEffort, type Model, type WorkspaceRunner } from "@/shar
 import type { DesktopState } from "../Sessions/workspaceState"
 import type { HubSnapshot, ProjectFolder, SavedProject } from "@/shared/hub"
 import { projectVisible, validateProjects } from "@/shared/hub"
+import { HubUsage } from "./usage"
 
 export class HubClient implements WorkspaceRunner {
+  readonly usage = new HubUsage((path, timeout) => this.api(path, undefined, AbortSignal.timeout(timeout)))
   models: Model[] = []
   modelCatalogReady = false
   hosts: HostCatalog = { hosts: [], locations: [] }
@@ -256,7 +258,7 @@ export class HubClient implements WorkspaceRunner {
     return this.restore(snapshot,local)
   }
   async catalog() {
-    const catalog = await this.api<Catalog>("/catalog")
+    const catalog = await this.api<Catalog>("/catalog").finally(() => this.usage.prefetch())
     if (catalog.version !== CATALOG_VERSION || !catalog.detection || !Array.isArray(catalog.accounts) || !Array.isArray(catalog.models) || !Array.isArray(catalog.removedAccounts)) {
       this.models = []
       this.modelCatalogReady = false
@@ -264,6 +266,7 @@ export class HubClient implements WorkspaceRunner {
     }
     this.models = catalog.models
     this.modelCatalogReady = true
+    this.usage.reconcile(catalog.accounts)
     return catalog
   }
   private async refreshRuntime() {
@@ -272,11 +275,24 @@ export class HubClient implements WorkspaceRunner {
     try {
       const cursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
       const update = await this.api<RuntimeView>(`/runtime?after=${cursor}`)
-      const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
-      for (const run of update.runs) runs.set(run.id, run)
-      this.runtime = { ...update, runs: [...runs.values()] }; this.connectionError = ""
+      this.applyRuntime(update)
+      this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
     finally { this.polling = false; for (const listener of this.listeners) listener(this.runtime.runs) }
+  }
+  private applyRuntime(update: RuntimeView) {
+    const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
+    const completedAccounts = new Set<string>()
+    for (const run of update.runs) {
+      const previous = runs.get(run.id)
+      if (previous && previous.sequence >= run.sequence) continue
+      runs.set(run.id, run)
+      if (run.state === "completed" && previous?.state !== "completed" && run.turn.providerKind !== "cursor") {
+        completedAccounts.add(run.accountId)
+      }
+    }
+    this.runtime = { ...this.runtime, ...update, runs: [...runs.values()] }
+    if (completedAccounts.size) this.usage.afterResponses(completedAccounts)
   }
   subscribe = (listener: (runs: RunView[]) => void) => {
     this.listeners.add(listener)
@@ -303,7 +319,7 @@ export class HubClient implements WorkspaceRunner {
     const serviceTier = model?.supportsFast && request.fast !== undefined ? request.fast ? "priority" : "default" : undefined
     const input = { id: request.turnId, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
     const view = await this.api<RuntimeView>("/runs", input)
-    this.runtime = { ...this.runtime, ...view }
+    this.applyRuntime(view)
     return new Promise<void>((resolve, reject) => {
       const receive = (runs: RunView[]) => {
         const run = runs.find(r => r.id === input.id)
@@ -318,7 +334,7 @@ export class HubClient implements WorkspaceRunner {
       const unsubscribe = this.subscribe(receive)
       options.signal.addEventListener("abort", stop, { once: true })
       if (options.signal.aborted) stop()
-      receive(view.runs)
+      receive(this.runtime.runs)
     })
   }
 

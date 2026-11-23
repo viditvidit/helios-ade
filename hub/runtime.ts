@@ -32,8 +32,10 @@ import { attachmentInputs, readChatAttachment } from "./chatAttachments.ts"
 import { validateChatAttachments } from "../src/shared/chatAttachments.ts"
 import { codexPermissions } from "../src/shared/runner.ts"
 import { AgentSetup } from "./agentSetup.ts"
-import type { Frame } from "./codex.ts"
+import type { CodexAccountRead, Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
+import type { UsageAccount } from "../src/shared/usage.ts"
+import { antigravityUsageLimits, codexUsageAccountKey, codexUsageLimits, supportsAntigravityUsage } from "./usageLimits.ts"
 import { activeRun, antigravityPlanCommand, itemParts, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
@@ -188,6 +190,70 @@ export class Runtime {
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
   }
   view(after = 0): RuntimeView { return { queued: this.followUps.view(), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request: _request, items: _items, runtimePid: _pid, dispatched: _dispatched, context: _context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, ...run }) => run), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
+  usageAccounts(): UsageAccount[] {
+    const local = this.accounts().map(account => this.usageAccount(account, account.providerKind === "cursor" ? "dashboard" : "checking"))
+    const remote = this.devices?.catalog().devices.flatMap(device => device.accounts.map(account => this.usageAccount(account,
+      device.status !== "connected" ? "unavailable" : account.providerKind === "cursor" ? "dashboard" : "checking"))) ?? []
+    return [...local, ...remote]
+  }
+  async usage(includeDevices = true, accountId?: string): Promise<UsageAccount[]> {
+    const matches = (account: AccountView) => accountId === undefined || account.id === accountId
+    const local = this.accounts().filter(matches).map(account => this.readAccountUsage(account))
+    const devices = includeDevices ? this.devices : undefined
+    const remote = devices?.catalog().devices.map(async device => {
+      const accounts = device.accounts.filter(matches)
+      let limits: UsageAccount[] = []
+      if (device.status === "connected" && accounts.some(account => account.providerKind !== "cursor")) {
+        const nativeAccount = accountId === undefined ? undefined : accountDevice(accountId)?.accountId
+        const query = nativeAccount ? `?${new URLSearchParams({ accountId: nativeAccount })}` : ""
+        try { limits = await devices.call<UsageAccount[]>(device.hostId, `/device/usage/limits${query}`) }
+        catch { /* Keep the device’s accounts visible with an unavailable state. */ }
+      }
+      const byId = new Map(limits.map(account => [deviceAccount(device.hostId, account.id), account]))
+      const connected = devices!.connection(device.hostId).status === "connected"
+      return accounts.map(account => {
+        const current = byId.get(account.id)
+        const entry = this.usageAccount(account, connected && account.providerKind === "cursor" ? "dashboard" : "unavailable")
+        return current ? { ...entry, accountKey: current.accountKey, limits: current.limits, status: current.status } : entry
+      })
+    }) ?? []
+    const [accounts, deviceAccounts] = await Promise.all([Promise.all(local), Promise.all(remote)])
+    return [...accounts, ...deviceAccounts.flat()]
+  }
+  private usageAccount(account: AccountView, status: UsageAccount["status"]): UsageAccount {
+    return { id: account.id, name: account.name, provider: account.providerKind ?? "codex", computer: account.hostName ?? "This computer",
+      accountKey: account.usageAccountKey, status, limits: [] }
+  }
+  private async readAccountUsage(account: AccountView): Promise<UsageAccount> {
+    if (account.providerKind === "cursor") return this.usageAccount(account, "dashboard")
+    if (this.logins.has(account.id) || this.agentSetup.signingIn(account.id)) return this.usageAccount(account, "sign-in")
+    try {
+      let limits: UsageAccount["limits"]
+      if (isAcp(account)) {
+        if (account.authMethod === "gemini-api-key" || account.authMethod === "agent-platform") return this.usageAccount(account, "not-reported")
+        const cli = await this.agentSetup.prepare(account)
+        if (!supportsAntigravityUsage(cli.version)) return this.usageAccount(account, "update-required")
+        limits = await antigravityUsageLimits(cli)
+      } else {
+        const deadline = Date.now() + 15_000
+        const rpc = await this.process(account.id)
+        const auth = await rpc.inspect<CodexAccountRead>("account/read", {}, deadline)
+        if (!auth.account) return this.usageAccount(account, "sign-in")
+        if (auth.account.type === "apiKey" || auth.account.type === "apikey") return this.usageAccount(account, "not-reported")
+        account.usageAccountKey = codexUsageAccountKey(auth)
+        const quota = await rpc.inspect<{ accountId?: string | null }>("account/rateLimits/read", {}, deadline)
+        const routedWorkspace = auth.workspaceRouting?.chatgptAccountId
+        if (routedWorkspace && quota.accountId && routedWorkspace !== quota.accountId) {
+          return this.usageAccount({ ...account, usageAccountKey: undefined }, "unavailable")
+        }
+        account.usageAccountKey = codexUsageAccountKey(auth, quota.accountId ?? undefined)
+        limits = codexUsageLimits(quota)
+      }
+      return { ...this.usageAccount(account, limits.length ? "ready" : "not-reported"), limits }
+    } catch {
+      return this.usageAccount(account, "unavailable")
+    }
+  }
   accounts(includeRemoved = false): AccountView[] {
     return this.store.db.prepare("SELECT a.id,a.name,s.home,c.kind,c.binary,c.method,c.project,c.location,c.key_saved FROM accounts a LEFT JOIN account_sources s ON s.account_id=a.id LEFT JOIN agent_accounts c ON c.account_id=a.id WHERE (? OR a.id NOT IN (SELECT account_id FROM removed_accounts)) ORDER BY s.home IS NULL,a.rowid").all(includeRemoved ? 1 : 0)
       .map(a => ({ id: String(a.id), name: String(a.name), providerKind: a.kind === "cursor" || a.kind === "antigravity" ? a.kind : "codex", binary: a.binary ? String(a.binary) : undefined, authMethod: string(a.method), cloudProject: string(a.project), cloudLocation: string(a.location), keySaved: Boolean(a.key_saved), home: a.home ? String(a.home) : join(this.directory, "accounts", String(a.id)), source: a.home || (a.kind === "cursor" && !a.key_saved) ? "detected" : "managed" }))
@@ -367,9 +433,10 @@ export class Runtime {
     const deadline = Date.now() + 20_000
     try {
       const rpc = await this.process(account.id)
-      const auth = await rpc.inspect<{ account: { email?: string; type: string; planType?: string } | null }>("account/read", {}, deadline)
+      const auth = await rpc.inspect<CodexAccountRead>("account/read", {}, deadline)
       if (!auth.account) { account.authRequired = true; return available }
       account.identity = auth.account.email ?? auth.account.type
+      account.usageAccountKey = codexUsageAccountKey(auth)
       account.capabilities = this.adapter(account.providerKind).capabilities
       if (!codexAtLeast(rpc.version, MIN_CODEX_TURN_VERSION)) {
         account.error = `Codex ${rpc.version} can be inspected but managed turns require ${MIN_CODEX_TURN_VERSION} or later`
