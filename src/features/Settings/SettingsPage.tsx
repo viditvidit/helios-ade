@@ -20,6 +20,7 @@ import { ModelPicker } from "@/components/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { SettingRow } from "./SettingRow"
+import { UsagePage } from "@/features/Usage"
 
 export type SettingsPanels = Partial<Record<"agent" | "devices" | "connections" | "imports" | "project", ReactNode>>
 const themes = [
@@ -120,7 +121,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
       </header>
       <TabsList aria-label="Settings sections" className="settings-nav" variant="navigation">
         {settingsSections.map(({ id, title }, index) => (
-          <TabsTrigger key={id} value={id} aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`}>{title}</TabsTrigger>
+          <TabsTrigger key={id} value={id} data-usage-tab={id === "usage" || undefined} aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`}>{title}</TabsTrigger>
         ))}
       </TabsList>
       <ScrollEdges label="Settings" viewportClassName="settings-page" bottom={false}>
@@ -201,6 +202,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
               {id === "general" && <div className="settings-actions">
                 <Button variant="outline" size="sm" onClick={reset}>Restore defaults</Button>
               </div>}
+              {id === "usage" && <UsagePage usage={runner?.usage} />}
             </TabsContent>
           ))}
         </div>

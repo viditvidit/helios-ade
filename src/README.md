@@ -9,6 +9,7 @@ The React renderer composes the desktop shell and owns the workspace UI. [`main.
 | [Sessions](features/Sessions/README.md) | Project and chat state, tabs, and local persistence. |
 | [Settings](features/Settings/README.md) | Settings navigation and desktop preferences. |
 | [Terminal](features/Terminal/README.md) | Shell dock, input, and output. |
+| [Usage](features/Usage/README.md) | Comparison of remaining subscription limits and reset times across agents. |
 | [Workbench](features/Workbench/README.md) | Files, Git changes, search, and browser preview. |
 
 `components/ui` contains the UI primitives. Reusable Helios controls live in `components`. `shared` holds the runner contract, cross-feature types, and preferences. `styles` owns the theme and global styles. Use the owning feature's existing `index.ts` when it exposes the needed symbol.
