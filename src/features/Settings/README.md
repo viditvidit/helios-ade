@@ -4,6 +4,8 @@
 
 **General → Show agent-native threads** defaults to off. Enable it to show linked source-only chats in the sidebar, Spotlight, and side-chat menus. Chats with Helios-run turns stay visible.
 
-[ProjectsSettings](ProjectsSettings.tsx) lists registered projects. Open a project to find folders grouped by computer. The sidebar project's three-dot menu shares the rename and **Add folders** dialogs with Settings. Choose multiple local folders or enter remote paths, review the selection, then add them to the project. In **Agents**, select a computer, then choose an account and model or inherit the app default. Editing the display name keeps the project identity. Removing a registration hides the project and keeps its folders and saved chats.
+**Usage** opens the [agent usage page](../Usage/README.md) with the hub client’s cached quota data. The refresh icon checks all accounts on demand.
+
+[ProjectsSettings](ProjectsSettings.tsx) lists registered projects. Open a project to find folders grouped by computer. **Add project** opens the same project dialog as the sidebar. Choose local folders and browse or enter paths on connected SSH devices in one selection. The sidebar project’s three-dot menu shares the rename and **Add folders** dialogs with Settings. In **Agents**, select a computer, then choose an account and model or inherit the app default. Editing the display name keeps the project identity. Removing a registration hides the project and keeps its folders and saved chats.
 
 The [settings sections](sections.ts) also supply destinations for the command palette, which shows matching commands above chats. Type a page name or a theme to navigate or change appearance.

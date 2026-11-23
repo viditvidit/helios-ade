@@ -6,6 +6,7 @@ export const settingsSections = [
   { id: "imports", title: "Imports", description: "Bring existing coding-agent conversations into your workspace." },
   { id: "browser", title: "Browser", description: "Set preferences for the embedded preview." },
   { id: "project", title: "Projects", description: "Manage projects and their folders." },
+  { id: "usage", title: "Usage", description: "See what’s left in each agent’s usage windows and when they reset." },
 ] as const
 
 export type SettingsSection = typeof settingsSections[number]["id"]

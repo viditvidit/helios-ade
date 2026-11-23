@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { realpath, stat } from 'node:fs/promises'
+import { opendir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Store } from './store.ts'
@@ -34,6 +34,8 @@ export class DeviceService {
   async admit(input: DeviceRun) {
     if (!input || typeof input.context !== 'string' || input.context.length > 2_000_000 || typeof input.coordinatorId !== 'string' || !/^[\w-]{1,120}$/.test(input.request?.id) || !/^[\w-]{1,120}$/.test(input.request?.participantId ?? '') || typeof input.participantName !== 'string' || !input.participantName.trim() || input.participantName.length > 80) throw new Error('Invalid device run')
     if (input.parentRunId !== undefined && !/^[\w-]{1,120}$/.test(input.parentRunId)) throw new Error('Invalid parent run')
+    if (typeof input.request.threadId !== 'string' || !/^[\w-]{1,120}$/.test(input.request.threadId)) throw new Error('Invalid chat identity')
+    if (input.parentThreadId !== undefined && (input.sideChat !== true || typeof input.parentThreadId !== 'string' || !/^[\w-]{1,120}$/.test(input.parentThreadId) || input.parentThreadId === input.request.threadId)) throw new Error('Invalid side chat parent')
     if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')
     const old = this.store.db.prepare('SELECT digest FROM device_admissions WHERE id=?').get(input.request.id)
@@ -72,7 +74,11 @@ export class DeviceService {
       this.store.db.exec('COMMIT')
     } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
     // The admission is durable before Runtime can launch anything. An interrupted admission is never retried automatically.
-    return this.runtime.start({ ...input.request, threadId }, undefined, input.context, input.sideChat === true, input.parentRunId)
+    // Device threads are per participant. Side chat relationships follow the coordinator's chats.
+    const rootId = JSON.stringify([input.coordinatorId, input.parentThreadId ?? input.request.threadId])
+    return this.runtime.start({ ...input.request, threadId }, {
+      injectedContext: input.context, deviceChat: { rootId, sideChat: input.sideChat === true }, parentRunId: input.parentRunId,
+    })
   }
   poll(after: number): DevicePoll {
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid device cursor')
@@ -113,12 +119,23 @@ export class DeviceService {
     throw new Error('Invalid device action')
   }
   async workspace(input: { id?: string; command: string; directory: string; workerId?: string; workspace?: string; base?: string; patch?: string; worktreeBranch?: boolean }) {
-    const path = input.command === 'verify' && typeof input.directory === 'string' && input.directory.startsWith('~/') ? join(homedir(), input.directory.slice(2)) : input.directory
-    if (typeof path !== 'string' || !path.startsWith('/')) throw new Error('Use an absolute device workspace path')
+    const readFolder = input.command === 'verify' || input.command === 'listFolders'
+    const path = readFolder && typeof input.directory === 'string' && input.directory.startsWith('~/') ? join(homedir(), input.directory.slice(2)) : input.directory
+    if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) throw new Error('Use an absolute device workspace path')
     const directory = await realpath(path)
     if (input.command === 'verify') {
       if (!(await stat(directory)).isDirectory()) throw new Error('Choose an existing directory')
       return { directory }
+    }
+    if (input.command === 'listFolders') {
+      const folders: string[] = []
+      let truncated = false
+      for await (const entry of await opendir(directory)) {
+        if (!entry.isDirectory()) continue
+        if (folders.length === 200) { truncated = true; break }
+        folders.push(entry.name)
+      }
+      return { directory, folders: folders.sort((a, b) => a.localeCompare(b)), truncated }
     }
     if (this.locks.has(directory)) throw new Error('Device workspace operation in progress')
     this.locks.add(directory)

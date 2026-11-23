@@ -8,11 +8,13 @@ import type { DeviceCatalog } from "@/shared/devices"
 import type { Catalog, RunView, RuntimeView } from "@/shared/runtime"
 import { activeRun, CATALOG_VERSION } from "@/shared/runtime"
 import { resolveReasoningEffort, type Model, type WorkspaceRunner } from "@/shared/runner"
-import type { DesktopState } from "../Sessions/workspaceState"
-import type { HubSnapshot, ProjectFolder, SavedProject } from "@/shared/hub"
-import { projectVisible, validateProjects } from "@/shared/hub"
+import { projectKey, type DesktopState } from "../Sessions/workspaceState"
+import type { HubSnapshot, ProjectFolderListing, SavedProject } from "@/shared/hub"
+import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
+import { HubUsage } from "./usage"
 
 export class HubClient implements WorkspaceRunner {
+  readonly usage = new HubUsage((path, timeout) => this.api(path, undefined, AbortSignal.timeout(timeout)))
   models: Model[] = []
   modelCatalogReady = false
   hosts: HostCatalog = { hosts: [], locations: [] }
@@ -23,34 +25,36 @@ export class HubClient implements WorkspaceRunner {
     invoke: nativeInvoke,
   }
   computerName = (id: string) => this.hosts.hosts.find(host => host.id === id)?.name
-  computers = async (directory: string): Promise<WorkspaceComputer[]> => {
-    await this.queue
-    const [devices] = await Promise.all([this.api<DeviceCatalog>("/devices"), this.refreshHosts()])
-    const folders = this.identities.get(directory)?.folders ?? []
-    const result: WorkspaceComputer[] = [{ id: "local", name: "This computer", directory, kind: "local", available: true,
-      folders: [directory, ...folders.filter(folder => folder.hostId === "local").map(folder => folder.directory)].filter(Boolean) }]
-    for (const host of this.hosts.hosts) {
-      const projects: NonNullable<WorkspaceComputer["projects"]> = {}
-      for (const [local, identity] of this.identities) {
-        const location = devices.workspaces.find(l => l.projectId === identity.id && l.hostId === host.id)
-        const path = location?.directory ?? identity.folders?.find(folder => folder.hostId === host.id)?.directory
-        if (path) projects[local] = { directory: path, kind: "device" }
-      }
-      const checkout = projects[directory]
-      result.push({ id: host.id, name: host.name, available: devices.devices.some(device => device.hostId === host.id && device.status === "connected"),
-        kind: checkout?.kind ?? "device", directory: checkout?.directory ?? "", projects,
-        folders: [...new Set([checkout?.directory ?? "", ...folders.filter(folder => folder.hostId === host.id).map(folder => folder.directory)].filter(Boolean))] })
+  computers = async (projectId: string, checkHostId?: string): Promise<WorkspaceComputer[]> => {
+    const catalogPath = checkHostId ? "/devices?check=1&hostId=" + encodeURIComponent(checkHostId) : "/devices"
+    const [devices] = await Promise.all([this.api<DeviceCatalog>(catalogPath), this.refreshHosts()])
+    const project = this.identities.get(projectId)
+    const hosts = new Map(this.hosts.hosts.map(host => [host.id, host.name]))
+    const mapped = devices.workspaces.filter(folder => folder.projectId === project?.id)
+    for (const folder of [...(project ? [project, ...project.folders ?? []] : []), ...mapped]) {
+      if (folder.hostId !== "local" && !hosts.has(folder.hostId)) hosts.set(folder.hostId, folder.hostId)
     }
-    return result
+    const computer = (hostId: string, name: string, available: boolean): WorkspaceComputer => {
+      const folders = [...new Set([
+        ...(project?.hostId === hostId ? [project.directory] : []),
+        ...mapped.filter(folder => folder.hostId === hostId).map(folder => folder.directory),
+        ...(project?.folders ?? []).filter(folder => folder.hostId === hostId).map(folder => folder.directory),
+      ])]
+      return { id: hostId, name, directory: folders[0] ?? "", available, folders, projectId: project?.id,
+        projectDirectory: project?.directory, kind: hostId === "local" ? "local" : "device" }
+    }
+    return [computer("local", "This computer", true), ...[...hosts].map(([id, name]) =>
+      computer(id, name, devices.devices.some(device => device.hostId === id && device.status === "connected")))]
   }
   async verifyProjectFolder(hostId: string, directory: string) {
     return (await this.api<{ directory: string }>("/project/folder", { hostId, directory }, AbortSignal.timeout(65_000))).directory
   }
-  async addProjectToDevice(directory: string, hostId: string, destination: string) {
+  listProjectFolders = (hostId: string, directory: string) =>
+    this.api<ProjectFolderListing>("/project/folder", { hostId, directory, list: true }, AbortSignal.timeout(65_000))
+  async addProjectToDevice(projectId: string, hostId: string, destination: string) {
     await this.queue
-    const projectId = this.identities.get(directory)?.id
-    if (!projectId) throw new Error("Save this project in the hub before adding a device.")
-    return this.api("/devices/setup-project", { projectId, hostId, directory: destination }, AbortSignal.timeout(190_000))
+    if (!this.identities.has(projectId)) throw new Error("Save this project in the hub before adding a device.")
+    return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination }, AbortSignal.timeout(190_000))
   }
   remoteExecutionHost = (_directory: string, threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
     const runs = this.runtime.runs.filter(run => run.threadId === threadId && (!participantId || run.participantId === participantId))
@@ -81,19 +85,20 @@ export class HubClient implements WorkspaceRunner {
     const current = runs.find(run => activeRun(run.state) && !run.assignmentId)
     const last = runs.at(-1)
     const recorded = current ?? (participantId || !modelId ? last : runs.filter(run => run.accountId === modelId.split("/")[0]).at(-1))
-    const account = modelId?.split("/")[0] ?? last?.accountId ?? this.models[0]?.id.split("/")[0]
+    const account = modelId?.split("/")[0] ?? last?.accountId
     const hostId = current ? current.hostId ?? current.runtimeHostId : accountDevice(account ?? recorded?.accountId ?? "")?.hostId
-    const computers = await this.computers(directory)
+    const project = this.identities.get(this.threadProjects.get(threadId) ?? "")
     const child = this.delegations.views().find(task => task.child.id === threadId)
-    const target = computers.find(computer => computer.id === (child?.computerId ?? hostId ?? "local"))
-    if (!target) throw new Error("The parent agent’s computer is unavailable.")
-    if (child) return { ...target, directory: child.directory }
-    const previous = recorded?.runtimeHostId === (target.id === "local" ? undefined : target.id) ? recorded : undefined
-    const project = this.identities.get(directory)
     const source = project?.sources?.[threadId]
+    const targetId = child?.computerId ?? hostId ?? (recorded || modelId ? "local" : source?.sourceHost ?? project?.hostId) ?? "local"
+    const computers = await this.computers(project?.id ?? "")
+    const target = computers.find(computer => computer.id === targetId)
+    if (!target) throw new Error("The parent agent’s computer is unavailable.")
+    if (child) return { ...target, directory: child.directory, projectFolder: child.directory }
+    const previous = recorded?.runtimeHostId === (target.id === "local" ? undefined : target.id) ? recorded : undefined
     const folder = previous?.executionDirectory ?? (source?.sourceHost === target.id ? source?.sourceDirectory : undefined) ?? target.directory
     return { ...target, directory: folder, projectDirectory: directory,
-      projectFolder: folder && (target.id !== "local" || folder !== directory) ? folder : undefined,
+      projectFolder: folder || undefined,
       available: target.available && !!folder && (target.folders?.includes(folder) ?? false) }
   }
   workspaceFor = (threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
@@ -119,7 +124,7 @@ export class HubClient implements WorkspaceRunner {
       const source = saved ? this.identities.get(saved)?.sources?.[threadId] : undefined
       localFolder = recorded && !recorded.hostId ? recorded.executionDirectory : source?.sourceHost === "local" ? source.sourceDirectory : undefined
     }
-    const project = computer?.projectDirectory ?? saved
+    const project = computer?.projectDirectory ?? (saved ? this.identities.get(saved)?.directory : undefined)
     if (localFolder && project && localFolder !== project) {
       const key = `local-checkout:${project}:${localFolder}`
       if (!this.deviceWorkspaces.has(key)) this.deviceWorkspaces.set(key, localFolderAccess(this.localWorkspace, project, localFolder))
@@ -139,8 +144,8 @@ export class HubClient implements WorkspaceRunner {
       return this.deviceWorkspaces.get(key)!
     }
     if (!hostId) return this.workspace
-    const key = computer ? `${threadId}:checkout:${hostId}:${computer.directory}` : `${threadId}:${participantId ?? ""}:${hostId}:${previous?.executionDirectory ?? "project"}`
-    if (!this.deviceWorkspaces.has(key)) this.deviceWorkspaces.set(key, deviceWorkspace(this, computer ? { threadId, hostId, projectFolder: computer.projectFolder, projectDirectory: computer.projectDirectory } : { threadId, participantId, modelId }, hostId, key))
+    const key = computer ? `${threadId}:checkout:${computer.projectId ?? saved}:${hostId}:${computer.directory}` : `${threadId}:${participantId ?? ""}:${hostId}:${previous?.executionDirectory ?? "project"}`
+    if (!this.deviceWorkspaces.has(key)) this.deviceWorkspaces.set(key, deviceWorkspace(this, computer ? { threadId, hostId, projectFolder: computer.projectFolder, projectDirectory: computer.projectDirectory, projectId: computer.projectId } : { threadId, participantId, modelId }, hostId, key))
     return this.deviceWorkspaces.get(key)!
   }
   private remoteTerminals = new Set<string>()
@@ -256,7 +261,7 @@ export class HubClient implements WorkspaceRunner {
     return this.restore(snapshot,local)
   }
   async catalog() {
-    const catalog = await this.api<Catalog>("/catalog")
+    const catalog = await this.api<Catalog>("/catalog").finally(() => this.usage.prefetch())
     if (catalog.version !== CATALOG_VERSION || !catalog.detection || !Array.isArray(catalog.accounts) || !Array.isArray(catalog.models) || !Array.isArray(catalog.removedAccounts)) {
       this.models = []
       this.modelCatalogReady = false
@@ -264,6 +269,7 @@ export class HubClient implements WorkspaceRunner {
     }
     this.models = catalog.models
     this.modelCatalogReady = true
+    this.usage.reconcile(catalog.accounts)
     return catalog
   }
   private async refreshRuntime() {
@@ -272,11 +278,24 @@ export class HubClient implements WorkspaceRunner {
     try {
       const cursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
       const update = await this.api<RuntimeView>(`/runtime?after=${cursor}`)
-      const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
-      for (const run of update.runs) runs.set(run.id, run)
-      this.runtime = { ...update, runs: [...runs.values()] }; this.connectionError = ""
+      this.applyRuntime(update)
+      this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
     finally { this.polling = false; for (const listener of this.listeners) listener(this.runtime.runs) }
+  }
+  private applyRuntime(update: RuntimeView) {
+    const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
+    const completedAccounts = new Set<string>()
+    for (const run of update.runs) {
+      const previous = runs.get(run.id)
+      if (previous && previous.sequence >= run.sequence) continue
+      runs.set(run.id, run)
+      if (run.state === "completed" && previous?.state !== "completed" && run.turn.providerKind !== "cursor") {
+        completedAccounts.add(run.accountId)
+      }
+    }
+    this.runtime = { ...this.runtime, ...update, runs: [...runs.values()] }
+    if (completedAccounts.size) this.usage.afterResponses(completedAccounts)
   }
   subscribe = (listener: (runs: RunView[]) => void) => {
     this.listeners.add(listener)
@@ -289,9 +308,9 @@ export class HubClient implements WorkspaceRunner {
   }
   steer: NonNullable<WorkspaceRunner["steer"]> = async input => { await this.api("/steer", input); await this.refreshRuntime() }
   async stop(threadId: string) { await this.api("/stop", { threadId }); await this.refreshRuntime() }
-  skills: NonNullable<WorkspaceRunner["skills"]> = async (threadId, modelId, computerId, projectFolder, projectDirectory) => {
+  skills: NonNullable<WorkspaceRunner["skills"]> = async (threadId, modelId, computerId, projectFolder, projectId) => {
     await this.queue
-    return this.api("/skills", { threadId, modelId, computerId, projectFolder, projectDirectory })
+    return this.api("/skills", { threadId, modelId, computerId, projectFolder, projectId })
   }
   run: WorkspaceRunner["run"] = async (request, options) => {
     await this.queue
@@ -303,7 +322,7 @@ export class HubClient implements WorkspaceRunner {
     const serviceTier = model?.supportsFast && request.fast !== undefined ? request.fast ? "priority" : "default" : undefined
     const input = { id: request.turnId, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
     const view = await this.api<RuntimeView>("/runs", input)
-    this.runtime = { ...this.runtime, ...view }
+    this.applyRuntime(view)
     return new Promise<void>((resolve, reject) => {
       const receive = (runs: RunView[]) => {
         const run = runs.find(r => r.id === input.id)
@@ -318,7 +337,7 @@ export class HubClient implements WorkspaceRunner {
       const unsubscribe = this.subscribe(receive)
       options.signal.addEventListener("abort", stop, { once: true })
       if (options.signal.aborted) stop()
-      receive(view.runs)
+      receive(this.runtime.runs)
     })
   }
 
@@ -351,15 +370,16 @@ export class HubClient implements WorkspaceRunner {
   }
 
   private queue: Promise<void> = Promise.resolve()
-  private identities = new Map<string, { id: string; workspaceId: string; folders?: ProjectFolder[]; sources?: Record<string, ImportInfo> }>()
+  private identities = new Map<string, Omit<SavedProject, "sessions"> & { sources?: Record<string, ImportInfo> }>()
   private threadProjects = new Map<string, string>()
   private rememberProject(project: SavedProject) {
     const sources: Record<string, ImportInfo> = {}
     for (const thread of project.sessions) {
-      this.threadProjects.set(thread.id, project.directory)
+      this.threadProjects.set(thread.id, project.id)
       if (thread.importInfo) sources[thread.id] = thread.importInfo
     }
-    this.identities.set(project.directory, { id: project.id, workspaceId: project.workspaceId, folders: project.folders, sources })
+    const { sessions: _sessions, ...info } = project
+    this.identities.set(project.id, { ...info, sources })
   }
   private token: string
   constructor(token: string, private readonly port = 1421) { this.token = token }
@@ -381,12 +401,11 @@ export class HubClient implements WorkspaceRunner {
   }
   private projectData(state: DesktopState): SavedProject[] {
     return state.projects.map(p => {
-      let identity = this.identities.get(p.directory)
-      if (!identity) {
-        identity = { id: p.id ?? crypto.randomUUID(), workspaceId: p.workspaceId ?? crypto.randomUUID() }
-        this.identities.set(p.directory, identity)
-      }
-      return { id: identity.id, workspaceId: identity.workspaceId, hostId: "local", directory: p.directory, registration: p.registration, name: p.name, folders: p.folders, agentDefaults: p.agentDefaults, sessions: p.sessions.map(t => ({
+      const hostId = p.hostId ?? "local"
+      const identity = p.id ? this.identities.get(p.id) : [...this.identities.values()].find(project => sameProjectFolder(project, { hostId, directory: p.directory }))
+      const id = p.id ?? identity?.id ?? crypto.randomUUID()
+      const workspaceId = p.workspaceId ?? identity?.workspaceId ?? crypto.randomUUID()
+      return { id, workspaceId, hostId, directory: p.directory, registration: p.registration, name: p.name, folders: p.folders, agentDefaults: p.agentDefaults, sessions: p.sessions.map(t => ({
         id: t.id, title: t.title, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
@@ -401,7 +420,7 @@ export class HubClient implements WorkspaceRunner {
     const existingIds = new Set(snapshot.projects.flatMap(p => p.sessions.map(s => s.id)))
     const projects = snapshot.projects.map(p => ({ ...p, sessions: [...p.sessions] }))
     for (const p of imported) {
-      const target = projects.find(candidate => candidate.directory === p.directory)
+      const target = projects.find(candidate => sameProjectFolder(candidate, p))
       const sessions = p.sessions.filter(s => !existingIds.has(s.id))
       if (target) target.sessions.push(...sessions)
       else projects.push({ ...p, sessions })
@@ -417,11 +436,19 @@ export class HubClient implements WorkspaceRunner {
   }
   private restore(snapshot: HubSnapshot, local: DesktopState) {
     for (const project of snapshot.projects) this.rememberProject(project)
-    const restored: DesktopState = { ...local, directory: snapshot.projects.some(project => project.directory === local.directory && projectVisible(project)) ? local.directory : snapshot.projects.find(project => projectVisible(project))?.directory, projects: snapshot.projects.map(p => {
-      const view = local.projects.find(v => v.directory === p.directory)
+    const keys = new Map<string, string>()
+    const projects = snapshot.projects.map(p => {
+      const view = local.projects.find(v => v.id === p.id || sameProjectFolder({ hostId: v.hostId ?? "local", directory: v.directory }, p))
+      if (view) keys.set(projectKey(view), p.id)
       return { ...p, tabs: view?.tabs.filter(id => p.sessions.some(t => t.id === id)) ?? [], active: view?.active,
         sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, parentThreadId: t.parentThreadId, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
-    }) }
+    })
+    const selected = local.projectId && keys.get(local.projectId)
+    const restored: DesktopState = { ...local, projects,
+      projectId: projects.find(project => project.id === selected && projectVisible(project))?.id ?? projects.find(projectVisible)?.id,
+      draftProjectId: local.draftProjectId ? keys.get(local.draftProjectId) : undefined,
+      newDrafts: local.newDrafts && Object.fromEntries(Object.entries(local.newDrafts).map(([id, draft]) => [keys.get(id) ?? id, draft])),
+    }
     this.previous = JSON.stringify(this.projectData(restored))
     return restored
   }

@@ -5,6 +5,11 @@ import { delimiter, dirname, isAbsolute } from "node:path"
 import { promisify } from "node:util"
 
 export type Frame = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: { message: string; code?: number } }
+export type CodexAccountRead = {
+  account: { type: string; email?: string | null; planType?: string } | null
+  userId?: string | null
+  workspaceRouting?: { chatgptAccountId?: string } | null
+}
 export const CODEX_VERSION = "0.171.0"
 export function codexAtLeast(version: string, minimum: string) {
   const parts = version.split(".").map(Number)
@@ -78,7 +83,7 @@ export class Codex {
     })
   }
   async request<T>(method: string, params: Record<string, unknown> = {}): Promise<T> { await this.ready; return this.call(method, params) as Promise<T> }
-  async inspect<T>(method: "account/read" | "model/list" | "thread/read" | "skills/list", params: Record<string, unknown>, deadline: number): Promise<T> {
+  async inspect<T>(method: "account/read" | "model/list" | "thread/read" | "skills/list" | "account/rateLimits/read", params: Record<string, unknown>, deadline: number): Promise<T> {
     await this.ready
     const remaining = deadline - Date.now()
     if (remaining <= 0) throw new Error("Account check timed out. Choose Detect again to retry.")

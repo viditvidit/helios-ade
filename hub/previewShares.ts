@@ -27,24 +27,25 @@ export class PreviewShares {
   private store: Store
   constructor(hosts: Hosts, store: Store) { this.hosts = hosts; this.store = store }
 
-  list(directory: string) {
-    return [...this.entries.values()].map(entry => entry.share).filter(share => share.directory === directory)
+  list(projectId: string) {
+    return [...this.entries.values()].map(entry => entry.share).filter(share => share.projectId === projectId)
   }
 
-  start(input: Pick<PreviewShare, "directory" | "hostId" | "source" | "port" | "receiverPort">) {
-    const { directory, hostId, source, port, receiverPort } = input
-    if (typeof directory !== "string" || typeof hostId !== "string" || !this.store.projectFolders(String(this.store.db.prepare("SELECT id FROM projects WHERE directory=? AND host_id='local'").get(directory)?.id ?? ""), hostId).length) throw new Error("Link this project to the device first")
+  start(input: Pick<PreviewShare, "hostId" | "source" | "port" | "receiverPort"> & { projectId?: string; directory?: string }) {
+    const { hostId, source, port, receiverPort } = input
+    const projectId = this.store.registeredProjectId(input.projectId, input.directory)
+    if (!projectId || typeof hostId !== "string" || !this.store.projectFolders(projectId, hostId).length) throw new Error("Link this project to the device first")
     if (!["local", "device"].includes(source) || ![port, receiverPort].every(p => Number.isInteger(p) && p >= 1024 && p <= 65535)) throw new Error("Choose a source and ports between 1024 and 65535")
-    const existing = this.list(directory).find(s => s.hostId === hostId && s.source === source && s.port === port && s.receiverPort === receiverPort)
-    if (existing) return this.list(directory)
-    const share: PreviewShare = { id: randomUUID(), directory, hostId, source, port, receiverPort, state: "waiting" }
+    const existing = this.list(projectId).find(s => s.hostId === hostId && s.source === source && s.port === port && s.receiverPort === receiverPort)
+    if (existing) return this.list(projectId)
+    const share: PreviewShare = { id: randomUUID(), projectId, hostId, source, port, receiverPort, state: "waiting" }
     const controller = new AbortController()
     this.entries.set(share.id, { share, controller })
     void this.open(share, controller.signal).catch(error => {
       share.state = "failed"
       share.error = error instanceof Error ? error.message : String(error)
     })
-    return this.list(directory)
+    return this.list(projectId)
   }
 
   private async open(share: PreviewShare, signal: AbortSignal) {
@@ -69,13 +70,13 @@ export class PreviewShares {
     })
   }
 
-  stop(directory: string, id: string) {
+  stop(projectId: string, id: string) {
     const entry = this.entries.get(id)
-    if (entry?.share.directory === directory) {
+    if (entry?.share.projectId === projectId) {
       entry.controller.abort()
       this.entries.delete(id)
     }
-    return this.list(directory)
+    return this.list(projectId)
   }
 
   close() { for (const { controller } of this.entries.values()) controller.abort() }

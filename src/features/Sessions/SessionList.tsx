@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { settingsSections, type SettingsSection } from "@/features/Settings/sections"
-import { ArtificialIntelligence04Icon, BubbleChatIcon, CheckmarkCircle02Icon, ComputerIcon, Download04Icon, Folder01Icon, GlobalIcon, Link01Icon, Moon02Icon, Search01Icon, Settings01Icon, Sun01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Analytics01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, CheckmarkCircle02Icon, ComputerIcon, Download04Icon, Folder01Icon, GlobalIcon, Link01Icon, Moon02Icon, Search01Icon, Settings01Icon, Sun01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Command as CommandPrimitive, defaultFilter } from "cmdk"
 import { Icon } from "@/components/ui/icon"
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
@@ -26,7 +26,7 @@ export function SessionStatus({ session, running, dotOnly = false }: { session: 
 }
 
 const settingsIcons = { general: Settings01Icon, agent: ArtificialIntelligence04Icon, devices: ComputerIcon,
-  connections: Link01Icon, imports: Download04Icon, browser: GlobalIcon, project: Folder01Icon }
+  connections: Link01Icon, imports: Download04Icon, browser: GlobalIcon, project: Folder01Icon, usage: Analytics01Icon }
 const themeIcons = { light: Sun01Icon, dark: Moon02Icon, system: ComputerIcon }
 
 // cmdk ranks groups by their best match, so reserve the upper half for commands.

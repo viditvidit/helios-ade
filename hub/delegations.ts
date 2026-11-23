@@ -107,8 +107,8 @@ export class Delegations {
     if (![...this.runtime.accounts(), ...(this.runtime.devices?.accounts() ?? [])].some(account => account.id === accountId)) {
       throw new Error("The selected account is unavailable")
     }
-    const projectDirectory = realpathSync(String(thread.directory))
-    const checkout = this.checkout(input.threadId, computerId, projectDirectory)
+    const projectDirectory = String(thread.directory)
+    const checkout = this.checkout(input.threadId, computerId)
     const child = { id: childId, title: input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode: "build" as const, turns: [], files: [], updatedAt: Date.now() }
     const task: Delegation = {
       id: childId, digest, parentThreadId: input.threadId, parentRunId: parent.id,
@@ -126,8 +126,8 @@ export class Delegations {
     return this.view(task)
   }
 
-  private checkout(threadId: string, computerId: string, localDirectory: string, folder?: string) {
-    if (computerId === "local") return realpathSync(folder === undefined ? localDirectory : this.store.threadFolder(threadId, "local", folder))
+  private checkout(threadId: string, computerId: string, folder?: string) {
+    if (computerId === "local") return realpathSync(this.store.threadFolder(threadId, "local", folder))
     const device = this.runtime.devices?.connection(computerId)
     if (device?.status !== "connected") throw new Error("The selected computer is unavailable")
     if (device.catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect the selected computer to update its agent service")
@@ -144,7 +144,7 @@ export class Delegations {
 
   private async startChild(task: Delegation) {
     try {
-      if (this.checkout(task.parentThreadId, task.computerId, task.projectDirectory) !== task.checkout) throw new Error("The target checkout changed")
+      if (this.checkout(task.parentThreadId, task.computerId) !== task.checkout) throw new Error("The target checkout changed")
       if (task.worktree && task.directory === task.checkout) {
         const host = task.computerId === "local" ? undefined : task.computerId
         if (this.runtime.workspaceActive(task.checkout, false, host)) return
@@ -159,7 +159,7 @@ export class Delegations {
         task.state = "queued"
         this.save(task)
       }
-      this.runtime.start(task.target, undefined, undefined, false, task.parentRunId)
+      this.runtime.start(task.target, { parentRunId: task.parentRunId })
     } catch (error) {
       if (error instanceof AdmissionBusyError) return
       task.error = error instanceof Error ? error.message : String(error)
@@ -182,8 +182,8 @@ export class Delegations {
     try {
       if (parent?.state === "uncertain") throw new Error("Reconcile the originating turn first")
       if ((!parent || parent.stopRequested || parent.state !== "completed") && !task.resumeApproved) throw new Error("The originating turn did not complete")
-      const { computerId, directory } = task.parent
-      if (this.checkout(task.parentThreadId, computerId!, directory, task.parent.projectFolder) !== task.parentDirectory) throw new Error("The parent checkout changed")
+      const { computerId } = task.parent
+      if (this.checkout(task.parentThreadId, computerId!, task.parent.projectFolder) !== task.parentDirectory) throw new Error("The parent checkout changed")
       this.runtime.start({ ...task.parent, prompt: "The delegated task has settled. Review its result and continue the original request if appropriate." })
       task.continuation = "sent"
       task.continuationError = undefined

@@ -17,7 +17,7 @@ Before launching a provider, the hub checks these boundaries.
 | Workspace | The chat must belong to the saved project. The runtime checks for active work in the execution folder, pending remote workspace operations, and Team locks. |
 | Concurrency | Up to three active or uncertain runs per hub. The same participant and ordinary chat turn cannot overlap. Runs in separate worktrees can proceed independently when slots are available. |
 
-Helios can permit overlapping reads in specific cases, such as a read-only side chat or peer turn. The scheduler uses enforceable Plan mode for those checks. Cursor and Antigravity native modes reserve the folder as writers because the provider owns their tool permissions. An uncertain run can continue occupying both a slot and its workspace reservation.
+A side chat and its direct parent can run together on the same checkout with their selected permissions. Device-owned runs use the coordinator’s chat identities to recognize that relationship. The scheduler also permits overlapping, enforceably read-only Plan turns in specific cases. Cursor and Antigravity native modes reserve the folder as writers because the provider owns their tool permissions. An uncertain run can continue occupying both a slot and its workspace reservation.
 
 For example, two independent chats with different agents still compete for the same checkout when both want to edit locally. A delegated chat uses the same admission checks. Work on distinct checkouts can overlap when slots are available. [Admission and adapters](../../hub/runtime.ts) · [Delegation scheduler](../../hub/delegations.ts)
 

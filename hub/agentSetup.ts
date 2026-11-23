@@ -89,8 +89,8 @@ export class AgentSetup {
     const env = acpEnvironment(account, credentials)
     const cwd = account.providerKind === "antigravity" && account.source === "detected" ? this.directory : join(account.home, "catalog")
     await mkdir(cwd, { recursive: true, mode: 0o700 })
-    await verifyAcp(executable, env)
-    return { binary: executable, env, cwd }
+    const version = await verifyAcp(executable, env)
+    return { binary: executable, env, cwd, version }
   }
 
   private async activeRelease() {

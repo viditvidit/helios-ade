@@ -37,8 +37,9 @@ export function acpEnvironment(account: AcpAccount, credentials: NodeJS.ProcessE
 }
 
 export async function verifyAcp(binary: string, env: NodeJS.ProcessEnv) {
-  await promisify(execFile)(binary, ["--version"], { env, timeout: 5000, maxBuffer: 64_000 })
+  const { stdout, stderr } = await promisify(execFile)(binary, ["--version"], { env, timeout: 5000, maxBuffer: 64_000 })
     .catch(() => { throw new Error("Could not check this agent executable. Verify the installation or binary path.") })
+  return stdout.trim() || stderr.trim()
 }
 
 type Choice = { id: string; name: string }

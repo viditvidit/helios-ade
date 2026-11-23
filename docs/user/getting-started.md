@@ -29,7 +29,7 @@ Use **Check sign-in** or **Detect again** if models have yet to appear. [Detaile
 
 ## Open a project and send a turn
 
-1. Choose **Open project** and select your checkout. To bring in existing provider chats, first open the project, then import its history from Settings. [Open linked history](agents-and-chats.md#open-linked-history)
+1. Choose **Open project** and add your folders from this computer, a connected SSH device, or both. The first folder determines where the project opens. To bring in existing provider chats, first open the project, then import its history from Settings. [Open linked history](agents-and-chats.md#open-linked-history)
 2. Open the model picker in your new session. Select a provider on the left and a model under the desired account on the right.
 3. Check **Runs on** in the composer. For a first local turn, use **This computer** in the titlebar.
 4. Choose a mode and send a prompt. Open **Work details** to inspect agent activity. Answer questions and respond to approval cards where they appear.

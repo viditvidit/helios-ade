@@ -1,9 +1,31 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import type { ClipboardEvent, ComponentProps, KeyboardEvent, RefObject } from "react"
+import { isTauri } from "@tauri-apps/api/core"
 import { createPortal } from "react-dom"
 import { PromptTokenLabel } from "./PromptTokenLabel"
 import { promptTokens, type PromptToken } from "./promptTokens"
-import { composerMarkdown, listContinuation } from "./composerMarkdown"
+import { composerCaret, composerMarkdown, listContinuation } from "./composerMarkdown"
+import { codeBodyEnd, codeFences, inCodeFence } from "./codeFences"
+
+const arrowKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const
+const legacyArrowKeys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"] as const
+type ArrowKey = typeof arrowKeys[number]
+
+function appKitArrow(key: string): ArrowKey | undefined {
+  if (key.length !== 1) return
+  const code = key.charCodeAt(0)
+  // WKWebView can forward either AppKit function keys or legacy arrow controls as text.
+  return arrowKeys[code - 0xf700] ?? legacyArrowKeys[code - 0x1c]
+}
+
+export function composerArrow(key: string, code: string) {
+  return arrowKeys.find(arrow => arrow === key || arrow === code) ?? appKitArrow(key)
+}
+
+function isPastedJson(text: string) {
+  if (!/^\s*[{\[]/.test(text)) return false
+  try { JSON.parse(text); return true } catch { return false }
+}
 
 function editorText(root: Node, tokenRange?: (start: number, end: number) => void, offset = 0): string {
   let text = ""
@@ -24,10 +46,11 @@ function editorText(root: Node, tokenRange?: (start: number, end: number) => voi
       if (node instanceof HTMLBRElement) {
         if (node.nextSibling) text += "\n"
       } else {
+        const codeCaret = node instanceof HTMLElement && node.hasAttribute("data-code-caret")
         const content = node instanceof HTMLElement ? editorText(node, tokenRange, offset + text.length) : node.textContent ?? ""
         // Preserve the boundary when typing directly after an inline mention.
         if (text.length === tokenEnd && /^\S/.test(content)) text += " "
-        text += content
+        text += codeCaret ? content.replace("\u200b", "") : content
       }
     }
     afterBlock = node instanceof HTMLDivElement || node instanceof HTMLParagraphElement
@@ -63,17 +86,44 @@ function placeCaret(editor: HTMLElement, offset: number) {
   if (!selection) return
   const locate = (parent: Node): boolean => {
     for (const [index, node] of Array.from(parent.childNodes).entries()) {
+      if (node instanceof HTMLElement && node.classList.contains("composer-code-fence")) {
+        offset = Math.max(0, offset - (node.textContent?.length ?? 0))
+        continue
+      }
+      if (node instanceof HTMLElement && node.hasAttribute("data-code-caret")) {
+        if (offset === 0) {
+          selection.collapse(node.firstChild ?? node, node.firstChild?.textContent?.length ?? 0)
+          return true
+        }
+        continue
+      }
+      if (node instanceof HTMLElement && node.classList.contains("composer-list-marker")) {
+        offset = Math.max(0, offset - (node.textContent?.length ?? 0))
+        continue
+      }
       if (node instanceof HTMLElement && node.dataset.token) {
         if (offset <= node.dataset.token.length) { selection.collapse(parent, index + Number(offset > 0)); return true }
         offset -= node.dataset.token.length
       } else if (node instanceof Text) {
-        if (offset <= node.length) { selection.collapse(node, offset); return true }
+        const next = node.nextSibling
+        const skipBoundary = next instanceof HTMLElement && (next.classList.contains("composer-list-marker") || next.hasAttribute("data-code-caret"))
+        if (offset < node.length || (offset === node.length && !skipBoundary)) {
+          selection.collapse(node, offset)
+          return true
+        }
         offset -= node.length
       } else if (locate(node)) return true
     }
     return false
   }
   if (!locate(editor)) selection.collapse(editor, editor.childNodes.length)
+  if (!selection.rangeCount) return
+  const caret = selection.getRangeAt(0).getBoundingClientRect()
+  if (!caret.height) return
+  const top = editor.getBoundingClientRect().top + editor.clientTop
+  const bottom = top + editor.clientHeight
+  if (caret.top < top) editor.scrollTop += caret.top - top
+  else if (caret.bottom > bottom) editor.scrollTop += caret.bottom - bottom
 }
 
 type Props = Pick<ComponentProps<"div">, "aria-label" | "aria-controls" | "aria-activedescendant" | "onKeyDown"> & {
@@ -91,6 +141,9 @@ type Props = Pick<ComponentProps<"div">, "aria-label" | "aria-controls" | "aria-
 
 export function PromptEditor({ field, nextCaret, value, change, track, computerName, placeholder, autoFocus, readOnly, onKeyDown, onPasteFiles, ...props }: Props) {
   const [chips, setChips] = useState<{ host: HTMLSpanElement; mention: PromptToken }[]>([])
+  const [inputRepair, setInputRepair] = useState(0)
+  const repairArrow = useRef<ArrowKey>(undefined)
+  const chipHosts = useRef<{ host: HTMLSpanElement; mention: PromptToken }[]>([])
   const rendered = useRef<string>(undefined)
   const composing = useRef(false)
   const editKind = useRef<"typing" | "edit" | undefined>(undefined)
@@ -122,27 +175,52 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
     const nodes: Node[] = []
     const mentions: typeof chips = []
     let offset = 0
-    for (const mention of promptTokens(value)) {
+    for (const [index, mention] of promptTokens(value).entries()) {
       nodes.push(composerMarkdown(value.slice(offset, mention.start), offset === 0 || value[offset - 1] === "\n"))
-      const host = document.createElement("span")
+      const previous = chipHosts.current[index]
+      const host = previous?.mention.token === mention.token ? previous.host : document.createElement("span")
       host.dataset.token = mention.token
       host.contentEditable = "false"
       nodes.push(host)
       mentions.push({ host, mention })
       offset = mention.start + mention.token.length
     }
-    nodes.push(composerMarkdown(value.slice(offset), offset === 0 || value[offset - 1] === "\n"))
-    if (value.endsWith("\n")) nodes.push(document.createElement("br"))
-    editor.replaceChildren(...nodes)
+    const tail = composerMarkdown(value.slice(offset), offset === 0 || value[offset - 1] === "\n")
+    if (value.endsWith("\n")) {
+      const endsAfterCode = tail.lastElementChild?.classList.contains("composer-code") && tail.lastChild?.textContent === ""
+      tail.append(endsAfterCode ? composerCaret() : document.createElement("br"))
+    }
+    nodes.push(tail)
+    let current = editor.firstChild
+    for (const node of nodes) {
+      if (node === current) { current = current.nextSibling; continue }
+      if (node instanceof HTMLElement && node.hasAttribute("data-token") && node.parentNode === editor) {
+        while (current && current !== node) {
+          const next = current.nextSibling
+          editor.removeChild(current)
+          current = next
+        }
+        current = node.nextSibling
+      } else editor.insertBefore(node, current)
+    }
+    while (current) {
+      const next = current.nextSibling
+      editor.removeChild(current)
+      current = next
+    }
     rendered.current = value
+    chipHosts.current = mentions
     setChips(mentions)
+    const arrow = repairArrow.current
+    repairArrow.current = undefined
     if (caret === undefined || document.activeElement !== editor) return
     placeCaret(editor, Math.min(caret, value.length))
-  }, [field, nextCaret, value])
+    if (arrow && !leaveCode(editor, arrow)) moveCaret(editor, arrow)
+  }, [field, inputRepair, nextCaret, value])
 
   function reportSelection(editor: HTMLDivElement) {
     const current = editorSelection(editor)
-    track(current?.selection.isCollapsed && current.lastToken?.end !== current.caret ? current.caret : undefined)
+    track(current?.selection.isCollapsed && current.lastToken?.end !== current.caret && !inCodeFence(current.beforeCaret, current.caret) ? current.caret : undefined)
   }
   const trackSelection = useEffectEvent(() => {
     const editor = field.current
@@ -164,6 +242,11 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
       return
     }
     if (modified) {
+      if (key === "e" && event.shiftKey) {
+        event.preventDefault()
+        addCodeBlock()
+        return
+      }
       const delimiter = key === "b" ? "**" : key === "i" ? "*" : key === "e" ? "`" : key === "h" && event.shiftKey ? "==" : undefined
       if (delimiter) {
         event.preventDefault()
@@ -175,6 +258,23 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
     if (event.key === "Backspace" &&
         !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
       const current = editorSelection(event.currentTarget)
+      if (current?.selection.isCollapsed) {
+        const fence = codeFences(value).find(block => block.bodyStart === current.caret)
+        if (fence) {
+          event.preventDefault()
+          if (codeBodyEnd(value, fence) === current.caret) {
+            replaceSource(fence.start, value[fence.end] === "\n" ? fence.end + 1 : fence.end, "")
+          }
+          return
+        }
+        const lineStart = value.lastIndexOf("\n", current.caret - 1) + 1
+        const beforeCaret = value.slice(lineStart, current.caret)
+        if (/^[\t ]*[-+*] ?$/.test(beforeCaret) && !inCodeFence(value, current.caret)) {
+          event.preventDefault()
+          replaceSource(lineStart, current.caret, "")
+          return
+        }
+      }
       if (current && !current.selection.isCollapsed) {
         event.preventDefault()
         const { start, end } = selectionRange(event.currentTarget)
@@ -188,14 +288,38 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
         return
       }
     }
-    onKeyDown?.(event)
-    if (!event.defaultPrevented && event.key === "Enter" && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      event.preventDefault()
-      const { start, end } = selectionRange(event.currentTarget)
-      const continuation = listContinuation(value, start)
-      replaceSource(continuation.start, end, continuation.text)
+    const arrow = composerArrow(event.key, event.code)
+    if (arrow) {
+      history.current.lastTyping = 0
+      const editor = event.currentTarget
+      if (!event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && leaveCode(editor, arrow)) {
+        event.preventDefault()
+        return
+      }
+      onKeyDown?.(event)
+      if (!event.defaultPrevented && (event.key !== arrow || (isTauri() && navigator.platform.startsWith("Mac")))) {
+        event.preventDefault()
+        moveCaret(editor, arrow, event)
+      }
+      return
     }
-    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) history.current.lastTyping = 0
+    if (event.key === "Enter" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      const { start, end } = selectionRange(event.currentTarget)
+      const opener = unfinishedOpener(start)
+      if (opener) {
+        event.preventDefault()
+        replaceSource(start, end, `\n\n${opener.marker}`, start + 1)
+        return
+      }
+      const inFence = inCodeFence(value, start)
+      if (!inFence) onKeyDown?.(event)
+      if (!event.defaultPrevented) {
+        event.preventDefault()
+        const continuation = inFence ? { start, text: "\n" } : listContinuation(value, start)
+        replaceSource(continuation.start, end, continuation.text)
+      }
+    } else onKeyDown?.(event)
+    if (event.key === "Home" || event.key === "End") history.current.lastTyping = 0
   }
 
   function selectionRange(editor: HTMLDivElement) {
@@ -204,6 +328,59 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
     const range = selection.getRangeAt(0)
     const start = prefixText(editor, range.startContainer, range.startOffset).length
     return { start, end: range.collapsed ? start : prefixText(editor, range.endContainer, range.endOffset).length }
+  }
+
+  function unfinishedOpener(caret: number) {
+    return codeFences(value).find(fence => !fence.closed && fence.end === caret && fence.bodyStart === caret && value[caret - 1] !== "\n")
+  }
+
+  function insertCode(start: number, end: number, text: string, language = "") {
+    const before = start > 0 && value[start - 1] !== "\n" ? "\n" : ""
+    const after = end < value.length && value[end] !== "\n" ? "\n" : ""
+    let length = 3
+    for (const match of text.matchAll(/`{3,}/g)) length = Math.max(length, match[0].length + 1)
+    const ticks = "`".repeat(length)
+    const opening = `${before}${ticks}${language}\n`
+    replaceSource(start, end, `${opening}${text}\n${ticks}${after}`, start + opening.length + text.length)
+  }
+
+  function addCodeBlock() {
+    const editor = field.current
+    if (readOnly || !editor) return
+    const { start, end } = selectionRange(editor)
+    editor.focus()
+    if (!inCodeFence(value, start)) insertCode(start, end, value.slice(start, end))
+  }
+
+  function moveCaret(editor: HTMLDivElement, arrow: ArrowKey, modifiers?: KeyboardEvent<HTMLDivElement>) {
+    const current = editorSelection(editor)
+    if (!current) return
+    const vertical = arrow === "ArrowUp" || arrow === "ArrowDown"
+    const direction = arrow === "ArrowUp" ? "backward" : arrow === "ArrowDown" ? "forward" : arrow === "ArrowLeft" ? "left" : "right"
+    const granularity = modifiers?.metaKey ? vertical ? "documentboundary" : "lineboundary"
+      : vertical ? "line" : modifiers?.altKey || modifiers?.ctrlKey ? "word" : "character"
+    current.selection.modify(modifiers?.shiftKey ? "extend" : "move", direction, granularity)
+  }
+
+  function leaveCode(editor: HTMLDivElement, arrow: ArrowKey) {
+    if (arrow !== "ArrowUp" && arrow !== "ArrowDown") return false
+    const current = editorSelection(editor)
+    if (!current?.selection.isCollapsed) return false
+    const { caret } = current
+    const fences = codeFences(value)
+    const fence = fences.find(block => caret >= block.bodyStart && caret <= codeBodyEnd(value, block))
+    if (!fence) return false
+    const up = arrow === "ArrowUp"
+    const between = up ? value.slice(fence.bodyStart, caret) : value.slice(caret, codeBodyEnd(value, fence))
+    if (between.includes("\n")) return false
+    if (up && (fence.start === 0 || fences.some(block => block.end === fence.start - 1))) {
+      replaceSource(fence.start, fence.start, "\n", fence.start)
+    }
+    else if (up) placeCaret(editor, fence.start - 1)
+    else if (!fence.closed) replaceSource(fence.end, fence.end, `\n${fence.marker}\n`)
+    else if (fence.end === value.length || fences.some(block => block.start === fence.end + 1)) replaceSource(fence.end, fence.end, "\n")
+    else placeCaret(editor, fence.end + 1)
+    return true
   }
 
   function replaceSource(start: number, end: number, text: string, caret = start + text.length) {
@@ -225,21 +402,59 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
     change(snapshot.text)
   }
 
-  const handleHistoryInput = useEffectEvent((event: InputEvent) => {
-    if (readOnly || (event.inputType !== "historyUndo" && event.inputType !== "historyRedo")) return
+  const handleBeforeInput = useEffectEvent((event: InputEvent) => {
+    if (readOnly || event.isComposing) return
+    if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+      event.preventDefault()
+      undoEdit(event.inputType === "historyRedo")
+      return
+    }
+    const editor = field.current
+    if (!event.data || !editor) return
+    const arrow = appKitArrow(event.data)
+    if (arrow) {
+      if (!event.cancelable) return
+      event.preventDefault()
+      history.current.lastTyping = 0
+      if (!leaveCode(editor, arrow)) moveCaret(editor, arrow)
+      return
+    }
+    if (event.inputType !== "insertText" || !event.cancelable || (event.data !== " " && event.data !== "`")) return
+    const current = editorSelection(editor)
+    if (!current?.selection.isCollapsed) return
+    if (event.data === "`" && /(?<![\\`])``$/.test(current.beforeCaret) && !inCodeFence(value, current.caret)) {
+      event.preventDefault()
+      insertCode(current.caret - 2, current.caret, "")
+      return
+    }
+    if (event.data !== " ") return
+    const start = value.lastIndexOf("\n", current.caret - 1) + 1
+    if (!/^[\t ]*[-+*]$/.test(value.slice(start, current.caret)) || inCodeFence(value, current.caret)) return
     event.preventDefault()
-    undoEdit(event.inputType === "historyRedo")
+    replaceSource(current.caret, current.caret, " ")
   })
   useEffect(() => {
     const editor = field.current
-    const handler = (event: InputEvent) => handleHistoryInput(event)
+    const handler = (event: InputEvent) => handleBeforeInput(event)
     editor?.addEventListener("beforeinput", handler)
     return () => editor?.removeEventListener("beforeinput", handler)
   }, [field])
 
-  function input(editor: HTMLDivElement, typing = false) {
+  function input(editor: HTMLDivElement, event?: InputEvent) {
     const text = editorText(editor)
-    if (text !== value) editKind.current = typing ? "typing" : "edit"
+    const data = event?.data
+    const arrow = data && appKitArrow(data)
+    if (data && arrow && text !== value) {
+      // Some native insertions reach input without a cancelable beforeinput.
+      const current = editorSelection(editor)
+      const caret = current?.caret ?? value.length
+      nextCaret.current = current?.beforeCaret.endsWith(data) ? caret - 1 : caret
+      history.current.lastTyping = 0
+      repairArrow.current = arrow
+      setInputRepair(count => count + 1)
+      return
+    }
+    if (text !== value) editKind.current = event?.inputType === "insertText" ? "typing" : "edit"
     reportSelection(editor)
     change(text)
   }
@@ -259,7 +474,7 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
       aria-placeholder={placeholder} data-placeholder={placeholder} data-empty={!value || undefined} tabIndex={0}
       className="composer-input" contentEditable={readOnly ? false : "plaintext-only"}
       onInput={event => {
-        if (!composing.current) input(event.currentTarget, (event.nativeEvent as InputEvent).inputType === "insertText")
+        if (!composing.current) input(event.currentTarget, event.nativeEvent as InputEvent)
       }}
       onCompositionStart={() => { composing.current = true }}
       onCompositionEnd={event => { composing.current = false; input(event.currentTarget) }}
@@ -278,7 +493,16 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
         const text = event.clipboardData.getData("text/plain")
         if (text) {
           const { start, end } = selectionRange(event.currentTarget)
-          replaceSource(start, end, text.replace(/\r\n?/g, "\n"))
+          const source = text.replace(/\r\n?/g, "\n")
+          const opener = unfinishedOpener(start)
+          if (opener) insertCode(opener.start, end, source, opener.language)
+          else if (!inCodeFence(value, start)) {
+            const ticks = /(?<!`)```$/.exec(value.slice(0, start))
+            if (ticks) insertCode(ticks.index, end, source)
+            else if (isPastedJson(source)) insertCode(start, end, source, "json")
+            else replaceSource(start, end, source)
+          }
+          else replaceSource(start, end, source)
         }
       }}
       onDrop={event => event.preventDefault()}

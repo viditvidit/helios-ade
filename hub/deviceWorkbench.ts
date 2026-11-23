@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import type { Store } from './store.ts'
 import type { Runtime } from './runtime.ts'
 import type { Devices } from './devices.ts'
@@ -5,7 +6,7 @@ import type { Hosts } from './hosts.ts'
 import { activeRun } from '../src/shared/runtime.ts'
 import { accountDevice } from '../src/shared/devices.ts'
 
-type Scope = { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string; projectDirectory?: string }
+type Scope = { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string; projectDirectory?: string; projectId?: string }
 export class DeviceWorkbench {
   private store: Store
   private runtime: Runtime
@@ -25,10 +26,9 @@ export class DeviceWorkbench {
     if (input.hostId) {
       const thread = this.store.db.prepare('SELECT project_id FROM threads WHERE id=?').get(input.threadId)
       if (thread) return this.devices.location(input.threadId, input.hostId, input.projectFolder)
-      if (!input.projectDirectory) throw new Error('Choose an available project folder on the selected computer')
-      const project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=? AND COALESCE(registration,'added')='added'").get(input.projectDirectory)
-      if (!project) throw new Error('Choose an available project folder on the selected computer')
-      return { hostId: input.hostId, directory: this.store.projectFolder(String(project.id), input.hostId, input.projectFolder) }
+      const projectId = this.store.registeredProjectId(input.projectId, input.projectDirectory)
+      if (!projectId) throw new Error('Choose an available project folder on the selected computer')
+      return { hostId: input.hostId, directory: this.store.projectFolder(projectId, input.hostId, input.projectFolder) }
     }
     const members = this.runtime.participants.list(input.threadId)
     const member = input.participantId ? members.find(m => m.id === input.participantId) : members[0]
@@ -43,8 +43,16 @@ export class DeviceWorkbench {
   }
   async operation(input: Scope & { id?: string; directory: string; command: string; [key: string]: unknown }) {
     const location = this.target(input)
-    if (input.command === 'project_git_action' && (this.runtime.workspaceActive(input.directory) || this.runtime.workspaceLocked(input.directory) || this.runtime.workspaceActive(location.directory, false, location.hostId))) throw new Error('Stop or reconcile active workspace work before changing Git state')
-    return this.hosts.at(location, input)
+    if (this.devices.connection(location.hostId).status !== "connected") throw new Error("This computer is unavailable. Reconnect it in Devices.")
+    if (input.command !== 'project_git_action') return this.hosts.at(location, input)
+    const projectId = this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(input.threadId)?.project_id ?? input.projectId
+    const root = typeof projectId === "string"
+      ? this.store.db.prepare("SELECT directory FROM projects WHERE id=? AND host_id='local'").get(projectId)?.directory
+      : input.directory
+    const local = typeof root === "string" ? root : null
+    if ((local && ((existsSync(local) && this.runtime.workspaceActive(local)) || this.runtime.workspaceLocked(local))) ||
+        this.runtime.workspaceActive(location.directory, false, location.hostId)) throw new Error('Stop or reconcile active workspace work before changing Git state')
+    return this.hosts.at(location, input, local)
   }
   preview(input: Scope & { url: string }) { return this.hosts.preview(this.target(input).hostId, input.url) }
   async attach(input: Scope & { sessionId: string; owner: number; size: { cols: number; rows: number } }) {

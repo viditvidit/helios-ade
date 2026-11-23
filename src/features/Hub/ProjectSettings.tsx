@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { ProjectFolder, ProjectPreferences } from "@/shared/hub"
 import type { WorkspaceComputer } from "@/shared/hosts"
-import type { Project } from "../Sessions/workspaceState"
+import { openingFolder, projectKey, type Project } from "../Sessions/workspaceState"
 import { PreviewTunnels } from "./PreviewTunnels"
 import { ProjectAgentDefaults } from "./ProjectAgentDefaults"
 import { ProjectFoldersDialog, projectFolderGroups } from "./ProjectFoldersDialog"
@@ -16,7 +16,8 @@ import type { HubClient } from "./client"
 export function ProjectSettings({ client, project, hostId, update }: {
   client?: HubClient; project: Project; hostId?: string; update: (changes: Partial<ProjectPreferences>) => Promise<void>
 }) {
-  const { directory, folders = [] } = project
+  const { folders = [] } = project
+  const id = projectKey(project)
   const [rows, setRows] = useState<WorkspaceComputer[]>([])
   const [dialog, setDialog] = useState<{ editing?: ProjectFolder; trigger: HTMLElement }>()
   const [busy, setBusy] = useState(false)
@@ -25,12 +26,13 @@ export function ProjectSettings({ client, project, hostId, update }: {
   useEffect(() => {
     if (!client) return
     let live = true
-    void client.computers(directory).then(rows => { if (live) setRows(rows) }).catch(e => { if (live) setError(String(e)) })
+    void client.computers(id).then(rows => { if (live) setRows(rows) }).catch(e => { if (live) setError(String(e)) })
     return () => { live = false }
-  }, [client, directory, project.folders])
+  }, [client, id, project.folders])
 
-  const computers: WorkspaceComputer[] = rows.length ? rows : [{ id: "local", name: "This computer", directory, kind: "local", available: true }]
-  const visibleFolders = projectFolderGroups(project, computers)
+  const catalog: WorkspaceComputer[] = rows.length ? rows : [{ id: "local", name: "This computer", directory: "", kind: "local", available: true }]
+  const visibleFolders = projectFolderGroups(project, catalog)
+  const computers = catalog.map(computer => ({ ...computer, directory: visibleFolders.get(computer.id)?.[0] ?? "" }))
 
   async function perform(action: () => Promise<void>) {
     setBusy(true); setError("")
@@ -63,10 +65,12 @@ export function ProjectSettings({ client, project, hostId, update }: {
               <ul className="ms-4 space-y-1 border-s ps-5">
                 {paths.map(path => {
                   const added = folders.find(folder => folder.hostId === id && folder.directory === path)
+                  const opening = openingFolder(project)
                   return <li key={path} className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <div className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
                       <Icon icon={Folder01Icon} className="size-4 shrink-0" />
                       <code className="text-xs wrap-anywhere">{path}</code>
+                      {opening.hostId === id && opening.directory === path && <Badge variant="secondary">Opens first</Badge>}
                     </div>
                     {added && <div className="flex shrink-0 gap-1">
                       <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={`Edit folder ${path}`} aria-haspopup="dialog"
@@ -83,7 +87,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
       </section>
       {dialog && <ProjectFoldersDialog project={project} client={client} editing={dialog.editing}
         update={folders => update({ folders })} close={() => setDialog(undefined)} returnFocus={dialog.trigger} onCheckoutAdded={setRows} />}
-      {client && <PreviewTunnels client={client} directory={directory} devices={computers.filter(row => row.kind !== "local" && row.directory)} />}
+      {client && <PreviewTunnels client={client} projectId={id} devices={computers.filter(row => row.kind !== "local" && row.directory)} />}
     </TabsContent>
     <TabsContent value="agents" forceMount className="data-[state=inactive]:hidden">
       {client ? <ProjectAgentDefaults computers={computers.filter(row => row.directory)} hostId={hostId}

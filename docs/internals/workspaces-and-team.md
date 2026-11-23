@@ -2,14 +2,14 @@
 
 [Internals guide](README.md) · [User guide to delegation](../user/collaboration.md)
 
-A project groups checkouts. The workbench resolves a folder to inspect, while run admission resolves the account and folder that will execute a turn. A Team assignment adds a third location when needed, the destination checkout where an approved worker patch will be applied.
+A stable project ID groups checkouts across computers. The first registered folder determines where the project opens. The workbench resolves a folder to inspect, while run admission resolves the account and folder that will execute a turn. A Team assignment adds a third location when needed, the destination checkout where an approved worker patch will be applied.
 
 ## Resolve the workspace
 
 | Selection | Folder resolution |
 | --- | --- |
-| This computer | Use the project's original local checkout. |
-| Named device | Look up the checkout mapped to that project and device. If the device is unavailable, surface that route's error. |
+| This computer | Use a registered local folder. |
+| Named device | Use a registered folder on the named device. If the device is unavailable, surface that route's error. |
 | Follow active agent | Use the participant's recorded execution folder when available. A worktree stays visible here even when the named device points to the main checkout. |
 
 The persisted execution location protects work after a disconnect or computer switch. In particular, the device workbench pins a remote terminal session ID to its original host and directory. Changing the project view does not move that shell. [Device workbench](../../hub/deviceWorkbench.ts) · [Routing example](architecture.md#example--three-ways-to-work-on-the-same-repository)
