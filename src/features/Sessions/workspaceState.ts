@@ -135,7 +135,7 @@ export type Project = import("@/shared/hub").ProjectPreferences & {
 export type DesktopState = { projects: Project[]; projectId?: string; draftProjectId?: string; newDrafts?: Record<string, Session> }
 
 export const projectKey = (project: Project) => project.id ?? project.directory
-export const openingFolder = (project: Project) => ({ hostId: project.hostId ?? "local", directory: project.directory })
+export const registeredProjectFolders = (project: Project) => [{ hostId: project.hostId ?? "local", directory: project.directory }, ...project.folders ?? []]
 
 export function sideChatParent(project: Project | undefined, chat: Session | undefined) {
   if (chat?.parentThreadId) return project?.sessions.find(parent => parent.id === chat.parentThreadId)

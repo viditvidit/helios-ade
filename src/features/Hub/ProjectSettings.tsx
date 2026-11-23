@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { ProjectFolder, ProjectPreferences } from "@/shared/hub"
 import type { WorkspaceComputer } from "@/shared/hosts"
-import { openingFolder, projectKey, type Project } from "../Sessions/workspaceState"
+import { projectKey, type Project } from "../Sessions/workspaceState"
 import { PreviewTunnels } from "./PreviewTunnels"
 import { ProjectAgentDefaults } from "./ProjectAgentDefaults"
 import { ProjectFoldersDialog, projectFolderGroups } from "./ProjectFoldersDialog"
@@ -65,12 +65,10 @@ export function ProjectSettings({ client, project, hostId, update }: {
               <ul className="ms-4 space-y-1 border-s ps-5">
                 {paths.map(path => {
                   const added = folders.find(folder => folder.hostId === id && folder.directory === path)
-                  const opening = openingFolder(project)
                   return <li key={path} className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <div className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
                       <Icon icon={Folder01Icon} className="size-4 shrink-0" />
                       <code className="text-xs wrap-anywhere">{path}</code>
-                      {opening.hostId === id && opening.directory === path && <Badge variant="secondary">Opens first</Badge>}
                     </div>
                     {added && <div className="flex shrink-0 gap-1">
                       <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={`Edit folder ${path}`} aria-haspopup="dialog"

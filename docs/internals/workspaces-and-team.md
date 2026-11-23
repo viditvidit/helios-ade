@@ -2,7 +2,7 @@
 
 [Internals guide](README.md) · [User guide to delegation](../user/collaboration.md)
 
-A stable project ID groups checkouts across computers. The first registered folder determines where the project opens. Files shows all registered roots and the active worktree, while run admission resolves the account and folder that will execute a turn. A legacy Team assignment can also specify the destination checkout for an approved worker patch.
+A stable project ID groups checkouts across computers. Files shows all registered roots and the active worktree. The desktop selects the execution checkout from the saved chat route, the model’s computer, or the project folders. Run admission verifies the resulting account and folder. A legacy Team assignment can also specify the destination checkout for an approved worker patch.
 
 ## Resolve the workspace
 

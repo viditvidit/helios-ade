@@ -48,9 +48,9 @@ Helios lets several coding agents work on one project across your computer and c
 
 ## Computers and subscriptions
 
-In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. Choose **Open project** from the sidebar or **Add project** in **Settings → Projects**. Use the native picker for local folders, or select a connected device and browse from its home directory or enter a path. Add folders from any combination of computers before saving. The first folder determines where the project opens.
+In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. Choose **Open project** from the sidebar or **Add project** in **Settings → Projects**. Use the native picker for local folders, or select a connected device and browse from its home directory or enter a path. Add folders from any combination of computers before saving.
 
-To attach folders later, choose **Add folders** from the project's sidebar menu or its **Computers** settings. For a project that opens locally, **Set up a checkout of the original project** can provision a checkout on a device. Open either computer’s folders in Files and refer to them with `@` in the same prompt. Use the title bar to change the execution checkout. [Device setup](docs/device-workspaces.md)
+To attach folders later, choose **Add folders** from the project's sidebar menu or its **Computers** settings. **Set up a checkout from a local folder** can provision a checkout on a device. Open either computer’s folders in Files and refer to them with `@` in the same prompt. Use the title bar to change the execution checkout. [Device setup](docs/device-workspaces.md)
 
 Select a linked folder by itself in **Open project** to work on it as a standalone project. Selecting the same set of registered folders reopens the existing project. [Standalone folder setup](docs/device-workspaces.md#create-a-project-from-local-or-ssh-folders)
 

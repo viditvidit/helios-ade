@@ -51,10 +51,10 @@ export class HubClient implements WorkspaceRunner {
   }
   listProjectFolders = (hostId: string, directory: string) =>
     this.api<ProjectFolderListing>("/project/folder", { hostId, directory, list: true }, AbortSignal.timeout(65_000))
-  async addProjectToDevice(projectId: string, hostId: string, destination: string) {
+  async addProjectToDevice(projectId: string, hostId: string, destination: string, sourceDirectory?: string) {
     await this.queue
     if (!this.identities.has(projectId)) throw new Error("Save this project in the hub before adding a device.")
-    return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination }, AbortSignal.timeout(190_000))
+    return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory }, AbortSignal.timeout(190_000))
   }
   remoteExecutionHost = (_directory: string, threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
     const runs = this.runtime.runs.filter(run => run.threadId === threadId && (!participantId || run.participantId === participantId))

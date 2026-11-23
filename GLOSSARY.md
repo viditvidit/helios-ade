@@ -6,8 +6,8 @@ A shared Helios record that groups chats and one or more folders. Its folders ca
 **Project folder**
 A directory registered to a project on a particular computer. Each folder keeps its own files and, when it contains a Git checkout, its current branch and uncommitted changes.
 
-**Opening folder**
-The first folder registered to a project. It determines the computer and folder shown when the project opens.
+**Execution checkout**
+The working directory used for a turn. The computer selector also uses this checkout for Git, terminals, and previews.
 
 **Chat**
 The shared conversation in a Helios project. It can contain turns from several participants and linked history.
