@@ -1,9 +1,9 @@
 import {
-  Add01Icon, ArrowDown01Icon, ArrowDown02Icon, ArrowUp02Icon, Delete02Icon, Edit03Icon, GitBranchIcon, GitCommitHorizontalIcon, ReloadIcon,
+  Add01Icon, ArrowDown01Icon, ArrowDown02Icon, ArrowUp02Icon, Delete02Icon, Edit03Icon,  GitCommitHorizontalIcon, ReloadIcon,
 } from "@hugeicons/core-free-icons"
 import { defaultFilter } from "cmdk"
 import { Popover } from "radix-ui"
-import { useId, useRef, useState } from "react"
+import { useId, useMemo, useRef, useState } from "react"
 import { IconButton } from "@/components/IconButton"
 import { Button } from "@/components/ui/button"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command"
@@ -13,6 +13,8 @@ import { Kbd } from "@/components/ui/kbd"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import type { GitBranches, WorkingTree } from "./projectGit"
 import { useProjectRead } from "./useProjectRead"
+
+import { prIcons, prColor } from "./pullRequestStatus"
 
 const remoteActions = [
   { kind: "fetch", label: "Fetch", icon: ReloadIcon, success: "Fetched remotes." },
@@ -32,8 +34,22 @@ export function GitMenu({ directory, workingTree, running }: {
   const [notice, setNotice] = useState("")
   const searchInput = useRef<HTMLInputElement>(null)
   const formId = useId()
-  const { data, revision, busy, act, refresh } = workingTree
-  const branches = useProjectRead<GitBranches>("project_branches", open ? directory : undefined, "", undefined, revision)
+  const { data, revision, busy, act } = workingTree
+  const branches = useProjectRead<GitBranches>("project_branches", directory, "", undefined, revision)
+  const prs = useProjectRead<string>("project_branch_prs", branches.data?.has_remote ? directory : undefined, "", undefined, revision)
+  const states = useMemo(() => {
+    const result = new Map<string, keyof typeof prIcons>()
+    for (const line of prs.data?.trim().split("\n") ?? []) {
+      const [name, state] = line.split("\t")
+      if (state === "open" || state === "draft" || state === "closed" || state === "merged") {
+        const previous = result.get(name)
+        if (!previous || ((state === "open" || state === "draft") && previous !== "open" && previous !== "draft")) {
+          result.set(name, state)
+        }
+      }
+    }
+    return result
+  }, [prs.data])
   const branch = data?.branch
   const detached = data?.detached
   const label = detached ? `Detached HEAD${branch ? " · " + branch : ""}` : branch ?? "Git"
@@ -102,12 +118,11 @@ export function GitMenu({ directory, workingTree, running }: {
       setQuery("")
       setForm(undefined)
       setNotice("")
-      refresh()
     }
   }}>
     <Popover.Trigger asChild>
       <Button type="button" variant="ghost" size="sm" className="titlebar-git" aria-label={`Git, ${label}`}>
-        <WorkspaceBranch branch={label} />
+        {branch && !detached && states.has(branch) ? <><Icon icon={prIcons[states.get(branch)!]} className={prColor(states.get(branch))} /><span className="truncate">{label}</span></> : <WorkspaceBranch branch={label} />}
         <Icon icon={ArrowDown01Icon} size={12} />
       </Button>
     </Popover.Trigger>
@@ -139,12 +154,14 @@ export function GitMenu({ directory, workingTree, running }: {
               : !offerCreate && <CommandEmpty className="py-3 text-muted-foreground">No branches to switch to.</CommandEmpty>}
             {matchingGroups.map(({ title, names, remote }) => names.length > 0 && <CommandGroup key={title} heading={title} className="px-0">
               {names.map((name) => {
+                const pr = remote ? (name.startsWith("origin/") ? states.get(name.slice(7)) : undefined) : states.get(name)
                 const current = !remote && !detached && name === branch
                 const protectedBranch = !remote && isProtected(name)
                 return <div key={name} role="presentation" className="git-branch-row">
                   <CommandItem value={`${title} ${name}`} data-checked={current || undefined}
-                    className="git-menu-option" disabled={busy || running || current} onSelect={() => void switchBranch(name, remote)}>
-                    <Icon icon={GitBranchIcon} />
+                    className="git-menu-option" data-pr={pr} title={pr ? `${name} · ${pr} pull request` : name} disabled={busy || running || current} onSelect={() => void switchBranch(name, remote)}>
+                    {pr ? <Icon icon={prIcons[pr]} /> : <WorkspaceBranch branch="" />}
+                    {pr && <span className="sr-only">{pr} pull request</span>}
                     <span className="truncate">{name}</span>
                     {current && <span className="sr-only">Current branch</span>}
                     {protectedBranch && <span className="sr-only">Protected branch</span>}

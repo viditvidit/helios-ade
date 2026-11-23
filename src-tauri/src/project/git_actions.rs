@@ -57,6 +57,40 @@ pub struct Branches {
 }
 
 #[tauri::command]
+pub async fn project_branch_prs(directory: String, path: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = project_root(&directory)?;
+        let mut command = std::process::Command::new("gh");
+        #[cfg(target_os = "macos")]
+        {
+            let mut paths: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+            paths.extend(["/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
+            if let Ok(path) = std::env::join_paths(paths) { command.env("PATH", path); }
+        }
+        command.current_dir(&root).env("GH_PROMPT_DISABLED", "1");
+        let fields = "headRefName,state,isDraft,isCrossRepository,url";
+        let row = r#"[.headRefName, (if .state == "OPEN" and .isDraft then "draft" else (.state | ascii_downcase) end), .url] | @tsv"#;
+        if let Some(url) = path.as_deref().filter(|p| p.starts_with("https://github.com/")) {
+            command.args(["pr", "view", url, "--json", fields, "--jq", row]);
+        } else {
+            let origin = git_text(&root, &["remote", "get-url", "origin"])?;
+            let Some(repo) = ["https://github.com/", "git@github.com:", "ssh://git@github.com/"]
+                .iter().find_map(|prefix| origin.trim().strip_prefix(prefix)) else {
+                return Ok(String::new());
+            };
+            let repo = repo.trim_end_matches('/').trim_end_matches(".git");
+            command.args(["pr", "list", "--repo", &format!("github.com/{repo}"), "--state", "all", "--limit", "500"]);
+            if let Some(branch) = path.filter(|name| !name.is_empty()) { command.arg("--head").arg(branch); }
+            command.args(["--json", fields, "--jq", &format!(".[] | select(.isCrossRepository == false) | {row}")]);
+        }
+        let result = command
+            .output().map_err(|e| e.to_string())?;
+        if !result.status.success() { return Err("Pull request status unavailable".into()); }
+        String::from_utf8(result.stdout).map_err(|e| e.to_string())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn project_branches(directory: String) -> Result<Branches, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;

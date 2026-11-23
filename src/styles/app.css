@@ -109,6 +109,9 @@ body { -webkit-user-select: none; user-select: none; }
 .git-menu-option { min-height: 30px; border-radius: var(--radius-xl); }
 .git-menu-option > svg:first-child { color: var(--muted-foreground); }
 .git-menu-option[data-checked="true"] { opacity: 1; }
+.git-menu-option[data-pr="open"] > svg:first-child { color: var(--success); }
+.git-menu-option[data-pr="merged"] > svg:first-child { color: var(--syntax-keyword); }
+.git-menu-option[data-pr="closed"] > svg:first-child { color: var(--destructive); }
 .git-branch-row { display: flex; align-items: center; min-width: 0; gap: 2px; padding-inline-end: 3px; border-radius: var(--radius-xl); }
 .git-branch-row:has([data-selected="true"]), .git-branch-row:focus-within { background: var(--muted); }
 .git-branch-row > .git-menu-option { flex: 1; min-width: 0; background: transparent; }
