@@ -11,6 +11,9 @@ import { projectFolderSetKey, projectVisible, validateProjects } from "../src/sh
 import type { HubCommand, HubSnapshot, ProjectFolder, SavedProject } from "../src/shared/hub.ts"
 
 export class Conflict extends Error {}
+export class DuplicateProjectFolders extends Conflict {
+  constructor() { super("A project already has these folders") }
+}
 
 export class Store {
   runtimeTurns: () => RunView[] = () => []
@@ -31,6 +34,7 @@ export class Store {
     this.orchestration = new OrchestrationStore(db, bytes => this.putArtifact(bytes))
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, workspace_id TEXT UNIQUE NOT NULL, host_id TEXT NOT NULL, directory TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS device_workspaces (project_id TEXT NOT NULL,host_id TEXT NOT NULL,directory TEXT NOT NULL,PRIMARY KEY(project_id,host_id));
       CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, digest TEXT NOT NULL, response TEXT NOT NULL);
@@ -116,10 +120,24 @@ export class Store {
   projectRoots(projectId: string): ProjectFolder[] {
     const project = this.db.prepare("SELECT host_id,directory,folders FROM projects WHERE id=?").get(projectId)
     if (!project) return []
-    const mapped = this.db.prepare("SELECT host_id AS hostId,directory FROM device_workspaces WHERE project_id=? AND host_id<>'local'").all(projectId) as ProjectFolder[]
-    const folders = [{ hostId: String(project.host_id), directory: String(project.directory) }, ...mapped,
+    const folders = [{ hostId: String(project.host_id), directory: String(project.directory) }, ...this.mappedProjectFolders(projectId),
       ...JSON.parse(String(project.folders ?? "[]")) as ProjectFolder[]]
     return [...new Map(folders.map(folder => [JSON.stringify([folder.hostId, folder.directory]), folder])).values()]
+  }
+
+  private mappedProjectFolders(projectId: string): ProjectFolder[] {
+    return this.db.prepare("SELECT host_id AS hostId,directory FROM device_workspaces WHERE project_id=? AND host_id<>'local'").all(projectId) as ProjectFolder[]
+  }
+
+  checkMappedProjectFolder(projectId: string, folder: ProjectFolder) {
+    const project = this.db.prepare("SELECT host_id AS hostId,directory,folders FROM projects WHERE id=? AND COALESCE(registration,'added')='added'").get(projectId) as
+      (ProjectFolder & { folders: string | null }) | undefined
+    if (!project) return
+    const next = projectFolderSetKey([project, ...JSON.parse(project.folders ?? "[]") as ProjectFolder[],
+      ...this.mappedProjectFolders(projectId).filter(mapped => mapped.hostId !== folder.hostId), folder])
+    if (next === projectFolderSetKey(this.projectRoots(projectId))) return
+    const others = this.db.prepare("SELECT id FROM projects WHERE id<>? AND COALESCE(registration,'added')='added'").all(projectId)
+    if (others.some(other => next === projectFolderSetKey(this.projectRoots(String(other.id))))) throw new DuplicateProjectFolders()
   }
 
   projectFolders(projectId: string, hostId: string): string[] {
@@ -151,14 +169,14 @@ export class Store {
       }
       const current = this.snapshot()
       if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
-      const key = (project: SavedProject) => projectFolderSetKey([project, ...project.folders ?? []])
+      const key = (project: SavedProject) => projectFolderSetKey([project, ...project.folders ?? [], ...this.mappedProjectFolders(project.id)])
       const previousKeys = new Map(current.projects.filter(projectVisible).map(project => [project.id, key(project)]))
       const visibleProjects = command.projects.filter(projectVisible)
       const nextKeys = visibleProjects.map(key)
       for (const [index, project] of visibleProjects.entries()) {
         const folderSet = nextKeys[index]
         if (previousKeys.get(project.id) !== folderSet && nextKeys.indexOf(folderSet) !== nextKeys.lastIndexOf(folderSet)) {
-          throw new Conflict("A project already has these folders")
+          throw new DuplicateProjectFolders()
         }
       }
       for (const project of current.projects) {

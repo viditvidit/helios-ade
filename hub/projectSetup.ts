@@ -37,7 +37,8 @@ export async function setupProject(store: Store, hosts: Hosts, projectId: string
     ? await hosts.call<{ directory: string }>(hostId, { ...input, origin })
     : await copyProject(hosts, hostId, local, { ...input, copyId: store.hubId + '/' + projectId })
   hosts.host(hostId)
-  store.db.prepare('INSERT OR IGNORE INTO device_workspaces VALUES (?,?,?)').run(projectId, hostId, checkout.directory)
-  if (mapping.get(projectId,hostId)?.directory !== checkout.directory) throw new Error('Another checkout was linked during setup. Review the device folder.')
+  const linked = mapping.get(projectId, hostId)
+  if (linked && linked.directory !== checkout.directory) throw new Error('Another checkout was linked during setup. Review the device folder.')
+  if (!linked) hosts.linkWorkspace(projectId, hostId, checkout.directory)
   return checkout
 }

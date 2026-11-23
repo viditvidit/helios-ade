@@ -13,6 +13,8 @@ import type { HubSnapshot, ProjectFolderListing, SavedProject } from "@/shared/h
 import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
 import { HubUsage } from "./usage"
 
+class DuplicateProjectFolders extends Error {}
+
 export class HubClient implements WorkspaceRunner {
   readonly usage = new HubUsage((path, timeout) => this.api(path, undefined, AbortSignal.timeout(timeout)))
   models: Model[] = []
@@ -25,7 +27,10 @@ export class HubClient implements WorkspaceRunner {
     invoke: nativeInvoke,
   }
   computerName = (id: string) => this.hosts.hosts.find(host => host.id === id)?.name
-  computers = async (projectId: string, checkHostId?: string): Promise<WorkspaceComputer[]> => {
+  computers = async (projectId: string, checkHostId?: string): Promise<WorkspaceComputer[]> =>
+    (await this.folderCatalog(projectId, checkHostId)).computers
+
+  folderCatalog = async (projectId: string, checkHostId?: string) => {
     const catalogPath = checkHostId ? "/devices?check=1&hostId=" + encodeURIComponent(checkHostId) : "/devices"
     const [devices] = await Promise.all([this.api<DeviceCatalog>(catalogPath), this.refreshHosts()])
     const project = this.identities.get(projectId)
@@ -43,8 +48,9 @@ export class HubClient implements WorkspaceRunner {
       return { id: hostId, name, directory: folders[0] ?? "", available, folders, projectId: project?.id,
         projectDirectory: project?.directory, kind: hostId === "local" ? "local" : "device" }
     }
-    return [computer("local", "This computer", true), ...[...hosts].map(([id, name]) =>
+    const computers = [computer("local", "This computer", true), ...[...hosts].map(([id, name]) =>
       computer(id, name, devices.devices.some(device => device.hostId === id && device.status === "connected")))]
+    return { computers, workspaces: devices.workspaces }
   }
   async verifyProjectFolder(hostId: string, directory: string) {
     return (await this.api<{ directory: string }>("/project/folder", { hostId, directory }, AbortSignal.timeout(65_000))).directory
@@ -393,6 +399,7 @@ export class HubClient implements WorkspaceRunner {
     if (response.status === 404) throw new Error("This hub does not support the requested action. Restart the hub to load the latest version.")
     if (response.status === 401) throw new Error("Hub access was rejected. Reconnect with the current access token.")
     const result = await response.json()
+    if (response.status === 409 && result.code === "duplicate_project_folders") throw new DuplicateProjectFolders(result.error)
     if (!response.ok) throw new Error(result.error ?? `Hub returned ${response.status}`)
     validateProjects(result.projects)
     if (typeof result.hubId !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(result.hubId)) throw new Error("Invalid hub identity")
@@ -464,7 +471,7 @@ export class HubClient implements WorkspaceRunner {
   save(state: DesktopState) {
     const captured = this.historyEpoch
     const projects = this.projectData(state)
-    this.queue = this.queue.then(async () => {
+    const save = this.queue.then(async () => {
       for (const { project, epoch } of this.historyAdds) {
         if (epoch <= captured) continue
         const target = projects.find(item => item.id === project.id)
@@ -479,7 +486,10 @@ export class HubClient implements WorkspaceRunner {
       this.previous = encoded
       this.historyAdds = this.historyAdds.filter(addition => addition.epoch > captured)
     })
-    // A failed queue stays failed: later UI writes cannot overwrite conflicting state.
-    return this.queue
+    // A duplicate folder set leaves the hub revision intact. Other failures still stop later writes.
+    this.queue = save.catch(error => { if (!(error instanceof DuplicateProjectFolders)) throw error })
+    // The caller receives the save failure even when the queue can continue.
+    void this.queue.catch(() => {})
+    return save
   }
 }

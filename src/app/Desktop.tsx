@@ -10,7 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { useSourceChat } from "@/features/Hub/useSourceChat"
 import { SideChatPane } from "@/features/Hub/SideChatPane"
-import { CreateProjectDialog, findProjectByFolders, ProjectFoldersDialog, type ProjectFolderClient } from "@/features/Hub/ProjectFoldersDialog"
+import { CreateProjectDialog, ProjectFoldersDialog, type ProjectFolderClient } from "@/features/Hub/ProjectFoldersDialog"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
@@ -351,10 +351,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     setOpening(true)
   }, [connecting, opening])
 
-  async function registerProject(folders: ProjectFolder[], name: string) {
+  async function registerProject(folders: ProjectFolder[], name: string, previous?: Project) {
     const [recorded, ...rest] = [...folders].sort(compareProjectFolders)
     if (!recorded) return
-    const previous = findProjectByFolders(desktop.projects, folders)
     if (rest.length > 64) throw new Error("A project can have up to 64 additional folders.")
     const next: Project = previous ? { ...previous, registration: "added" }
       : { ...recorded, id: uid(), workspaceId: uid(), registration: "added", name, folders: rest, sessions: [], tabs: [] }
