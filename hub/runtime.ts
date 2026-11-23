@@ -193,7 +193,7 @@ export class Runtime {
   usageAccounts(): UsageAccount[] {
     const local = this.accounts().map(account => this.usageAccount(account, account.providerKind === "cursor" ? "dashboard" : "checking"))
     const remote = this.devices?.catalog().devices.flatMap(device => device.accounts.map(account => this.usageAccount(account,
-      account.providerKind === "cursor" ? "dashboard" : device.status === "connected" ? "checking" : "unavailable"))) ?? []
+      device.status !== "connected" ? "unavailable" : account.providerKind === "cursor" ? "dashboard" : "checking"))) ?? []
     return [...local, ...remote]
   }
   async usage(includeDevices = true, accountId?: string): Promise<UsageAccount[]> {
@@ -210,9 +210,10 @@ export class Runtime {
         catch { /* Keep the device’s accounts visible with an unavailable state. */ }
       }
       const byId = new Map(limits.map(account => [deviceAccount(device.hostId, account.id), account]))
+      const connected = devices!.connection(device.hostId).status === "connected"
       return accounts.map(account => {
         const current = byId.get(account.id)
-        const entry = this.usageAccount(account, account.providerKind === "cursor" ? "dashboard" : "unavailable")
+        const entry = this.usageAccount(account, connected && account.providerKind === "cursor" ? "dashboard" : "unavailable")
         return current ? { ...entry, accountKey: current.accountKey, limits: current.limits, status: current.status } : entry
       })
     }) ?? []

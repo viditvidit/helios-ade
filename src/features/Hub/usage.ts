@@ -1,4 +1,5 @@
 import type { UsageAccount, UsageSnapshot, UsageSource } from "@/shared/usage"
+import type { AccountView } from "@/shared/runtime"
 
 export class HubUsage implements UsageSource {
   private snapshot: UsageSnapshot = { refreshing: false }
@@ -6,6 +7,9 @@ export class HubUsage implements UsageSource {
   private queued = new Set<string>()
   private prefetched = false
   private fullPending = false
+  private profiles = new Map<string, string>()
+  private profilesReady = false
+  private pendingCatalog?: AccountView[]
 
   constructor(private read: (path: string, timeout: number) => Promise<UsageAccount[]>) {}
 
@@ -22,6 +26,34 @@ export class HubUsage implements UsageSource {
     this.flush()
   }
 
+  reconcile(accounts: AccountView[]) {
+    if (this.snapshot.refreshing) {
+      this.pendingCatalog = accounts
+      return
+    }
+    const eligible = accounts.filter(account => account.identity && !account.authRequired && !account.error)
+    const profiles = new Map(eligible.map(account => [account.id, JSON.stringify([
+      account.providerKind, account.identity, account.plan, account.usageAccountKey, account.home,
+    ])]))
+    const cached = new Map(this.snapshot.accounts?.map(account => [account.id, account]))
+    const visible = eligible.map(account => {
+      const previous = cached.get(account.id)
+      const unchanged = this.profiles.get(account.id) === profiles.get(account.id)
+      if (previous && (unchanged || !this.profiles.has(account.id) && !this.profiles.size)) {
+        return { ...previous, name: account.name, computer: account.hostName ?? "This computer" }
+      }
+      const provider = account.providerKind ?? "codex"
+      if (provider !== "cursor") this.queued.add(account.id)
+      return { id: account.id, name: account.name, provider, computer: account.hostName ?? "This computer",
+        accountKey: account.usageAccountKey, status: provider === "cursor" ? "dashboard" as const : "checking" as const, limits: [] }
+    })
+    for (const id of this.queued) if (!profiles.has(id)) this.queued.delete(id)
+    this.profiles = profiles
+    this.profilesReady = true
+    this.publish({ accounts: visible })
+    this.flush()
+  }
+
   refresh = () => {
     if (this.snapshot.refreshing) return
     this.fullPending = true
@@ -29,7 +61,7 @@ export class HubUsage implements UsageSource {
   }
 
   afterResponses(accounts: ReadonlySet<string>) {
-    for (const id of accounts) this.queued.add(id)
+    for (const id of accounts) if (!this.profilesReady || this.profiles.has(id)) this.queued.add(id)
     this.flush()
   }
 
@@ -57,7 +89,8 @@ export class HubUsage implements UsageSource {
       let checked = false
       const accounts = new Map(this.snapshot.accounts?.map(account => [account.id, account]))
       if (!accountIds) {
-        const initial = await this.read("/usage/limits?accounts=1", 75_000)
+        const initial = (await this.read("/usage/limits?accounts=1", 75_000))
+          .filter(account => !this.profilesReady || this.profiles.has(account.id))
         checked = true
         const checkedAt = Date.now()
         const visible = initial.map(account => {
@@ -89,6 +122,11 @@ export class HubUsage implements UsageSource {
       this.publish({ error: error instanceof Error ? error.message : "Reconnect to the Helios hub and try again." })
     } finally {
       this.publish({ refreshing: false })
+      if (this.pendingCatalog) {
+        const catalog = this.pendingCatalog
+        this.pendingCatalog = undefined
+        this.reconcile(catalog)
+      }
       this.flush()
     }
   }

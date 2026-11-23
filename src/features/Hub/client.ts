@@ -266,6 +266,7 @@ export class HubClient implements WorkspaceRunner {
     }
     this.models = catalog.models
     this.modelCatalogReady = true
+    this.usage.reconcile(catalog.accounts)
     return catalog
   }
   private async refreshRuntime() {
