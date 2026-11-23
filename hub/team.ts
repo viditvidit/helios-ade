@@ -26,7 +26,9 @@ export class Team {
     }
     store.threadBusy = id => this.list(id).some(open)
     runtime.workspaceLockState = directory => {
-      const checkout = realpathSync(directory)
+      let checkout = directory
+      try { checkout = realpathSync(directory) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error }
       if (this.list().some(a => a.directory === checkout && a.state === "uncertain")) return "uncertain"
       if (this.locks.has(checkout)) return "busy"
     }

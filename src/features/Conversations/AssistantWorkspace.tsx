@@ -140,7 +140,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const skillModel = commandModel?.id
   const skillComputer = commandComputer?.id
   const skillFolder = commandComputer?.projectFolder
-  const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer, skillFolder, directory), [discoverSkills, session.id, skillModel, skillComputer, skillFolder, directory])
+  const skillProject = commandComputer?.projectId
+  const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer, skillFolder, skillProject), [discoverSkills, session.id, skillModel, skillComputer, skillFolder, skillProject])
   const maySteer = !files.length && !attachments.busy && !!runner?.steer && selectedModel?.capabilities?.steer && running && lastTurn?.runState === "running" &&
     !deviceMention && !prompt.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
   const mayQueue = !files.length && !attachments.busy && !deviceMention && (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
@@ -219,7 +220,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     {blocked && <p role="status" className="mb-2 text-xs text-muted-foreground">{blocked}</p>}
     {draftStatus && <p role="status" className="mb-2 text-xs text-muted-foreground">{draftStatus}</p>}
     {controls}
-    {delegation && runner && <DelegationDialog key={delegation.draft} runner={runner} directory={directory} threadId={session.id}
+    {delegation && runner && <DelegationDialog key={delegation.draft} runner={runner} projectId={commandComputer?.projectId ?? ""} threadId={session.id}
       computerId={delegation.computerId} modelId={memberModel && modelRunsOn(memberModel, delegation.computerId) ? memberModel : undefined}
       task={delegation.task} open={delegation.open && delegation.computerId !== currentComputerId}
       close={() => setDelegation({ ...delegation, open: false })}
@@ -270,7 +271,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           {attachments.busy ? "Preparing attachments…" : attachmentBlock}
         </p>}
         {dragging && canAttach && <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] border border-dashed bg-card/95 text-sm text-muted-foreground">Drop files to attach</div>}
-        <PromptMentions directory={directory} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
+        <PromptMentions directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           commands={menuCommands} loadSkills={commandModel && commandModel?.capabilities?.skills && discoverSkills && skillModel ? loadSkills : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" : "Send a follow-up…"}

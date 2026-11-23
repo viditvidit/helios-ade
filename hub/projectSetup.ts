@@ -9,8 +9,9 @@ import type { Store } from './store.ts'
 const exec = promisify(execFile)
 
 export async function setupProject(store: Store, hosts: Hosts, projectId: string, hostId: string, destination?: string) {
-  const project = store.db.prepare('SELECT directory FROM projects WHERE id=?').get(projectId)
+  const project = store.db.prepare('SELECT directory,host_id FROM projects WHERE id=?').get(projectId)
   if (!project) throw new Error('Choose a saved project.')
+  if (project.host_id !== 'local') throw new Error('Choose an existing folder on the destination computer')
   hosts.host(hostId)
   const mapping = store.db.prepare('SELECT directory FROM device_workspaces WHERE project_id=? AND host_id=?')
   const existing = mapping.get(projectId, hostId)

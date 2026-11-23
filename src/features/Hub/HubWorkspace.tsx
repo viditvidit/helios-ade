@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
-import { addProject, desktopForStorage, editProject, loadDesktop } from "../Sessions/workspaceState"
+import { desktopForStorage, editProject, loadDesktop, projectKey } from "../Sessions/workspaceState"
 import type { DesktopState } from "../Sessions/workspaceState"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { WorkspaceAccessContext } from "./workspaceAccess"
@@ -64,33 +64,24 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
 
   const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
-    settingsPanels={(state, restore, saveFolders, hostId) => ({
+    settingsPanels={(state, restore, saveFolders, browse, hostId) => ({
       project: <ProjectsSettings projects={state.projects} computerNames={project => {
         const hosts = new Set([
+          project.hostId ?? "local",
           ...(project.folders ?? []).map(folder => folder.hostId),
           ...controls.devices.workspaces.filter(folder => folder.projectId === project.id).map(folder => folder.hostId),
         ])
         hosts.delete("local")
         return [...new Set([...hosts].map(id => client?.computerName(id) ?? id))]
       }}
-        add={async directories => {
-          const checked = client ? await Promise.all(directories.map(directory => client.verifyProjectFolder("local", directory))) : directories
-          const [directory, ...others] = checked
-          restore(current => {
-            const next = addProject(current, directory)
-            return editProject(next, directory, project => ({ ...project, folders: [...(project.folders ?? []),
-              ...[...new Set(others)].filter(path => path !== directory && !project.folders?.some(folder => folder.hostId === "local" && folder.directory === path))
-                .map(directory => ({ hostId: "local", directory }))] }))
-          })
-          return directory
-        }}
-        update={(directory, changes) => restore(current => editProject(
-          changes.registration === "removed" && current.directory === directory ? { ...current, directory: undefined } : current,
-          directory, project => ({ ...project, ...changes })))}
-        renderProject={project => <ProjectSettings key={project.directory} client={client} project={project} hostId={hostId}
+        add={browse}
+        update={(id, changes) => restore(current => editProject(
+          changes.registration === "removed" && current.projectId === id ? { ...current, projectId: undefined } : current,
+          id, project => ({ ...project, ...changes })))}
+        renderProject={project => <ProjectSettings key={projectKey(project)} client={client} project={project} hostId={hostId}
           update={async changes => {
-            if (changes.folders) await saveFolders(project.directory, changes.folders)
-            else restore(current => editProject(current, project.directory, target => ({ ...target, ...changes })))
+            if (changes.folders) await saveFolders(projectKey(project), changes.folders)
+            else restore(current => editProject(current, projectKey(project), target => ({ ...target, ...changes })))
           }} />} />,
       connections: <>
       <div className="settings-card min-w-0 p-4">

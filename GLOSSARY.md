@@ -1,10 +1,13 @@
 # Helios workspaces
 
 **Project**
-A shared Helios record that groups chats and one or more folders. Its folders can belong to different repositories and computers.
+A shared Helios record that groups chats and one or more folders. Its folders can belong to different repositories and computers. The project keeps the same identity when the user switches folders.
 
 **Project folder**
 A directory registered to a project on a particular computer. Each folder keeps its own files and, when it contains a Git checkout, its current branch and uncommitted changes.
+
+**Opening folder**
+The first folder registered to a project. It determines the computer and folder shown when the project opens.
 
 **Chat**
 The shared conversation in a Helios project. It can contain turns from several participants and linked history.

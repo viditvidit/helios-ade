@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { PreviewShare, WorkspaceComputer } from '@/shared/hosts'
 import type { HubClient } from './client'
 
-export function PreviewTunnels({ client, directory, devices }: { client: HubClient; directory: string; devices: WorkspaceComputer[] }) {
+export function PreviewTunnels({ client, projectId, devices }: { client: HubClient; projectId: string; devices: WorkspaceComputer[] }) {
   const [host, setHost] = useState('')
   const [source, setSource] = useState<PreviewShare['source']>('device')
   const [port, setPort] = useState('3000')
@@ -21,21 +21,21 @@ export function PreviewTunnels({ client, directory, devices }: { client: HubClie
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
       try {
-        const rows = await client.api<PreviewShare[]>('/project/previews?directory=' + encodeURIComponent(directory), undefined, controller.signal)
+        const rows = await client.api<PreviewShare[]>('/project/previews?projectId=' + encodeURIComponent(projectId), undefined, controller.signal)
         if (!controller.signal.aborted) setShares(rows)
       } catch (e) { if (!controller.signal.aborted) setError(String(e)) }
       if (!controller.signal.aborted) timer = setTimeout(refresh, 2000)
     }
     void refresh()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [client, directory])
+  }, [client, projectId])
 
   async function update(id?: string) {
     setBusy(true)
     setError('')
     try {
       const path = id ? 'stop' : 'start'
-      const body = id ? { directory, id } : { directory, hostId: selected?.id, source, port: Number(port), receiverPort: Number(receiver) }
+      const body = id ? { projectId, id } : { projectId, hostId: selected?.id, source, port: Number(port), receiverPort: Number(receiver) }
       setShares(await client.api<PreviewShare[]>('/project/previews/' + path, body))
     } catch (e) { setError(String(e)) }
     finally { setBusy(false) }

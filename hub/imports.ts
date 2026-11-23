@@ -93,7 +93,7 @@ export class Imports {
     if (input.modelId !== undefined && typeof input.modelId !== "string") throw new Error("Invalid model selection")
     const { threadId, expectedRevision } = input
     const db = this.store.db
-    const lookup = db.prepare(`SELECT i.host,i.home,i.native_id,i.archive,i.source_directory,p.directory,t.data FROM imports i
+    const lookup = db.prepare(`SELECT i.host,i.home,i.native_id,i.archive,i.source_directory,p.directory,p.host_id,t.data FROM imports i
       JOIN threads t ON t.id=i.thread_id JOIN projects p ON p.id=t.project_id
       WHERE i.thread_id=? AND i.provider='codex'`)
     const source = lookup.get(threadId)
@@ -121,7 +121,7 @@ export class Imports {
         return { revision: snapshot.revision, participantId: String(owner.id), modelId: input.modelId ?? String(owner.model_id) }
       }
       if (!history || owner) throw new Error("This native session already has a Helios participant")
-      if (this.runtime.workspaceLocked(String(source.directory)) || this.runtime.workspaceActive(directory, false, remote ? host : undefined)) throw new Error("Resolve active work in this project before resuming the chat")
+      if ((source.host_id === "local" && this.runtime.workspaceLocked(String(source.directory))) || this.runtime.workspaceActive(directory, false, remote ? host : undefined)) throw new Error("Resolve active work in this project before resuming the chat")
       const participantId = randomUUID()
       const archive = this.store.putArtifact(Buffer.from(JSON.stringify({ turns: history.turns, gaps: history.gaps })))
       const names = this.runtime.participants.list(threadId).map(member => member.name.toLowerCase())
@@ -150,7 +150,7 @@ export class Imports {
         const history = found.conversations.find(chat => chat.key === selection.key)
         if (!history) throw new Error("Source chat is no longer available")
         // Automatic imports retain any project mapping already chosen in Helios.
-        const mapped = input.automatic && this.store.db.prepare("SELECT p.directory FROM imports i JOIN threads t ON t.id=i.thread_id JOIN projects p ON p.id=t.project_id WHERE i.provider='codex' AND i.host='local' AND i.home=? AND i.native_id=?").get(home, history.nativeId)
+        const mapped = input.automatic && this.store.db.prepare("SELECT p.directory FROM imports i JOIN threads t ON t.id=i.thread_id JOIN projects p ON p.id=t.project_id WHERE p.host_id='local' AND i.provider='codex' AND i.host='local' AND i.home=? AND i.native_id=?").get(home, history.nativeId)
         const sourceDirectory = input.automatic ? (mapped ? String(mapped.directory) : history.directory) : selection.directory
         if (typeof sourceDirectory !== "string" || !isAbsolute(sourceDirectory)) throw new Error("No absolute project directory recorded")
         const directory = await realpath(sourceDirectory)

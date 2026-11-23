@@ -8,9 +8,9 @@ import { modelRunsOn } from "@/shared/devices"
 import type { WorkspaceComputer } from "@/shared/hosts"
 import type { WorkspaceRunner } from "@/shared/runner"
 
-export function DelegationDialog({ runner, directory, threadId, computerId, modelId, task, open, close, complete, restoreFocus }: {
+export function DelegationDialog({ runner, projectId, threadId, computerId, modelId, task, open, close, complete, restoreFocus }: {
   runner: WorkspaceRunner
-  directory: string
+  projectId: string
   threadId: string
   computerId: string
   modelId?: string
@@ -30,19 +30,19 @@ export function DelegationDialog({ runner, directory, threadId, computerId, mode
   const [loading, setLoading] = useState(true)
   const models = (runner.models ?? []).filter(entry => modelRunsOn(entry.id, computerId))
   const selected = models.find(entry => entry.id === model)?.id
-  const available = computer?.available && (computer.kind === "local" || computer.kind === "device" && Boolean(computer.directory))
+  const available = computer?.available && computer.kind !== "executor" && Boolean(computer.directory)
   const canSend = !busy && !loading && available && !!selected && !!prompt.trim()
   const computers = runner.computers
   useEffect(() => {
     if (!open || !computers) return
     let cancelled = false
-    void computers(directory).then(rows => {
+    void computers(projectId).then(rows => {
       if (!cancelled) setComputer(rows.find(row => row.id === computerId))
     }, failure => {
       if (!cancelled) { setComputer(undefined); setError(String(failure)) }
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [open, computers, directory, computerId])
+  }, [open, computers, projectId, computerId])
 
   return <Dialog open={open} onOpenChange={next => { if (!next && !busy) { setLoading(true); close() } }}>
     <DialogContent onCloseAutoFocus={event => { event.preventDefault(); restoreFocus() }}>

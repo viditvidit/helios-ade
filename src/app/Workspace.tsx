@@ -63,10 +63,9 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
   const resolved = Boolean(viewed) || !workspaceAccess.remote(directory)
-  const activeDirectory = viewed?.directory || (resolved && computerId === "local" ? directory : undefined)
+  const activeDirectory = viewed?.directory || (resolved ? projectFolders?.find(folder => folder.hostId === computerId)?.directory : undefined)
   const activeRoot = activeDirectory ? { computerId, directory: activeDirectory } : undefined
   const registered = [
-    { hostId: "local", directory },
     ...(projectFolders ?? []),
     ...(viewed?.folders ?? []).map(directory => ({ hostId: computerId, directory })),
   ]
@@ -78,7 +77,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     if (!isRegistered) return current ? workspaceAccess : undefined
     if (root.computerId === "local") return localWorkspaceAccess
     return runner?.workspaceFor?.("", undefined, undefined, { id: root.computerId, name: delegationComputerName?.(root.computerId) ?? root.computerId,
-      directory: root.directory, projectDirectory: directory, projectFolder: root.directory, kind: "device", available: true })
+      directory: root.directory, projectDirectory: directory, projectId: viewed?.projectId ?? computer?.projectId, projectFolder: root.directory, kind: "device", available: true })
   }
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {

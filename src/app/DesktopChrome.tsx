@@ -9,7 +9,7 @@ import { GitMenu } from "@/features/Workbench"
 import type { WorkingTree } from "@/features/Workbench"
 import { TitlebarBrand } from "@/components/HeliosMark"
 import { IconButton } from "@/components/IconButton"
-import { projectName, ThreadMenu } from "@/features/Sessions"
+import { projectKey, projectName, ThreadMenu } from "@/features/Sessions"
 import type { Project, Session, ThreadAction } from "@/features/Sessions"
 
 type ChatAction = (id: string, action: ThreadAction, trigger: HTMLElement) => void
@@ -75,7 +75,7 @@ export function Titlebar({ workspaceKey, computerSelector, project, session, wor
     <TitlebarBrand nativeOverlay={nativeOverlay} loading={loading || running || workingTree.busy} />
     <div className="titlebar-actions">
       {computerSelector}
-      {project && workingTree.data?.repository && <GitMenu key={`${project.directory}:${workspaceKey ?? "default"}`} directory={project.directory} workingTree={workingTree} running={running} />}
+      {project && workingTree.data?.repository && <GitMenu key={`${projectKey(project)}:${workspaceKey ?? "default"}`} directory={project.directory} workingTree={workingTree} running={running} />}
       {sideChats.length > 0 && <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild><IconButton label="Side chats"><Icon icon={MessageMultiple01Icon} /></IconButton></DropdownMenu.Trigger>
         <MenuContent>
