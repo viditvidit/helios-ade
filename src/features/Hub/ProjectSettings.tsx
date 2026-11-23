@@ -51,7 +51,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
         <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
           <h3 className="font-medium">Project folders</h3>
           <Button type="button" size="sm" variant="outline" disabled={busy} aria-haspopup="dialog"
-            onClick={event => setDialog({ trigger: event.currentTarget })}><Icon icon={PlusSignIcon} />Add folders</Button>
+            onClick={event => setDialog({ trigger: event.currentTarget })}><Icon icon={PlusSignIcon} />Add computer or folder</Button>
         </header>
         <ul className="divide-y divide-border">
           {[...visibleFolders].filter(([, paths]) => paths.length).map(([id, paths]) => {
@@ -89,6 +89,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
     </TabsContent>
     <TabsContent value="agents" forceMount className="data-[state=inactive]:hidden">
       {client ? <ProjectAgentDefaults computers={computers.filter(row => row.directory)} hostId={hostId}
+        mode={project.defaultMode} saveMode={defaultMode => perform(() => update({ defaultMode }))}
         models={client.models} defaults={project.agentDefaults} busy={busy} save={agentDefaults => perform(() => update({ agentDefaults }))} />
         : <p className="settings-card p-4 text-muted-foreground">Connect your hub to set project agent defaults.</p>}
     </TabsContent>

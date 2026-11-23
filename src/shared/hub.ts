@@ -14,6 +14,7 @@ export type ProjectPreferences = {
   registration?: "added" | "suggested" | "removed"
   name?: string
   folders?: ProjectFolder[]
+  defaultMode?: Mode
   agentDefaults?: Record<string, string>
 }
 export function projectVisible(project: ProjectPreferences) {
@@ -63,6 +64,7 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
         seen.add(key)
       }
     }
+    if (p.defaultMode !== undefined && p.defaultMode !== "plan" && p.defaultMode !== "build") throw new Error("Invalid project default mode")
     if (p.agentDefaults !== undefined) for (const [computer, model] of Object.entries(object(p.agentDefaults))) {
       if (!/^[\w-]{1,120}$/.test(computer) || typeof model !== "string" || !/^[\w:-]+\/.+$/.test(model) || model.length > 8192) throw new Error("Invalid project agent default")
     }

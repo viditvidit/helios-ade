@@ -1,3 +1,4 @@
+import { usePreferences } from "@/shared/PreferencesProvider"
 import { useState } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
@@ -9,17 +10,21 @@ import type { WorkspaceComputer } from "@/shared/hosts"
 import type { ProjectPreferences } from "@/shared/hub"
 import type { Model } from "@/shared/runner"
 
-export function ProjectAgentDefaults({ computers, hostId, models, defaults, busy, save }: {
+export function ProjectAgentDefaults({ computers, hostId, models, defaults, mode, saveMode, busy, save }: {
   computers: WorkspaceComputer[]
   hostId?: string
   models: readonly Model[]
+  mode?: ProjectPreferences["defaultMode"]
+  saveMode: (mode: "plan" | "build") => Promise<boolean>
   defaults?: ProjectPreferences["agentDefaults"]
   busy: boolean
   save: (defaults: NonNullable<ProjectPreferences["agentDefaults"]>) => Promise<boolean>
 }) {
+  const { preferences } = usePreferences()
   const [selectedComputer, setSelectedComputer] = useState(hostId ?? "local")
   const [draftAccount, setDraftAccount] = useState<string>()
   const computer = computers.find(row => row.id === selectedComputer) ?? computers[0]
+  if (!computer) return <p className="text-sm text-muted-foreground">Add a project folder to configure agent defaults.</p>
   const computerModels = models.filter(model => modelRunsOn(model.id, computer.id))
   const accounts = new Map(computerModels.map(model => [model.id.split("/")[0], model]))
   const currentModel = defaults?.[computer.id]
@@ -40,6 +45,12 @@ export function ProjectAgentDefaults({ computers, hostId, models, defaults, busy
       <p className="text-xs text-muted-foreground">Set an agent and model for each computer on this project.</p>
     </header>
     <div>
+      <SettingRow id="project-default-mode" title="Default agent mode" description="Applies to new Codex sessions in this project.">
+        <Select value={mode ?? preferences.defaultMode} disabled={busy} onValueChange={value => void saveMode(value === "plan" ? "plan" : "build")}>
+          <SelectTrigger id="project-default-mode"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectContent>
+        </Select>
+      </SettingRow>
       <SettingRow id="project-agent-computer" title="Computer" description={computer.available ? computer.directory : "This computer is unavailable."}>
         <Select value={computer.id} disabled={busy} onValueChange={id => { setSelectedComputer(id); setDraftAccount(undefined) }}>
           <SelectTrigger id="project-agent-computer"><SelectValue /></SelectTrigger>

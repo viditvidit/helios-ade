@@ -67,6 +67,7 @@ export class Store {
         throw error
       } finally { db.exec("PRAGMA foreign_keys=ON") }
     }
+    if (!fields.some(row => row.name === "default_mode")) db.exec("ALTER TABLE projects ADD COLUMN default_mode TEXT")
     db.exec("CREATE INDEX IF NOT EXISTS projects_opening_folder ON projects(host_id,directory)")
     this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('hub_id',?)").run(randomUUID())
     this.hubId = String(this.db.prepare("SELECT value FROM metadata WHERE key='hub_id'").get()!.value)
@@ -83,6 +84,7 @@ export class Store {
       registration: row.registration === "removed" ? "removed" as const : row.registration === "suggested" ? "suggested" as const : "added" as const,
       name: row.name ? String(row.name) : undefined,
       folders: row.folders ? JSON.parse(String(row.folders)) : undefined,
+      defaultMode: row.default_mode === "plan" ? "plan" as const : row.default_mode === "build" ? "build" as const : undefined,
       agentDefaults: row.agent_defaults ? JSON.parse(String(row.agent_defaults)) : undefined,
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
@@ -205,12 +207,12 @@ export class Store {
       for (const row of this.db.prepare("SELECT id FROM threads").all()) if (!keep.has(String(row.id))) this.orchestration.removeThread(String(row.id))
       const nextProjects = new Set(projects.map(project => project.id))
       for (const row of this.db.prepare("SELECT id FROM projects").all()) if (!nextProjects.has(String(row.id))) this.db.prepare("DELETE FROM projects WHERE id=?").run(row.id)
-      const project = this.db.prepare(`INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults,name,folders) VALUES (?,?,?,?,?,?,?,?)
+      const project = this.db.prepare(`INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults,name,folders,default_mode) VALUES (?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id,host_id=excluded.host_id,directory=excluded.directory,
-        registration=excluded.registration,agent_defaults=excluded.agent_defaults,name=excluded.name,folders=excluded.folders`)
+        registration=excluded.registration,agent_defaults=excluded.agent_defaults,name=excluded.name,folders=excluded.folders,default_mode=COALESCE(excluded.default_mode,projects.default_mode)`)
       const runIds = new Set(this.runtimeTurns().map(run => run.id))
       for (const p of projects) {
-        project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? current.projects.find(old => old.id === p.id)?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null, p.name ?? null, p.folders?.length ? JSON.stringify(p.folders) : null)
+        project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? current.projects.find(old => old.id === p.id)?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null, p.name ?? null, p.folders?.length ? JSON.stringify(p.folders) : null, p.defaultMode ?? null)
         for (const t of p.sessions) this.writeThread({ ...t, turns: t.turns.filter(turn => !runIds.has(turn.id)) }, p.id)
       }
       this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(projects), Date.now())
