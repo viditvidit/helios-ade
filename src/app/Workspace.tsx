@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from "react"
+import { lazy, Suspense, useMemo, useState } from "react"
 import type { ReactNode } from "react"
 import { useDefaultLayout } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
@@ -13,7 +13,8 @@ import { uid } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
 import type { FileRoot } from "@/features/Sessions/workspaceState"
 import type { ProjectFolder } from "@/shared/hub"
-import { openWorkbenchTab, workbenchTabs } from "@/features/Sessions/workspaceState"
+import { openWorkbenchTab, selectWorkbenchTab, workbenchTabs } from "@/features/Sessions/workspaceState"
+import { fileRootKey, ProjectRoots, sameFileRoot } from "@/features/Workbench/projectRoots"
 import { OpenPlan, OpenedPlans } from "@/features/Conversations/planContext"
 import { MessageFiles } from "@/features/Conversations/MessageText"
 
@@ -28,6 +29,8 @@ type WorkspaceProps = {
   delegationComputerName?: (id: string) => string
   directory: string
   projectFolders?: ProjectFolder[]
+  projectId: string
+  projectComputers?: import("@/shared/hosts").WorkspaceComputer[]
   projectSelector?: ReactNode
   session: Session
   runner?: WorkspaceRunner
@@ -58,43 +61,51 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalRoutes, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalRoutes, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
   const resolved = Boolean(viewed) || !workspaceAccess.remote(directory)
   const activeDirectory = viewed?.directory || (resolved ? projectFolders?.find(folder => folder.hostId === computerId)?.directory : undefined)
-  const activeRoot = activeDirectory ? { computerId, directory: activeDirectory } : undefined
-  const registered = [
-    ...(projectFolders ?? []),
-    ...(viewed?.folders ?? []).map(directory => ({ hostId: computerId, directory })),
-  ]
-  const roots = !resolved ? [] : [...new Set([activeDirectory, ...registered.filter(folder => folder.hostId === computerId).map(folder => folder.directory)])]
-    .flatMap(directory => directory ? [{ computerId, directory }] : [])
-  const accessFor = (root: FileRoot) => {
-    const current = root.computerId === computerId && root.directory === activeDirectory
-    const isRegistered = registered.some(folder => folder.hostId === root.computerId && folder.directory === root.directory)
-    if (!isRegistered) return current ? workspaceAccess : undefined
-    if (root.computerId === "local") return localWorkspaceAccess
-    return runner?.workspaceFor?.("", undefined, undefined, { id: root.computerId, name: delegationComputerName?.(root.computerId) ?? root.computerId,
-      directory: root.directory, projectDirectory: directory, projectId: viewed?.projectId ?? computer?.projectId, projectFolder: root.directory, kind: "device", available: true })
-  }
+  const activeRoot = useMemo(() => activeDirectory ? { computerId, directory: activeDirectory } : undefined, [computerId, activeDirectory])
+  const { roots, accessFor } = useMemo(() => {
+    const registered = [
+      ...(projectFolders ?? []).map(folder => ({ computerId: folder.hostId, directory: folder.directory })),
+      ...(projectComputers ?? []).flatMap(target => (target.folders ?? []).map(directory => ({ computerId: target.id, directory }))),
+    ]
+    const rootMap = new Map(registered.map(root => [fileRootKey(root), root]))
+    return {
+      roots: activeRoot && !rootMap.has(fileRootKey(activeRoot)) ? [activeRoot, ...rootMap.values()] : [...rootMap.values()],
+      accessFor(root: FileRoot) {
+        if (!rootMap.has(fileRootKey(root))) return sameFileRoot(root, activeRoot) ? workspaceAccess : undefined
+        if (root.computerId === "local") return localWorkspaceAccess
+        return runner?.workspaceFor?.("", undefined, undefined, { id: root.computerId, name: root.computerId,
+          directory: root.directory, projectDirectory: directory, projectId, projectFolder: root.directory, kind: "device", available: true })
+      },
+    }
+  }, [activeRoot, directory, projectComputers, projectFolders, projectId, runner, workspaceAccess])
+  const [revealedFolder, setRevealedFolder] = useState<{ root: FileRoot; path: string }>()
+  const nameFor = (root: FileRoot) => delegationComputerName?.(root.computerId) ?? root.computerId
   const changeCount = workingTreeChangeCount(workingTree.data, session.files)
   function openPlan(markdown: string) {
     const id = uid()
     edit(current => openWorkbenchTab(current, { id, kind: "plan", markdown }, changeCount > 0))
     showWorkbench()
   }
-  function openFile(path: string, fileDirectory?: string) {
+  function openFile(path: string, fileDirectory?: string, root?: FileRoot) {
     const id = uid()
-    edit(current => openWorkbenchTab(current, { id, kind: "file", path, directory: fileDirectory }, changeCount > 0))
+    edit(current => openWorkbenchTab(current, { id, kind: "file", path, directory: fileDirectory, root }, changeCount > 0))
     showWorkbench()
   }
   const openedPlans = useMemo(() => new Set(workbenchTabs(session).flatMap(tab => tab.kind === "plan" ? [tab.markdown] : [])), [session])
   const contextLayout = useDefaultLayout({ id: "helios:context", panelIds: sidePane ? ["chat", "context"] : ["chat"], onlySaveAfterUserInteractions: true })
   const terminalLayout = useDefaultLayout({ id: "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
 
-  return <MessageFiles.Provider value={{ directory: computer?.directory || commandComputer?.directory || directory, open: openFile }}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
+  return <ProjectRoots.Provider value={{ roots, accessFor, nameFor, open: (root, path) => openFile(path, undefined, root), offline: root => projectComputers?.find(target => target.id === root.computerId)?.available === false, reveal(root, path) {
+    setRevealedFolder({ root, path })
+    edit(current => selectWorkbenchTab(current, "files", changeCount > 0))
+    showWorkbench()
+  } }}><MessageFiles.Provider value={{ directory: computer?.directory || commandComputer?.directory || directory, open: openFile }}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={terminalLayout.onLayoutChanged}>
       <ResizablePanel id="workspace" minSize={terminal ? "38%" : 0}>
         <ResizableGroup orientation="horizontal" defaultLayout={contextLayout.defaultLayout} onLayoutChanged={contextLayout.onLayoutChanged} className="workspace-page">
@@ -112,7 +123,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
             <ResizablePanel id="context" defaultSize="494px" minSize="168px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
               <aside className="side-pane" aria-label="Workbench">
                 <WorkspaceAccessContext.Provider value={workbenchReview?.workspace ?? workspaceAccess}>
-                  <Workbench directory={directory} roots={roots} activeRoot={activeRoot} accessFor={accessFor} session={workbenchReview ? { ...session, files: workbenchReview.files } : session} edit={edit} workingTree={workbenchReview?.workingTree ?? workingTree} sideChats={sideChats} renderSideChat={renderSideChat} />
+                  <Workbench directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={workbenchReview ? { ...session, files: workbenchReview.files } : session} edit={edit} workingTree={workbenchReview?.workingTree ?? workingTree} sideChats={sideChats} renderSideChat={renderSideChat} />
                 </WorkspaceAccessContext.Provider>
               </aside>
             </ResizablePanel>
@@ -128,5 +139,5 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         </ResizablePanel>
       </>}
     </ResizableGroup>
-  </SessionRouteFrame></OpenedPlans.Provider></OpenPlan.Provider></MessageFiles.Provider>
+  </SessionRouteFrame></OpenedPlans.Provider></OpenPlan.Provider></MessageFiles.Provider></ProjectRoots.Provider>
 }

@@ -32,10 +32,11 @@ function tabTitle(tab: WorkbenchTab, sideChats: Session[]) {
   }
 }
 
-export function Workbench({ directory, roots, activeRoot, accessFor, session, edit, workingTree, sideChats, renderSideChat }: {
+export function Workbench({ directory, roots, activeRoot, revealedFolder, accessFor, session, edit, workingTree, sideChats, renderSideChat }: {
   directory: string
   roots: FileRoot[]
   activeRoot?: FileRoot
+  revealedFolder?: { root: FileRoot; path: string }
   accessFor: (root: FileRoot) => WorkspaceAccess | undefined
   session: Session
   edit: (update: SessionEdit) => void
@@ -141,7 +142,7 @@ export function Workbench({ directory, roots, activeRoot, accessFor, session, ed
       <Changes directory={directory} reported={session.files} openFile={openFile} workingTree={workingTree} />
     </TabsContent>}
     <TabsContent value="files" className="workbench-view" forceMount>
-      <ProjectFiles directory={directory} revision={workingTree.filesRevision} roots={roots} activeRoot={activeRoot} accessFor={accessFor}
+      <ProjectFiles directory={directory} revision={workingTree.filesRevision} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}
         openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
     </TabsContent>
     {tabs.map(tab => {

@@ -1,7 +1,7 @@
 import { ArrowDownDoubleIcon, ArrowUpDoubleIcon } from "@hugeicons/core-free-icons"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { useReducedMotion } from "motion/react"
-import { lazy, Suspense, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { ScrollEdges } from "@/components/ScrollEdges"
@@ -22,6 +22,7 @@ import type { FileRoot } from "@/features/Sessions/workspaceState"
 import { projectName } from "@/features/Sessions"
 import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./ProjectSearch"
 import { ChatImage, isImagePath } from "@/features/Conversations/ChatImage"
+import { fileRootKey, ProjectRoots, sameFileRoot } from "./projectRoots"
 
 const FileSource = lazy(() => import("./FileSource").then(({ FileSource }) => ({ default: FileSource })))
 const FileMarkdown = lazy(() => import("./FileSource").then(({ FileMarkdown }) => ({ default: FileMarkdown })))
@@ -110,12 +111,15 @@ function ProjectBranch({ directory, folder = "", level = 0, openFile, listings }
   </>
 }
 
-export function ProjectFiles({ directory, roots, activeRoot, accessFor, openFile, onRefresh, revision }: {
+export function ProjectFiles({ directory, roots, activeRoot, revealedFolder, accessFor, openFile, onRefresh, revision }: {
   directory: string; roots: FileRoot[]; activeRoot?: FileRoot; accessFor: (root: FileRoot) => WorkspaceAccess | undefined
+  revealedFolder?: { root: FileRoot; path: string }
   openFile: (path: string, root?: FileRoot) => void; onRefresh: () => void; revision: number
 }) {
   const inherited = useWorkspaceAccess()
+  const project = useContext(ProjectRoots)
   const [query, setQuery] = useState("")
+  useEffect(() => { if (revealedFolder) setQuery("") }, [revealedFolder])
   const searching = Boolean(parseProjectSearch(query).term)
   const grouped = roots.length > 1
   return <div className="workbench-list-pane">
@@ -124,22 +128,26 @@ export function ProjectFiles({ directory, roots, activeRoot, accessFor, openFile
     </div>
     <ScrollEdges label={searching ? "File search results" : "Project file tree"}>
       {(roots.length ? roots : [undefined]).map(root => {
-        const key = root ? JSON.stringify([root.computerId, root.directory]) : directory
+        const key = root ? fileRootKey(root) : directory
         const access = root ? accessFor(root) : inherited
+        const current = sameFileRoot(root, activeRoot)
+        const location = root && project?.nameFor(root)
         return <WorkspaceAccessContext.Provider value={access ?? inherited} key={key}>
           {access ? <ProjectFileTree directory={root?.directory ?? directory}
-            grouped={grouped} initiallyOpen={root?.directory === activeRoot?.directory} query={query}
-            revisionKey={!root || root.directory === activeRoot?.directory ? revision : 0}
-            openFile={path => openFile(path, root)} onRefresh={!root || root.directory === activeRoot?.directory ? onRefresh : undefined} />
-            : <p className="inspector-note" role="alert">{root && projectName(root.directory)} folder is unavailable.</p>}
+            grouped={grouped} initiallyOpen={current} query={query} location={location}
+            offline={Boolean(root && project?.offline(root))}
+            reveal={sameFileRoot(root, revealedFolder?.root) ? revealedFolder : undefined}
+            revisionKey={revision} openFile={path => openFile(path, root)} onRefresh={!root || current ? onRefresh : undefined} />
+            : <p className="inspector-note" role="alert">{root && projectName(root.directory)}{location && ` · ${location}`} is unavailable.</p>}
         </WorkspaceAccessContext.Provider>
       })}
     </ScrollEdges>
   </div>
 }
 
-function ProjectFileTree({ directory, grouped, initiallyOpen, query, revisionKey, openFile, onRefresh }: {
+function ProjectFileTree({ directory, grouped, initiallyOpen, query, location, offline, reveal, revisionKey, openFile, onRefresh }: {
   directory: string; grouped: boolean; initiallyOpen: boolean; query: string; revisionKey: number
+  location?: string; offline: boolean; reveal?: { path: string }
   openFile: (path: string) => void; onRefresh?: () => void
 }) {
   const { invoke } = useWorkspaceAccess()
@@ -155,6 +163,13 @@ function ProjectFileTree({ directory, grouped, initiallyOpen, query, revisionKey
   const results = useProjectSearch(directory, term, scope, revision + revisionKey)
   const traversal = useRef<AbortController | null>(null)
   const reduceMotion = useReducedMotion()
+
+  useEffect(() => {
+    if (!reveal) return
+    const segments = reveal.path.split("/").filter(Boolean)
+    setRootOpen(true)
+    setExpanded(previous => new Set([...previous, ...segments.map((_, index) => segments.slice(0, index + 1).join("/"))]))
+  }, [reveal])
 
   useEffect(() => {
     const operation = traversal.current
@@ -213,13 +228,14 @@ function ProjectFileTree({ directory, grouped, initiallyOpen, query, revisionKey
   }
 
   const showTree = !grouped || rootOpen
-  return <section aria-label={directory}>
+  return <section aria-label={location ? `${directory} on ${location}` : directory}>
     <div className="inspector-toolbar" aria-busy={expanding}>
       {grouped && !searching
         ? <Button size="xs" variant="ghost" className="min-w-0 flex-1 justify-start" aria-expanded={rootOpen} title={directory} onClick={() => setRootOpen(!rootOpen)}>
             <span aria-hidden="true">{rootOpen ? "▾" : "▸"}</span><span className="truncate">{projectName(directory)}</span>
           </Button>
         : <span className="flex-1 truncate" title={directory}>{projectName(directory)}</span>}
+      {location && <small className="truncate text-muted-foreground" title={location}>{location}{offline && " · Offline"}</small>}
       <IconButton label="Expand all folders" size="icon-xs" disabled={expanding || searching} onClick={() => { setRootOpen(true); void expandFolders() }}>
         <Icon icon={ArrowDownDoubleIcon} />
       </IconButton>

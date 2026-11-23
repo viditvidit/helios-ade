@@ -1,11 +1,11 @@
 // A per-participant MCP bridge. Tokens authorize context reads and bounded delegation commands only.
 import { createInterface } from "node:readline"
-import { delegateTool, delegationStatusTool } from "./coordinationTools.ts"
+import { delegateTool, delegationStatusTool, projectExecTool, projectReadTool } from "./coordinationTools.ts"
 import { contextTool } from "./context.ts"
 
 const token = process.env.HELIOS_CONTEXT_TOKEN
 const endpoint = process.env.HELIOS_CONTEXT_URL
-const tools = [contextTool, delegateTool, delegationStatusTool]
+const tools = [contextTool, delegateTool, delegationStatusTool, projectReadTool, projectExecTool]
 if (!token || !endpoint || !/^http:\/\/127\.0\.0\.1:\d+\/context\/read$/.test(endpoint)) throw new Error("Missing context connection")
 createInterface({ input: process.stdin }).on("line", line => {
   void (async () => {
@@ -17,10 +17,25 @@ createInterface({ input: process.stdin }).on("line", line => {
       if (request.method === "initialize") { send({ result: { protocolVersion: request.params?.protocolVersion ?? "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "helios-context", version: "1" } } }); return }
       if (request.method === "ping") { send({ result: {} }); return }
       if (request.method === "tools/list") { send({ result: { tools } }); return }
-      if (request.method !== "tools/call" || !tools.some(tool => tool.name === request.params?.name)) { send({ error: { code: -32601, message: "Tool unavailable in this chat" } }); return }
-      const response = await fetch(request.params?.name === contextTool.name ? endpoint : endpoint.replace("/context/read", "/context/team"), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(request.params?.name === contextTool.name ? request.params.arguments ?? {} : { tool: request.params?.name, args: request.params?.arguments ?? {} }), signal: AbortSignal.timeout(30_000) })
-      const result = await response.json()
-      send({ result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: !response.ok } })
-    } catch { send({ result: { content: [{ type: "text", text: "Context unavailable. Retry the read; do not assume missing evidence." }], isError: true } }) }
+      const { name, arguments: args } = request.params ?? {}
+      if (request.method !== "tools/call" || !tools.some(tool => tool.name === name)) { send({ error: { code: -32601, message: "Tool unavailable in this chat" } }); return }
+      const reader = name === contextTool.name
+      const call = () => fetch(reader ? endpoint : endpoint.replace("/context/read", "/context/team"), { method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(reader ? args ?? {} : { tool: name, args: args ?? {} }), signal: AbortSignal.timeout(30_000) })
+      const deadline = Date.now() + 180_000
+      while (true) {
+        const response = await call()
+        const result = await response.json()
+        if (name !== projectExecTool.name || !response.ok ||
+          !["approval", "running"].includes(result?.state) || Date.now() >= deadline) {
+          send({ result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: !response.ok || ["failed", "uncertain"].includes(result?.state) } })
+          break
+        }
+        await new Promise(resolve => setTimeout(resolve, 1200))
+      }
+    } catch { send({ result: { content: [{ type: "text", text: request.params?.name === projectExecTool.name ?
+      "The command status is unavailable. Use the same operation ID and inputs to check the receipt. Do not launch a replacement command." :
+      "Context unavailable. Retry the read; do not assume missing evidence." }], isError: true } }) }
   })()
 })

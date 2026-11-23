@@ -152,21 +152,24 @@ fn text_preview(mut bytes: Vec<u8>) -> TextPreview {
     TextPreview { text, truncated }
 }
 
-fn ignored_entries(directory: &Path, entries: &[FileEntry]) -> HashSet<String> {
-    if entries.is_empty() {
-        return HashSet::new();
-    }
-    let input: Vec<_> = entries
-        .iter()
-        .flat_map(|entry| {
+fn ignored_paths<'a>(
+    directory: &Path,
+    paths: impl IntoIterator<Item = (&'a str, bool)>,
+) -> HashSet<String> {
+    let input: Vec<_> = paths
+        .into_iter()
+        .flat_map(|(path, directory)| {
             b"./"
                 .iter()
                 .copied()
-                .chain(entry.name.bytes())
-                .chain(entry.directory.then_some(b'/'))
+                .chain(path.bytes())
+                .chain(directory.then_some(b'/'))
                 .chain([0])
         })
         .collect();
+    if input.is_empty() {
+        return HashSet::new();
+    }
     let Ok(mut child) = git(directory)
         .args(["check-ignore", "-z", "--stdin"])
         .stdin(Stdio::piped())
@@ -191,7 +194,11 @@ fn ignored_entries(directory: &Path, entries: &[FileEntry]) -> HashSet<String> {
 }
 
 #[tauri::command]
-pub async fn project_files(directory: String, path: String) -> Result<FileList, String> {
+pub async fn project_files(
+    directory: String,
+    path: String,
+    visible: Option<bool>,
+) -> Result<FileList, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
         let directory = within_project(&root, &path)?;
@@ -204,7 +211,10 @@ pub async fn project_files(directory: String, path: String) -> Result<FileList, 
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            if name == ".git" || !(kind.is_dir() || kind.is_file()) {
+            if name == ".git"
+                || (visible == Some(true) && !visible_for_mentions(&name))
+                || !(kind.is_dir() || kind.is_file())
+            {
                 continue;
             }
             entries.push(FileEntry {
@@ -223,7 +233,12 @@ pub async fn project_files(directory: String, path: String) -> Result<FileList, 
         });
         let truncated = entries.len() > LIST_LIMIT;
         entries.truncate(LIST_LIMIT);
-        let ignored = ignored_entries(&directory, &entries);
+        let ignored = ignored_paths(
+            &directory,
+            entries
+                .iter()
+                .map(|entry| (entry.name.as_str(), entry.directory)),
+        );
         for entry in &mut entries {
             entry.ignored = ignored.contains(&entry.name);
         }
@@ -281,6 +296,8 @@ pub async fn project_file(
 #[derive(Serialize)]
 struct SearchHit {
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    directory: Option<bool>,
     line: Option<usize>,
     excerpt: Option<String>,
 }
@@ -351,12 +368,97 @@ fn search_paths(root: &Path, limit: usize) -> Result<(Vec<String>, bool), String
     Ok((paths, false))
 }
 
+fn visible_for_mentions(name: &str) -> bool {
+    !name.starts_with('.') && !matches!(name, "node_modules" | "target" | "dist")
+}
+
+fn mention_search(root: &Path, query: &str) -> Result<ProjectSearch, String> {
+    const WALK_LIMIT: usize = 16_000;
+    let mut folders = vec![String::new()];
+    let mut entries = Vec::new();
+    let mut visited = 0;
+    // Batch each level through Git before descending into ignored folders.
+    while !folders.is_empty() && visited < WALK_LIMIT {
+        let mut candidates = Vec::new();
+        'level: for folder in folders.drain(..) {
+            let children = match fs::read_dir(root.join(&folder)) {
+                Ok(children) => children,
+                Err(error) if folder.is_empty() => return Err(error.to_string()),
+                Err(_) => continue,
+            };
+            for child in children.flatten() {
+                let Ok(name) = child.file_name().into_string() else {
+                    continue;
+                };
+                if !visible_for_mentions(&name) {
+                    continue;
+                }
+                let Ok(kind) = child.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() || kind.is_file() {
+                    let path = if folder.is_empty() {
+                        name
+                    } else {
+                        format!("{folder}/{name}")
+                    };
+                    candidates.push((path, kind.is_dir()));
+                    if candidates.len() + visited == WALK_LIMIT {
+                        break 'level;
+                    }
+                }
+            }
+        }
+        visited += candidates.len();
+        let ignored = ignored_paths(
+            root,
+            candidates.iter().map(|(path, dir)| (path.as_str(), *dir)),
+        );
+        for (path, directory) in candidates {
+            if ignored.contains(&path) {
+                continue;
+            }
+            if path.to_lowercase().contains(query) {
+                entries.push(SearchHit {
+                    path: path.clone(),
+                    directory: directory.then_some(true),
+                    line: None,
+                    excerpt: None,
+                });
+            }
+            if directory {
+                folders.push(path);
+            }
+        }
+    }
+    let rank = |entry: &SearchHit| {
+        let name = entry.path.rsplit('/').next().unwrap_or("").to_lowercase();
+        (
+            entry.directory.is_none(),
+            name != query,
+            !name.starts_with(query),
+        )
+    };
+    entries.sort_unstable_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.path.cmp(&b.path)));
+    let mut counts = [0, 0];
+    entries.retain(|entry| {
+        let count = &mut counts[usize::from(entry.directory.is_none())];
+        *count += 1;
+        *count <= 100
+    });
+    Ok(ProjectSearch {
+        entries,
+        limited: visited == WALK_LIMIT || counts.iter().any(|count| *count > 100),
+    })
+}
+
 #[tauri::command]
 pub async fn project_search(
     directory: String,
     query: String,
     contents: bool,
     paths: Option<Vec<String>>,
+    directories: Option<bool>,
 ) -> Result<ProjectSearch, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
@@ -368,6 +470,10 @@ pub async fn project_search(
             });
         }
         let scoped = paths.is_some();
+        let include_directories = directories.unwrap_or(false) && !contents;
+        if include_directories && !scoped {
+            return mention_search(&root, &query);
+        }
         // ponytail: bound local search by file count and reuse the text preview limit.
         let (mut paths, mut limited) = match paths {
             Some(mut paths) => {
@@ -380,6 +486,7 @@ pub async fn project_search(
         paths.sort_unstable();
         let mut entries = Vec::new();
         for path in paths {
+            let mut directory = None;
             let (line, excerpt) = if contents {
                 let Ok(preview) = within_project(&root, &path).and_then(|path| read_preview(&path))
                 else {
@@ -398,9 +505,15 @@ pub async fn project_search(
                     Some(index + 1),
                     Some(line.trim().chars().take(160).collect()),
                 )
-            } else if path.to_lowercase().contains(&query)
-                && within_project(&root, &path).is_ok_and(|path| path.is_file())
-            {
+            } else if path.to_lowercase().contains(&query) {
+                let Ok(target) = within_project(&root, &path) else {
+                    continue;
+                };
+                if include_directories && target.is_dir() {
+                    directory = Some(true);
+                } else if !target.is_file() {
+                    continue;
+                }
                 (None, None)
             } else {
                 continue;
@@ -411,6 +524,7 @@ pub async fn project_search(
             }
             entries.push(SearchHit {
                 path,
+                directory,
                 line,
                 excerpt,
             });

@@ -3,6 +3,7 @@ import { constants } from "node:fs"
 import { basename, extname, isAbsolute, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ProviderCapabilities } from "../src/shared/runtime.ts"
+import { qualifiedProjectMentions } from "../src/shared/projectReference.ts"
 
 const media: Record<string, [type: "image" | "audio", mimeType: string]> = {
   ".png": ["image", "image/png"], ".jpg": ["image", "image/jpeg"], ".jpeg": ["image", "image/jpeg"],
@@ -12,14 +13,17 @@ const media: Record<string, [type: "image" | "audio", mimeType: string]> = {
 
 const textFiles = new Set([".txt", ".md", ".csv", ".json", ".yaml", ".yml", ".xml", ".log", ".ts", ".tsx", ".js", ".py", ".rs", ".css", ".html"])
 
-export async function acpAttachments(prompt: string, cwd: string, capabilities: ProviderCapabilities, antigravity: boolean) {
+export async function acpAttachments(prompt: string, cwd: string, capabilities: ProviderCapabilities, antigravity: boolean, hostId: string) {
   const blocks: object[] = []
   const seen = new Set<string>()
   let remaining = 8 * 1024 * 1024
-  for (const match of prompt.matchAll(/(?:^|\s)@file:("(?:[^"\\]|\\.)*"|[^\s]+)/g)) {
+  const qualified = qualifiedProjectMentions(prompt).flatMap(({ kind, target }) =>
+    kind === "file" && target.hostId === hostId && target.directory === cwd ? [target.path] : [])
+  const legacy = [...prompt.matchAll(/(?:^|\s)@file:("(?:[^"\\]|\\.)*"|[^\s]+)/g)].flatMap(match => {
     const reference = match[1]
-    let name: string
-    try { name = reference.startsWith('"') ? JSON.parse(reference) as string : reference } catch { continue }
+    try { return [reference.startsWith('"') ? JSON.parse(reference) as string : reference] } catch { return [] }
+  })
+  for (const name of [...legacy, ...qualified]) {
     if (isAbsolute(name) || seen.has(name)) continue
     const extension = extname(name).toLowerCase()
     const format = media[extension]

@@ -7,12 +7,16 @@ import { join } from "node:path"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { promisify } from "node:util"
 import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs"
+import { realpath } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
 import { createServer, connect } from "node:net"
 import { createHash } from "node:crypto"
 import type { Store } from "./store.ts"
 import type { Host, HostCatalog, HostInput, WorkspaceLocation } from "../src/shared/hosts.ts"
 import { remoteRuntime, quote } from "./remoteRuntime.ts"
 import { activeRun } from "../src/shared/runtime.ts"
+import { overlappingDirectories } from "./projectCommandRunner.ts"
+import { git } from "./teamWorkspace.ts"
 const execute = promisify(execFile)
 export { quote } from "./remoteRuntime.ts"
 export const sshArgs = (target: string) => ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", target]
@@ -20,6 +24,7 @@ const script = readFileSync(new URL("./remoteWorkspace.mjs", import.meta.url), "
 const updateScript = readFileSync(new URL("./remoteUpdate.mjs", import.meta.url), "utf8")
 export class Hosts {
   private updating = new Set<string>()
+  private localGitRunning = new Set<string>()
   private savedPasswords: SshPasswords
   private passwords = new Map<string,string>()
   private askpassDirectory?: string
@@ -33,14 +38,13 @@ export class Hosts {
     this.savedPasswords = new SshPasswords(store.hubId)
     store.db.exec("CREATE TABLE IF NOT EXISTS hosts(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS workspace_locations(project_id TEXT PRIMARY KEY,host_id TEXT NOT NULL,directory TEXT NOT NULL); CREATE TABLE IF NOT EXISTS host_commands(id TEXT PRIMARY KEY,directory TEXT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,result TEXT)")
     store.db.exec(`CREATE TABLE IF NOT EXISTS device_account_sources(host_id TEXT PRIMARY KEY, source TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS device_workspaces(project_id TEXT NOT NULL,host_id TEXT NOT NULL,directory TEXT NOT NULL,PRIMARY KEY(project_id,host_id));
       INSERT OR IGNORE INTO device_account_sources SELECT DISTINCT host_id,'local' FROM workspace_locations;
       INSERT OR IGNORE INTO device_workspaces SELECT project_id,host_id,directory FROM workspace_locations;`)
   }
   accountSource(hostId: string, source: "local" | "device") {
     this.store.db.prepare("INSERT INTO device_account_sources VALUES (?,?) ON CONFLICT(host_id) DO UPDATE SET source=excluded.source").run(hostId, source)
   }
-  catalog() { return { hosts: this.hosts(), locations: this.locations(), pending: this.pending() } }
+  catalog() { return { hosts: this.hosts(), locations: this.locations(), pending: this.pending().filter(op => !this.localGitRunning.has(op.id)) } }
   hosts(): Host[] { return this.store.db.prepare("SELECT h.data,s.source FROM hosts h LEFT JOIN device_account_sources s ON s.host_id=h.id ORDER BY h.rowid").all().map(row => ({ ...JSON.parse(String(row.data)), accountSource: row.source ?? "device" })) }
   locations(): WorkspaceLocation[] { return this.store.db.prepare("SELECT l.*,p.directory AS local FROM workspace_locations l JOIN projects p ON p.id=l.project_id").all().map(r=>({projectId:String(r.project_id),localDirectory:String(r.local),hostId:String(r.host_id),directory:String(r.directory)})) }
   private ownsWorkspaces(hostId: string) {
@@ -119,22 +123,56 @@ export class Hosts {
   }
   async at(location: {hostId: string; directory: string}, input: {id?:string;directory:string;command:string;[key:string]:unknown}, legacyDirectory: string | null = input.directory) {
     if(!["project_file","project_files","project_search","project_changes","project_branches","project_diff","project_git_action","chat_image"].includes(input.command))throw new Error("Unsupported workspace operation")
-    const write=input.command==='project_git_action'
-    const digest=createHash('sha256').update(JSON.stringify({location,input})).digest('hex')
-    if(write){
-      if(typeof input.id!=='string'||!/^[-\w]{1,120}$/.test(input.id))throw new Error("Missing operation identity")
-      const old=this.store.db.prepare("SELECT * FROM host_commands WHERE id=?").get(input.id)
-      if(old){if(old.digest!==digest)throw new Error("Operation identity reused");if(old.state==='pending')throw new Error("Remote outcome uncertain; inspect and reconcile in Settings");return JSON.parse(String(old.result))}
-      if (this.pending().some(p => p.hostId ? p.hostId === location.hostId && p.directory === location.directory : p.directory === legacyDirectory)) {
-        throw new Error("Reconcile the previous remote operation in Settings first")
-      }
-      this.store.db.prepare("INSERT INTO host_commands VALUES (?,?,?,'pending',?)").run(input.id, location.directory, digest, JSON.stringify({ hostId: location.hostId }))
-    }
-    const result=await this.call(location.hostId,{...input,directory:location.directory})
-    if(write)this.store.db.prepare("UPDATE host_commands SET state='complete',result=? WHERE id=?").run(JSON.stringify(result??null),input.id!)
-    return result
+    const call = () => this.call(location.hostId, {...input, directory: location.directory})
+    return input.command === 'project_git_action' ? this.write(location, input, legacyDirectory, call) : call()
   }
-  reconcile(id:string) { const old=this.store.db.prepare("SELECT directory FROM host_commands WHERE id=? AND state='pending'").get(id);if(!old)throw new Error("Operation is not awaiting reconciliation");this.store.db.prepare("UPDATE host_commands SET state='reconciled',result='null' WHERE id=?").run(id);return this.catalog() }
+  localGitLock(directory: string) {
+    const operations = this.pending().filter(op => op.hostId === "local" && overlappingDirectories(op.directory, directory))
+    if (operations.some(op => !this.localGitRunning.has(op.id))) return "uncertain"
+    if (operations.length) return "busy"
+  }
+  async localGit(input: {id: string;directory: string;action: unknown}, check: (checkout: string) => void) {
+    if (typeof input.directory !== "string" || !input.directory.startsWith("/")) throw new Error("Choose a local project folder")
+    const directory = await realpath(input.directory)
+    const checkout = await realpath((await git(directory, ["rev-parse", "--show-toplevel"])).replace(/\n$/, ""))
+    const request = { id: input.id, directory, command: "project_git_action", action: input.action }
+    const result = await this.write<{ error?: string }>({ hostId: "local", directory: checkout }, request, checkout, async () => {
+      const env = { ...process.env }
+      delete env.HELIOS_HUB_TOKEN
+      const path = fileURLToPath(new URL("./remoteWorkspace.mjs", import.meta.url))
+      const { stdout } = await execute(process.execPath, [path, Buffer.from(JSON.stringify(request)).toString("base64"), "--local-git"],
+        { env, maxBuffer: 8 * 1024 * 1024 })
+      return JSON.parse(stdout)
+    }, () => check(checkout))
+    if (result?.error) throw new Error(result.error)
+    return null
+  }
+  private async write<T>(location: { hostId: string; directory: string }, input: { id?: string }, legacyDirectory: string | null,
+    call: () => Promise<T>, check?: () => void): Promise<T> {
+    const id = input.id
+    if (typeof id !== 'string' || !/^[-\w]{1,120}$/.test(id)) throw new Error("Missing operation identity")
+    const digest=createHash('sha256').update(JSON.stringify({location,input})).digest('hex')
+    const old=this.store.db.prepare("SELECT * FROM host_commands WHERE id=?").get(id)
+    if (old) {
+      if (old.digest !== digest) throw new Error("Operation identity reused")
+      if (old.state === 'pending') throw new Error("Workspace operation is active or uncertain. Inspect uncertain work in Settings.")
+      return JSON.parse(String(old.result))
+    }
+    check?.()
+    if (this.pending().some(p => p.hostId ? p.hostId === location.hostId && p.directory === location.directory : p.directory === legacyDirectory)) {
+      throw new Error("Reconcile the previous workspace operation in Settings first")
+    }
+    this.store.db.prepare("INSERT INTO host_commands VALUES (?,?,?,'pending',?)").run(id, location.directory, digest, JSON.stringify({ hostId: location.hostId }))
+    if (location.hostId === "local") this.localGitRunning.add(id)
+    try {
+      const result = await call()
+      this.store.db.prepare("UPDATE host_commands SET state='complete',result=? WHERE id=?").run(JSON.stringify(result ?? null), id)
+      return result
+    } finally {
+      this.localGitRunning.delete(id)
+    }
+  }
+  reconcile(id:string) { if (this.localGitRunning.has(id)) throw new Error("Wait for the Git action to finish"); const old=this.store.db.prepare("SELECT directory FROM host_commands WHERE id=? AND state='pending'").get(id);if(!old)throw new Error("Operation is not awaiting reconciliation");this.store.db.prepare("UPDATE host_commands SET state='reconciled',result='null' WHERE id=?").run(id);return this.catalog() }
   async probe(id: string) {
     const host=this.host(id)
     host.updateRequired=false
@@ -179,6 +217,7 @@ export class Hosts {
       if (participants.some(p => accountDevice(String(p.account_id))?.hostId === hostId)) throw new Error("This computer has participants in the existing folder. Keep their original workspace.")
       if (this.store.runtimeTurns().some(run => run.hostId === hostId && run.executionDirectory === existing.directory && activeRun(run.state))) throw new Error("Finish or reconcile active work before changing its folder.")
     }
+    this.store.checkMappedProjectFolder(projectId, { hostId, directory })
     this.store.db.prepare("INSERT INTO device_workspaces VALUES (?,?,?) ON CONFLICT(project_id,host_id) DO UPDATE SET directory=excluded.directory").run(projectId, hostId, directory)
   }
   async loginForward(hostId: string, port: number, onClose: () => void) {

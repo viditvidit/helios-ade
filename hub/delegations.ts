@@ -16,6 +16,7 @@ type Delegation = DelegationView & {
   parentDirectory: string
   target: RunRequest
   checkout: string
+  projectFolder?: string
   resumeApproved?: boolean
 }
 
@@ -84,11 +85,15 @@ export class Delegations {
     if (typeof input.id !== "string" || !/^[\w-]{1,100}$/.test(input.id) || typeof input.threadId !== "string" ||
       typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000 ||
       (input.computerId !== undefined && (typeof input.computerId !== "string" || !/^[\w-]{1,100}$/.test(input.computerId))) ||
+      (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) ||
       (input.modelId !== undefined && typeof input.modelId !== "string") ||
+      (input.mode !== undefined && input.mode !== "plan" && input.mode !== "build") ||
+      (input.mode === "plan" && input.worktree) ||
       (input.worktree !== undefined && typeof input.worktree !== "boolean")) throw new Error("Enter a task and choose a valid execution target")
     const thread = this.store.db.prepare("SELECT p.id, p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || this.child(input.threadId)) throw new Error("Delegate from a saved parent chat")
-    const digest = JSON.stringify([input.threadId, input.prompt.trim(), input.computerId, input.modelId, Boolean(input.worktree), callerId])
+    const values = [input.threadId, input.prompt.trim(), input.computerId, input.modelId, Boolean(input.worktree), callerId]
+    const digest = JSON.stringify(input.projectFolder === undefined && input.mode === undefined ? values : [...values, input.projectFolder, input.mode])
     const childId = "delegate-" + createHash("sha256").update(input.threadId + ":" + input.id).digest("hex").slice(0, 40)
     const existing = this.child(childId)
     if (existing) {
@@ -104,18 +109,21 @@ export class Delegations {
     const modelId = input.modelId ?? parent.request.modelId
     if (!modelRunsOn(modelId, computerId) || !modelId.split("/")[1]) throw new Error("Select an account and model on the target computer")
     const accountId = modelId.split("/")[0]
-    if (![...this.runtime.accounts(), ...(this.runtime.devices?.accounts() ?? [])].some(account => account.id === accountId)) {
+    const account = [...this.runtime.accounts(), ...(this.runtime.devices?.accounts() ?? [])].find(account => account.id === accountId)
+    if (!account) {
       throw new Error("The selected account is unavailable")
     }
+    const mode = input.mode ?? "build"
+    if (mode === "plan" && account.providerKind && account.providerKind !== "codex") throw new Error("Choose an account that supports read-only review")
     const projectDirectory = String(thread.directory)
-    const checkout = this.checkout(input.threadId, computerId)
-    const child = { id: childId, title: input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode: "build" as const, turns: [], files: [], updatedAt: Date.now() }
+    const checkout = this.checkout(input.threadId, computerId, input.projectFolder)
+    const child = { id: childId, title: input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode, turns: [], files: [], updatedAt: Date.now() }
     const task: Delegation = {
       id: childId, digest, parentThreadId: input.threadId, parentRunId: parent.id,
       parent: { ...parent.request, id: continuationId(childId), participantId: parent.participantId, computerId: parent.runtimeHostId ?? "local", operation: undefined },
       parentDirectory: parent.executionDirectory ?? realpathSync(parent.request.directory),
-      child, projectDirectory, computerId, checkout, directory: checkout, worktree: Boolean(input.worktree), state: "queued",
-      target: { id: childId, threadId: childId, computerId, directory: projectDirectory, modelId, prompt: input.prompt.trim(), mode: "build" },
+      child, projectDirectory, computerId, checkout, projectFolder: input.projectFolder, directory: checkout, worktree: Boolean(input.worktree), state: "queued",
+      target: { id: childId, threadId: childId, computerId, projectFolder: input.projectFolder, directory: projectDirectory, modelId, prompt: input.prompt.trim(), mode },
     }
     this.store.db.exec("BEGIN IMMEDIATE")
     try {
@@ -144,7 +152,7 @@ export class Delegations {
 
   private async startChild(task: Delegation) {
     try {
-      if (this.checkout(task.parentThreadId, task.computerId) !== task.checkout) throw new Error("The target checkout changed")
+      if (this.checkout(task.parentThreadId, task.computerId, task.projectFolder) !== task.checkout) throw new Error("The target checkout changed")
       if (task.worktree && task.directory === task.checkout) {
         const host = task.computerId === "local" ? undefined : task.computerId
         if (this.runtime.workspaceActive(task.checkout, false, host)) return
