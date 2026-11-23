@@ -6,11 +6,12 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
-export function ComputerSelector({ directory, label, selected, list, onSelect }: {
-  directory: string
+export function ComputerSelector({ projectId, label, selected, list, canFollow, onSelect }: {
+  projectId: string
   label: string
   selected?: WorkspaceComputer
-  list?: (directory: string) => Promise<WorkspaceComputer[]>
+  canFollow: boolean
+  list?: (projectId: string) => Promise<WorkspaceComputer[]>
   onSelect: (computer?: WorkspaceComputer) => void
 }) {
   const [computers, setComputers] = useState<WorkspaceComputer[]>([])
@@ -22,7 +23,7 @@ export function ComputerSelector({ directory, label, selected, list, onSelect }:
     if (!open) return
     setPending(true); setError("")
     try {
-      const rows = await list?.(directory) ?? [{ id: "local", name: "This computer", directory, kind: "local" as const, available: true }]
+      const rows = await list?.(projectId) ?? []
       if (id === request.current) setComputers(rows)
     } catch (error) {
       if (id === request.current) { setComputers([]); setError(error instanceof Error ? error.message : "Could not load computers") }
@@ -31,8 +32,7 @@ export function ComputerSelector({ directory, label, selected, list, onSelect }:
   const groups = computers.map(computer => {
     const folders = [...new Set(computer.folders ?? (computer.directory ? [computer.directory] : []))]
     return { computer, options: folders.length ? folders.map(folder => ({
-      ...computer, directory: folder, projectDirectory: directory,
-      projectFolder: computer.id === "local" && folder === directory ? undefined : folder,
+      ...computer, directory: folder, projectFolder: folder,
     })) : [computer] }
   })
   const options = groups.flatMap(group => group.options)
@@ -40,17 +40,17 @@ export function ComputerSelector({ directory, label, selected, list, onSelect }:
   const selectedLabel = selected?.name ?? label
   return <DropdownMenu.Root modal={false} onOpenChange={open => void refresh(open)}>
     <DropdownMenu.Trigger asChild>
-      <Button variant="ghost" size="sm" className="titlebar-computer" aria-label={`Computer and folder: ${selectedLabel}${selected?.directory ? " · " + selected.directory : ""}`}>
-        <Icon icon={ComputerIcon} /><span className="truncate">{selectedLabel}{selected?.directory && (selected.projectFolder || (selected.folders?.length ?? 0) > 1) ? " · " + projectName(selected.directory) : ""}</span><Icon icon={ArrowDown01Icon} size={14} />
+      <Button variant="ghost" size="sm" className="titlebar-computer" aria-label={`Computer and folder: ${selectedLabel}${selected?.available === false ? " · Unavailable" : ""}${selected?.directory ? " · " + selected.directory : ""}`}>
+        <Icon icon={ComputerIcon} /><span className="truncate">{selectedLabel}{selected?.available === false && " · Unavailable"}{selected?.directory && (selected.kind !== "local" || (selected.folders?.length ?? 0) > 1) ? " · " + projectName(selected.directory) : ""}</span><Icon icon={ArrowDown01Icon} size={14} />
       </Button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal><DropdownMenu.Content className="workspace-menu computer-menu" data-slot="workspace-menu" align="end" sideOffset={5}>
       <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Computers and folders</DropdownMenu.Label>
       <DropdownMenu.RadioGroup value={selected ? value(selected) : "follow"} onValueChange={id => onSelect(options.find(c => value(c) === id))}>
-        <DropdownMenu.RadioItem value="follow"><span>Follow active agent</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>
+        <DropdownMenu.RadioItem value="follow" disabled={!canFollow}><span>Follow active agent</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>
         {groups.map(({ computer, options }) => <DropdownMenu.Group key={computer.id}>
           {options.length > 1 && <DropdownMenu.Label className="computer-menu-notice"><Icon icon={ComputerIcon} />{computer.name}{!computer.available && " · Unavailable"}</DropdownMenu.Label>}
-          {options.map(option => <DropdownMenu.RadioItem key={value(option)} value={value(option)} disabled={pending}>
+          {options.map(option => <DropdownMenu.RadioItem key={value(option)} value={value(option)} disabled={pending || !option.directory}>
             <Icon icon={options.length > 1 ? Folder01Icon : ComputerIcon} />
             <span className="computer-menu-location"><span>{options.length > 1 ? projectName(option.directory) : computer.name + (computer.available ? "" : " · Unavailable")}</span><small title={option.directory}>{option.directory || "Project not added"}</small></span>
             <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>

@@ -85,14 +85,22 @@ export class Store {
       AND NOT EXISTS(SELECT 1 FROM device_workspaces w WHERE w.project_id=p.id)
       THEN 'suggested' ELSE 'added' END WHERE registration IS NULL`)
   }
+  registeredProjectId(projectId: unknown, localDirectory?: unknown): string | undefined {
+    const row = typeof projectId === "string"
+      ? this.db.prepare("SELECT id FROM projects WHERE id=? AND COALESCE(registration,'added')='added'").get(projectId)
+      : typeof localDirectory === "string"
+        ? this.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=? AND COALESCE(registration,'added')='added'").get(localDirectory)
+        : undefined
+    return row ? String(row.id) : undefined
+  }
+
   projectFolders(projectId: string, hostId: string): string[] {
-    const project = this.db.prepare("SELECT directory,folders FROM projects WHERE id=?").get(projectId)
+    const project = this.db.prepare("SELECT host_id,directory,folders FROM projects WHERE id=?").get(projectId)
     if (!project) return []
     const registered = (JSON.parse(String(project.folders ?? "[]")) as ProjectFolder[])
       .filter(folder => folder.hostId === hostId).map(folder => folder.directory)
-    const origin = hostId === "local" ? project.directory :
-      this.db.prepare("SELECT directory FROM device_workspaces WHERE project_id=? AND host_id=?").get(projectId, hostId)?.directory
-    return [...new Set(origin ? [String(origin), ...registered] : registered)]
+    const mapped = hostId === "local" ? undefined : this.db.prepare("SELECT directory FROM device_workspaces WHERE project_id=? AND host_id=?").get(projectId, hostId)?.directory
+    return [...new Set([...(project.host_id === hostId ? [String(project.directory)] : []), ...(mapped ? [String(mapped)] : []), ...registered])]
   }
 
   projectFolder(projectId: string, hostId: string, selected?: string) {
@@ -120,15 +128,19 @@ export class Store {
       }
       const current = this.snapshot()
       if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
-      for (const project of current.projects) for (const thread of project.sessions) {
-        if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new Conflict("Resolve delegated work before deleting this chat")
-        if (thread.importInfo?.continuation === "resumed" && command.projects.some(p => p.directory !== project.directory && p.sessions.some(t => t.id === thread.id))) throw new Conflict("A resumed Codex chat stays in its original project folder")
+      for (const project of current.projects) {
+        const saved = command.projects.find(p => p.id === project.id)
+        if (saved && (saved.hostId !== project.hostId || saved.directory !== project.directory)) throw new Conflict("The opening folder belongs to the original project")
+        for (const thread of project.sessions) {
+          if (this.threadBusy(thread.id) && !command.projects.some(p => p.sessions.some(t => t.id === thread.id))) throw new Conflict("Resolve delegated work before deleting this chat")
+          if (thread.importInfo?.continuation === "resumed" && command.projects.some(p => p.id !== project.id && p.sessions.some(t => t.id === thread.id))) throw new Conflict("A resumed Codex chat stays in its original project folder")
+        }
       }
       for (const run of this.runtimeTurns()) {
         const nextProject = command.projects.find(p => p.sessions.some(t => t.id === run.threadId))
         const currentProject = current.projects.find(p => p.sessions.some(t => t.id === run.threadId))
         if (activeRun(run.state) && !nextProject && !(this.retainChild(run.threadId) && command.projects.some(p => p.id === currentProject?.id))) throw new Conflict("Stop or reconcile active work before deleting its thread")
-        if (nextProject && currentProject && nextProject.directory !== currentProject.directory) throw new Conflict("Native workspace relocation is not supported yet")
+        if (nextProject && currentProject && nextProject.id !== currentProject.id) throw new Conflict("Native workspace relocation is not supported yet")
       }
       const linked = new Set(this.db.prepare("SELECT thread_id FROM imports").all().map(row => row.thread_id))
       const projects = command.projects.map(project => ({ ...project, sessions: project.sessions.map(thread => linked.has(thread.id) ? { ...thread, turns: [] } : thread) }))

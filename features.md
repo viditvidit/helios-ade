@@ -6,7 +6,7 @@ Helios lets several coding agents work on one project across your computer and c
 
 1. Start the desktop with `npm run tauri dev` after completing the development setup. Tauri starts the local hub. For a separately started hub, open **Settings → Connections** and enter its token. [Setup](README.md#run-helios-locally)
 2. In **Settings → Agents**, select the computer and check the accounts Helios detected. Use **Add a separate account** to set up another identity or connect an existing local Codex home. [Provider setup](docs/user/accounts-and-models.md#connect-the-account-on-the-right-computer)
-3. Choose **Open project**, select a folder, and start a chat. If a provider has several accounts, select its badged account icon before choosing a model and mode. Open the workbench to inspect the resulting changes. [Modes and permissions](docs/user/agents-and-chats.md#choose-a-mode)
+3. Choose **Open project**, add folders from this computer or a connected SSH device, and start a chat. If a provider has several accounts, select its badged account icon before choosing a model and mode. Open the workbench to inspect the resulting changes. [Project setup](docs/device-workspaces.md#create-a-project-from-local-or-ssh-folders) · [Modes and permissions](docs/user/agents-and-chats.md#choose-a-mode)
 
 ## Chats, handoffs, and review
 
@@ -46,7 +46,9 @@ Helios lets several coding agents work on one project across your computer and c
 
 ## Computers and subscriptions
 
-In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. Choose **Add folders** from the project's three-dot menu in the sidebar or its **Computers** settings. Select the computers, choose local folders or enter remote paths, then review and add them to the existing project. Enable **Set up a checkout of the original project** to provision a checkout on one device. Choose the computer and folder in the title bar before sending a turn. Files shows registered folders under the viewed computer. Each folder keeps its own files and Git state. [Device setup](docs/device-workspaces.md)
+In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. Choose **Open project** from the sidebar or **Add project** in **Settings → Projects**. Use the native picker for local folders, or select a connected device and browse from its home directory or enter a path. Add folders from any combination of computers before saving. The first folder determines where the project opens.
+
+To attach folders later, choose **Add folders** from the project's sidebar menu or its **Computers** settings. For a project that opens locally, **Set up a checkout of the original project** can provision a checkout on a device. Use the title bar to switch computers and folders. Files shows registered folders on the viewed computer, and each folder keeps its own files and Git state. [Device setup](docs/device-workspaces.md)
 
 Expand a device in **Settings → Devices** to see its active GitHub CLI account. **Sign in to GitHub** shows a one-time code and opens the verification page in your computer’s browser. After authorization, Helios configures GitHub HTTPS credentials on the device.
 

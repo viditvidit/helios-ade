@@ -24,9 +24,9 @@ export class Devices {
   catalog(): DeviceCatalog {
     return { checks: this.hosts.hosts().flatMap<NonNullable<DeviceCatalog['checks']>[number]>(host => this.connecting.has(host.id) ? [{ hostId: host.id, state: 'checking' as const }] : this.failures.has(host.id) ? [{ hostId: host.id, state: 'failed' as const, error: this.failures.get(host.id) }] : []), devices: this.connections().map(({ token: _token, port: _port, catalog: _catalog, ...device }) => device), workspaces: this.store.db.prepare('SELECT project_id AS projectId,host_id AS hostId,directory FROM device_workspaces').all() as DeviceCatalog['workspaces'] }
   }
-  async check() {
+  async check(hostId?: string) {
     const known = new Set(this.hosts.hosts().map(host => host.id))
-    await Promise.allSettled(this.connections().filter(device => known.has(device.hostId) && !this.connecting.has(device.hostId))
+    await Promise.allSettled(this.connections().filter(device => (!hostId || device.hostId === hostId) && known.has(device.hostId) && !this.connecting.has(device.hostId))
       .map(device => this.call(device.hostId, '/device/health')))
     return this.catalog()
   }
@@ -122,12 +122,13 @@ export class Devices {
     return this.connections().map(d => ({ accounts: this.accounts().filter(a => accountDevice(a.id)?.hostId === d.hostId), models: d.status === 'connected' ? d.catalog?.models ?? [] : [], removedAccounts: d.catalog?.removedAccounts ?? [] }))
   }
   location(threadId: string, hostId: string, folder?: string) {
+    if (this.connection(hostId).status !== "connected") throw new Error("This computer is unavailable. Reconnect it in Devices.")
     return { hostId, directory: this.store.threadFolder(threadId, hostId, folder) }
   }
-  async verifyFolder(hostId: string, directory: string) {
+  async projectFolder(hostId: string, directory: string, command: 'verify' | 'listFolders') {
     const host = this.hosts.host(hostId)
     if (this.connection(host.id).status !== 'connected') throw new Error('This computer is unavailable. Reconnect it in Devices.')
-    return this.call<{ directory: string }>(hostId, '/device/workspace', { command: 'verify', directory })
+    return this.call(hostId, '/device/workspace', { command, directory })
   }
   async bind(projectId: string, hostId: string, directory: string) {
     this.connection(hostId)

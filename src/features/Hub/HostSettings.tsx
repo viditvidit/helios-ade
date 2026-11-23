@@ -90,7 +90,7 @@ export function HostSettings({client,changed,devices,onDevicesChange}:{client:Hu
       <Button size="sm" disabled={busy}>{busy&&<Spinner />}{editing?'Save and connect':'Connect host'}</Button>
       {editing&&<Button size="sm" variant="ghost" disabled={busy} onClick={resetHostForm}>Cancel</Button>}
     </form></DeviceSettingsSection>
-    {catalog.pending?.map(operation=><div key={operation.id} className="mt-3 space-y-2 text-sm"><p>A remote operation has an uncertain outcome in {operation.directory}. Inspect its Git changes or terminal before acknowledging. It will not be replayed.</p><Button size="xs" variant="outline" disabled={busy} onClick={()=>void action('/hosts/reconcile',{id:operation.id,reviewed:true})}>I inspected the outcome</Button></div>)}
+    {catalog.pending?.map(operation=><div key={operation.id} className="mt-3 space-y-2 text-sm"><p>A remote operation has an uncertain outcome in {operation.directory}{operation.hostId && ` on ${catalog.hosts.find(host => host.id === operation.hostId)?.name ?? operation.hostId}`}. Inspect its Git changes or terminal before acknowledging. It will not be replayed.</p><Button size="xs" variant="outline" disabled={busy} onClick={()=>void action('/hosts/reconcile',{id:operation.id,reviewed:true})}>I inspected the outcome</Button></div>)}
     {error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
   </section>
 }
