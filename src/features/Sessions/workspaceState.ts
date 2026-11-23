@@ -23,8 +23,10 @@ export type Turn = {
 
 export type SidePanel = "changes" | "files" | "browser"
 
+export type FileRoot = { computerId: string; directory: string }
+
 export type WorkbenchTab =
-  | { id: string; kind: "file"; path: string; directory?: string; staged?: true; fragment?: string }
+  | { id: string; kind: "file"; path: string; directory?: string; root?: FileRoot; staged?: true; fragment?: string }
   | { id: string; kind: "browser"; url?: string }
   | { id: string; kind: "side-chat"; chatId: string }
   | { id: string; kind: "plan"; markdown: string }
@@ -81,7 +83,8 @@ export function workbenchTabs(session: Session, visibleSideChats?: readonly Sess
 export function openWorkbenchTab(session: Session, tab: WorkbenchTab, hasChanges: boolean): Session {
   const tabs = workbenchTabs(session)
   const existing = tabs.find(entry => entry.id === tab.id ||
-    (entry.kind === "file" && tab.kind === "file" && entry.path === tab.path && entry.directory === tab.directory) ||
+    (entry.kind === "file" && tab.kind === "file" && entry.path === tab.path && entry.directory === tab.directory &&
+      entry.root?.computerId === tab.root?.computerId && entry.root?.directory === tab.root?.directory) ||
     (entry.kind === "plan" && tab.kind === "plan" && entry.markdown === tab.markdown))
   return {
     ...selectWorkbenchTab(session, existing?.id ?? tab.id, hasChanges),

@@ -6,6 +6,7 @@ fn main() {
         "open_codex_thread",
         "open_external_url",
         "dev_hub_token",
+        "managed_hub_token",
         "project_files",
         "project_file",
         "chat_image",

@@ -70,3 +70,9 @@ Use a disposable repository or branch for the editing checks.
 7. **Verify persistence.** Restart Helios. Project mappings and the chat should remain. Choose the computer again to inspect its checkout; the temporary workspace-view choice is not a device migration.
 
 These checks exercise the devices, tools, and logins in your setup.
+
+### Agent sign-in and Codex updates
+
+Choose the device in **Settings → Agents**, then choose **Sign in**. Helios opens the provider page on this Mac. Remote Codex and Antigravity Enterprise can receive browser callbacks through a temporary SSH forward. Paste a code only when the provider page returns one. Use **Copy link** to choose a different browser profile. The selected device stores its own login and native history.
+
+Expand the device in **Settings → Devices** to see its detected Codex version and install a Helios-managed update when offered. A compatible older CLI can continue running supported operations. Agent setup and account errors are displayed separately from SSH connectivity.

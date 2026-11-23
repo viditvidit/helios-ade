@@ -5,7 +5,7 @@ import { delimiter, isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
 import { Acp, record, records, string } from "./acp.ts"
 import type { AcpMessage } from "./acp.ts"
-import { antigravityEnvironment, antigravityQuestion, antigravityResume, antigravitySteering, antigravityToolTitle, verifyAntigravityVersion } from "./acpAntigravity.ts"
+import { antigravityEnvironment, antigravityQuestion, antigravityResume, antigravitySteering, antigravityToolTitle } from "./acpAntigravity.ts"
 import { cursorApproval, cursorItem } from "./acpCursor.ts"
 import type { AcpApproval } from "./acp.ts"
 import type { AccountView, AgentCommand, NativeItem, ProviderCapabilities } from "../src/shared/runtime.ts"
@@ -33,13 +33,12 @@ export function acpEnvironment(account: AcpAccount, credentials: NodeJS.ProcessE
     "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS",
     "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_CLOUD_QUOTA_PROJECT",
   ]) delete env[name]
-  return { ...env, NO_OPEN_BROWSER: "1", ...(account.providerKind === "antigravity" ? antigravityEnvironment(account) : {}), ...credentials }
+  return { ...env, NO_OPEN_BROWSER: "1", ...(account.providerKind === "antigravity" && account.source !== "detected" ? antigravityEnvironment(account) : {}), ...credentials }
 }
 
-export async function verifyAcp(account: AcpAccount, binary: string, env: NodeJS.ProcessEnv) {
-  const { stdout } = await promisify(execFile)(binary, ["--version"], { cwd: account.home, env, timeout: 5000, maxBuffer: 64_000 })
+export async function verifyAcp(binary: string, env: NodeJS.ProcessEnv) {
+  await promisify(execFile)(binary, ["--version"], { env, timeout: 5000, maxBuffer: 64_000 })
     .catch(() => { throw new Error("Could not check this agent executable. Verify the installation or binary path.") })
-  if (account.providerKind === "antigravity") verifyAntigravityVersion(stdout)
 }
 
 type Choice = { id: string; name: string }
@@ -59,6 +58,7 @@ export class AcpAgent {
   private handling = false
   private replay?: (message: AcpMessage) => void
   private authInProgress = false
+  private authLinkRequired = false
   private stopping?: ReturnType<typeof setTimeout>
   sessionId?: string
   commands?: AgentCommand[]
@@ -81,6 +81,7 @@ export class AcpAgent {
       else if (message.id !== undefined) this.rpc.reject(message.id)
     }, line => {
       if (!this.authInProgress || !line.startsWith("Open the following link to authenticate the ACP server: ")) return false
+      this.authLinkRequired = true
       void this.rpc.close()
       return true
     })
@@ -97,8 +98,12 @@ export class AcpAgent {
     }
     if (authMethod && advertisedAuth) {
       this.authInProgress = true
+      this.authLinkRequired = false
       try { await this.rpc.request("authenticate", { methodId: authMethod }) }
-      catch { throw new Error("Check this account’s credentials in Settings → Agents") }
+      catch (error) {
+        if (this.authLinkRequired) throw Object.assign(new Error("Sign in to this account"), { code: -32000 })
+        throw error
+      }
       finally { this.authInProgress = false }
     }
   }

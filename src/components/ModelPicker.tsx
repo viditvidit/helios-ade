@@ -2,6 +2,7 @@ import { ArrowDown01Icon, FlashIcon } from "@hugeicons/core-free-icons"
 import { Popover } from "radix-ui"
 import { useState } from "react"
 import { AgentIcon } from "./AgentIcon"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Icon } from "@/components/ui/icon"
@@ -10,6 +11,11 @@ import { resolveReasoningEffort, type Model } from "@/shared/runner"
 
 const agents = { codex: "Codex", cursor: "Cursor", antigravity: "Antigravity" } as const
 type Agent = keyof typeof agents
+const providers = Object.keys(agents) as Agent[]
+
+function modelAccount(model: Model) {
+  return model.id.includes("/") ? model.id.split("/", 1)[0] : ""
+}
 
 type Props = {
   models: readonly Model[]
@@ -25,14 +31,35 @@ type Props = {
 
 export function ModelPicker({ models, model, disabled, choose, label = "Model", inline = false, effort, fast, onAgentSettings }: Props) {
   const [open, setOpen] = useState(false)
-  const [provider, setProvider] = useState<Agent>()
+  const [accountTab, setAccountTab] = useState<string>()
   const selected = models.find((item) => item.id === model)
   const effectiveEffort = effort && resolveReasoningEffort(selected, effort.preferred)
   const reasoning = effort && (effectiveEffort || selected?.reasoningEfforts?.length) ? effortLabel(effectiveEffort) : undefined
-  const providers = Object.keys(agents) as Agent[]
-  const activeProvider = provider ?? selected?.providerKind ?? models[0]?.providerKind ?? "codex"
-  const visible = models.filter(item => (item.providerKind ?? "codex") === activeProvider)
-  const accounts = [...new Set(visible.map(item => item.provider ?? agents[activeProvider]))]
+  const tabs = providers.flatMap(agent => {
+    const accounts = new Map<string, Model[]>()
+    for (const item of models) {
+      if ((item.providerKind ?? "codex") !== agent) continue
+      const id = modelAccount(item)
+      const entries = accounts.get(id)
+      if (entries) entries.push(item)
+      else accounts.set(id, [item])
+    }
+    if (!accounts.size) return [{ key: agent, agent, name: agents[agent], multiple: false, models: [] as Model[] }]
+    return Array.from(accounts, ([id, entries]) => ({
+      key: `${agent}/${id}`, agent, name: entries[0].provider ?? agents[agent], multiple: accounts.size > 1, models: entries,
+    }))
+  })
+  const selectedTab = tabs.find(tab => tab.models.some(item => item.id === model))
+  const defaultTab = selectedTab ?? tabs.find(tab => tab.models.includes(models[0])) ?? tabs[0]
+  const activeTab = tabs.find(tab => tab.key === accountTab) ?? defaultTab
+  const selectedAgent = selected?.providerKind ?? "codex"
+  const showAccount = Boolean(selectedTab?.multiple)
+  const selectionLabel = showAccount && selected && selectedTab
+    ? `${selectedTab.name} · ${selected.name}`
+    : selected?.name ?? label
+  const accessibleLabel = selected
+    ? [showAccount ? selectedTab?.name : undefined, agents[selectedAgent], selected.name, reasoning && `reasoning effort ${reasoning}`].filter(Boolean).join(", ")
+    : label
   const fastIcon = fast && <><Icon icon={FlashIcon} className="shrink-0" /><span className="sr-only">Fast</span></>
 
   function select(id?: string) {
@@ -41,42 +68,48 @@ export function ModelPicker({ models, model, disabled, choose, label = "Model", 
   }
 
   return <Popover.Root open={open && !disabled} onOpenChange={(next) => {
-    if (next) setProvider(selected?.providerKind ?? models[0]?.providerKind ?? "codex")
+    if (next) setAccountTab(defaultTab.key)
     setOpen(next)
   }}>
     <Popover.Trigger asChild>
-      <Button type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "composer-select" : "min-w-0"} disabled={disabled} aria-label={selected ? `${agents[selected.providerKind ?? "codex"]}, ${selected.name}${reasoning ? `, reasoning effort ${reasoning}` : ""}` : label}>
-        {selected && <AgentIcon agent={selected.providerKind ?? "codex"} compact size={16} />}{fastIcon}<span className="truncate">{selected?.name ?? label}</span>
+      <Button type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "composer-select" : "min-w-0"} disabled={disabled} aria-label={accessibleLabel} title={showAccount ? selectionLabel : undefined}>
+        {selected && <AgentIcon agent={selectedAgent} compact size={16} />}{fastIcon}<span className="truncate">{selectionLabel}</span>
         {reasoning && <span className="shrink-0 text-xs text-muted-foreground">{reasoning}</span>}
         <Icon icon={ArrowDown01Icon} data-icon="inline-end" />
       </Button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} aria-label="Choose a model"
-        className={`z-50 flex w-[min(23rem,calc(100vw-1.5rem))] max-h-(--radix-popover-content-available-height) flex-col overflow-y-auto overscroll-contain rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none`}>
-        <div className="flex">
-          <nav aria-label="Providers" className="m-2 flex h-fit shrink-0 flex-col gap-1 rounded-lg border bg-muted/45 p-1">
-            {providers.map(agent => <button type="button" key={agent} aria-pressed={agent === activeProvider} aria-label={agents[agent]}
-              onClick={() => setProvider(agent)} className="grid size-9 place-items-center rounded-md hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-accent">
-              <AgentIcon agent={agent} compact />
-            </button>)}
-          </nav>
-          <Command className="min-w-0 rounded-none p-1">
+      <Popover.Content side="top" align={inline ? "end" : "start"} sideOffset={8} collisionPadding={12} aria-label="Choose a model"
+        className="z-50 grid w-[23rem] max-w-[calc(100vw-1.5rem)] grid-cols-[5.5rem_minmax(0,1fr)] max-h-(--radix-popover-content-available-height) overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none">
+        <nav aria-label="Agent accounts" className="flex min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain border-r bg-muted/45 p-1">
+          {tabs.map(tab => {
+            const name = tab.multiple ? `${tab.name} (${agents[tab.agent]})` : tab.name
+            return <button type="button" key={tab.key} aria-pressed={tab.key === activeTab.key} aria-label={name} title={name}
+              onClick={() => setAccountTab(tab.key)} className="flex min-h-9 w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-md py-1 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent">
+              <AgentIcon agent={tab.agent} compact />
+              {tab.multiple && <Badge className="max-w-full min-h-0 px-1.5 py-0 text-[10px]/[14px]">
+                <span className="truncate">{tab.name}</span>
+              </Badge>}
+            </button>
+          })}
+        </nav>
+        <div className="min-h-0 overflow-y-auto overscroll-contain">
+          <Command className="h-auto min-w-0 rounded-none p-1">
             <CommandInput placeholder="Search models…" aria-label="Search models" />
             <CommandList className="max-h-48 overscroll-contain">
-              <CommandEmpty>{visible.length ? "No matching models." : `No ${agents[activeProvider]} models on this computer.`}</CommandEmpty>
+              <CommandEmpty>{activeTab.models.length ? "No matching models." : `No ${agents[activeTab.agent]} models on this computer.`}</CommandEmpty>
               {!inline && <CommandGroup><CommandItem value="inherit default" data-checked={!model} onSelect={() => select()}>Inherit default</CommandItem></CommandGroup>}
-              {accounts.map(account => <CommandGroup key={account} heading={account}>
-                {visible.filter(item => (item.provider ?? agents[activeProvider]) === account).map(item =>
-                  <CommandItem value={item.id} keywords={[item.name, account]} key={item.id} data-checked={model === item.id} onSelect={() => select(item.id)}>
+              {activeTab.models.length > 0 && <CommandGroup key={activeTab.key} heading={activeTab.name}>
+                {activeTab.models.map(item =>
+                  <CommandItem value={item.id} keywords={[item.name, activeTab.name]} key={item.id} data-checked={model === item.id} onSelect={() => select(item.id)}>
                     {model === item.id && fastIcon}<span className="flex-1 truncate">{item.name}</span>
                   </CommandItem>)}
-              </CommandGroup>)}
+              </CommandGroup>}
             </CommandList>
           </Command>
+          {onAgentSettings && !activeTab.models.length && <Button type="button" variant="ghost" size="sm" className="m-2" onClick={() => { setOpen(false); onAgentSettings() }}>Open Agent Settings</Button>}
+          {effort && selected && <ReasoningEffortSlider model={selected} {...effort} />}
         </div>
-        {onAgentSettings && !visible.length && <Button type="button" variant="ghost" size="sm" className="m-2 self-end" onClick={() => { setOpen(false); onAgentSettings() }}>Open Agent Settings</Button>}
-        {effort && selected && <ReasoningEffortSlider model={selected} {...effort} />}
       </Popover.Content>
     </Popover.Portal>
   </Popover.Root>

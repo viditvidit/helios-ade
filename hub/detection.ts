@@ -8,8 +8,8 @@ import { Codex } from "./codex.ts"
 export async function codexBinary() {
   // An explicit override must never silently fall back to another installation.
   if (process.env.HELIOS_CODEX_BIN) {
-    await Codex.verify(process.env.HELIOS_CODEX_BIN, 4000)
-    return process.env.HELIOS_CODEX_BIN
+    const binary = process.env.HELIOS_CODEX_BIN
+    return { binary, version: await Codex.verify(binary, 4000) }
   }
   const home = homedir()
   const directories = [
@@ -41,7 +41,7 @@ export async function codexBinary() {
     } catch { continue }
     const remaining = deadline - Date.now()
     if (remaining <= 0) break
-    try { await Codex.verify(candidate, Math.min(remaining, 4000)); return candidate }
+    try { return { binary: candidate, version: await Codex.verify(candidate, Math.min(remaining, 4000)) } }
     catch (error) { failure = error instanceof Error ? error.message : String(error) }
   }
   throw new Error(failure)

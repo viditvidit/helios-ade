@@ -208,7 +208,7 @@ export class HubClient implements WorkspaceRunner {
   runtime: RuntimeView = { runs: [], approvals: [] }
   connectionError = ""
   async api<T>(path: string, body?: unknown, signal: AbortSignal | null = AbortSignal.timeout(70_000)): Promise<T> {
-    const response = await fetch(`http://127.0.0.1:1421${path}`, {
+    const response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body), signal,
@@ -220,7 +220,7 @@ export class HubClient implements WorkspaceRunner {
     return result as T
   }
   uploadAttachment: NonNullable<WorkspaceRunner["uploadAttachment"]> = async (file, name, mimeType) => {
-    const response = await fetch("http://127.0.0.1:1421/artifacts", {
+    const response = await fetch(`http://127.0.0.1:${this.port}/artifacts`, {
       method: "POST", headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/octet-stream" },
       body: file, signal: AbortSignal.timeout(30_000),
     })
@@ -229,7 +229,7 @@ export class HubClient implements WorkspaceRunner {
     return { hash, name, mimeType, size: file.size }
   }
   readAttachment = async (hash: string) => {
-    const response = await fetch(`http://127.0.0.1:1421/artifacts/${encodeURIComponent(hash)}`, {
+    const response = await fetch(`http://127.0.0.1:${this.port}/artifacts/${encodeURIComponent(hash)}`, {
       headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(30_000),
     })
     if (!response.ok) throw new Error("Attachment is unavailable.")
@@ -362,9 +362,9 @@ export class HubClient implements WorkspaceRunner {
     this.identities.set(project.directory, { id: project.id, workspaceId: project.workspaceId, folders: project.folders, sources })
   }
   private token: string
-  constructor(token: string) { this.token = token }
+  constructor(token: string, private readonly port = 1421) { this.token = token }
   private async request(path: string, body?: unknown): Promise<HubSnapshot> {
-    const response = await fetch(`http://127.0.0.1:1421${path}`, {
+    const response = await fetch(`http://127.0.0.1:${this.port}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),

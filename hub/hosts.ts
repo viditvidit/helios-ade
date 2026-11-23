@@ -13,7 +13,6 @@ import type { Store } from "./store.ts"
 import type { Host, HostInput, WorkspaceLocation } from "../src/shared/hosts.ts"
 import { remoteRuntime, quote } from "./remoteRuntime.ts"
 import { activeRun } from "../src/shared/runtime.ts"
-import { CODEX_VERSION } from "./codex.ts"
 const execute = promisify(execFile)
 export { quote } from "./remoteRuntime.ts"
 export const sshArgs = (target: string) => ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", target]
@@ -87,7 +86,7 @@ export class Hosts {
     if(old && (old.target!==input.target || (old.sshPort??22)!==(input.sshPort??22))) throw new Error("Create a separate host to change its SSH address")
     if(old && (old.executorPort!==input.executorPort || old.tokenFile!==input.tokenFile) && old.accountSource === "local" && this.ownsWorkspaces(old.id)) throw new Error("Cannot change the executor while this host owns workspaces")
     if(!old && this.hosts().some(h=>h.target===input.target&&(h.sshPort??22)===(input.sshPort??22))) throw new Error("This SSH address is already saved. Edit its existing connection.")
-    this.persist({passwordSaved:old?.passwordSaved,id:input.id,name:input.name,target:input.target,node:input.node,codex:input.codex,executorPort:input.executorPort,tokenFile:input.tokenFile,sshPort:input.sshPort,status:"unchecked"}); return this.catalog()
+    this.persist({passwordSaved:old?.passwordSaved,deviceCodex:old?.codex===input.codex ? old?.deviceCodex : undefined,id:input.id,name:input.name,target:input.target,node:input.node,codex:input.codex,executorPort:input.executorPort,tokenFile:input.tokenFile,sshPort:input.sshPort,status:"unchecked"}); return this.catalog()
   }
   private persist(host: Host) { this.store.db.prepare("INSERT INTO hosts VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(host.id,JSON.stringify(host)) }
   async call<T>(hostId: string, input: Record<string,unknown>, body?: Readable): Promise<T> {
@@ -141,16 +140,17 @@ export class Hosts {
     return this.catalog()
   }
   credentials(id: string) {if(this.updating.has(id))throw new Error("Codex is updating on this device; wait before starting work");const h=this.host(id);return this.call<{version:string;token?:string}>(id,{command:"probe",codex:h.codex||"codex",tokenFile:h.tokenFile})}
-  async update(id: string) {
+  async update(id: string, version: string, activate: (binary: string) => Promise<void>) {
     const host=this.host(id)
     if(this.updating.has(id))throw new Error("This device is already updating")
     if(this.store.runtimeTurns().some(run=>run.hostId===id&&activeRun(run.state)))throw new Error("Stop or reconcile this device's active work before updating")
     this.updating.add(id)
     try {
-      const result=await this.call<{codex:string;version:string}>(id,{command:"update",version:CODEX_VERSION})
-      this.persist({...host,codex:result.codex,codexVersion:CODEX_VERSION,requiredCodexVersion:CODEX_VERSION,updateRequired:false,executorRestartRequired:true,status:"unchecked",error:undefined})
+      const result = await this.call<{ codex: string }>(id, { command: "update", version })
+      await activate(result.codex)
+      this.persist({ ...this.host(id), deviceCodex: result.codex })
     } finally {this.updating.delete(id)}
-    return this.probe(id)
+    return this.catalog()
   }
   async bind(projectId: string, hostId: string, directory: string) {
     if(typeof directory!=="string"||!directory.startsWith("/"))throw new Error("Use an absolute remote workspace path")
@@ -175,6 +175,28 @@ export class Hosts {
       if (this.store.runtimeTurns().some(run => run.hostId === hostId && run.executionDirectory === existing.directory && activeRun(run.state))) throw new Error("Finish or reconcile active work before changing its folder.")
     }
     this.store.db.prepare("INSERT INTO device_workspaces VALUES (?,?,?) ON CONFLICT(project_id,host_id) DO UPDATE SET directory=excluded.directory").run(projectId, hostId, directory)
+  }
+  async loginForward(hostId: string, port: number, onClose: () => void) {
+    const ssh = this.ssh(this.host(hostId))
+    const child = spawn("ssh", ["-T", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ExitOnForwardFailure=yes", "-L", `127.0.0.1:${port}:127.0.0.1:${port}`,
+      ...ssh.args, "printf 'helios-login-ready\\n'; cat >/dev/null"], { stdio: ["pipe", "pipe", "ignore"], env: ssh.env })
+    child.stdin.on("error", () => {})
+    let output = ""
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => { child.kill(); reject(new Error("SSH sign-in forwarding timed out")) }, 12_000)
+      const failed = () => {
+        clearTimeout(timer)
+        reject(new Error(`Could not forward sign-in on port ${port}. Check the SSH connection and close any other sign-in using that port, then retry.`))
+        onClose()
+      }
+      child.once("error", failed)
+      child.once("exit", failed)
+      child.stdout.on("data", chunk => {
+        output = (output + String(chunk)).slice(-1024)
+        if (output.includes("helios-login-ready\n")) { clearTimeout(timer); resolve() }
+      })
+    })
+    return () => child.kill()
   }
   async tunnel(hostId: string, remotePort: number): Promise<number> {
     const key=`${hostId}:${remotePort}`, pending=this.connecting.get(key)

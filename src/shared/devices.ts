@@ -2,7 +2,7 @@ import type { AccountView, Catalog, RunRequest, RuntimeView } from './runtime.js
 
 export type DeviceKind = 'laptop' | 'computer' | 'server'
 export const DEVICE_PROTOCOL = 1
-export type Device = { kind?: DeviceKind; hostId: string; deviceId: string; status: 'connected' | 'unavailable'; error?: string; accounts: AccountView[] }
+export type Device = { kind?: DeviceKind; hostId: string; deviceId: string; status: 'connected' | 'unavailable'; error?: string; detection?: Catalog['detection']; accounts: AccountView[] }
 export type DeviceWorkspace = { projectId: string; hostId: string; directory: string }
 export type DeviceCatalog = { checks?: { hostId: string; state: 'checking' | 'failed'; error?: string }[]; devices: Device[]; workspaces: DeviceWorkspace[] }
 export type DeviceRun = { parentRunId?: string; coordinatorId: string; request: RunRequest; attachmentData?: string[]; participantName: string; context: string; nativeId?: string; sourceHome?: string; sideChat?: true }
