@@ -6,14 +6,23 @@ import { promisify } from "node:util"
 
 export type Frame = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: { message: string; code?: number } }
 export const CODEX_VERSION = "0.171.0"
+export function codexAtLeast(version: string, minimum: string) {
+  const parts = version.split(".").map(Number)
+  const required = minimum.split(".").map(Number)
+  return ((parts[0] - required[0]) || (parts[1] - required[1]) || (parts[2] - required[2])) >= 0
+}
+export const MIN_CODEX_TURN_VERSION = "0.160.0"
+
 export class Codex {
+  readonly version: string
   private process: ChildProcessWithoutNullStreams
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
   private nextId = 0
   private ended = false
   private ready: Promise<unknown>
   private exited: Promise<void>
-  constructor(binary: string, home: string, receive: (frame: Frame) => void, failed: (error: Error) => void) {
+  constructor(version: string, binary: string, home: string, receive: (frame: Frame) => void, failed: (error: Error) => void) {
+    this.version = version
     // Account identity comes only from this home, never from inherited API credentials.
     const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: home, PATH: [isAbsolute(binary) ? dirname(binary) : undefined, process.env.PATH].filter(Boolean).join(delimiter) }
     for (const key of ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "HELIOS_HUB_TOKEN"]) delete env[key]
@@ -48,7 +57,9 @@ export class Codex {
   get pid() { return this.process.pid }
   static async verify(binary: string, timeout = 10_000) {
     const { stdout } = await promisify(execFile)(binary, ["--version"], { timeout, killSignal: "SIGKILL", env: { ...process.env, PATH: [isAbsolute(binary) ? dirname(binary) : undefined, process.env.PATH].filter(Boolean).join(delimiter) } })
-    if (stdout.trim() !== `codex-cli ${CODEX_VERSION}`) throw new Error(`Helios requires Codex ${CODEX_VERSION}; found ${stdout.trim()}`)
+    const version = /^codex-cli (\d+\.\d+\.\d+)(?:[-+][\w.+-]+)?$/.exec(stdout.trim())?.[1]
+    if (!version) throw new Error("The executable did not report a Codex CLI version")
+    return version
   }
   private write(frame: Frame) {
     if (this.ended) throw new Error("Codex is disconnected")

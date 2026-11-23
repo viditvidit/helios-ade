@@ -4,19 +4,23 @@
 
 The computer selector determines where the next turn will work. The model picker determines which account and model will run that turn. An account owns a login and a set of native conversations. The same model name under two accounts represents two ways to run it, each with its own history and subscription.
 
+When a provider has multiple accounts, choose its account by the badge under the provider icon. The composer displays the account name before the model, for example `Work · GPT-6.2-Sol`, and shows reasoning effort beside it when supported.
+
 ## Connect the account on the right computer
 
 Open **Settings → Agents** and choose **This computer** or a connected device. Use **Detect again** after installing or signing in to a CLI outside Helios.
 
 | Provider | Setup path | When to add another account |
 | --- | --- | --- |
-| Codex | Use the detected **Local Codex** login, or add an account and finish **Sign in** with the verification code. | Use **Add a separate account** to give another login its own account home. |
+| Codex | Use the detected **Local Codex** login, or add an account and choose **Sign in** to open browser OAuth. **Use device code** is also available. | Use **Add a separate account** to give another login its own account home. |
 | Cursor | Use the detected CLI login. **Agent setup** lets you point Helios to an installed CLI. | The existing CLI login is shared on that computer. Supply a separate API key when you need another account identity. |
-| Antigravity | Add an account, then use **Install or update Antigravity** or select a compatible CLI. Choose the sign-in method in **Agent setup**. | Each account has a private profile. Google sign-in can accept a browser code, including for a device-owned account. Cloud sign-in methods may require a project and location. |
+| Antigravity | Use the detected native login or select the detected CLI and choose **Sign in** to create a managed profile. **Agent setup** can also install a managed CLI. | Each managed account has a private profile. Google sign-in can accept a browser code, including for a device-owned account. Cloud sign-in methods may require a project and location. |
+
+On **This computer**, enter an **Existing Codex home folder** when adding an account to reuse its native login. For an existing connection, use **Account location → Change location** before it has native chats. Helios uses the permissions and credential store of the macOS user running it.
 
 For capabilities, executable overrides, supported versions, and authentication methods, use the [hub account reference](../../hub/README.md#accounts-and-source-chats) and [Cursor and Antigravity setup](../../hub/README.md#cursor-and-antigravity).
 
-On a connected Linux computer, a device-owned account runs with credentials and native history on Linux. [Set up a device](../device-workspaces.md#connect-and-map-a-project)
+For both local and device accounts, **Sign in** opens the browser on the desktop. Use **Copy link** if you need your work browser profile. On a connected Linux computer, the device-owned runtime completes authorization and keeps credentials and native history on Linux. [Set up a device](../device-workspaces.md#connect-and-map-a-project)
 
 ## Set a project default
 

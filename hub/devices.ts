@@ -7,6 +7,7 @@ import { remoteFiles } from './remotePackage.ts'
 import { remoteRuntime } from './remoteRuntime.ts'
 import { DEVICE_PROTOCOL, accountDevice, deviceAccount } from '../src/shared/devices.ts'
 import type { DeviceCatalog, DeviceConnection } from '../src/shared/devices.ts'
+import { CODEX_VERSION } from './codex.ts'
 import type { Catalog } from '../src/shared/runtime.ts'
 
 export class Devices {
@@ -58,7 +59,25 @@ export class Devices {
     }); this.connecting.set(hostId, pending)
     try { return await pending } finally { this.connecting.delete(hostId) }
   }
-  private async install(hostId: string) {
+  async updateCodex(hostId: string) {
+    if (this.connecting.has(hostId)) throw new Error("Wait for the device connection to finish")
+    if (this.connection(hostId).catalog?.detection?.codexUpdate !== CODEX_VERSION) throw new Error("Check the device for an available Codex update")
+    const work = async () => {
+      await this.hosts.update(hostId, CODEX_VERSION, async binary => {
+        try { await this.install(hostId, binary, CODEX_VERSION) }
+        catch (error) {
+          // If replacement began, restore the previous service configuration.
+          await this.install(hostId).catch(() => {})
+          throw error
+        }
+      })
+      return this.catalog()
+    }
+    const pending = work()
+    this.connecting.set(hostId, pending)
+    try { return await pending } finally { this.connecting.delete(hostId) }
+  }
+  private async install(hostId: string, binary?: string, expectedVersion?: string) {
     const host = this.hosts.host(hostId), paths: string[] = []
     // Reuse the service, compiling on the hub so remote Node need not understand TypeScript.
     for (const folder of ['hub', 'src/shared']) for (const name of readdirSync(new URL(`../${folder}/`, import.meta.url)).sort()) {
@@ -78,14 +97,15 @@ export class Devices {
       child.stdin.on('error', () => {})
       child.on('error', e => { clearTimeout(timer); reject(e) })
       child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve(stdout) : reject(new Error(stderr || 'SSH device setup failed')) })
-      child.stdin.end(JSON.stringify({ coordinatorId: this.store.hubId, release, files, codex: host.codex }))
+      child.stdin.end(JSON.stringify({ coordinatorId: this.store.hubId, release, files, codex: binary ?? host.deviceCodex ?? host.codex }))
     })
     const result = JSON.parse(output) as { deviceId: string; protocol: number; port: number; token: string }
     if (result.protocol !== DEVICE_PROTOCOL || !Number.isInteger(result.port) || result.port < 1 || result.port > 65535 || typeof result.token !== 'string' || result.token.length < 32 || typeof result.deviceId !== 'string') throw new Error('Incompatible device runtime')
     const old = this.connections().find(d => d.hostId === hostId)
     if (old && old.deviceId !== result.deviceId) throw new Error('Device identity changed; its original sessions must be recovered before reconnecting')
     this.save({ ...old, hostId, deviceId: result.deviceId, port: result.port, token: result.token, status: 'connected', accounts: old?.accounts ?? [] })
-    await this.refresh(hostId)
+    const catalog = await this.refresh(hostId)
+    if (expectedVersion && catalog.detection?.codexVersion !== expectedVersion) throw new Error("The device could not start with the updated Codex executable")
     return this.catalog()
   }
   async refresh(hostId: string) {
@@ -93,7 +113,7 @@ export class Devices {
     const host = this.hosts.host(hostId)
     const qualify = (a: Catalog['accounts'][number]) => ({ ...a, id: deviceAccount(hostId, a.id), hostId, hostName: host.name })
     const qualified = { ...catalog, accounts: catalog.accounts.map(qualify), removedAccounts: catalog.removedAccounts?.map(qualify), models: catalog.models.map(m => ({ ...m, id: deviceAccount(hostId, m.id.split('/')[0]) + m.id.slice(m.id.indexOf('/')), provider: `${host.name} · ${m.provider}` })) }
-    this.save({ ...this.connection(hostId), status: 'connected', error: undefined, kind: catalog.deviceKind, accounts: qualified.accounts, catalog: qualified })
+    this.save({ ...this.connection(hostId), status: 'connected', error: undefined, kind: catalog.deviceKind, detection: catalog.detection, accounts: qualified.accounts, catalog: qualified })
     return qualified
   }
   accounts() { return this.connections().flatMap(d => d.accounts.map(a => ({ ...a, ...(d.status === 'unavailable' ? { error: `${this.hosts.host(d.hostId).name} unavailable` } : {}) }))) }

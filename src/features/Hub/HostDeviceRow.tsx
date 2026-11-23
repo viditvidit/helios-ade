@@ -24,7 +24,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
   const checking=check?.state==='checking'
   const updating=pending===`${host.id}:/hosts/update`
   const working=pending.startsWith(`${host.id}:`)
-  const status=updating?'Updating Codex':working?'Connecting':host.updateRequired?'Update required':device?.status==='unavailable'?'Device unavailable':host.status==='connected'?'SSH connected':host.status==='unchecked'?'Not checked':'Needs attention'
+  const status=updating?'Updating Codex':working?'Connecting':device?.status==='unavailable'?'Device unavailable':host.status==='connected'?'SSH connected':host.status==='unchecked'?'Not checked':'Needs attention'
   return <Collapsible className="min-w-0">
     <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-3 text-left">
       <DeviceIcon kind={device?.kind} className="size-4 shrink-0 text-muted-foreground" />
@@ -39,9 +39,9 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
     </CollapsibleTrigger>
     <CollapsibleContent className="px-3 pb-3">
       <div className="flex flex-col gap-3">
-        {host.codexVersion && <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>Codex {host.codexVersion??'not checked'}</span>{host.updateRequired&&<Button size="xs" disabled={busy} onClick={()=>void action('/hosts/update',{id:host.id})}>{updating?<Spinner />:<Icon icon={Download01Icon} data-icon="inline-start" />}Update to {host.requiredCodexVersion}</Button>}</div>}
-        {host.updateRequired&&<p className="text-xs text-muted-foreground">Install the compatible version for Helios on this device. Your existing Codex installation is kept.</p>}
-        {host.error&&!host.updateRequired&&<Alert variant="destructive"><AlertDescription>{host.error}</AlertDescription></Alert>}
+        {device?.detection && <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>Codex {device.detection.codexVersion ?? 'unavailable'}</span>{device.detection.codexUpdate&&<Button size="xs" disabled={busy} onClick={()=>void action('/hosts/update',{id:host.id})}>{updating?<Spinner />:<Icon icon={Download01Icon} data-icon="inline-start" />}Update to {device.detection.codexUpdate}</Button>}</div>}
+        {device?.detection?.codexUpdate&&<p className="text-xs text-muted-foreground">Install the compatible version for Helios on this device. Your existing Codex installation is kept.</p>}
+        {host.error&&<Alert variant="destructive"><AlertDescription>{host.error}</AlertDescription></Alert>}
         {host.executorRestartRequired&&<Alert><AlertDescription>Restart this executor to recover an earlier run:<code className="break-all">{host.codex} exec-server --listen ws://127.0.0.1:{host.executorPort}</code></AlertDescription></Alert>}
         {host.passwordSaved && !changingPassword ? <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span className="text-muted-foreground">Password saved</span>
