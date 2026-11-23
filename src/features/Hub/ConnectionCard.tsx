@@ -9,14 +9,18 @@ import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import type { AccountView } from "@/shared/runtime"
 
-export function ConnectionCard({ account, busy, active, signingIn, rename, signIn, remove, setup }: {
+export function ConnectionCard({ account, busy, active, signingIn, rename, signIn, deviceSignIn, remove, setup, changeHome }: {
   account: AccountView; busy: boolean; active: boolean; signingIn: boolean
-  rename: (name: string) => Promise<void>; signIn: () => void; remove: () => void; setup?: ReactNode
+  rename: (name: string) => Promise<void>; signIn: () => void; deviceSignIn?: () => void; remove: () => void; setup?: ReactNode
+  changeHome?: (home: string) => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState(account.name)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
+  const [editingHome, setEditingHome] = useState(false)
+  const [home, setHome] = useState(account.home)
+  const [homeError, setHomeError] = useState("")
   const id = useId()
   return <div className="min-w-0 rounded-lg border p-3">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -26,12 +30,15 @@ export function ConnectionCard({ account, busy, active, signingIn, rename, signI
           <strong className="wrap-anywhere text-sm">{account.name}</strong>
           <Badge variant={account.identity && !account.error ? "success" : "neutral"}>{account.identity && !account.error ? "Connected" : "Needs attention"}</Badge>
         </div>
-        <p className="mt-1 wrap-anywhere text-sm text-muted-foreground">{account.identity ?? account.error}</p>
+        <p className="mt-1 wrap-anywhere text-sm text-muted-foreground">{account.identity ?? account.error ?? (account.authRequired ? "Sign in to this account" : "Checking account") }</p>
         {account.identity && account.error && <p role="alert" className="mt-1 wrap-anywhere text-sm text-destructive">{account.error}</p>}
         <p className="mt-1 text-xs text-muted-foreground">{account.plan && <span>Plan: <span className="capitalize">{account.plan}</span> · </span>}{account.hostName ? `${account.hostName} · ` : "This computer · "}{account.providerKind === "cursor" ? "Cursor CLI" : account.providerKind === "antigravity" ? "Antigravity CLI" : account.source === "detected" ? "Uses your existing Codex login." : "Separate Codex account."}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        {!account.identity && <Button size="sm" variant="outline" disabled={busy || signingIn || active} onClick={signIn}>Sign in</Button>}
+        {account.authRequired && !account.error && !(account.providerKind === "antigravity" && account.source === "detected") && <>
+          <Button size="sm" variant="outline" disabled={busy || signingIn || active} onClick={signIn}>Sign in</Button>
+          {deviceSignIn && <Button size="sm" variant="ghost" disabled={busy || signingIn || active} onClick={deviceSignIn}>Use device code</Button>}
+        </>}
         <Dialog open={open} onOpenChange={next => { if (saving) return; setOpen(next); setName(account.name); setError("") }}>
           <DialogTrigger asChild><Button size="sm" variant="outline" disabled={busy} aria-label={`Rename ${account.name}`}>Rename</Button></DialogTrigger>
           <DialogContent showCloseButton={!saving} className="motion-reduce:animate-none" overlayClassName="motion-reduce:animate-none">
@@ -59,6 +66,26 @@ export function ConnectionCard({ account, busy, active, signingIn, rename, signI
     </div>
     {setup}
     {active && <p className="mt-2 text-xs text-muted-foreground">Stop or reconcile active work before removing this connection.</p>}
-    <details className="mt-3 text-xs text-muted-foreground"><summary className="cursor-pointer focus-visible:bg-accent focus-visible:text-foreground">Account location</summary><code className="mt-2 block wrap-anywhere">{account.home}</code></details>
+    <details className="mt-3 text-xs text-muted-foreground">
+      <summary className="cursor-pointer focus-visible:bg-accent focus-visible:text-foreground">Account location</summary>
+      <code className="mt-2 block wrap-anywhere">{account.home}</code>
+      {changeHome && (editingHome ? <form className="mt-3 flex flex-col gap-2" onSubmit={async event => {
+        event.preventDefault()
+        setSaving(true); setHomeError("")
+        try { await changeHome(home.trim()); setEditingHome(false) }
+        catch (error) { setHomeError(error instanceof Error ? error.message : String(error)) }
+        finally { setSaving(false) }
+      }}>
+        <Label htmlFor={`${id}-home`}>Codex home folder</Label>
+        <Input id={`${id}-home`} value={home} required disabled={saving} onChange={event => setHome(event.currentTarget.value)} />
+        {homeError && <p role="alert" className="text-destructive">{homeError}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button size="xs" disabled={saving || active || signingIn || !home.trim() || home.trim() === account.home}>Save location</Button>
+          <Button type="button" size="xs" variant="ghost" disabled={saving} onClick={() => setEditingHome(false)}>Cancel</Button>
+        </div>
+      </form> : <Button type="button" variant="outline" size="xs" className="mt-2" disabled={busy || active || signingIn} onClick={() => {
+        setHome(account.home); setHomeError(""); setEditingHome(true)
+      }}>Change location</Button>)}
+    </details>
   </div>
 }

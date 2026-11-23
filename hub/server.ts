@@ -93,7 +93,7 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", "http://localhost")
     let result: unknown
-    if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: deviceTerminals.active() || deviceService.busy() || runtime.agentSetup.active() || runtime.view().runs.some(r => activeRun(r.state)) }
+    if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: deviceTerminals.active() || deviceService.busy() || runtime.signingIn || runtime.view().runs.some(r => activeRun(r.state)) }
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
     else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check() : devices.catalog()
     else if (request.method === "GET" && url.pathname === "/runtime") {
@@ -116,7 +116,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/context/team", "/team/action", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/context/team", "/team/action", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -168,7 +168,7 @@ const server = createServer(async (request, response) => {
           case "/device/reply": result = deviceService.reply(input); break
           case "/device/workspace": result = await deviceService.workspace(input); break
           case "/device/shutdown":
-            if (process.env.HELIOS_DEVICE !== "1" || deviceTerminals.active() || deviceService.busy() || runtime.agentSetup.active() || runtime.view().runs.some(r => activeRun(r.state))) throw new Error("Resolve active device work before updating")
+            if (process.env.HELIOS_DEVICE !== "1" || deviceTerminals.active() || deviceService.busy() || runtime.signingIn || runtime.view().runs.some(r => activeRun(r.state))) throw new Error("Resolve active device work before updating")
             result = {}; setTimeout(() => void shutdown(), 200); break
           case "/imports/remote/image": result = await remoteImports.image(input.id, input.path); break
           case "/imports/remote/discover": result = await remoteImports.discover(input); break
@@ -177,7 +177,7 @@ const server = createServer(async (request, response) => {
           case "/hosts/terminal/control": result = terminals.control(input) ?? {}; break
           case "/hosts/reconcile": if (input.reviewed !== true) throw new Error("Inspect remote changes before reconciling"); result = hosts.reconcile(input.id); break
           case "/hosts/github": result = await github.request(input.id, input.action); break
-          case "/hosts/update": result = await hosts.update(input.id); break
+          case "/hosts/update": result = await devices.updateCodex(input.id); break
           case "/hosts/password": hosts.password(input.id,input.password); result = input.password ? await hosts.probe(input.id) : hosts.catalog(); break
           case "/hosts/save":
             if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before editing it")
@@ -211,7 +211,7 @@ const server = createServer(async (request, response) => {
             result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "read", input) : await runtime.context.read(caller.threadId, input); break
           }
           case "/workspace": result = store.save(input); break
-          case "/accounts": result = await runtime.addAccount(input.name, input.kind, input.hostId, input.key); break
+          case "/accounts": result = await runtime.addAccount(input.name, input.kind, input.hostId, input.key, input.home); break
           case "/imports/preview": result = await history.preview(input); break
           case "/imports/sync": result = await history.sync(input); break
           case "/device/imports/discover": result = await history.discover(input.accountId, input.cwd); break
@@ -223,7 +223,9 @@ const server = createServer(async (request, response) => {
           case "/accounts/rename": result = await runtime.renameAccount(input.id, input.name); break
           case "/accounts/remove": result = await runtime.removeAccount(input.id); break;
           case "/accounts/restore": result = await runtime.restoreAccount(input.id); break;
-          case "/login": result = await runtime.login(input.id, input.code); break
+          case "/login": result = await runtime.login(input.id, input.code, input.mode); break
+          case "/login/status": result = await runtime.loginStatus(input.id); break
+          case "/login/cancel": result = await runtime.cancelLogin(input.id); break
           case "/runs/queue": result = runtime.queueFollowUp(input); break
           case "/runs/queue/action": result = runtime.changeFollowUp(input); break
           case "/runs": result = runtime.startInteractive(input); break
@@ -241,6 +243,14 @@ const server = createServer(async (request, response) => {
   }
 })
 server.requestTimeout = 30_000
+const desktopManaged = process.env.HELIOS_DESKTOP_MANAGED === "1"
+if (desktopManaged) {
+  delete process.env.HELIOS_DESKTOP_MANAGED
+  server.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code === "EADDRINUSE") process.stdout.write("HELIOS_HUB_PORT_IN_USE\n", () => process.exit(1))
+    else process.exit(1)
+  })
+}
 server.listen(port, "127.0.0.1", () => {
   const actualPort = (server.address() as { port: number }).port
   process.env.HELIOS_HUB_PORT = String(actualPort)
@@ -251,6 +261,7 @@ server.listen(port, "127.0.0.1", () => {
   }
   process.stdout.write(`Helios hub listening on 127.0.0.1:${actualPort}\n`)
   if (process.connected) process.send?.("ready")
+  if (desktopManaged) process.stdout.write("HELIOS_HUB_READY\n")
   for (const host of hosts.hosts()) if (host.status === "connected") devices.discover(host.id)
 })
 let closing = false
@@ -269,6 +280,10 @@ async function shutdown() {
   await runtime.close()
   await stopped
   store.close(); process.exit(0)
+}
+if (desktopManaged) {
+  process.stdin.on("end", shutdown)
+  process.stdin.resume()
 }
 process.on("SIGTERM", shutdown)
 process.on("SIGINT", shutdown)
