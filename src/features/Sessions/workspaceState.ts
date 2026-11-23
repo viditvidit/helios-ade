@@ -32,6 +32,7 @@ export type WorkbenchTab =
   | { id: string; kind: "plan"; markdown: string }
 
 export type Session = {
+  temporary?: boolean
   participantId?: string
   parentThreadId?: string
   importInfo?: import("@/shared/imports").ImportInfo

@@ -1,7 +1,7 @@
 import { BubbleChatIcon } from "@hugeicons/core-free-icons"
-import { invoke, isTauri } from "@tauri-apps/api/core"
-import { Children, createContext, memo, useContext, useState } from "react"
-import type { MouseEvent, ReactNode } from "react"
+import { WebLink } from "@/components/WebLink"
+import { Children, createContext, memo, useContext } from "react"
+import type { ReactNode } from "react"
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Icon } from "@/components/ui/icon"
@@ -155,20 +155,6 @@ function ThreadMention({ href, children }: { href: string; children: ReactNode }
     : <span className="text-muted-foreground">{label}<span className="sr-only"> (unavailable)</span></span>
 }
 
-function WebLink({ href, children }: { href: string; children: ReactNode }) {
-  const [failed, setFailed] = useState(false)
-  function open(event: MouseEvent<HTMLAnchorElement>) {
-    if (!isTauri() || (event.type === "auxclick" && event.button !== 1)) return
-    event.preventDefault()
-    setFailed(false)
-    void invoke("open_external_url", { url: href }).catch(() => setFailed(true))
-  }
-
-  return <>
-    <a href={href} target="_blank" rel="noopener noreferrer" className="text-(--file-mention) underline-offset-2 hover:underline" onClick={open} onAuxClick={open}>{children}</a>
-    {failed && <span role="alert" className="ms-1 text-destructive">Couldn’t open link.</span>}
-  </>
-}
 
 // Stable component types keep file chips mounted during polling and scroll updates.
 // Remounting them can briefly shorten the document and clamp WebKit's scrollTop.

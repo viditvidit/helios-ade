@@ -7,11 +7,14 @@ export type Preferences = {
   density: "comfortable" | "compact"
   sidebarVisible: boolean
   expandedProjects: string[]
+  temporaryHours: "1" | "3" | "5"
+  expiresAt: Record<string, number>
+  archivedChats: string[]
   pinnedChats: string[]
+  chatContextVisible?: Record<string, boolean>
   contextVisible: boolean
   showAgentNativeThreads: boolean
   sendOn: "ctrlEnter" | "enter"
-  chatContextVisible?: Record<string, boolean>
   defaultMode: Mode
   defaultModel?: string
   terminalFont: number
@@ -28,6 +31,7 @@ const defaults: Preferences = {
   density: "comfortable",
   sidebarVisible: true,
   expandedProjects: [],
+  temporaryHours: "1", expiresAt: {}, archivedChats: [],
   pinnedChats: [],
   contextVisible: true,
   showAgentNativeThreads: false,
