@@ -161,7 +161,6 @@ body { -webkit-user-select: none; user-select: none; }
 @media (hover: hover) {
   .sidebar-settings:hover [data-slot="kbd"] { opacity: 1; }
 }
-.sidebar-command[data-current] { background: var(--secondary); }
 .sidebar-command svg, .sidebar-project svg, .sidebar-pin, .sidebar-runner { color: var(--muted-foreground); }
 .project-navigation { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px; }
 .sidebar-actions .sidebar-command { flex: 1; }

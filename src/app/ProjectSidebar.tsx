@@ -131,7 +131,7 @@ export function ProjectSidebar({ lastChatRun, projects, project, drafting, openi
 
   return <aside className="workspace-sidebar" aria-label="Project sidebar">
     <header className="sidebar-actions">
-      <Button className="sidebar-command" data-current={drafting || undefined} variant="ghost" onClick={project ? addSession : browse} disabled={opening}>
+      <Button className="sidebar-command" variant="ghost" onClick={project ? addSession : browse} disabled={opening}>
         <Icon icon={project ? Add01Icon : FolderAddIcon} /><span>{project ? "New session" : "Open project"}</span>
         {!project && <Kbd>{modifier} ⇧ O</Kbd>}
       </Button>
