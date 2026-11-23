@@ -12,7 +12,7 @@ Desktop → Hub → Codex app-server
 
 Use Node.js 24 or newer for a standalone hub. Codex CLI **0.160.0** and later are eligible for managed turns. The installed app-server determines which optional features are available. The hub searches the shell path, common Node installation paths, and macOS Codex and ChatGPT app bundles. Set `HELIOS_CODEX_BIN` to choose a specific executable.
 
-The packaged macOS app and Tauri development mode start and connect to the hub automatically. To run a standalone hub from the repository root:
+The packaged macOS app starts its hub on port 1422 with state in `~/.helios/hub-alpha`. Tauri development mode uses port 1421 with state in `~/.helios/hub`. Both connect automatically. To run a standalone hub from the repository root:
 
 ```sh
 export HELIOS_HUB_TOKEN="$(openssl rand -hex 32)"
@@ -23,7 +23,7 @@ For a standalone hub, paste the token into **Settings → Connections** if the a
 
 ## Storage
 
-The default directory is `~/.helios/hub`. The hub stores shared state in `state-v2.sqlite`, content-addressed files under `artifacts/`, and managed account homes under `accounts/`. The exclusive SQLite ownership lock is acquired before opening or migrating shared state.
+The default directory for development and standalone hubs is `~/.helios/hub`. The hub stores shared state in `state-v2.sqlite`, content-addressed files under `artifacts/`, and managed account homes under `accounts/`. The exclusive SQLite ownership lock is acquired before opening or migrating shared state.
 
 On first startup with an existing `state.sqlite`, the hub takes a consistent SQLite snapshot and migrates the copy. It checks integrity and record counts before activating the new file. The original database stays available for recovery. The files diverge after cutover. Stop the hub and back up the full data directory before rolling back. Use a separate data directory if running the parent branch after cutover. Device-owned hubs follow the same migration.
 
