@@ -220,7 +220,7 @@ export class HubClient implements WorkspaceRunner {
     return result as T
   }
   uploadAttachment: NonNullable<WorkspaceRunner["uploadAttachment"]> = async (file, name, mimeType) => {
-    const response = await fetch("http://127.0.0.1:${this.port}/artifacts", {
+    const response = await fetch(`http://127.0.0.1:${this.port}/artifacts`, {
       method: "POST", headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/octet-stream" },
       body: file, signal: AbortSignal.timeout(30_000),
     })
