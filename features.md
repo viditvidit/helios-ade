@@ -33,6 +33,7 @@ Helios lets several coding agents work on one project across your computer and c
 | Feature | How to use it | What happens |
 | --- | --- | --- |
 | Files and search | Toggle the workbench, expand folders, or search for a filename or text. Select a result to open the file. | The tree and search span local and SSH folders. Results and tabs keep their original computer and folder. File views support syntax highlighting and Markdown previews. |
+| File and folder mentions | Type `@` to find files and folders on any project computer. Select a folder to tag it, or use its chevron to browse inside it. | Folders appear before files, and each result shows its location. Hidden and ignored entries are omitted. |
 | Diffs and staging | Open **Changes**, select a changed file, inspect its diff, and use its stage or unstage action. | The changes view distinguishes staged and working-tree edits. Refresh to pick up changes made in the terminal or by another tool. |
 | Branches and Git | Use the branch menu to switch, create, rename, or delete a local branch. Stage files, enter a commit message, and use fetch, pull, or push against the checkout’s remote. | Git runs on the computer that owns the checkout. Branch changes pause while a session runs. |
 | Terminal | Use the titlebar terminal button or press Control + backtick. Use **New terminal tab** to open another shell on the selected checkout. | Each tab has its own shell. Hiding the dock or switching tabs keeps shells running. Remote terminals can indicate missed output after a disconnect. |

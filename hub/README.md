@@ -82,6 +82,8 @@ The hub binds a native session to the composer’s selected account and checkout
 
 [Project access](projectAccess.ts) identifies each registered computer and folder in the turn context. The active agent can list, search, read, and inspect Git changes in a different folder through `helios_project_read`. The hub checks the folder against the active run’s project and the owning computer checks relative paths. Device-owned turns use the same coordinator bridge to reach local or other SSH folders.
 
+SSH file and folder mentions use [the remote workspace helper](remoteWorkspace.mjs). It skips hidden and Git-ignored paths before descending, and returns folder and file matches separately within the search limit.
+
 [`helios_project_exec`](projectOperations.ts) runs one command on the folder’s computer. [The command runner](projectCommandRunner.ts) uses standalone Codex app-server execution with an isolated configuration, project-scoped filesystem access, and disabled networking. Install Codex CLI 0.171.0 or later on each command target, including for a Cursor- or Antigravity-led turn. The runner opens no model session and needs no provider credentials. Commands have a 40-second execution limit. Read-only Plan and ACP Ask or Plan can inspect folders. Codex Ask and write-capable ACP modes use the chat’s approval card. Codex Auto and Full use the same target sandbox without another prompt.
 
 The coordinator and target save operation receipts before dispatch. A running or uncertain command locks its target against managed writes. Stop cancels the requesting turn’s active commands. Inspect an uncertain outcome on its original computer and acknowledge it in **Settings → Devices**. Reconnect older devices to install the current service.
