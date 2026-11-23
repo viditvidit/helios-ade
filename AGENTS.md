@@ -44,7 +44,7 @@ Hide linked, source-only chats from workspace navigation by default. **Settings 
 
 Delegate bounded work through a computer `@mention` in the composer or the context bridge. Each delegation creates a linked chat with its own account, native session, run receipt, and checkout. Use the selected checkout or an explicit Git worktree. Transfer code with Git before delegating work that depends on changes from another computer.
 
-The active agent can inspect other project folders through the context bridge. Direct commands use a sandbox on the owning computer and durable checkout locks. Keep Full access scoped to the native run. Use the linked-chat flow when the user asks another agent to act, including for read-only review.
+The active agent can inspect other project folders through the context bridge. Direct commands use a sandbox on the owning computer and durable checkout locks. Connected desktop Git actions share those locks on the local checkout. Keep Full access scoped to the native run. Use the linked-chat flow when the user asks another agent to act, including for read-only review.
 
 The hub admits up to three active or uncertain runs and prevents conflicting writers in the same workspace. A side chat and its direct parent may run together on their shared checkout with their selected permissions. Side-chat context directs the agent to make workspace changes only when explicitly asked in that chat. Reconnect observes existing work. A settled child adds an attributed result and queues one continuation on the saved parent route. Hold continuation if the route or originating run needs attention.
 

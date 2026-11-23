@@ -52,10 +52,19 @@ const deviceService = new DeviceService(store, runtime, directory)
 const projectAccess = new ProjectAccess(store, hosts, devices)
 const projectCommandRunner = new ProjectCommandRunner(store, runtime, directory)
 const projectOperations = new ProjectOperations(store, runtime, projectAccess, projectCommandRunner, devices, hosts)
+const projectLock = runtime.projectWorkspaceLock
+runtime.projectWorkspaceLock = (folder, hostId) => {
+  const project = projectLock(folder, hostId)
+  const git = hostId === "local" ? hosts.localGitLock(folder) : undefined
+  return project === "uncertain" || git === "uncertain" ? "uncertain" : project ?? git
+}
 runtime.projectContext = run => projectAccess.describe(run)
 const deviceRuns = new DeviceRuns(devices, runtime)
 const delegations = new Delegations(store, runtime, directory)
-const hostCatalog = () => ({ ...hosts.catalog(), pending: [...hosts.pending(), ...projectOperations.uncertain()] })
+const hostCatalog = () => {
+  const catalog = hosts.catalog()
+  return { ...catalog, pending: [...catalog.pending, ...projectOperations.uncertain()] }
+}
 async function coordinationTool(caller: StoredRun, input: { tool: string; args?: Record<string, unknown> }) {
   if (caller.state !== "running" || caller.stopRequested) throw new Error("The requesting turn is no longer active")
   if (input.tool === "helios_project_read") return projectAccess.read(caller, input.args)
@@ -136,7 +145,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/context/team", "/team/action", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/context/team", "/team/action", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -161,6 +170,14 @@ const server = createServer(async (request, response) => {
             } else result = await devices.projectFolder(input.hostId, input.directory, "verify")
             break
           }
+          case "/project/git":
+            if (process.env.HELIOS_DEVICE === "1") throw new Error("Local Git actions belong to the desktop hub")
+            result = await hosts.localGit(input, checkout => {
+              if (runtime.activeProjectWriter(checkout, "local") || runtime.workspaceActive(checkout) || runtime.workspaceLocked(checkout)) {
+                throw new Error("Stop or reconcile active workspace work before changing Git state")
+              }
+            })
+            break
           case "/project/previews/start": result = previews.start(input); break
           case "/project/previews/stop": result = previews.stop(store.registeredProjectId(input.projectId, input.directory) ?? "", input.id); break
           case "/devices/connect": result = await devices.connect(input.hostId); break
