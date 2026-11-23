@@ -4,7 +4,7 @@
 
 A relative link in a Markdown preview opens a file from the original root in a Workbench tab. Heading fragments scroll to the destination section.
 
-Each chat remembers workbench visibility, width, and expanded folders. Recently visited tabs also retain their file view options and scroll positions. Recent text previews are cached by computer, root, path, and revision. Use the refresh control to read the file again.
+Each chat remembers workbench visibility, width, and expanded folders. Recently visited tabs also retain their file view options and scroll positions. Recent text previews are cached by computer, root, path, and read options. Reopening a preview displays its cached text while a fresh read checks for edits. Use the refresh control to read the file again.
 
 Choose **+** to open a browser tab. The Preview tab accepts HTTP and HTTPS URLs, local development server addresses, and search queries. The last address is saved with the tab.
 
