@@ -4,6 +4,8 @@ import { validateChatAttachments, type ChatAttachment } from "./chatAttachments.
 export type SavedTurn = { steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; startedAt?: number; error?: string; stopped?: true }
 export type SavedThread = { agentMode?: string; permission?: CodexPermission; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type ProjectFolder = { hostId: string; directory: string }
+export type ProjectFolderListing = { directory: string; folders: string[]; truncated: boolean }
+export const sameProjectFolder = (a: ProjectFolder, b: ProjectFolder) => a.hostId === b.hostId && a.directory === b.directory
 export type ProjectPreferences = {
   registration?: "added" | "suggested" | "removed"
   name?: string
@@ -20,6 +22,7 @@ export type HubCommand = { id: string; expectedRevision: number; projects: Saved
 // Validate imported and network data before it becomes durable state.
 export function validateProjects(value: unknown): asserts value is SavedProject[] {
   const ids = new Set<string>()
+  const roots = new Set<string>()
   function object(v: unknown): Record<string, unknown> {
     if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Expected an object")
     return v as Record<string, unknown>
@@ -31,21 +34,26 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
   }
   function array(v: unknown): unknown[] { if (!Array.isArray(v)) throw new Error("Expected a list"); return v }
   function timestamp(v: unknown) { if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0)) throw new Error("Invalid timestamp") }
+  function folderKey(hostId: unknown, directory: unknown) {
+    if (typeof hostId !== "string" || !/^[\w-]{1,120}$/.test(hostId) ||
+        typeof directory !== "string" || !directory.startsWith("/") || directory.includes("\0")) throw new Error("Invalid project folder")
+    return hostId + "\0" + directory
+  }
   for (const input of array(value)) {
-    const p = object(input); id(p.id); id(p.workspaceId); string(p.hostId); string(p.directory)
-    if (p.hostId !== "local" || !String(p.directory).startsWith("/")) throw new Error("Only absolute local workspace paths are supported")
+    const p = object(input); id(p.id); id(p.workspaceId)
+    const root = folderKey(p.hostId, p.directory)
+    if (roots.has(root)) throw new Error("A project already opens from this folder")
+    roots.add(root)
     if (p.registration !== undefined && p.registration !== "added" && p.registration !== "suggested" && p.registration !== "removed") throw new Error("Invalid project registration")
     if (p.name !== undefined && (typeof p.name !== "string" || !p.name.trim() || p.name.length > 120)) throw new Error("Invalid project name")
     if (p.folders !== undefined) {
       const folders = array(p.folders)
       if (folders.length > 64) throw new Error("A project can have up to 64 additional folders")
-      const seen = new Set<string>()
+      const seen = new Set([root])
       for (const item of folders) {
         const { hostId, directory } = object(item)
-        if (typeof hostId !== "string" || !/^[\w-]{1,120}$/.test(hostId) ||
-            typeof directory !== "string" || !directory.startsWith("/") || directory.includes("\0")) throw new Error("Invalid project folder")
-        const key = hostId + "\0" + directory
-        if (seen.has(key) || (hostId === "local" && directory === p.directory)) throw new Error("Duplicate project folder")
+        const key = folderKey(hostId, directory)
+        if (seen.has(key)) throw new Error("Duplicate project folder")
         seen.add(key)
       }
     }

@@ -1,3 +1,6 @@
+import { guessCodeLanguage, highlightCode, type CodeNode } from "@/shared/highlightCode"
+import { codeBodyEnd, codeFences } from "./codeFences"
+
 // Hidden delimiters stay in text nodes: the draft, clipboard, and mention offsets
 // always use Markdown source, while the composer displays the formatted content.
 function marker(text: string) {
@@ -7,47 +10,94 @@ function marker(text: string) {
   return span
 }
 
+function renderCodeToken(node: CodeNode): Node {
+  if (node.type === "text") return document.createTextNode(node.value)
+  const span = document.createElement("span")
+  if (node.type === "element") {
+    const classes = node.properties.className
+    if (Array.isArray(classes)) span.className = classes.join(" ")
+    span.append(...node.children.map(renderCodeToken))
+  }
+  return span
+}
+
+function fenceMarker(text: string) {
+  const span = marker(text)
+  span.className = "composer-code-fence"
+  return span
+}
+
+export function composerCaret() {
+  const caret = document.createElement("span")
+  caret.dataset.codeCaret = ""
+  caret.textContent = "\u200b"
+  return caret
+}
+
 export function composerMarkdown(text: string, lineStart = true): DocumentFragment {
   const fragment = document.createDocumentFragment()
-  const pattern = /(^```[^\n]*\n[\s\S]*?(?:\n```(?=\n|$)|(?![\s\S])))|(`[^`\n]+`)|(\*\*\*[^\n]+?\*\*\*|___[^\n]+?___)|(\*\*[^\n]+?\*\*|(?<!\w)__[^\n]+?__(?!\w))|(\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w))|(~~[^\n]+?~~)|(==[^\n]+?==)|(\[[^\]\n]+\]\([^\s)]+\))|(^#{1,6} .+$)|(^> .+$)|(^[\t ]*(?:[-+*]|\d+[.)]) )/gm
+  let offset = 0
+  for (const fence of codeFences(text, lineStart)) {
+    if (!fence.closed && text[fence.bodyStart - 1] !== "\n" && fence.bodyStart === fence.end) continue
+    fragment.append(inlineMarkdown(text.slice(offset, fence.start), offset === 0 ? lineStart : text[offset - 1] === "\n"))
+    const block = document.createElement("span")
+    block.className = "composer-code"
+    const end = codeBodyEnd(text, fence)
+    const code = text.slice(fence.bodyStart, end)
+    const tokens = highlightCode(code, fence.language || guessCodeLanguage(code))
+    block.append(fenceMarker(text.slice(fence.start, fence.bodyStart)), ...(tokens?.map(renderCodeToken) ?? [code]))
+    if (!code || code.endsWith("\n")) block.append(composerCaret())
+    // The block already ends the visual line. Preserve its Markdown separator as source only.
+    offset = fence.end + Number(text[fence.end] === "\n")
+    block.append(fenceMarker(text.slice(end, offset)))
+    fragment.append(block)
+  }
+  fragment.append(inlineMarkdown(text.slice(offset), offset === 0 ? lineStart : text[offset - 1] === "\n"))
+  return fragment
+}
+
+function inlineMarkdown(text: string, lineStart: boolean): DocumentFragment {
+  const fragment = document.createDocumentFragment()
+  const pattern = /(?<code>(?<!`)`[^`\n]+`(?!`))|(?<boldItalic>\*\*\*[^\n]*?\*\*\*|___[^\n]*?___)|(?<bold>\*\*[^\n]*?\*\*|(?<!\w)__[^\n]*?__(?!\w))|(?<italic>\*[^*\n]*\*|(?<!\w)_[^_\n]*_(?!\w))|(?<strike>~~[^\n]*?~~)|(?<highlight>==[^\n]*?==)|(?<link>\[[^\]\n]+\]\([^\s)]+\))|(?<heading>^#{1,6} .+$)|(?<quote>^> .+$)|(?<list>^[\t ]*(?:[-+*]|\d+[.)]) )/gm
   let cursor = 0
   for (const match of text.matchAll(pattern)) {
     const start = match.index!
+    const { code, boldItalic, bold, italic, strike, highlight, link, heading, quote, list } = match.groups!
     let slashes = 0
     for (let index = start - 1; text[index] === "\\"; index -= 1) slashes += 1
-    if (slashes % 2 || (!lineStart && start === 0 && (match[1] || match[9] || match[10] || match[11]))) continue
+    if (slashes % 2 || (!lineStart && start === 0 && (heading || quote || list))) continue
     fragment.append(document.createTextNode(text.slice(cursor, start)))
     const span = document.createElement("span")
     const token = match[0]
-    if (match[1]) {
-      const opening = token.indexOf("\n") + 1
-      const closing = token.endsWith("\n```") ? token.length - 4 : token.length
-      span.className = "rounded bg-muted px-1 font-mono text-xs"
-      span.append(marker(token.slice(0, opening)), document.createTextNode(token.slice(opening, closing)), marker(token.slice(closing)))
-    } else if (match[9] || match[10]) {
+    if (heading || quote) {
       const prefix = token.indexOf(" ") + 1
-      span.className = match[9] ? "font-semibold text-[1.1em]" : "border-l-2 border-border pl-2 text-muted-foreground"
-      span.append(marker(token.slice(0, prefix)), composerMarkdown(token.slice(prefix), false))
-    } else if (match[11]) {
+      span.className = heading ? "font-semibold text-[1.1em]" : "border-l-2 border-border pl-2 text-muted-foreground"
+      span.append(marker(token.slice(0, prefix)), inlineMarkdown(token.slice(prefix), false))
+    } else if (list) {
       span.className = "composer-list-marker"
       const bullet = /[-+*] $/.test(token)
       span.dataset.bullet = bullet ? "true" : "false"
-      span.append(bullet ? marker(token) : document.createTextNode(token))
+      const prefix = token.slice(0, -1)
+      span.append(bullet ? marker(prefix) : document.createTextNode(prefix))
+      // The editable separator gives the caret a text position after the marker.
+      fragment.append(span, document.createTextNode(" "))
+      cursor = start + token.length
+      continue
     } else {
-      const delimiter = match[3] ? 3 : match[4] || match[6] || match[7] ? 2 : 1
-      span.className = match[2] ? "rounded bg-muted px-1 font-mono text-[0.9em]"
-        : match[3] ? "font-semibold italic"
-        : match[4] ? "font-semibold"
-        : match[5] ? "italic"
-        : match[6] ? "line-through"
-        : match[7] ? "rounded bg-yellow-200/60 px-0.5 dark:bg-yellow-800/40"
+      const delimiter = boldItalic ? 3 : bold || strike || highlight ? 2 : 1
+      span.className = code ? "rounded bg-muted px-1 font-mono text-[0.9em]"
+        : boldItalic ? "font-semibold italic"
+        : bold ? "font-semibold"
+        : italic ? "italic"
+        : strike ? "line-through"
+        : highlight ? "rounded bg-yellow-200/60 px-0.5 dark:bg-yellow-800/40"
         : "underline decoration-muted-foreground underline-offset-2"
-      if (match[8]) {
+      if (link) {
         const end = token.indexOf("](")
-        span.append(marker("["), composerMarkdown(token.slice(1, end), false), marker(token.slice(end)))
+        span.append(marker("["), inlineMarkdown(token.slice(1, end), false), marker(token.slice(end)))
       } else {
         const content = token.slice(delimiter, -delimiter)
-        span.append(marker(token.slice(0, delimiter)), match[2] ? document.createTextNode(content) : composerMarkdown(content, false), marker(token.slice(-delimiter)))
+        span.append(marker(token.slice(0, delimiter)), code ? document.createTextNode(content) : inlineMarkdown(content, false), marker(token.slice(-delimiter)))
       }
     }
     fragment.append(span)
@@ -60,8 +110,6 @@ export function composerMarkdown(text: string, lineStart = true): DocumentFragme
 export function listContinuation(text: string, caret: number) {
   const start = caret ? text.lastIndexOf("\n", caret - 1) + 1 : 0
   const line = text.slice(start, caret)
-  // Markdown fences can contain list-looking code; leave it alone.
-  if ((text.slice(0, start).match(/^\s*```/gm)?.length ?? 0) % 2) return { start: caret, text: "\n" }
   const item = /^([\t ]*)([-+*]|\d+[.)]) (?:\[[ xX]\] )?(.*)$/.exec(line)
   if (!item) return { start: caret, text: "\n" }
   if (!item[3].trim()) return { start, text: "" }

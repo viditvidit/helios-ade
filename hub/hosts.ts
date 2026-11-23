@@ -10,7 +10,7 @@ import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs"
 import { createServer, connect } from "node:net"
 import { createHash } from "node:crypto"
 import type { Store } from "./store.ts"
-import type { Host, HostInput, WorkspaceLocation } from "../src/shared/hosts.ts"
+import type { Host, HostCatalog, HostInput, WorkspaceLocation } from "../src/shared/hosts.ts"
 import { remoteRuntime, quote } from "./remoteRuntime.ts"
 import { activeRun } from "../src/shared/runtime.ts"
 const execute = promisify(execFile)
@@ -44,11 +44,11 @@ export class Hosts {
   hosts(): Host[] { return this.store.db.prepare("SELECT h.data,s.source FROM hosts h LEFT JOIN device_account_sources s ON s.host_id=h.id ORDER BY h.rowid").all().map(row => ({ ...JSON.parse(String(row.data)), accountSource: row.source ?? "device" })) }
   locations(): WorkspaceLocation[] { return this.store.db.prepare("SELECT l.*,p.directory AS local FROM workspace_locations l JOIN projects p ON p.id=l.project_id").all().map(r=>({projectId:String(r.project_id),localDirectory:String(r.local),hostId:String(r.host_id),directory:String(r.directory)})) }
   private ownsWorkspaces(hostId: string) {
-    return Boolean(this.store.db.prepare("SELECT 1 FROM device_workspaces w JOIN projects p ON p.id=w.project_id WHERE w.host_id=? LIMIT 1").get(hostId))
+    return Boolean(this.store.db.prepare("SELECT 1 FROM projects p WHERE p.host_id=? OR EXISTS(SELECT 1 FROM device_workspaces w WHERE w.project_id=p.id AND w.host_id=?) OR EXISTS(SELECT 1 FROM json_each(p.folders) f WHERE json_extract(f.value, '$.hostId')=?) LIMIT 1").get(hostId, hostId, hostId))
   }
   workspace(directory: string, hostId?: string) {
     if (hostId === undefined) return this.locations().find(l => l.localDirectory === directory)
-    const row = this.store.db.prepare("SELECT w.directory FROM device_workspaces w JOIN projects p ON p.id=w.project_id WHERE w.host_id=? AND p.directory=?").get(hostId, directory)
+    const row = this.store.db.prepare("SELECT w.directory FROM device_workspaces w JOIN projects p ON p.id=w.project_id WHERE w.host_id=? AND p.directory=? AND p.host_id='local'").get(hostId, directory)
     return row ? { hostId, directory: String(row.directory) } : undefined
   }
   location(threadId: string) { const row=this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(threadId); return this.locations().find(l=>l.projectId===row?.project_id) }
@@ -108,13 +108,16 @@ export class Hosts {
       throw new Error(`SSH ${host.name}: ${reason}`)
     } finally { body?.destroy() }
   }
-  pending(): {id:string;directory:string}[] { return this.store.db.prepare("SELECT id,directory FROM host_commands WHERE state='pending'").all().map(r=>({id:String(r.id),directory:String(r.directory)})) }
+  pending(): NonNullable<HostCatalog["pending"]> {
+    return this.store.db.prepare("SELECT id,directory,json_extract(result,'$.hostId') AS host_id FROM host_commands WHERE state='pending'").all()
+      .map(row => ({ id: String(row.id), directory: String(row.directory), hostId: typeof row.host_id === "string" ? row.host_id : undefined }))
+  }
   async operation(input: {hostId?:string;id?:string;directory:string;command:string;[key:string]:unknown}) {
     const location=this.workspace(input.directory, input.hostId)
     if(!location)throw new Error("Remote workspace mapping unavailable")
     return this.at(location, input)
   }
-  async at(location: {hostId: string; directory: string}, input: {id?:string;directory:string;command:string;[key:string]:unknown}) {
+  async at(location: {hostId: string; directory: string}, input: {id?:string;directory:string;command:string;[key:string]:unknown}, legacyDirectory: string | null = input.directory) {
     if(!["project_file","project_files","project_search","project_changes","project_branches","project_diff","project_git_action","chat_image"].includes(input.command))throw new Error("Unsupported workspace operation")
     const write=input.command==='project_git_action'
     const digest=createHash('sha256').update(JSON.stringify({location,input})).digest('hex')
@@ -122,8 +125,10 @@ export class Hosts {
       if(typeof input.id!=='string'||!/^[-\w]{1,120}$/.test(input.id))throw new Error("Missing operation identity")
       const old=this.store.db.prepare("SELECT * FROM host_commands WHERE id=?").get(input.id)
       if(old){if(old.digest!==digest)throw new Error("Operation identity reused");if(old.state==='pending')throw new Error("Remote outcome uncertain; inspect and reconcile in Settings");return JSON.parse(String(old.result))}
-      if(this.pending().some(p=>p.directory===input.directory))throw new Error("Reconcile the previous remote operation in Settings first")
-      this.store.db.prepare("INSERT INTO host_commands VALUES (?,?,?,'pending',NULL)").run(input.id,input.directory,digest)
+      if (this.pending().some(p => p.hostId ? p.hostId === location.hostId && p.directory === location.directory : p.directory === legacyDirectory)) {
+        throw new Error("Reconcile the previous remote operation in Settings first")
+      }
+      this.store.db.prepare("INSERT INTO host_commands VALUES (?,?,?,'pending',?)").run(input.id, location.directory, digest, JSON.stringify({ hostId: location.hostId }))
     }
     const result=await this.call(location.hostId,{...input,directory:location.directory})
     if(write)this.store.db.prepare("UPDATE host_commands SET state='complete',result=? WHERE id=?").run(JSON.stringify(result??null),input.id!)

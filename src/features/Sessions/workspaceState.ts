@@ -125,13 +125,17 @@ export function activeWorkbenchTab(session: Session, tabs: WorkbenchTab[], hasCh
 export type Project = import("@/shared/hub").ProjectPreferences & {
   id?: string
   workspaceId?: string
+  hostId?: string
   directory: string
   sessions: Session[]
   tabs: string[]
   active?: string
 }
 
-export type DesktopState = { projects: Project[]; directory?: string; draftDirectory?: string; newDrafts?: Record<string, Session> }
+export type DesktopState = { projects: Project[]; projectId?: string; draftProjectId?: string; newDrafts?: Record<string, Session> }
+
+export const projectKey = (project: Project) => project.id ?? project.directory
+export const openingFolder = (project: Project) => ({ hostId: project.hostId ?? "local", directory: project.directory })
 
 export function sideChatParent(project: Project | undefined, chat: Session | undefined) {
   if (chat?.parentThreadId) return project?.sessions.find(parent => parent.id === chat.parentThreadId)
@@ -146,8 +150,14 @@ const storageKey = "helios.workspace.v1"
 
 export function loadDesktop(): DesktopState {
   try {
-    const saved: DesktopState | null = JSON.parse(localStorage.getItem(storageKey) ?? "null")
-    if (saved && Array.isArray(saved.projects)) return saved
+    const saved: (DesktopState & { directory?: string; draftDirectory?: string }) | null = JSON.parse(localStorage.getItem(storageKey) ?? "null")
+    if (saved && Array.isArray(saved.projects)) {
+      const { directory, draftDirectory, ...state } = saved
+      const fromPath = (path?: string) => state.projects.find(project => (project.hostId ?? "local") === "local" && project.directory === path)
+      const keyForPath = (path?: string) => { const project = fromPath(path); return project && projectKey(project) }
+      return { ...state, projectId: state.projectId ?? keyForPath(directory), draftProjectId: state.draftProjectId ?? keyForPath(draftDirectory),
+        newDrafts: state.newDrafts && Object.fromEntries(Object.entries(state.newDrafts).map(([key, draft]) => [keyForPath(key) ?? key, draft])) }
+    }
   } catch {
     // A fresh workspace is still usable if local storage is unavailable.
   }
@@ -183,13 +193,8 @@ export function projectName(project: string | Pick<Project, "directory" | "name"
   return directory.split(/[\\/]/).filter(Boolean).at(-1) ?? directory
 }
 
-export function addProject(state: DesktopState, directory: string): DesktopState {
-  if (state.projects.some((project) => project.directory === directory)) return editProject({ ...state, directory }, directory, project => ({ ...project, registration: "added" }))
-  return { ...state, directory, projects: [...state.projects, { id: uid(), workspaceId: uid(), directory, registration: "added", sessions: [], tabs: [] }] }
-}
-
-export function editProject(state: DesktopState, directory: string, edit: (project: Project) => Project): DesktopState {
-  return { ...state, projects: state.projects.map((project) => project.directory === directory ? edit(project) : project) }
+export function editProject(state: DesktopState, id: string, edit: (project: Project) => Project): DesktopState {
+  return { ...state, projects: state.projects.map(project => projectKey(project) === id ? edit(project) : project) }
 }
 
 export function newSessionDraft(id: string, defaults: Pick<Session, "mode" | "modelId">): Session {
@@ -232,7 +237,7 @@ export function mergeHistory(state: DesktopState, additions: import("@/shared/hu
   if (!additions.length) return state
   const projects = [...state.projects]
   for (const entry of additions) {
-    const index = projects.findIndex(project => project.directory === entry.directory)
+    const index = projects.findIndex(project => project.id === entry.id)
     const existing = projects[index]
     const imported = entry.sessions.filter(thread => !existing?.sessions.some(session => session.id === thread.id))
       .map(thread => ({ ...thread, draft: "" }))

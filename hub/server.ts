@@ -54,7 +54,7 @@ async function delegationTool(caller: { threadId: string; id: string }, input: {
   if (input.tool === "helios_delegation_status") {
     const projectId = String(store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(caller.threadId)?.project_id ?? "")
     const catalog = await runtime.catalog()
-    const targets = [{ id: "local", name: "This computer" }, ...hosts.hosts().filter(host => store.projectFolders(projectId, host.id).length)]
+    const targets = [{ id: "local", name: "This computer" }, ...hosts.hosts()].filter(host => store.projectFolders(projectId, host.id).length)
     return { delegations: delegations.list(caller.threadId), targets: targets.map(target => ({
       id: target.id, name: target.name, models: catalog.models.filter(model => modelRunsOn(model.id, target.id)).map(model => ({ id: model.id, name: model.name, account: model.provider })),
     })) }
@@ -95,7 +95,7 @@ const server = createServer(async (request, response) => {
     let result: unknown
     if (request.method === "GET" && url.pathname === "/device/health") result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: deviceTerminals.active() || deviceService.busy() || runtime.signingIn || runtime.view().runs.some(r => activeRun(r.state)) }
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
-    else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check() : devices.catalog()
+    else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check(url.searchParams.get("hostId") ?? undefined) : devices.catalog()
     else if (request.method === "GET" && url.pathname === "/runtime") {
       const after = Number(url.searchParams.get("after") ?? 0)
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
@@ -103,10 +103,13 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/hosts/terminal/read") result = terminals.read(url.searchParams.get("id") ?? "", Number(url.searchParams.get("owner")), Number(url.searchParams.get("after")))
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
-    else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(url.searchParams.get("directory") ?? "")
+    else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")
     else if (request.method === "GET" && url.pathname === "/hosts") result = hosts.catalog()
     else if (request.method === "GET" && url.pathname === "/team") result = team.list(url.searchParams.get("threadId") ?? "")
     else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
+    else if (request.method === "GET" && url.pathname === "/usage/limits") result = url.searchParams.get("accounts") === "1"
+      ? runtime.usageAccounts() : await runtime.usage(true, url.searchParams.get("accountId") ?? undefined)
+    else if (request.method === "GET" && url.pathname === "/device/usage/limits") result = await runtime.usage(false, url.searchParams.get("accountId") ?? undefined)
     else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
     else if (request.method === "GET" && url.pathname === "/events") {
@@ -131,15 +134,18 @@ const server = createServer(async (request, response) => {
         switch (url.pathname) {
           case "/project/folder": {
             if (typeof input.hostId !== "string" || typeof input.directory !== "string" || input.directory.includes("\0") || (!input.directory.startsWith("/") && !(input.hostId !== "local" && input.directory.startsWith("~/")))) throw new Error("Choose a computer and enter an absolute folder path")
-            if (input.hostId === "local") {
+            if (input.list === true) {
+              if (input.hostId === "local") throw new Error("Use the local folder picker")
+              result = await devices.projectFolder(input.hostId, input.directory, "listFolders")
+            } else if (input.hostId === "local") {
               const directory = await realpath(input.directory)
               if (!(await stat(directory)).isDirectory()) throw new Error("Choose an existing directory")
               result = { directory }
-            } else result = await devices.verifyFolder(input.hostId, input.directory)
+            } else result = await devices.projectFolder(input.hostId, input.directory, "verify")
             break
           }
           case "/project/previews/start": result = previews.start(input); break
-          case "/project/previews/stop": result = previews.stop(input.directory, input.id); break
+          case "/project/previews/stop": result = previews.stop(store.registeredProjectId(input.projectId, input.directory) ?? "", input.id); break
           case "/devices/connect": result = await devices.connect(input.hostId); break
           case "/devices/setup-project":
             result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory)

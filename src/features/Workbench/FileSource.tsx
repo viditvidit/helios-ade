@@ -1,13 +1,9 @@
-import { common, createLowlight } from "lowlight"
-import dockerfile from "highlight.js/lib/languages/dockerfile"
+import { highlightCode, type CodeNode } from "@/shared/highlightCode"
 import { Markdown } from "@tanstack/markdown/react"
 import { useLayoutEffect, useMemo, useRef } from "react"
 import type { ComponentPropsWithoutRef, ReactNode } from "react"
 import { CodeLines, markMatch } from "./CodeLines"
 import type { CodeLine, SourceMatch } from "./CodeLines"
-
-const syntax = createLowlight({ ...common, dockerfile })
-type CodeNode = ReturnType<typeof syntax.highlight>["children"][number]
 
 function renderToken(node: CodeNode, index: number, renderText: (value: string) => ReactNode) {
   if (node.type === "text") return renderText(node.value)
@@ -16,10 +12,6 @@ function renderToken(node: CodeNode, index: number, renderText: (value: string) 
   return <span key={index} className={Array.isArray(classes) ? classes.join(" ") : undefined}>
     {node.children.map((child, index) => renderToken(child, index, renderText))}
   </span>
-}
-
-function highlight(text: string, grammar?: string) {
-  return grammar && syntax.registered(grammar) ? syntax.highlight(grammar, text).children : undefined
 }
 
 function splitTokens(tokens: CodeNode[]) {
@@ -62,7 +54,7 @@ export function HighlightedCodeLines({ grammar, diff, ...props }: Omit<Component
         indexes.push(index)
         source.push(diff && line.kind ? line.text.slice(1) : line.text)
       })
-      const highlighted = highlight(source.join("\n"), grammar)
+      const highlighted = highlightCode(source.join("\n"), grammar)
       if (!highlighted) return
       splitTokens(highlighted).forEach((tokens, row) => {
         const index = indexes[row]
@@ -91,7 +83,7 @@ export function HighlightedCodeLines({ grammar, diff, ...props }: Omit<Component
 const markdownComponents = {
   code({ className, children, ...props }: ComponentPropsWithoutRef<"code">) {
     const grammar = className?.match(/\blanguage-(\S+)/)?.[1]
-    const tokens = typeof children === "string" ? highlight(children, grammar) : undefined
+    const tokens = typeof children === "string" ? highlightCode(children, grammar) : undefined
     return <code className={className} {...props}>
       {tokens?.map((token, index) => renderToken(token, index, (value) => value)) ?? children}
     </code>

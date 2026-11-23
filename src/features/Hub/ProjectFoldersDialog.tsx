@@ -1,218 +1,216 @@
-import { Folder01Icon, FolderAddIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Folder01Icon } from "@hugeicons/core-free-icons"
 import { open } from "@tauri-apps/plugin-dialog"
-import { useEffect, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Icon } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { projectName, type Project } from "@/features/Sessions"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { sameProjectFolder, type ProjectFolder } from "@/shared/hub"
+import { openingFolder, projectKey, projectName, type Project } from "@/features/Sessions"
 import type { WorkspaceComputer } from "@/shared/hosts"
-import type { ProjectFolder } from "@/shared/hub"
+import { RemoteFolderPicker } from "./RemoteFolderPicker"
 import type { HubClient } from "./client"
 
-export type ProjectFolderClient = Pick<HubClient, "computers" | "verifyProjectFolder" | "addProjectToDevice">
+export type ProjectFolderClient = Pick<HubClient, "computers" | "verifyProjectFolder" | "listProjectFolders" | "addProjectToDevice">
 
 export function projectFolderGroups(project: Project, computers: WorkspaceComputer[]) {
-  const groups = new Map<string, string[]>([["local", [project.directory]]])
-  for (const computer of computers) {
-    if (computer.kind !== "local") groups.set(computer.id, computer.folders ?? [computer.directory].filter(Boolean))
-  }
-  for (const { hostId, directory } of project.folders ?? []) {
+  const groups = new Map<string, string[]>()
+  for (const computer of computers) groups.set(computer.id, computer.folders ?? [computer.directory].filter(Boolean))
+  for (const { hostId, directory } of [openingFolder(project), ...project.folders ?? []]) {
     const paths = groups.get(hostId) ?? []
     if (!paths.includes(directory)) groups.set(hostId, [...paths, directory])
   }
   return groups
 }
 
-function FolderRow({ path, children, highlighted }: {
-  path: string; children?: ReactNode; highlighted?: boolean
-}) {
-  return <li className={`flex min-w-0 items-center gap-3 rounded-lg px-3 py-2 ${highlighted ? "bg-muted" : ""}`}>
-    <Icon icon={Folder01Icon} className="shrink-0 text-muted-foreground" />
-    <div className="min-w-0 flex-1">
-      <p className="font-medium wrap-anywhere">{projectName(path)}</p>
-      <p className="text-xs text-muted-foreground wrap-anywhere">{path}</p>
-    </div>
-    {children}
-  </li>
+type DialogProps = { client?: ProjectFolderClient; close: () => void; returnFocus: HTMLElement | null }
+
+export function CreateProjectDialog(props: DialogProps & { projects: Project[]; save: (folders: ProjectFolder[], name: string) => Promise<void> }) {
+  return <FolderDialog {...props} submit={props.save} />
 }
 
-export function ProjectFoldersDialog({ project, client, editing, update, close, returnFocus, onCheckoutAdded }: {
+export function ProjectFoldersDialog({ project, update, onCheckoutAdded, ...props }: DialogProps & {
   project: Project
-  client?: ProjectFolderClient
   editing?: ProjectFolder
   update: (folders: ProjectFolder[]) => void | Promise<void>
-  close: () => void
-  returnFocus: HTMLElement | null
   onCheckoutAdded?: (computers: WorkspaceComputer[]) => void
 }) {
+  return <FolderDialog {...props} project={project} onCheckoutAdded={onCheckoutAdded} submit={async folders => {
+    const current = (project.folders ?? []).filter(folder => !props.editing || !sameProjectFolder(folder, props.editing))
+    if (current.length + folders.length > 64) throw new Error("A project can have up to 64 additional folders.")
+    await update([...current, ...folders])
+  }} />
+}
+
+function FolderDialog({ project, projects = [], editing, client, submit, close, returnFocus, onCheckoutAdded }: DialogProps & {
+  project?: Project
+  projects?: Project[]
+  editing?: ProjectFolder
+  submit: (folders: ProjectFolder[], name: string) => Promise<void>
+  onCheckoutAdded?: (computers: WorkspaceComputer[]) => void
+}) {
+  const id = project ? projectKey(project) : ""
   const [rows, setRows] = useState<WorkspaceComputer[]>([])
-  const [selected, setSelected] = useState([editing?.hostId ?? "local"])
-  const [pendingLocal, setPendingLocal] = useState<string[]>([])
-  const [destinations, setDestinations] = useState<Record<string, string>>(editing ? { [editing.hostId]: editing.directory } : {})
-  const [checkout, setCheckout] = useState(false)
+  const [hostId, setHostId] = useState(editing?.hostId ?? "local")
+  const [folders, setFolders] = useState<ProjectFolder[]>([])
+  const [remoteFolder, setRemoteFolder] = useState<ProjectFolder>()
+  const [removedRemote, setRemovedRemote] = useState<ProjectFolder>()
+  const [name, setName] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [added, setAdded] = useState<ProjectFolder[]>()
-  const { directory } = project
+  const [catalogError, setCatalogError] = useState("")
+  const [checkout, setCheckout] = useState(false)
+  const [destination, setDestination] = useState("")
+  const [saved, setSaved] = useState(false)
 
   useEffect(() => {
     if (!client) return
     let live = true
-    void client.computers(directory).then(computers => { if (live) setRows(computers) })
-      .catch(error => { if (live) setError(String(error)) })
+    void client.computers(id).then(computers => { if (live) setRows(computers) })
+      .catch(error => { if (live) setCatalogError(String(error)) })
     return () => { live = false }
-  }, [client, directory])
+  }, [client, id])
 
-  const computers = rows.length ? rows : [{ id: "local", name: "This computer", directory, kind: "local" as const, available: true }]
-  const groups = projectFolderGroups(project, computers)
-  const targets = computers.filter(computer => selected.includes(computer.id))
-  const remoteTargets = targets.filter(computer => computer.kind !== "local")
-  const localSelected = selected.includes("local")
-  const cloning = Boolean(client && !editing && targets.length === 1 && remoteTargets[0] && !remoteTargets[0].directory)
-  const pathFor = (id: string) => destinations[id]?.trim() ?? ""
-  const count = (localSelected ? pendingLocal.length : 0) + remoteTargets.length
-  const valid = Boolean(count && targets.length === selected.length && targets.every(computer => {
-    if (!computer.available) return false
-    if (computer.kind === "local") return pendingLocal.length > 0
-    const path = pathFor(computer.id)
-    return path.startsWith("/") || (checkout && cloning ? !path : path.startsWith("~/"))
-  }))
+  const computers = rows.length ? rows : [{ id: "local", name: "This computer", directory: "", kind: "local" as const, available: true }]
+  const computer = computers.find(row => row.id === hostId)
+  const groups = project ? projectFolderGroups(project, computers) : undefined
+  const currentRemote = !checkout && remoteFolder && !sameProjectFolder(remoteFolder, removedRemote ?? { hostId: "", directory: "" }) &&
+    !folders.some(folder => sameProjectFolder(folder, remoteFolder)) &&
+    (!groups?.get(remoteFolder.hostId)?.includes(remoteFolder.directory) || (editing && sameProjectFolder(editing, remoteFolder))) ? remoteFolder : undefined
+  const selectedFolders = currentRemote ? [...folders, currentRemote] : folders
+  const first = selectedFolders[0]
+  const existing = first && !project ? projects.find(item => sameProjectFolder(first, openingFolder(item))) : undefined
+  const suggested = first ? projectName(first.directory).trim().slice(0, 120) : ""
+  const projectLabel = existing ? projectName(existing) : name ?? suggested
+  const canClone = Boolean(client && project && openingFolder(project).hostId === "local" && !editing && !folders.length &&
+    computer?.available && hostId !== "local" && !groups?.get(hostId)?.length)
 
-  async function chooseLocal() {
+  function computerName(hostId: string) {
+    return computers.find(row => row.id === hostId)?.name ?? hostId
+  }
+
+  const onRemoteFolderChange = useCallback((directory: string | undefined) => {
+    setRemoteFolder(directory ? { hostId, directory } : undefined)
+    setRemovedRemote(undefined)
+  }, [hostId])
+
+  async function perform(action: () => Promise<void>) {
     setBusy(true)
     setError("")
-    try {
-      const picked = editing
-        ? await open({ directory: true, title: "Choose project folder", defaultPath: editing.hostId === "local" ? editing.directory : directory })
-        : await open({ directory: true, multiple: true, title: "Choose project folders", defaultPath: directory })
-      if (picked) {
-        const paths = typeof picked === "string" ? [picked] : picked
-        const alreadyLinked = groups.get("local") ?? []
-        const fresh = paths.filter(path => !alreadyLinked.includes(path) || (editing?.hostId === "local" && path === editing.directory))
-        setPendingLocal(current => editing ? fresh : [...new Set([...current, ...fresh])])
-        if (!fresh.length) setError("These folders are already linked. Choose different folders to add.")
-      }
-    } catch (error) { setError(String(error)) }
+    try { await action() }
+    catch (error) { setError(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
+  }
+
+  async function verify(folder: ProjectFolder) {
+    try { return { ...folder, directory: await client?.verifyProjectFolder(folder.hostId, folder.directory) ?? folder.directory } }
+    catch (error) {
+      throw new Error(`${computerName(folder.hostId)} · ${folder.directory}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  async function stage(paths: string[]) {
+    const verified = await Promise.all(paths.map(directory => verify({ hostId, directory })))
+    const next = editing ? [] : [...folders]
+    for (const folder of verified) {
+      if (next.some(current => sameProjectFolder(current, folder))) continue
+      if (groups?.get(folder.hostId)?.includes(folder.directory) && (!editing || !sameProjectFolder(editing, folder))) continue
+      next.push(folder)
+    }
+    if (next.length === (editing ? 0 : folders.length)) throw new Error("These folders are already selected or linked.")
+    if (next.length > (project ? 64 : 65)) throw new Error("A project can have up to 65 folders.")
+    setFolders(next)
+  }
+
+  async function pickLocal() {
+    const defaultPath = editing?.hostId === "local" ? editing.directory : project && openingFolder(project).hostId === "local" ? project.directory : undefined
+    const selection = editing
+      ? await open({ directory: true, title: "Choose project folder", defaultPath })
+      : await open({ directory: true, multiple: true, title: "Choose project folders", defaultPath })
+    if (selection) await stage(typeof selection === "string" ? [selection] : selection)
   }
 
   async function save() {
-    if (added || !valid || busy) return
-    setBusy(true)
-    setError("")
-    try {
-      if (checkout && cloning && client) {
-        const hostId = remoteTargets[0].id
-        await client.addProjectToDevice(directory, hostId, pathFor(hostId))
-        const next = await client.computers(directory)
-        setRows(next)
-        onCheckoutAdded?.(next)
-        const path = next.find(computer => computer.id === hostId)?.directory
-        setAdded(path ? [{ hostId, directory: path }] : [])
-        return
-      }
-      const requested = [
-        ...(localSelected ? pendingLocal.map(directory => ({ hostId: "local", directory })) : []),
-        ...remoteTargets.map(computer => ({ hostId: computer.id, directory: pathFor(computer.id) })),
-      ]
-      const verified = await Promise.all(requested.map(async folder => {
-        try { return { ...folder, directory: await client?.verifyProjectFolder(folder.hostId, folder.directory) ?? folder.directory } }
-        catch (error) {
-          const name = computers.find(computer => computer.id === folder.hostId)?.name ?? folder.hostId
-          throw new Error(`${name}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }))
-      const same = (a: ProjectFolder, b?: ProjectFolder) => a.hostId === b?.hostId && a.directory === b.directory
-      const next = (project.folders ?? []).filter(folder => !same(folder, editing))
-      const linked: ProjectFolder[] = []
-      for (const folder of verified) {
-        if (next.some(item => same(folder, item)) || (groups.get(folder.hostId)?.includes(folder.directory) && !same(folder, editing))) {
-          if (editing) throw new Error(`This folder is already in the project: ${folder.directory}`)
-          continue
-        }
-        next.push(folder)
-        linked.push(folder)
-      }
-      if (!linked.length) throw new Error("These folders are already linked. Choose different folders to add.")
-      if (next.length > 64) throw new Error("A project can have up to 64 additional folders.")
-      await update(next)
-      setAdded(linked)
-    } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
-    finally { setBusy(false) }
+    if (checkout && canClone && client) {
+      const { directory } = await client.addProjectToDevice(id, hostId, destination.trim())
+      setFolders([{ hostId, directory }])
+      if (onCheckoutAdded) void client.computers(id).then(onCheckoutAdded).catch(() => {})
+    } else {
+      const verified = await Promise.all(selectedFolders.map(verify))
+      if (verified.some((folder, index) => !sameProjectFolder(folder, selectedFolders[index]))) throw new Error("A folder moved. Select its new location before saving.")
+      await submit(verified, projectLabel.trim())
+      setFolders(verified)
+      setRemoteFolder(undefined)
+    }
+    if (project) setSaved(true)
   }
 
-  const name = projectName(project)
-  const title = added
-    ? editing ? `Folder updated in ${name}` : checkout ? `Checkout added to ${name}` : `${added.length === 1 ? "Folder" : "Folders"} added to ${name}`
-    : editing ? `Edit folder in ${name}` : `Add folders to ${name}`
-  const shown = editing && !added ? [] : targets
+  const title = !project ? "Open or create project" : saved ? editing ? "Project folder updated" : "Project folders added"
+    : `${editing ? "Edit folder in" : "Add folders to"} ${projectName(project)}`
+  const action = checkout ? "Set up checkout" : editing ? "Save folder" : project ? "Add folders"
+    : existing ? selectedFolders.length > 1 ? "Add folders" : "Open project" : "Create project"
+  const canSave = !busy && !saved && (checkout ? canClone && (!destination.trim() || destination.trim().startsWith("/"))
+    : selectedFolders.length > 0 && selectedFolders.length <= (project ? 64 : 65) && Boolean(project || projectLabel.trim()))
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) close() }}>
-    <DialogContent showCloseButton={!busy} aria-describedby={undefined}
-      className="min-h-[min(26.625rem,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] grid-rows-[auto_1fr] overflow-auto gap-5 p-6 shadow-xl sm:max-w-lg"
+    <DialogContent showCloseButton={!busy} aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] overflow-auto sm:max-w-lg"
       onCloseAutoFocus={event => { if (returnFocus?.isConnected) { event.preventDefault(); returnFocus.focus() } }}>
-      <DialogHeader><DialogTitle aria-live="polite" className="pe-5 text-xl leading-tight font-semibold wrap-anywhere">{title}</DialogTitle></DialogHeader>
-      <form className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); void save() }}>
-        <div className="flex flex-wrap gap-2 border-b pb-3" role="group" aria-label={added ? "Selected computers" : "Choose computers"}>
-          {(added ? targets : computers).map(computer => {
-            const pressed = selected.includes(computer.id)
-            const device = <DeviceIcon kind={computer.kind === "local" ? "computer" : "server"} />
-            return added
-              ? <span key={computer.id} className="inline-flex min-h-7 items-center gap-2 rounded-md bg-muted px-2.5 text-sm">{device}{computer.name}</span>
-              : <Button key={computer.id} type="button" variant={pressed ? "secondary" : "outline"} size="sm" aria-pressed={pressed}
-                  disabled={busy || !computer.available} onClick={() => {
-                    setCheckout(false)
-                    setError("")
-                    setSelected(current => editing ? [computer.id] : pressed ? current.filter(id => id !== computer.id) : [...current, computer.id])
-                  }}>{device}{computer.name}{!computer.available && " · Unavailable"}</Button>
-          })}
-        </div>
-        {shown.length > 0 && <div className="space-y-2">
-          <h3 className="font-medium">Project folders</h3>
-          {shown.map(computer => {
-            const newPaths = added?.filter(folder => folder.hostId === computer.id).map(folder => folder.directory) ?? []
-            const existing = (groups.get(computer.id) ?? []).filter(path => !added || editing?.hostId !== computer.id || path !== editing.directory)
-            const paths = [...new Set([...existing, ...newPaths])]
-            if (!paths.length) return null
-            return <div key={computer.id}>
-              {shown.length > 1 && <p className="px-3 text-xs text-muted-foreground">{computer.name}</p>}
-              <ul className="space-y-1">{paths.map(path => <FolderRow key={path} path={path} highlighted={newPaths.includes(path)}>
-                {newPaths.includes(path) && <><Icon icon={Tick02Icon} className="shrink-0" /><span className="sr-only">{editing ? "Updated" : "Added"}</span></>}
-              </FolderRow>)}</ul>
-            </div>
-          })}
+      <DialogHeader><DialogTitle aria-live="polite" className="pe-5 wrap-anywhere">{title}</DialogTitle></DialogHeader>
+      <form className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); if (canSave) void perform(save) }}>
+        {!project && <div className="space-y-2">
+          <Label htmlFor="new-project-name">Project name</Label>
+          <Input id="new-project-name" className="border-border/50" value={projectLabel} maxLength={120} disabled={busy || Boolean(existing)}
+            placeholder="Project name" onChange={event => setName(event.target.value)} />
+          {existing && selectedFolders.length > 1 && <p className="text-sm text-muted-foreground">Add the selected folders to {projectName(existing)}.</p>}
         </div>}
-        {!added && <>
-          {localSelected && <div className="space-y-2">
-            {pendingLocal.length > 0 && <ul className="space-y-1" aria-label="Folders to add">{pendingLocal.map(path => <FolderRow key={path} path={path} highlighted>
-              <Button type="button" variant="ghost" size="sm" disabled={busy} aria-label={`Remove ${path} from selection`}
-                onClick={() => setPendingLocal(current => current.filter(entry => entry !== path))}>Remove</Button>
-            </FolderRow>)}</ul>}
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void chooseLocal()}>
-              <Icon icon={FolderAddIcon} />{editing ? "Choose folder" : "Choose local folders"}
-            </Button>
+        {!saved && <div className="space-y-2">
+          <Label htmlFor="project-folder-computer">Add a folder from</Label>
+          <Select value={hostId} disabled={busy} onValueChange={id => {
+            if (currentRemote) setFolders(current => editing ? [currentRemote] : [...current, currentRemote])
+            setRemoteFolder(undefined); setRemovedRemote(undefined); setHostId(id); setCheckout(false); setDestination(""); setError("")
+          }}>
+            <SelectTrigger id="project-folder-computer" className="w-full border-border/50"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {computers.map(row => <SelectItem key={row.id} value={row.id} disabled={!row.available}>
+                {row.name}{!row.available && " · Unavailable"}
+              </SelectItem>)}
+            </SelectContent>
+          </Select>
+          {hostId === "local" && <div className="flex justify-end">
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void perform(pickLocal)}>Choose folder</Button>
           </div>}
-          {remoteTargets.map(computer => <div key={computer.id} className="space-y-2">
-            <Label htmlFor={`folder-on-${computer.id}`}>Folder on {computer.name}</Label>
-            <Input id={`folder-on-${computer.id}`} placeholder="~/services/backend" disabled={busy} value={destinations[computer.id] ?? ""}
-              onChange={event => setDestinations({ ...destinations, [computer.id]: event.target.value })} />
-          </div>)}
-          {cloning && <label className="flex items-center gap-2">
-            <input type="checkbox" disabled={busy} checked={checkout} onChange={event => setCheckout(event.target.checked)} /> Set up a checkout of the original project
+          {canClone && <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={checkout} disabled={busy} onChange={event => setCheckout(event.target.checked)} /> Set up a checkout of the original project
           </label>}
-        </>}
+          {checkout && canClone ? <div className="space-y-2">
+            <Label htmlFor="checkout-destination">Destination folder</Label>
+            <Input id="checkout-destination" className="border-border/50" value={destination} disabled={busy} placeholder="Default: Projects on the device" onChange={event => setDestination(event.target.value)} />
+          </div> : hostId !== "local" && client && computer?.available &&
+            <RemoteFolderPicker key={hostId} client={client} hostId={hostId} name={computer.name} initialPath={editing?.hostId === hostId ? editing.directory : undefined}
+              busy={busy} onFolderChange={onRemoteFolderChange} />}
+          {catalogError && <p role="alert" className="text-sm text-destructive wrap-anywhere">{catalogError}</p>}
+        </div>}
+        {selectedFolders.length > 0 && <ul className="divide-y rounded-md border" aria-label={saved ? "Saved folders" : "Selected folders"}>
+          {selectedFolders.map((folder, index) => <li key={JSON.stringify(folder)} className="flex min-w-0 items-center gap-2 p-2">
+            <Icon icon={Folder01Icon} className="shrink-0 text-muted-foreground" />
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-1 text-sm"><DeviceIcon kind={folder.hostId === "local" ? "computer" : "server"} />{computerName(folder.hostId)}{!project && index === 0 && " · Opens first"}</p>
+              <p className="text-xs text-muted-foreground wrap-anywhere">{folder.directory}</p>
+            </div>
+            {!saved && <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={`Remove ${folder.directory} on ${computerName(folder.hostId)}`}
+              onClick={() => { setFolders(current => current.filter(item => !sameProjectFolder(item, folder))); setRemovedRemote(folder) }}>Remove</Button>}
+          </li>)}
+        </ul>}
         {error && <p role="alert" className="text-sm text-destructive wrap-anywhere">{error}</p>}
-        <div className="mt-auto flex flex-wrap justify-end gap-2 pt-3">
-          {added ? <Button type="button" autoFocus onClick={close}>Done</Button> : <>
+        <DialogFooter className="m-0 border-0 bg-transparent p-0">
+          {saved ? <Button type="button" onClick={close}>Done</Button> : <>
             <Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button>
-            <Button type="submit" disabled={!valid || busy}>
-              {busy ? "Working…" : editing ? "Save folder" : checkout ? "Set up checkout" : count > 0 ? `Add ${count} ${count === 1 ? "folder" : "folders"}` : "Add folders"}
-            </Button>
+            <Button type="submit" disabled={!canSave}>{busy ? "Working…" : action}</Button>
           </>}
-        </div>
+        </DialogFooter>
       </form>
     </DialogContent>
   </Dialog>

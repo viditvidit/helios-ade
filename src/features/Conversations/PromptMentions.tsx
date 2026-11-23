@@ -4,13 +4,14 @@ import { CommandLineIcon, ComputerIcon, CubeIcon, Folder01Icon } from "@hugeicon
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench/FileTypeIcon"
 import { useProjectRead } from "@/features/Workbench/useProjectRead"
-import { PromptEditor } from "./PromptEditor"
+import { composerArrow, PromptEditor } from "./PromptEditor"
 import { useProjectSearch } from "@/features/Workbench/ProjectSearch"
 import type { Skill, WorkspaceRunner } from "@/shared/runner"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
 type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "onPasteFiles" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
   directory: string
+  projectId?: string
   computers?: WorkspaceRunner["computers"]
   currentComputerId: string
   value: string
@@ -44,7 +45,7 @@ function workspaceMatches(entries: readonly Entry[], paths: readonly { path: str
   })
 }
 
-export function PromptMentions({ directory, computers, currentComputerId, value, change, commands, loadSkills, computerName, onKeyDown, ...props }: Props) {
+export function PromptMentions({ directory, projectId, computers, currentComputerId, value, change, commands, loadSkills, computerName, onKeyDown, ...props }: Props) {
   const field = useRef<HTMLDivElement>(null)
   const selectedOption = useRef<HTMLDivElement>(null)
   const nextCaret = useRef<number | null>(null)
@@ -52,7 +53,7 @@ export function PromptMentions({ directory, computers, currentComputerId, value,
   const [caret, setCaret] = useState<number>()
   const [dismissed, setDismissed] = useState(false)
   const [active, setActive] = useState(0)
-  const [devices, setDevices] = useState<{ directory: string; entries?: WorkspaceComputer[]; error?: true }>()
+  const [devices, setDevices] = useState<{ projectId: string; entries?: WorkspaceComputer[]; error?: true }>()
   const [skills, setSkills] = useState<{ load: typeof loadSkills; entries?: Skill[]; error?: true }>()
   const prefix = caret === undefined || dismissed ? undefined : value.slice(0, caret)
   const mention = prefix === undefined ? null : /(?:^|\s)@((?:(?:file|folder):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
@@ -71,7 +72,7 @@ export function PromptMentions({ directory, computers, currentComputerId, value,
   const search = useProjectSearch(directory, browsing ? term : "", "names", 0)
   const listingFiles = useProjectRead<Listing>("project_files", browsing ? directory : undefined, folder)
   const showDevices = Boolean(mention && (!filter || filter === "device") && computers)
-  const listing = devices?.directory === directory ? devices : undefined
+  const listing = devices?.projectId === projectId ? devices : undefined
   const matchingDevices = showDevices ? (listing?.entries ?? []).filter(device =>
     device.id !== currentComputerId && (device.name.toLowerCase().includes(needle) || device.id.toLowerCase().includes(needle))).slice(0, 4) : []
   const workspaceEntries = (listingFiles.data?.entries ?? []).filter(entry => !entry.ignored).map(entry => ({
@@ -119,15 +120,15 @@ export function PromptMentions({ directory, computers, currentComputerId, value,
   }, [wantSkills, loadSkills])
 
   useEffect(() => {
-    if (!showDevices || !computers) return
+    if (!showDevices || !computers || !projectId) return
     let cancelled = false
-    void computers(directory).then(entries => {
-      if (!cancelled) setDevices({ directory, entries })
+    void computers(projectId).then(entries => {
+      if (!cancelled) setDevices({ projectId, entries })
     }, () => {
-      if (!cancelled) setDevices({ directory, error: true })
+      if (!cancelled) setDevices({ projectId, error: true })
     })
     return () => { cancelled = true }
-  }, [showDevices, computers, directory])
+  }, [showDevices, computers, projectId])
 
   useLayoutEffect(() => {
     selectedOption.current?.scrollIntoView({ block: "nearest" })
@@ -187,11 +188,10 @@ export function PromptMentions({ directory, computers, currentComputerId, value,
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
         if (trigger && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-          const up = event.code === "ArrowUp" || event.key === "ArrowUp" || event.key === "\uF700"
-          const down = event.code === "ArrowDown" || event.key === "ArrowDown" || event.key === "\uF701"
-          if (up || down) {
+          const arrow = composerArrow(event.key, event.code)
+          if (arrow === "ArrowUp" || arrow === "ArrowDown") {
             event.preventDefault()
-            if (index >= 0) setActive((index + (down ? 1 : -1) + options.length) % options.length)
+            if (index >= 0) setActive((index + (arrow === "ArrowDown" ? 1 : -1) + options.length) % options.length)
             return
           }
           if (event.key === "Escape" || (event.key === "Enter" && index >= 0)) {

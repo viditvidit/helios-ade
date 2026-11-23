@@ -1,5 +1,9 @@
+import { codeFences } from "./codeFences"
+
 export function promptTokens(value: string) {
+  const fences = codeFences(value)
   return [...value.matchAll(/(?<!\S)(?:@(file|folder):("(?:\\.|[^"\\\n])*"|[^\s@"']+)|@(device):([\w-]+)(?=\s|$)|\/?\$([\w.:-]+)(?=\s|$))/g)].flatMap(match => {
+    if (fences.some(({ start, end }) => match.index >= start && match.index < end)) return []
     const [, fileKind, path, deviceKind, device, skill] = match
     try {
       return [{ start: match.index, token: match[0], kind: fileKind ?? deviceKind ?? "skill",
