@@ -10,6 +10,7 @@ import { ChatImage, isImagePath } from "./ChatImage"
 import { MessageCode } from "./MessageCode"
 import { PromptTokenLabel } from "./PromptTokenLabel"
 import { promptTokens, type PromptToken } from "./promptTokens"
+import { ProjectRoots, sameFileRoot } from "@/features/Workbench/projectRoots"
 import type { Root } from "mdast"
 
 function mentionLinks() {
@@ -75,6 +76,17 @@ function FileMention({ path }: { path: string }) {
 
 function InlineMention({ mention }: { mention: PromptToken }) {
   const computerName = useContext(MentionComputerName)
+  const project = useContext(ProjectRoots)
+  if (mention.root) {
+    const reference = mention.root
+    const root = project?.roots.find(root => sameFileRoot(root, { computerId: reference.hostId, directory: reference.directory }))
+    const label = <PromptTokenLabel mention={mention} computerName={computerName} />
+    if (!root || !project) return label
+    const folder = mention.kind === "folder"
+    return <button type="button" className="file-mention text-left hover:underline focus-visible:underline"
+      aria-label={`${folder ? "Reveal" : "Preview"} ${mention.name} on ${project.nameFor(root)}`}
+      onClick={() => folder ? project.reveal(root, reference.path) : project.open(root, reference.path)}>{label}</button>
+  }
   if (mention.kind === "file") return <FileMention path={mention.name} />
   return <PromptTokenLabel mention={mention} computerName={id => id === "local" ? "This computer" : computerName?.(id)} />
 }

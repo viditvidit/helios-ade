@@ -1,12 +1,33 @@
 // Executed over SSH using the selected remote Node. Only a fixed operation vocabulary is accepted.
 import { realpath, readdir, readFile, stat, open } from 'node:fs/promises'
-import { resolve, relative, dirname, isAbsolute, sep } from 'node:path'
+import { join, resolve, relative, dirname, isAbsolute, sep } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { constants } from 'node:fs'
 const execute = promisify(execFile)
-const input = JSON.parse(Buffer.from(process.argv[1], 'base64').toString('utf8'))
+const input = JSON.parse(Buffer.from(process.argv[2] ?? process.argv[1], 'base64').toString('utf8'))
 const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,maxBuffer:8*1024*1024,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',LC_ALL:'C'}})).stdout
-const git = (args) => run('git',['-c','core.hooksPath=/dev/null',...args],input.directory)
+const git = (args) => run('git',['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',...args],input.directory)
+const ignored = new Set(['.git','node_modules','target','.venv','dist'])
+async function searchPaths(root, limit, directories = false) {
+  const pending = ['']
+  const paths = []
+  let visited = 0
+  for (const folder of pending) {
+    const entries = await readdir(join(root, folder), {withFileTypes:true}).catch(error => {
+      if (!folder) throw error
+      return []
+    })
+    for (const entry of entries) {
+      if (++visited > limit) return { paths, limited: true }
+      if (ignored.has(entry.name)) continue
+      const path = folder ? folder + '/' + entry.name : entry.name
+      if (entry.isFile() || (directories && entry.isDirectory())) paths.push(path)
+      if (entry.isDirectory()) pending.push(path)
+    }
+  }
+  return { paths, limited: false }
+}
 async function main() {
   if (input.command === 'health') {
     if (process.platform !== 'linux') throw Error('This workspace adapter supports Linux devices')
@@ -19,6 +40,7 @@ async function main() {
     return {version, token:input.tokenFile?(await readFile(input.tokenFile,'utf8')).trim():undefined}
   }
   const root=await realpath(input.directory)
+  if(input.restrictRoot && root!==input.directory) throw Error('The registered folder has moved')
   // Keep Git discovery inside a copied project even if its parent is a repository.
   if (await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {
     process.env.GIT_CEILING_DIRECTORIES = dirname(root)
@@ -31,7 +53,7 @@ async function main() {
     if(rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel))throw Error('Path is outside the selected workspace')
     return canonical
   }
-  const text=async path=>{const file=await safe(path);if(!(await stat(file)).isFile())throw Error('Choose a regular file');const handle=await open(file,'r');try{const buffer=Buffer.alloc(131073),{bytesRead}=await handle.read(buffer,0,buffer.length,0),b=buffer.subarray(0,bytesRead);return {text:b.includes(0)?null:b.subarray(0,131072).toString('utf8'),truncated:bytesRead>131072}}finally{await handle.close()}}
+  const text=async path=>{const file=await safe(path);const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{if(!(await handle.stat()).isFile())throw Error('Choose a regular file');const buffer=Buffer.alloc(131073),{bytesRead}=await handle.read(buffer,0,buffer.length,0),b=buffer.subarray(0,bytesRead);return {text:b.includes(0)?null:b.subarray(0,131072).toString('utf8'),truncated:bytesRead>131072}}finally{await handle.close()}}
   if(input.command==='verify')return {directory:root}
   if (input.command === 'context' || input.command === 'project_changes') {
     const repository = await git(['rev-parse', '--is-inside-work-tree']).catch(error => {
@@ -47,7 +69,7 @@ async function main() {
   if(input.command==='project_files') {const entries=await readdir(await safe(input.path),{withFileTypes:true});return {entries:entries.filter(e=>e.name!=='.git').slice(0,500).map(e=>({name:e.name,directory:e.isDirectory(),ignored:['node_modules','target','.venv','dist'].includes(e.name)})),truncated:entries.length>500}}
   if(input.command==='project_file') {
     await safe(input.path,true)
-    if(input.staged){const t=await git(['show',':'+input.path]);return {text:t.includes('\0')?null:t.slice(0,131072),truncated:t.length>131072}}
+    if(input.staged){const t=await git(['show',':./'+input.path]);return {text:t.includes('\0')?null:t.slice(0,131072),truncated:t.length>131072}}
     return text(input.path)
   }
   if(input.command==='chat_image'){const path=await safe(input.path),info=await stat(path);if(!info.isFile()||info.size>8*1024*1024)throw Error('Image is unavailable or exceeds 8 MB');const b=await readFile(path);if(b.length>8*1024*1024)throw Error('Image exceeds 8 MB');return [...b]}
@@ -58,23 +80,41 @@ async function main() {
     return {patch:patch.slice(0,131072),preview:null,truncated:patch.length>131072}
   }
   if(input.command==='project_changes') {
-    const status=await git(['status','--porcelain=v1','-z','--untracked-files=all'])
+    const prefix=input.restrictRoot ? (await git(['rev-parse','--show-prefix'])).replace(/\n$/, '') : ''
+    const status=await git(['status','--porcelain=v1','-z','--untracked-files=all',...(input.restrictRoot?['--','.']:[])])
     const records=status.split('\0').filter(Boolean),entries=[]
-    for(let i=0;i<records.length;i++){const r=records[i],index=r[0],worktree=r[1],path=r.slice(3),previous_path=index==='R'||index==='C'?records[++i]:null;entries.push({path,previous_path,index,worktree,deleted:index==='D'||worktree==='D',staged_counts:null,unstaged_counts:null})}
+    for(let i=0;i<records.length;i++){
+      const r=records[i],index=r[0],worktree=r[1],file=r.slice(3)
+      const previous=index==='R'||index==='C'||worktree==='R'||worktree==='C'?records[++i]:null
+      if(!file.startsWith(prefix))continue
+      const path=file.slice(prefix.length),previous_path=previous?.startsWith(prefix)?previous.slice(prefix.length):null
+      entries.push({path,previous_path,index,worktree,deleted:index==='D'||worktree==='D',staged_counts:null,unstaged_counts:null})
+    }
     const branch=await git(['symbolic-ref','--quiet','--short','HEAD']).catch(()=>null)
     return {repository:true,branch:branch?.trim()??(await git(['rev-parse','--short','HEAD'])).trim(),detached:!branch,has_staged:entries.some(e=>![' ','?'].includes(e.index)),entries:entries.slice(0,2000),total_files:entries.length,truncated:entries.length>2000,totals:null}
   }
   if(input.command==='project_branches')return {local:(await git(['for-each-ref','--format=%(refname:short)','refs/heads'])).trim().split('\n').filter(Boolean),remote:(await git(['for-each-ref','--format=%(refname:short)','refs/remotes'])).trim().split('\n').filter(Boolean),protected_branches:['main','master'],has_remote:!!(await git(['remote'])).trim()}
   if(input.command==='project_search') {
-    const candidates=input.paths??(await git(['ls-files','-co','--exclude-standard','-z'])).split('\0').filter(Boolean)
     if(typeof input.query!=='string'||input.query.length>1000)throw Error('Invalid search')
+    const limit = input.contents ? 2000 : 16000
+    const directories = input.directories === true && !input.contents
+    const collected = input.paths ? { paths: input.paths, limited: false }
+      : directories ? await searchPaths(root, limit, true)
+      : await git(['ls-files','-co','--exclude-standard','-z','--','.'])
+        .then(value => ({ paths: [...new Set(value.split('\0').filter(Boolean))], limited: false }), () => searchPaths(root, limit))
+    const candidates = collected.paths
     const entries=[],query=input.query.toLowerCase();let scanned=0
-    for(const path of candidates.slice(0,5000)) {
+    for(const path of candidates.slice(0,limit)) {
       scanned++;if(entries.length>=200)break
-      if(!input.contents){if(path.toLowerCase().includes(query))entries.push({path,line:null,excerpt:null});continue}
+      if(!input.contents){
+        if(!path.toLowerCase().includes(query))continue
+        const info=await safe(path).then(file=>stat(file)).catch(()=>null)
+        if(info?.isFile()||(directories&&info?.isDirectory()))entries.push({path,line:null,excerpt:null,...(info.isDirectory()?{directory:true}:{})})
+        continue
+      }
       try {const preview=await text(path);if(!preview.text)continue;const lines=preview.text.split('\n'),line=lines.findIndex(l=>l.toLowerCase().includes(query));if(line>=0)entries.push({path,line:line+1,excerpt:lines[line].slice(0,300)})}catch{}
     }
-    return {entries,limited:scanned<candidates.length||entries.length>=200}
+    return {entries,limited:collected.limited||scanned<candidates.length||entries.length>=200}
   }
   if(input.command==='project_git_action') {
     const a=input.action;let args

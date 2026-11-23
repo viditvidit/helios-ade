@@ -32,18 +32,18 @@ flowchart TD
 | Device hub | The remote machine's copy of the service, mapped workspace operations, and device-owned run records. |
 | Provider runtime | The agent process, its credentials, native conversation, and the provider-specific operations it supports. |
 
-Choosing a computer and registered folder changes the route for the next turn and the files shown by the workbench. A project can group folders from different repositories. A run that has already started retains its recorded route. Each checkout keeps its own branch and working-tree changes.
+Choosing a computer and registered folder sets the execution route for the next turn and the checkout for Git, terminals, and previews. The Files tree and composer search every registered root. A project can group folders from different repositories. Each run retains its recorded route, and each checkout keeps its own branch and working-tree changes.
 
 ## Identities at each boundary
 
 | Identity | Scope | Example |
 | --- | --- | --- |
-| Project and checkout mapping | One project groups a local directory and the remote directory recorded for each device. | Project `shop` maps to `/home/you/shop` on Linux. |
+| Project and registered folder | One project groups folders identified by computer and directory. | Project `shop` can contain the frontend on a Mac and the backend on Linux. |
 | Helios chat | A shared timeline within the project. | The chat titled “Fix login” is visible while you inspect either checkout. |
 | Participant and account | The participant keeps its owning account and native conversation inside the chat. | A Cursor diagnosis and a Codex follow-up appear in the same chat with separate participant identities. |
 | Run and turn | The run records a submission and execution route. Its turn is the prompt, reply, and activity shown in the chat. | A Linux run keeps its Linux account and directory after the workbench switches back to the Mac. |
 
-The workbench uses Tauri for local files, Git, and terminals. It sends device workspace operations through the hub. Coordinated agent turns always go through the hub, which resolves their runtime separately from the workbench view. [Renderer entry points](../../src/README.md) · [Device workbench](../../hub/deviceWorkbench.ts)
+The workbench uses Tauri for local files, Git, and terminals. It sends device workspace operations through the hub. Agent turns use the selected account and checkout. Their context bridge can route a project read or sandboxed command to another registered folder without changing the participant’s native session. [Renderer entry points](../../src/README.md) · [Device workbench](../../hub/deviceWorkbench.ts) · [Direct project access](../../hub/README.md#direct-project-access)
 
 ## From Send to a running agent
 
@@ -59,7 +59,7 @@ The workbench uses Tauri for local files, Git, and terminals. It sends device wo
 
 Suppose the project maps to `/Users/you/Dev/shop` on a Mac and `/home/you/shop` on Linux.
 
-| Selection | Where account and session live | Where agent tools work |
+| Selection | Where account and session live | Where native agent tools work |
 | --- | --- | --- |
 | **This computer** with Cursor | On the Mac, in the selected Cursor profile. | In `/Users/you/Dev/shop`. |
 | **Linux** with its own agent account | On Linux, in the device-owned provider profile. | In `/home/you/shop`. |

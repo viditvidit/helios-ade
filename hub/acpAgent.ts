@@ -180,13 +180,14 @@ export class AcpAgent {
     if (effort && effortOption && choices(effortOption.options).some(value => value.id === effort)) await this.setOption(effortOption, effort)
     const preferred = this.account.providerKind === "cursor" ? ["agent"] : ["default", "supervised"]
     const selected = mode ?? preferred.find(id => this.capabilities.modes.some(entry => entry.id === id))
-    if (!selected) return
-    if (!this.capabilities.modes.some(entry => entry.id === selected)) throw new Error("The selected agent mode is not available in this session")
     const modeOption = this.option("mode")
+    if (!selected) return string(modeOption?.currentValue) ?? string(record(this.session.modes).currentModeId)
+    if (!this.capabilities.modes.some(entry => entry.id === selected)) throw new Error("The selected agent mode is not available in this session")
     if (modeOption) await this.setOption(modeOption, selected)
     else if (record(this.session.modes).currentModeId !== selected) {
       await this.rpc.request("session/set_mode", { sessionId: this.sessionId, modeId: selected })
     }
+    return selected
   }
 
   prompt(prompt: object[]) {

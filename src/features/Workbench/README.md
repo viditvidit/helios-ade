@@ -1,6 +1,6 @@
 # Workbench
 
-[`index.ts`](index.ts) exposes [Workbench](Workbench.tsx) and supporting workspace controls. The workbench opens files, Git changes, plans, browser previews, and side chats in tabs. Files groups registered roots on the viewed computer and searches across them. File tabs keep their original root, including when two roots have the same relative filename. Git uses the selected checkout.
+[`index.ts`](index.ts) exposes [Workbench](Workbench.tsx) and supporting workspace controls. The workbench opens files, Git changes, plans, browser previews, and side chats in tabs. Files browses and searches every registered local and SSH folder and shows the active worktree. [ProjectRoots](projectRoots.ts) shares root identity and access with the composer. File tabs keep their computer and root when paths overlap. Git uses the selected checkout.
 
 A relative link in a Markdown preview opens a file from the original root in a Workbench tab. Heading fragments scroll to the destination section.
 

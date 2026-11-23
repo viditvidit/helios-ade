@@ -20,6 +20,8 @@ Linked local Codex chats offer the original account’s models before the first 
 
 After sending a turn in the parent chat, mention a computer with `@` and describe the task. Sending opens the delegation dialog with that computer fixed. Choose a model on that computer and optionally use a separate Git worktree. Confirming creates a linked child chat. The parent shows its result and whether its continuation is held. **Previous Team work** is available in chats with saved assignments. [Sessions](../Sessions/README.md) owns saved chat state. The [hub](../../../hub/README.md) owns managed runs, approvals, and native agent sessions.
 
+File and folder mentions search all project roots and label each match with its computer and folder. Sent file mentions open the original preview, and folder mentions reveal the original tree. File and folder mentions give the current agent project context. To involve a second agent, ask in plain language, for example “Ask Codex to review both folders.”
+
 The model picker groups connected accounts by provider. The next turn resumes the selected account’s compatible native session or creates a binding for the current checkout. Composer command feedback uses toasts, and pending approvals remain beside the conversation. Agent questions float above the composer with one question visible at a time. Use **Continue** to reach the next unanswered question. You can also use the top-right chevrons or press Left or Right while the card has focus. The card keeps your answers as you navigate.
 
 On the hub runner, queued follow-ups survive a reload or restart. A held follow-up can be resumed or discarded from the conversation. Its model, participant, computer, and checkout are recorded when it is queued.

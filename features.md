@@ -32,7 +32,7 @@ Helios lets several coding agents work on one project across your computer and c
 
 | Feature | How to use it | What happens |
 | --- | --- | --- |
-| Files and search | Toggle the workbench, expand folders, or search for a filename or text. Select a result to open the file. | Search spans the registered folders on the viewed computer. Results and file tabs keep their original folder. File views support syntax highlighting and Markdown previews. |
+| Files and search | Toggle the workbench, expand folders, or search for a filename or text. Select a result to open the file. | The tree and search span local and SSH folders. Results and tabs keep their original computer and folder. File views support syntax highlighting and Markdown previews. |
 | Diffs and staging | Open **Changes**, select a changed file, inspect its diff, and use its stage or unstage action. | The changes view distinguishes staged and working-tree edits. Refresh to pick up changes made in the terminal or by another tool. |
 | Branches and Git | Use the branch menu to switch, create, rename, or delete a local branch. Stage files, enter a commit message, and use fetch, pull, or push against the checkout’s remote. | Git runs on the computer that owns the checkout. Branch changes pause while a session runs. |
 | Terminal | Use the titlebar terminal button or press Control + backtick. Use **New terminal tab** to open another shell on the selected checkout. | Each tab has its own shell. Hiding the dock or switching tabs keeps shells running. Remote terminals can indicate missed output after a disconnect. |
@@ -49,7 +49,9 @@ Helios lets several coding agents work on one project across your computer and c
 
 In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. Choose **Open project** from the sidebar or **Add project** in **Settings → Projects**. Use the native picker for local folders, or select a connected device and browse from its home directory or enter a path. Add folders from any combination of computers before saving. The first folder determines where the project opens.
 
-To attach folders later, choose **Add folders** from the project's sidebar menu or its **Computers** settings. For a project that opens locally, **Set up a checkout of the original project** can provision a checkout on a device. Use the title bar to switch computers and folders. Files shows registered folders on the viewed computer, and each folder keeps its own files and Git state. [Device setup](docs/device-workspaces.md)
+To attach folders later, choose **Add folders** from the project's sidebar menu or its **Computers** settings. For a project that opens locally, **Set up a checkout of the original project** can provision a checkout on a device. Open either computer’s folders in Files and refer to them with `@` in the same prompt. Use the title bar to change the execution checkout. [Device setup](docs/device-workspaces.md)
+
+Ask the current agent to work on both folders in one turn. Helios sends each direct command to the folder’s computer. To involve another agent, ask explicitly, for example “Ask Codex to review the frontend and backend changes.” [Delegation](docs/user/collaboration.md)
 
 Expand a device in **Settings → Devices** to see its active GitHub CLI account. **Sign in to GitHub** shows a one-time code and opens the verification page in your computer’s browser. After authorization, Helios configures GitHub HTTPS credentials on the device.
 
@@ -58,7 +60,7 @@ Expand a device in **Settings → Devices** to see its active GitHub CLI account
 | Your local subscription and checkout | **This computer** and a local account | The hub computer holds the provider login and native session. The agent reads and runs commands in the selected checkout, including on follow-ups. |
 | The remote computer’s subscription | The named device and its device-owned account | The device holds its own login, native session, and checkout. Device-owned workers can use isolated worktrees. |
 
-Choose **Follow active agent** to send follow-ups to the participant’s computer and inspect its actual folder, including a worker worktree. Selecting a named computer changes the workbench and the target for the next turn. Earlier runs keep their recorded location. After a device reboot, use **Check connection** or **Retry check** to reconnect to its saved state. [Routing and reconnection](hub/README.md#connected-computers)
+Choose **Follow active agent** to send follow-ups to the participant’s computer and inspect its actual folder, including a worker worktree. Selecting a named computer sets the checkout for Git, terminals, previews, and the next turn. Earlier runs keep their recorded location. After a device reboot, use **Check connection** or **Retry check** to reconnect to its saved state. [Routing and reconnection](hub/README.md#connected-computers)
 
 ## Preview tunnels for cross-device testing
 

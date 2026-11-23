@@ -20,7 +20,7 @@ Read the [glossary](GLOSSARY.md) before changing project, checkout, or participa
 
 The goal is to choose where work happens without leaving the project or rebuilding its conversational context. Today, a cloud computer means a **user-provided Linux VM or other Linux machine connected over SSH**. Helios installs its device service. A connected device can supply the opening folder for a new project or additional folders for an existing project. A project with a local opening folder can also reuse or set up its checkout on a device.
 
-The titlebar groups folders under their computer. Files shows all registered folders on the viewed computer and keeps file tabs tied to their original roots. Diffs, Git operations, terminals, and previews use the selected checkout. A named computer also selects the execution target for the next turn using an account on that device. **Follow active agent** uses the participant's resolved computer for follow-up turns and shows its actual working folder, including a worker worktree. **This computer** is selectable when the project has a registered local folder.
+The titlebar groups folders under their computer. Files shows all registered folders and the active worktree, with each file tab tied to its computer and root. Diffs, Git operations, terminals, and previews use the selected checkout. A named computer also selects the execution target for the next turn using an account on that device. **Follow active agent** uses the participant's resolved computer for follow-up turns and shows its actual working folder, including a worker worktree. **This computer** is selectable when the project has a registered local folder.
 
 Make switching seamless at the workspace level while preserving execution ownership: existing runs retain their recorded account, computer, and folder. Each checkout has its own branch, files, and uncommitted changes. Switching views does not synchronize files or migrate a native session. Use Git to share committed work and integrate delegated changes. An unavailable computer must remain visibly unavailable rather than silently falling back to local execution. Setup and current routing are documented in the [device guide](docs/device-workspaces.md).
 
@@ -41,6 +41,8 @@ Hide linked, source-only chats from workspace navigation by default. **Settings 
 ### Orchestration and parallel work
 
 Delegate bounded work through a computer `@mention` in the composer or the context bridge. Each delegation creates a linked chat with its own account, native session, run receipt, and checkout. Use the selected checkout or an explicit Git worktree. Transfer code with Git before delegating work that depends on changes from another computer.
+
+The active agent can inspect other project folders through the context bridge. Direct commands use a sandbox on the owning computer and durable checkout locks. Keep Full access scoped to the native run. Use the linked-chat flow when the user asks another agent to act, including for read-only review.
 
 The hub admits up to three active or uncertain runs and prevents conflicting writers in the same workspace. A side chat and its direct parent may run together on their shared checkout with their selected permissions. Side-chat context directs the agent to make workspace changes only when explicitly asked in that chat. Reconnect observes existing work. A settled child adds an attributed result and queues one continuation on the saved parent route. Hold continuation if the route or originating run needs attention.
 
@@ -88,7 +90,7 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 - List all registered projects in the sidebar. Keep groups collapsed by default and remember open groups and chat pins on the device. Show the project menu and new-session action on hover or focus. Put rename and folder actions in the three-dot menu and share the dialogs with project settings.
 - In the sidebar, replace a chat’s timestamp with the Helios activity mark while it or one of its side chats is running.
 - Keep unsent new-session drafts in the renderer's local view state. Register the chat with the hub when the user sends the first turn. Send attachments through the hub artifact store and honor the selected agent's media capabilities.
-- Scope provider commands and skill suggestions to the selected agent and its execution route. Offer Antigravity’s native `/plan` when the ACP command list omits it. Use `/side` to open side chats across providers, an `@mention` for a different computer to delegate, and `/` to find provider shortcuts and Codex skills within the prompt.
+- Scope provider commands and skill suggestions to the selected agent and its execution route. Offer Antigravity’s native `/plan` when the ACP command list omits it. Use `/side` for side chats and `/` for provider shortcuts and Codex skills. Search all project folders for file and folder `@mentions`, and keep the original computer, root, and path in the reference. A computer `@mention` opens the delegation flow.
 
 ## Repository map and READMEs
 

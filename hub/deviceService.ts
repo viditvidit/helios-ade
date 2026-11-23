@@ -34,6 +34,7 @@ export class DeviceService {
   async admit(input: DeviceRun) {
     if (!input || typeof input.context !== 'string' || input.context.length > 2_000_000 || typeof input.coordinatorId !== 'string' || !/^[\w-]{1,120}$/.test(input.request?.id) || !/^[\w-]{1,120}$/.test(input.request?.participantId ?? '') || typeof input.participantName !== 'string' || !input.participantName.trim() || input.participantName.length > 80) throw new Error('Invalid device run')
     if (input.parentRunId !== undefined && !/^[\w-]{1,120}$/.test(input.parentRunId)) throw new Error('Invalid parent run')
+    if (input.projectHostId !== undefined && (typeof input.projectHostId !== "string" || !/^[\w-]{1,120}$/.test(input.projectHostId))) throw new Error("Invalid project computer")
     if (typeof input.request.threadId !== 'string' || !/^[\w-]{1,120}$/.test(input.request.threadId)) throw new Error('Invalid chat identity')
     if (input.parentThreadId !== undefined && (input.sideChat !== true || typeof input.parentThreadId !== 'string' || !/^[\w-]{1,120}$/.test(input.parentThreadId) || input.parentThreadId === input.request.threadId)) throw new Error('Invalid side chat parent')
     if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
@@ -77,7 +78,7 @@ export class DeviceService {
     // Device threads are per participant. Side chat relationships follow the coordinator's chats.
     const rootId = JSON.stringify([input.coordinatorId, input.parentThreadId ?? input.request.threadId])
     return this.runtime.start({ ...input.request, threadId }, {
-      injectedContext: input.context, deviceChat: { rootId, sideChat: input.sideChat === true }, parentRunId: input.parentRunId,
+      injectedContext: input.context, deviceChat: { rootId, sideChat: input.sideChat === true, projectHostId: input.projectHostId }, parentRunId: input.parentRunId,
     })
   }
   poll(after: number): DevicePoll {
@@ -87,17 +88,21 @@ export class DeviceService {
   async context(runId: string, path: 'read' | 'team', input: unknown) {
     const id = randomUUID(), expires = Date.now() + 25_000
     this.store.db.prepare('INSERT INTO device_context VALUES (?,?,?,?,?,NULL)').run(id, runId, path, JSON.stringify(input), expires)
-    while (Date.now() < expires) {
-      const row = this.store.db.prepare('SELECT response FROM device_context WHERE id=?').get(id)
-      if (row?.response) {
-        const response = JSON.parse(String(row.response))
-        if (response.error) throw new Error(response.error)
-        return response.result
+    try {
+      while (Date.now() < expires) {
+        const row = this.store.db.prepare('SELECT response FROM device_context WHERE id=?').get(id)
+        if (row?.response) {
+          const response = JSON.parse(String(row.response))
+          if (response.error) throw new Error(response.error)
+          return response.result
+        }
+        await new Promise(resolve => setTimeout(resolve, 200))
       }
-      await new Promise(resolve => setTimeout(resolve, 200))
+      // Expired commands are not picked up later.
+      throw new Error('Shared hub unavailable. This device can continue its current task; shared context and team actions need reconnection.')
+    } finally {
+      this.store.db.prepare('DELETE FROM device_context WHERE id=?').run(id)
     }
-    // Expired commands are not picked up later; a disconnected coordinator cannot silently schedule future work.
-    throw new Error('Shared hub unavailable. This device can continue its current task; shared context and team actions need reconnection.')
   }
   reply(input: { id: string; result?: unknown; error?: string }) {
     this.store.db.prepare('UPDATE device_context SET response=? WHERE id=? AND response IS NULL').run(JSON.stringify(input), input.id)

@@ -2,7 +2,7 @@
 
 [Internals guide](README.md) · [User guide to delegation](../user/collaboration.md)
 
-A stable project ID groups checkouts across computers. The first registered folder determines where the project opens. The workbench resolves a folder to inspect, while run admission resolves the account and folder that will execute a turn. A Team assignment adds a third location when needed, the destination checkout where an approved worker patch will be applied.
+A stable project ID groups checkouts across computers. The first registered folder determines where the project opens. Files shows all registered roots and the active worktree, while run admission resolves the account and folder that will execute a turn. A legacy Team assignment can also specify the destination checkout for an approved worker patch.
 
 ## Resolve the workspace
 
@@ -12,11 +12,11 @@ A stable project ID groups checkouts across computers. The first registered fold
 | Named device | Use a registered folder on the named device. If the device is unavailable, surface that route's error. |
 | Follow active agent | Use the participant's recorded execution folder when available. A worktree stays visible here even when the named device points to the main checkout. |
 
-The persisted execution location protects work after a disconnect or computer switch. In particular, the device workbench pins a remote terminal session ID to its original host and directory. Changing the project view does not move that shell. [Device workbench](../../hub/deviceWorkbench.ts) · [Routing example](architecture.md#example--three-ways-to-work-on-the-same-repository)
+The device workbench pins a remote terminal session ID to its original host and directory. File tabs and qualified mentions also retain their computer and root as the execution selection changes. [Device workbench](../../hub/deviceWorkbench.ts) · [Routing example](architecture.md#example--work-on-the-same-repository)
 
 ## Admit a delegation
 
-The parent stays in its own session and records the linked chat and target route before dispatch. The child uses the selected mapped checkout or an explicit Git worktree. Runtime admission protects the recorded physical folder. The child’s terminal and workbench follow that folder.
+The parent stays in its own session and records the linked chat and target route before dispatch. The child can use the requested mapped folder, run a read-only review when its provider supports Plan, or use an isolated Git worktree for Build. Runtime admission protects the recorded physical folder. The child’s terminal and Git views follow that folder.
 
 Results settle independently of the parent. The delegation record stores the bounded result and parent continuation together. The parent continuation ID derives from the child ID. Restart reads the existing run receipt before deciding whether the continuation still needs dispatch. [Delegation scheduler](../../hub/delegations.ts)
 

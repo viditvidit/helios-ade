@@ -78,9 +78,17 @@ The hub binds a native session to the composer’s selected account and checkout
 
 **Previous Team work** is available in chats with saved assignments. Use it to inspect or recover earlier runs and review their captured patches, including untracked and binary files. Copy a held task into a new delegation. **Integrate reviewed changes** applies a legacy patch to the index of a clean destination at its captured base revision. If the destination diverged, the retained worktree is available for manual integration.
 
+## Direct project access
+
+[Project access](projectAccess.ts) identifies each registered computer and folder in the turn context. The active agent can list, search, read, and inspect Git changes in a different folder through `helios_project_read`. The hub checks the folder against the active run’s project and the owning computer checks relative paths. Device-owned turns use the same coordinator bridge to reach local or other SSH folders.
+
+[`helios_project_exec`](projectOperations.ts) runs one command on the folder’s computer. [The command runner](projectCommandRunner.ts) uses standalone Codex app-server execution with an isolated configuration, project-scoped filesystem access, and disabled networking. Install Codex CLI 0.171.0 or later on each command target, including for a Cursor- or Antigravity-led turn. The runner opens no model session and needs no provider credentials. Commands have a 40-second execution limit. Read-only Plan and ACP Ask or Plan can inspect folders. Codex Ask and write-capable ACP modes use the chat’s approval card. Codex Auto and Full use the same target sandbox without another prompt.
+
+The coordinator and target save operation receipts before dispatch. A running or uncertain command locks its target against managed writes. Stop cancels the requesting turn’s active commands. Inspect an uncertain outcome on its original computer and acknowledge it in **Settings → Devices**. Reconnect older devices to install the current service.
+
 ## Delegated chats
 
-Mention a different computer in the parent composer and confirm the task, or ask the agent to call `helios_delegate_task` to start new coordinated work. [Delegations](delegations.ts) saves a linked child chat and its launch receipt before starting it through normal run admission. The child uses the selected checkout or an explicitly requested worktree. On settlement the hub records the result and a continuation intent together. The continuation uses the parent’s saved account and checkout. It waits behind user follow-ups and stays held when its saved route needs attention. [Delegation guide](../docs/user/collaboration.md)
+Ask the current agent to involve another agent, or mention a different computer in the parent composer and confirm the task. [Delegations](delegations.ts) saves a linked child chat and its launch receipt before normal run admission. The agent can specify the destination folder and use read-only Plan on a compatible review account. Build tasks can use the selected checkout or a requested worktree. On settlement the hub saves the result and queues a continuation on the parent’s saved account and checkout. It waits behind user follow-ups and stays held when its saved route needs attention. [Delegation guide](../docs/user/collaboration.md)
 
 ## Connected computers
 

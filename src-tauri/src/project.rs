@@ -281,6 +281,8 @@ pub async fn project_file(
 #[derive(Serialize)]
 struct SearchHit {
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    directory: Option<bool>,
     line: Option<usize>,
     excerpt: Option<String>,
 }
@@ -291,20 +293,27 @@ pub struct ProjectSearch {
     limited: bool,
 }
 
-fn search_paths(root: &Path, limit: usize) -> Result<(Vec<String>, bool), String> {
-    if let Ok(paths) = git_output(
-        root,
-        &[
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            ".",
-        ]
-        .map(OsStr::new),
-    ) {
+fn search_paths(
+    root: &Path,
+    limit: usize,
+    include_directories: bool,
+) -> Result<(Vec<String>, bool), String> {
+    let git_paths = (!include_directories).then(|| {
+        git_output(
+            root,
+            &[
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--",
+                ".",
+            ]
+            .map(OsStr::new),
+        )
+    });
+    if let Some(Ok(paths)) = git_paths {
         let mut unique = HashSet::new();
         let mut paths: Vec<_> = paths
             .split(|byte| *byte == 0)
@@ -332,7 +341,12 @@ fn search_paths(root: &Path, limit: usize) -> Result<(Vec<String>, bool), String
             if visited > limit {
                 return Ok((paths, true));
             }
-            if child.file_name() == ".git" {
+            let name = child.file_name();
+            let ignored = matches!(
+                name.to_str(),
+                Some("node_modules" | "target" | ".venv" | "dist")
+            );
+            if name == ".git" || (include_directories && ignored) {
                 continue;
             }
             let Ok(kind) = child.file_type() else {
@@ -340,8 +354,9 @@ fn search_paths(root: &Path, limit: usize) -> Result<(Vec<String>, bool), String
             };
             let path = child.path();
             if kind.is_dir() {
-                folders.push(path);
-            } else if kind.is_file() {
+                folders.push(path.clone());
+            }
+            if kind.is_file() || (include_directories && kind.is_dir()) {
                 if let Some(path) = path.strip_prefix(root).ok().and_then(Path::to_str) {
                     paths.push(path.replace(std::path::MAIN_SEPARATOR, "/"));
                 }
@@ -357,6 +372,7 @@ pub async fn project_search(
     query: String,
     contents: bool,
     paths: Option<Vec<String>>,
+    directories: Option<bool>,
 ) -> Result<ProjectSearch, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
@@ -368,6 +384,7 @@ pub async fn project_search(
             });
         }
         let scoped = paths.is_some();
+        let include_directories = directories.unwrap_or(false) && !contents;
         // ponytail: bound local search by file count and reuse the text preview limit.
         let (mut paths, mut limited) = match paths {
             Some(mut paths) => {
@@ -375,11 +392,16 @@ pub async fn project_search(
                 paths.truncate(LIST_LIMIT);
                 (paths, limited)
             }
-            None => search_paths(&root, if contents { 2_000 } else { 16_000 })?,
+            None => search_paths(
+                &root,
+                if contents { 2_000 } else { 16_000 },
+                include_directories,
+            )?,
         };
         paths.sort_unstable();
         let mut entries = Vec::new();
         for path in paths {
+            let mut directory = None;
             let (line, excerpt) = if contents {
                 let Ok(preview) = within_project(&root, &path).and_then(|path| read_preview(&path))
                 else {
@@ -398,9 +420,15 @@ pub async fn project_search(
                     Some(index + 1),
                     Some(line.trim().chars().take(160).collect()),
                 )
-            } else if path.to_lowercase().contains(&query)
-                && within_project(&root, &path).is_ok_and(|path| path.is_file())
-            {
+            } else if path.to_lowercase().contains(&query) {
+                let Ok(target) = within_project(&root, &path) else {
+                    continue;
+                };
+                if include_directories && target.is_dir() {
+                    directory = Some(true);
+                } else if !target.is_file() {
+                    continue;
+                }
                 (None, None)
             } else {
                 continue;
@@ -411,6 +439,7 @@ pub async fn project_search(
             }
             entries.push(SearchHit {
                 path,
+                directory,
                 line,
                 excerpt,
             });

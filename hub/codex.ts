@@ -17,6 +17,7 @@ export function codexAtLeast(version: string, minimum: string) {
   return ((parts[0] - required[0]) || (parts[1] - required[1]) || (parts[2] - required[2])) >= 0
 }
 export const MIN_CODEX_TURN_VERSION = "0.160.0"
+export class CodexRequestError extends Error {}
 
 export class Codex {
   readonly version: string
@@ -26,12 +27,13 @@ export class Codex {
   private ended = false
   private ready: Promise<unknown>
   private exited: Promise<void>
-  constructor(version: string, binary: string, home: string, receive: (frame: Frame) => void, failed: (error: Error) => void) {
+  constructor(version: string, binary: string, home: string, receive: (frame: Frame) => void, failed: (error: Error) => void, launch?: { env: NodeJS.ProcessEnv; cwd: string }) {
     this.version = version
     // Account identity comes only from this home, never from inherited API credentials.
-    const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: home, PATH: [isAbsolute(binary) ? dirname(binary) : undefined, process.env.PATH].filter(Boolean).join(delimiter) }
+    const environment = launch?.env ?? process.env
+    const env: NodeJS.ProcessEnv = { ...environment, CODEX_HOME: home, PATH: [isAbsolute(binary) ? dirname(binary) : undefined, environment.PATH].filter(Boolean).join(delimiter) }
     for (const key of ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "HELIOS_HUB_TOKEN"]) delete env[key]
-    this.process = spawn(binary, ["app-server", "--listen", "stdio://"], { env, stdio: "pipe", detached: process.platform !== "win32" })
+    this.process = spawn(binary, ["app-server", "--listen", "stdio://"], { env, cwd: launch?.cwd, stdio: "pipe", detached: process.platform !== "win32" })
     this.exited = new Promise(resolve => { this.process.once("exit", () => resolve()); this.process.once("error", () => resolve()) })
     const fail = (error: Error) => {
       if (this.ended) return
@@ -52,7 +54,7 @@ export class Codex {
           const pending = this.pending.get(frame.id)
           if (!pending) return
           this.pending.delete(frame.id); clearTimeout(pending.timer)
-          if (frame.error) pending.reject(new Error(frame.error.message)); else pending.resolve(frame.result)
+          if (frame.error) pending.reject(new CodexRequestError(frame.error.message)); else pending.resolve(frame.result)
         } else receive(frame)
       } catch { fail(new Error("Codex protocol stream failed")); this.close() }
     })
