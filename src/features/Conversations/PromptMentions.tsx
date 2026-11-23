@@ -4,7 +4,7 @@ import { CommandLineIcon, ComputerIcon, CubeIcon, Folder01Icon } from "@hugeicon
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench/FileTypeIcon"
 import { useProjectRead } from "@/features/Workbench/useProjectRead"
-import { PromptEditor } from "./PromptEditor"
+import { composerArrow, PromptEditor } from "./PromptEditor"
 import { useProjectSearch } from "@/features/Workbench/ProjectSearch"
 import type { Skill, WorkspaceRunner } from "@/shared/runner"
 import type { WorkspaceComputer } from "@/shared/hosts"
@@ -188,11 +188,10 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
         if (trigger && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-          const up = event.code === "ArrowUp" || event.key === "ArrowUp" || event.key === "\uF700"
-          const down = event.code === "ArrowDown" || event.key === "ArrowDown" || event.key === "\uF701"
-          if (up || down) {
+          const arrow = composerArrow(event.key, event.code)
+          if (arrow === "ArrowUp" || arrow === "ArrowDown") {
             event.preventDefault()
-            if (index >= 0) setActive((index + (down ? 1 : -1) + options.length) % options.length)
+            if (index >= 0) setActive((index + (arrow === "ArrowDown" ? 1 : -1) + options.length) % options.length)
             return
           }
           if (event.key === "Escape" || (event.key === "Enter" && index >= 0)) {

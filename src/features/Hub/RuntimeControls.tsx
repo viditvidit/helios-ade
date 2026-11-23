@@ -11,7 +11,6 @@ import type { DeviceCatalog } from "@/shared/devices"
 import { AgentSetupFields } from "./AgentSetupFields"
 import { useToast } from "@/components/ui/toast"
 import { ApprovalCard } from "./ApprovalCard"
-import { isCursorPermission } from "./AcpApprovalCard"
 import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
@@ -319,7 +318,7 @@ export function RuntimeRequests({ client, controls, threadId }: { client: HubCli
     finally { setBusy(false) }
   }
   if (!approvals.length && !uncertain.length && !queued.length && !client.connectionError) return null
-  const hasFloatingRequest = approvals.some(approval => approval.questions || isCursorPermission(approval))
+  const hasFloatingRequest = approvals.length > 0
   const singleFloatingRequest = hasFloatingRequest && approvals.length === 1 && !uncertain.length && !queued.length && !client.connectionError
   return <aside aria-label="Agent requests" data-floating-agent-requests={hasFloatingRequest || undefined} className={cn("mb-3 flex min-h-0 min-w-0 flex-col gap-2",
     !singleFloatingRequest && "overflow-auto overscroll-contain [&>*]:shrink-0",

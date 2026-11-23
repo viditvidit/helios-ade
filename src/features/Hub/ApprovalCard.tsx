@@ -1,4 +1,4 @@
-import { AcpApprovalCard } from "./AcpApprovalCard"
+import { AcpApprovalCard, CommandPreview } from "./AcpApprovalCard"
 import { QuestionCard } from "./QuestionCard"
 import { useState } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
@@ -34,17 +34,18 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
     try { await answer({ id: approval.id, decision }) }
     catch (error) { setError(error instanceof Error ? error.message : String(error)); setBusy(false) }
   }
-  return <section aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-sm [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-ring">
-    <div className="flex flex-wrap items-center gap-2">
+  return <section aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className="cursor-approval-card flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-border/30 bg-card p-4 text-sm [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-ring">
+    <div className="flex shrink-0 flex-wrap items-center gap-2">
       <AgentIcon agent="codex" compact />
       <span className="min-w-0 flex-1 wrap-anywhere font-medium">{approval.participantName ?? "Codex"}</span>
       <Badge variant="waiting">Approval needed</Badge>
     </div>
+    <div className="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain">
     <div className="flex min-w-0 flex-col gap-1">
       <h3 id={`approval-${approval.id}`} className="font-medium"><span role="status">{title}</span></h3>
       {reason && <p className="max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere text-xs text-muted-foreground">{reason}</p>}
     </div>
-    {command && <pre tabIndex={0} aria-label="Requested command" className="max-h-28 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text">{command}</pre>}
+    {command && <CommandPreview command={command} />}
     {location && <p className="wrap-anywhere text-xs text-muted-foreground"><span className="font-medium">{fields.grantRoot ? "Requested write access" : "Working directory"}</span> · <span className="select-text">{location}</span></p>}
     <details open={!command && !reason ? true : undefined} className="text-xs text-muted-foreground">
       <summary className="w-fit cursor-pointer rounded-sm focus-visible:bg-accent focus-visible:text-foreground">Request details</summary>
@@ -53,12 +54,13 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
         <pre tabIndex={0} aria-label="Full request details" className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere select-text">{approval.details}</pre>
       </div>
     </details>
-    <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+    </div>
+    <div className="flex shrink-0 flex-wrap items-center gap-2">
       {busy && <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Sending response…</span>}
       <Button type="button" disabled={busy} size="sm" variant="ghost" onClick={() => void submit("cancel")}>Cancel turn</Button>
-      <div className="ms-auto flex gap-2">
-        <Button type="button" disabled={busy} size="sm" variant="outline" onClick={() => void submit("decline")}>Decline</Button>
-        <Button type="button" disabled={busy} size="sm" onClick={() => void submit("accept")}>Allow once</Button>
+      <div className="ms-auto flex flex-wrap justify-end gap-2">
+        <Button type="button" disabled={busy} size="sm" variant="secondary" onClick={() => void submit("decline")}>Decline</Button>
+        <Button type="button" disabled={busy} size="sm" variant="secondary" onClick={() => void submit("accept")}>Allow once</Button>
       </div>
     </div>
     {error && <p role="alert" className="wrap-anywhere text-xs text-destructive">Couldn’t send the response. {error} Try again if the request is still pending.</p>}
