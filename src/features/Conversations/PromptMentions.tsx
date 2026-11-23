@@ -228,10 +228,10 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
     {trigger && <div className="prompt-mentions">
       {within && <div className="prompt-mention-location">
         <IconButton label="Back to previous folder or search" title="Back (←)" size="icon-xs" tabIndex={-1}
-          onPointerDown={event => event.preventDefault()} onClick={leaveFolder}><Icon icon={ArrowLeft01Icon} /></IconButton>
-        <small className="truncate" title={within.root ? `${project?.nameFor(within.root)} · ${within.root.directory}/${within.path}` : within.path}>
+          onPointerDown={event => event.preventDefault()} onClick={leaveFolder}><Icon icon={ArrowLeft01Icon} className="translate-y-px" /></IconButton>
+        <span className="truncate text-xs font-semibold" title={within.root ? `${project?.nameFor(within.root)} · ${within.root.directory}/${within.path}` : within.path}>
           {within.path || matchLabel(within)}{within.root && ` · ${project?.nameFor(within.root)}`}
-        </small>
+        </span>
       </div>}
       <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, and device mentions"}>
         {options.map((option, position) => <div
