@@ -24,8 +24,10 @@ export class AgentSetup {
   private releases: string
 
   private store: Store
+  private directory: string
   constructor(store: Store, directory: string) {
     this.store = store
+    this.directory = directory
     this.vault = new SshPasswords(store.hubId, "agent")
     this.releases = join(directory, "runtimes", "antigravity")
     store.db.exec(`CREATE TABLE IF NOT EXISTS agent_accounts(
@@ -49,6 +51,7 @@ export class AgentSetup {
 
   authMethod(account: AcpAccount) {
     if (account.providerKind === "cursor") return "cursor_login"
+    if (account.source === "detected") return undefined
     return String(this.settings(account).method)
   }
 
@@ -61,7 +64,7 @@ export class AgentSetup {
     const credentials: NodeJS.ProcessEnv = {}
     let binary = account.binary
     if (account.providerKind === "cursor" && key) credentials.CURSOR_API_KEY = key
-    if (account.providerKind === "antigravity") {
+    if (account.providerKind === "antigravity" && account.source !== "detected") {
       if (!binary && !process.env.HELIOS_ANTIGRAVITY_BIN) {
         const active = await this.activeRelease()
         if (active) binary = join(active, process.platform === "win32" ? "agy.exe" : "antigravity")
@@ -84,9 +87,9 @@ export class AgentSetup {
     }
     const executable = acpBinary({ ...account, binary })
     const env = acpEnvironment(account, credentials)
-    const cwd = join(account.home, "catalog")
+    const cwd = account.providerKind === "antigravity" && account.source === "detected" ? this.directory : join(account.home, "catalog")
     await mkdir(cwd, { recursive: true, mode: 0o700 })
-    await verifyAcp(account, executable, env)
+    await verifyAcp(executable, env)
     return { binary: executable, env, cwd }
   }
 
@@ -239,6 +242,11 @@ export class AgentSetup {
       await pending.rpc?.close()
       throw error
     }
+  }
+
+  async cancelLogin(id: string) {
+    this.logins.get(id)?.child.kill()
+    await this.enterprise.get(id)?.rpc?.close()
   }
 
   signingIn(id: string) { return this.logins.has(id) || this.enterprise.has(id) }

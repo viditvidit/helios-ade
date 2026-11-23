@@ -10,16 +10,16 @@ Desktop → Hub → Codex app-server
 
 ## Run the hub
 
-Use Node.js 24 or newer on the hub. Helios requires **Codex CLI 0.171.0** for managed Codex runs. The hub searches the shell path, common Node installation paths, and macOS Codex and ChatGPT app bundles. Set `HELIOS_CODEX_BIN` to an absolute executable path to use a specific installation. Helios checks that binary before launch and reports a mismatch.
+Use Node.js 24 or newer for a standalone hub. Codex CLI **0.160.0** and later are eligible for managed turns. The installed app-server determines which optional features are available. The hub searches the shell path, common Node installation paths, and macOS Codex and ChatGPT app bundles. Set `HELIOS_CODEX_BIN` to choose a specific executable.
 
-Tauri development mode starts and connects to the hub automatically. To run a standalone hub from the repository root:
+The packaged macOS app and Tauri development mode start and connect to the hub automatically. To run a standalone hub from the repository root:
 
 ```sh
 export HELIOS_HUB_TOKEN="$(openssl rand -hex 32)"
 npm run hub
 ```
 
-Paste the token into **Settings → Connections** in the desktop. The token stays in the client's memory. The default listener is `127.0.0.1:1421`. Use `npm run hub -- --data-dir /absolute/path` to select a data directory.
+For a standalone hub, paste the token into **Settings → Connections** if the app could not start its own hub. The token stays in the client's memory. The default listener is `127.0.0.1:1421`. Use `npm run hub -- --data-dir /absolute/path` to select a data directory.
 
 ## Storage
 
@@ -33,7 +33,7 @@ On first connection, the hub imports device conversations by identity. Existing 
 
 ## Accounts and source chats
 
-- **Settings → Agents.** The hub detects `CODEX_HOME` or `~/.codex` and reuses its login in place as **Local Codex**. **Add a separate account** creates an isolated account home. Use **Sign in** for the device authorization flow, then **Check sign-in** to refresh available models. **Detect again** reruns discovery.
+- **Settings → Agents.** The hub detects `CODEX_HOME` or `~/.codex` and reuses its login in place as **Local Codex**. **Add a separate account** creates an isolated account home by default. On **This computer**, enter an existing Codex home to use it in place. **Account location → Change location** is available for connections without native chats. The hub user needs read and write access to the home and access to the provider’s credential store. **Sign in** opens the provider link in the desktop browser. For another browser profile, use **Copy link**. Codex also offers **Use device code**. Helios checks completion and refreshes available models. **Detect again** reruns discovery.
 - **Account ownership.** Renaming changes the display label. Removing hides the account and stops its idle process while retaining native sessions and credentials. **Undo** restores that identity. Active or uncertain work must be resolved before removing an account or changing its login. Existing chats retain their account binding and surface an error if it is unavailable.
 - **Settings → Imports.** Choose **Import chats** to link history from connected providers to added projects using the canonical checkout path or an explicit device mapping. Codex uses its native index and session records. Cursor and Antigravity history requires the CLI to advertise ACP session listing and transcript loading. ACP source chats open read-only and can seed a fresh Helios chat.
 - **Reply to a linked local chat.** Open it on **This computer** and send a reply through the normal composer. You can choose a model from the original account before the first reply. The hub verifies the original account home, native thread, and project folder. It binds the existing thread to a participant and preserves the original display history in the hub. New turns resume that same native thread and appear in the same Helios chat. Use one client at a time for that thread.
@@ -45,9 +45,11 @@ The saved chat effort carries through source continuation. The client sends the 
 
 In **Settings → Agents**, choose the computer that owns the checkout. Helios detects an installed Cursor CLI and can use one existing CLI login per computer. Add a separate Cursor account with an API key to use another identity. Use **Agent setup** to override the binary or set an absolute path using `HELIOS_CURSOR_BIN` on the execution host.
 
-Add an Antigravity account and choose **Install or update Antigravity**, or select an existing Antigravity CLI 1.5.12 or later. A checksum-verified release is activated after version and ACP validation. An explicit binary path or `HELIOS_ANTIGRAVITY_BIN` takes precedence over the managed runtime. Antigravity uses a private profile per account. Google account sign-in accepts the code from the browser. Enterprise and Agent Platform settings use the selected Google Cloud project and location. API keys are stored in Keychain or Linux Secret Service. Agent Platform can also use the host's Application Default Credentials.
+Helios detects an installed Antigravity CLI and can reuse an ACP-verified native login. Add a managed Antigravity account for a separate profile. Use **Install or update Antigravity** to install a managed executable. A checksum-verified release is activated after version and ACP validation. An explicit binary path or `HELIOS_ANTIGRAVITY_BIN` takes precedence over the managed runtime. Managed Antigravity accounts use private profiles. Google account sign-in accepts the code from the browser. Enterprise and Agent Platform settings use the selected Google Cloud project and location. API keys are stored in Keychain or Linux Secret Service. Agent Platform can also use the host's Application Default Credentials.
 
-Device-owned SSH hosts run the same adapters locally. Reconnect older hosts in **Settings → Devices** to update their device hub before adding agents.
+Device-owned SSH hosts run the same adapters locally. For browser OAuth loopback redirects, the coordinator temporarily forwards the provider’s callback port over the existing SSH connection. The device keeps the resulting login. Reconnect older hosts in **Settings → Devices** to use the updated service.
+
+**Update Codex** in the device row installs a verified Helios-managed executable on the device when a maintained build is offered. The existing installation and account homes stay in place. Resolve active or uncertain work and finish sign-in before updating.
 
 ## Runs, participants, and recovery
 
