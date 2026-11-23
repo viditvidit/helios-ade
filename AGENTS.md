@@ -57,6 +57,8 @@ The hub admits up to three active or uncertain runs and prevents conflicting wri
 
 ## Runtime and data principles
 
+The packaged macOS app and Tauri dev use separate loopback ports and hub data directories so they can run together.
+
 Each harness owns its native sessions and provider execution. The hub owns managed chat state, run admission, durable receipts, and remote coordination. The renderer owns drafts and layout preferences. Tauri owns local native workspace operations.
 
 - **Identity.** Reuse the bound native session on continuation. Keep the selected account, model, computer, and project folder explicit. An unavailable device surfaces an error. A handoff between accounts keeps each native session on its owning computer.
