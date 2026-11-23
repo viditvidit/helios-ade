@@ -14,6 +14,7 @@ fn main() {
         "project_changes",
         "project_diff",
         "project_branches",
+        "project_branch_prs",
         "project_git_action",
         "terminal_attach",
         "terminal_control",

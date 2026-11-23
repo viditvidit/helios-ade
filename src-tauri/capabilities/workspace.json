@@ -17,6 +17,7 @@
     "allow-project-changes",
     "allow-project-diff",
     "allow-project-branches",
+    "allow-project-branch-prs",
     "allow-project-git-action",
     "allow-terminal-attach",
     "allow-terminal-control",

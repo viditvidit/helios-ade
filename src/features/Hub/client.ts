@@ -65,6 +65,19 @@ export class HubClient implements WorkspaceRunner {
     if (!this.identities.has(projectId)) throw new Error("Save this project in the hub before adding a device.")
     return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory }, AbortSignal.timeout(190_000))
   }
+  lastChatRun = (id: string) => {
+    const run = this.runtime.runs.filter(run => run.threadId === id && (run.modelId || run.nativeTurnId || run.state === "completed")).at(-1)
+    if (!run) return
+    const host = run.hostId ?? run.runtimeHostId
+    const model = this.models.find(option => option.id === run.modelId)
+    return {
+      device: host && host !== "local" ? this.computerName(host) ?? host : "This computer",
+      directory: run.executionDirectory ?? run.projectDirectory, branch: run.branch,
+      access: host && host !== "local" ? this.workspaceFor(id, run.participantId, run.modelId) : this.localWorkspace,
+      model: model?.name ?? run.modelId?.slice(run.accountId.length + 1),
+      provider: run.turn.providerKind ?? model?.providerKind ?? "codex" as const,
+    }
+  }
   remoteExecutionHost = (_directory: string, threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
     const runs = this.runtime.runs.filter(run => run.threadId === threadId && (!participantId || run.participantId === participantId))
     const current = this.runtime.runs.find(run => run.threadId === threadId && activeRun(run.state) && !run.assignmentId)
