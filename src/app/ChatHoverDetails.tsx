@@ -34,7 +34,6 @@ export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenCh
 }) {
   const row = useRef<HTMLAnchorElement>(null)
   const [visible, setVisible] = useState(false)
-  const [gitContainer, setGitContainer] = useState<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!row.current) return
     const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting))
@@ -49,7 +48,7 @@ export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenCh
   const { queries, mentioned } = useMemo(() => {
     const queries = new Map<string, GitQuery>()
     const mentioned = new Set<string>()
-    if (!visible && !gitContainer) return { queries, mentioned }
+    if (!visible && !open) return { queries, mentioned }
     const family = new Set([session])
     for (const parent of family) {
       for (const child of project.sessions) {
@@ -72,11 +71,13 @@ export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenCh
       }
     }
     return { queries, mentioned }
-  }, [project, session, lastChatRun, visible, gitContainer])
+  }, [project, session, lastChatRun, visible, open])
+
+  const gitRows = Array.from(queries, ([key, query]) => <ChatGitRows key={key} query={query} mentioned={mentioned} visible={open} />)
 
   return <HoverCard.Root open={open} onOpenChange={onOpenChange} openDelay={0}>
     <HoverCard.Trigger asChild ref={row}>{children}</HoverCard.Trigger>
-    <HoverCard.Portal><HoverCard.Content side="right" align="start" sideOffset={8} className="z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
+    <HoverCard.Portal><HoverCard.Content side="right" align="start" sideOffset={8} className="chat-hover-card z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
       <div className="grid max-h-[min(24rem,var(--radix-hover-card-content-available-height))] min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 overflow-x-hidden overflow-y-auto">
         <div className="flex min-w-0 items-center gap-2">
           <span className="chat-hover-title min-w-0 flex-1 overflow-hidden whitespace-nowrap">{session.title}</span>
@@ -88,10 +89,10 @@ export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenCh
             {provider && <AgentIcon agent={provider} size={16} />}
             <span className="truncate">{[run?.model ?? (provider && participantLabel(undefined, provider)), device].filter(Boolean).join(" · ")}</span>
           </div>}
-          <div ref={setGitContainer} className="chat-git-rows" />
+          <div className="chat-git-rows">{gitRows}</div>
         </div>
       </div>
     </HoverCard.Content></HoverCard.Portal>
-    {Array.from(queries, ([key, query]) => <ChatGitRows key={key} query={query} mentioned={mentioned} container={gitContainer} />)}
+    {!open && gitRows}
   </HoverCard.Root>
 }
