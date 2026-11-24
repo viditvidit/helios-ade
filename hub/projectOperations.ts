@@ -13,6 +13,7 @@ import { CATALOG_VERSION } from "../src/shared/runtime.ts"
 type Operation = ProjectCommand & {
   runId: string
   hostId: string
+  approval?: "requested" | "allowed" | "declined" | "cancelled" | "not required"
   state: "approval" | "running" | CommandResult["state"]
   result?: CommandResult
 }
@@ -53,11 +54,16 @@ export class ProjectOperations {
       if (matching.some(op => op.state === "uncertain")) return "uncertain"
       if (matching.some(op => op.state === "running")) return "busy"
     }
-    runtime.answerProjectCommand = (id, approve) => {
+    runtime.answerProjectCommand = (id, decision) => {
       const op = this.pending.get(id)
       if (!op || op.state !== "approval") return
-      if (approve) this.dispatch(op)
-      else this.finish(op, { state: "cancelled", error: "The command was declined." })
+      if (decision === "accept") {
+        op.approval = "allowed"
+        this.dispatch(op)
+      } else {
+        op.approval = decision === "cancel" ? "cancelled" : "declined"
+        this.finish(op, { state: "cancelled", error: `The command was ${op.approval}.` })
+      }
     }
     runtime.projectRunEnded = id => {
       for (const operation of this.pending.values()) if (operation.runId === id) {
@@ -85,7 +91,7 @@ export class ProjectOperations {
     this.save({ ...operation, state: result.state, result })
   }
   private result(op: Operation) {
-    return { hostId: op.hostId, computer: this.access.name(op.hostId), directory: op.directory, ...(op.result ?? { state: op.state }) }
+    return { hostId: op.hostId, computer: this.access.name(op.hostId), directory: op.directory, cwd: op.cwd, command: op.command, approval: op.approval, ...(op.result ?? { state: op.state }) }
   }
   private call<TResult>(operation: Operation, action: "start" | "stop" | "reconcile", input: Record<string, unknown> = {}) {
     return this.devices.call<TResult>(operation.hostId, "/device/project-command", { id: operation.id, action, ...input })
@@ -106,9 +112,9 @@ export class ProjectOperations {
     }
     const target = this.access.target(run, input, true)
     const command = input.command
-    const operation: Operation = { id, runId: run.id, ...target, command, cwd, state: "approval" }
     const automatic = (!run.turn.providerKind || run.turn.providerKind === "codex") &&
       (run.request.permission === "auto" || run.request.permission === "full")
+    const operation: Operation = { id, runId: run.id, ...target, command, cwd, state: "approval", approval: automatic ? "not required" : "requested" }
     this.save(operation)
     if (automatic) this.dispatch(operation)
     else this.runtime.addProjectApproval(run, id, {

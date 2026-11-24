@@ -17,7 +17,7 @@ function usesTextAnswer(question: Question, acp: boolean) {
   return acp ? !question.options?.some(option => option.id !== undefined) : !question.options?.length
 }
 
-export function QuestionCard({ approval, questions, answer }: { approval: Approval; questions: Question[]; answer: (body: unknown) => Promise<void> }) {
+export function QuestionCard({ approval, questions, answer }: { approval: Approval; questions: Question[]; answer: (body: ApprovalAnswer) => Promise<void> }) {
   const [index, setIndex] = useState(0)
   const [drafts, setDrafts] = useState<Record<number, Draft>>({})
   const [busy, setBusy] = useState(false)

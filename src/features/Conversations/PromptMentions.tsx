@@ -13,6 +13,8 @@ import { projectReferenceToken } from "@/shared/projectReference"
 import type { Skill, WorkspaceRunner } from "@/shared/runner"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
+type Command = { name: string; description: string; native?: boolean; select?: () => void; selectInline?: (draft: string) => boolean }
+
 type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "onPasteFiles" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
   directory: string
   projectId?: string
@@ -20,13 +22,13 @@ type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown
   currentComputerId: string
   value: string
   change: (value: string) => void
-  commands?: { name: string; description: string; native?: boolean; select?: () => void }[]
+  commands?: Command[]
   loadSkills?: () => Promise<Skill[]>
 }
 
 type Entry = { path: string; directory: boolean }
 type Listing = { entries: { name: string; directory: boolean; ignored?: boolean }[] }
-type Option = { label: string; path: string; detail: string; icon: React.ReactNode; token: string; author?: string; title?: string; folder?: Match; select?: () => void }
+type Option = { label: string; path: string; detail: string; icon: React.ReactNode; token: string; author?: string; title?: string; folder?: Match } & Pick<Command, "select" | "selectInline">
 type Match = Entry & { root?: FileRoot }
 const matchLabel = ({ path, root }: Match) => path.split("/").at(-1) || projectName(root?.directory ?? "")
 
@@ -105,7 +107,7 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
   const mention = prefix === undefined ? null : /(?:^|\s)@((?:(?:file|folder):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
   const slash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
-  const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native) ? slash : null)
+  const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
   const skillList = skills?.load === loadSkills ? skills : undefined
   const query = mention?.[1] ?? ""
   const filter = /^(device|file|folder):/.exec(query)?.[1]
@@ -134,11 +136,12 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
   const matchingPaths = within ? matches : [...directoryMatches.slice(0, Math.max(12, exactDirectories)),
     ...matches.filter(entry => !entry.directory).slice(0, 12)]
   const options: Option[] = [
-    ...(slash ? (commands ?? []).filter(command => (commandSlash || command.native) &&
+    ...(slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline) &&
       command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
       label: "/" + command.name, path: "", detail: command.description,
       icon: <Icon icon={command.native ? CubeIcon : CommandLineIcon} size={14} data-mention-kind={command.native ? "skill" : undefined} />,
       token: (command.native ? "/$" : "/") + command.name, select: command.select,
+      selectInline: commandSlash ? undefined : command.selectInline,
     })) : []),
     ...matchingDevices.map(device => ({
       label: device.name, path: "", detail: device.available && device.directory ? "Delegate task" : "Device · unavailable for delegation",
@@ -203,13 +206,18 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
     if (!trigger || caret === undefined) return
     setDismissed(true)
     setNavigation(undefined)
-    if (option.select) { option.select(); return }
-    const { token } = option
     const start = caret - trigger[1].length - 1
     const suffix = value.slice(caret).replace(mention ? quoted ? /^[^"\n]*"?/ : /^[^\s@"']*/ : /^[\w.:-]*/, "")
+    const before = value.slice(0, start)
+    if (option.selectInline) {
+      if (option.selectInline(before + suffix)) nextCaret.current = start
+      return
+    }
+    if (option.select) { option.select(); return }
+    const { token } = option
     const separator = /^\s/.test(suffix) ? "" : " "
     nextCaret.current = start + token.length + separator.length
-    change(value.slice(0, start) + token + separator + suffix)
+    change(before + token + separator + suffix)
   }
 
   function enterFolder(folder: Match) {

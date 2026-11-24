@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import { Codex, CodexRequestError, CODEX_VERSION, codexAtLeast } from "./codex.ts"
 import { codexBinary } from "./detection.ts"
 import { projectRelativePath } from "../src/shared/projectReference.ts"
@@ -19,6 +21,20 @@ export const validCommand = (value: unknown): value is string[] => Array.isArray
   Boolean(value[0]) && JSON.stringify(value).length <= 14_000
 
 type Running = { stop: boolean; rpc?: Codex; result: Promise<CommandResult> }
+
+function linuxCodexExecutable(binary: string) {
+  const launcher = realpathSync(binary)
+  if (!launcher.endsWith("/@openai/codex/bin/codex.js")) return launcher
+  const target = process.arch === "arm64" ? "aarch64-unknown-linux-musl" : "x86_64-unknown-linux-musl"
+  let vendor = resolve(dirname(launcher), "../vendor")
+  try {
+    const platformPackage = createRequire(launcher).resolve(`@openai/codex-linux-${process.arch}/package.json`)
+    vendor = join(dirname(platformPackage), "vendor")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "MODULE_NOT_FOUND") throw error
+  }
+  return realpathSync(join(vendor, target, "bin", "codex"))
+}
 
 export class ProjectCommandRunner {
   private store: Store
@@ -78,27 +94,42 @@ export class ProjectCommandRunner {
       const running = this.running.get(id)!
       if (running.stop) return this.save(id, { state: "cancelled", error: "Stopped before dispatch." })
       if (!codexAtLeast(found.version, CODEX_VERSION)) throw new Error(`Update Codex to ${CODEX_VERSION} or later on the target computer`)
+      const device = process.env.HELIOS_DEVICE === "1"
+      const linuxDevice = device && process.platform === "linux"
+      const binary = linuxDevice && !isAbsolute(found.binary)
+        ? resolve(execFileSync("/bin/sh", ["-c", 'command -v "$1"', "sh", found.binary], { encoding: "utf8" }).trim())
+        : found.binary
+      // Bubblewrap re-enters the native Codex executable inside the sandbox.
+      const executable = linuxDevice ? linuxCodexExecutable(binary) : undefined
       home = mkdtempSync(join(this.stateDirectory, "project-sandbox-"))
+      // Git status can run the LFS clean filter even when it skips refreshing the index.
+      const lfsStorage = linuxDevice && basename(command[0]) === "git" && command[1] === "status" ? join(home, "lfs") : undefined
+      if (lfsStorage) mkdirSync(lfsStorage, { mode: 0o700 })
       writeFileSync(join(home, "config.toml"), [
         'default_permissions = "helios-project"',
         '[permissions.helios-project.filesystem]',
         '":minimal" = "read"',
         '":workspace_roots" = "write"',
+        ...(executable ? [`${JSON.stringify(executable)} = "read"`] : []),
+        ...(lfsStorage ? [`${JSON.stringify(lfsStorage)} = "write"`] : []),
         '[permissions.helios-project.workspace_roots]',
         `${JSON.stringify(directory)} = true`,
         '[permissions.helios-project.network]',
         'enabled = false',
       ].join("\n"), { mode: 0o600 })
-      // Use the system path plus the resolved Codex installation. Keep credentials out of the command environment.
-      const rpc = running.rpc = new Codex(found.version, found.binary, home, () => {}, () => {},
-        { cwd: home, env: { HOME: home, PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", LANG: "C" } })
+      const systemPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+      // The npm Codex launcher on a device needs the same Node as the device service.
+      const path = device ? `${dirname(process.execPath)}${delimiter}${systemPath}` : systemPath
+      const rpc = running.rpc = new Codex(found.version, binary, home, () => {}, () => {},
+        { cwd: home, env: { HOME: home, PATH: path, LANG: "C" } })
       this.store.db.prepare("UPDATE project_command_runs SET pid=? WHERE id=?").run(rpc.pid ?? null, id)
       try {
         await rpc.request("config/read", { cwd })
         if (running.stop) return this.save(id, { state: "cancelled", error: "Stopped before dispatch." })
         submitted = true
+        const args = lfsStorage ? [command[0], "--no-optional-locks", "-c", `lfs.storage=${lfsStorage}`, ...command.slice(1)] : command
         const response = await rpc.request<{ exitCode: number; stdout: string; stderr: string }>("command/exec", {
-          processId: id, cwd, command, permissionProfile: "helios-project", timeoutMs: 40_000, outputBytesCap: 32_768,
+          processId: id, cwd, command: args, permissionProfile: "helios-project", timeoutMs: 40_000, outputBytesCap: 32_768,
         })
         result = running.stop ? { state: "cancelled", error: "Stopped. Inspect any changes made before cancellation." } :
           { ...response, state: "completed" }

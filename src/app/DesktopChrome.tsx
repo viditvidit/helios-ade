@@ -30,6 +30,7 @@ type TitlebarProps = {
   session?: Session
   workingTree: WorkingTree
   running: boolean
+  processing: boolean
   loading: boolean
   sidebar: boolean
   nativeOverlay: boolean
@@ -43,7 +44,7 @@ type TitlebarProps = {
   toggleTerminal: () => void
 }
 
-export function Titlebar({ newSession, workspaceKey, computerSelector, project, session, workingTree, running, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, onSideChatAction, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
+export function Titlebar({ newSession, workspaceKey, computerSelector, project, session, workingTree, running, processing, loading, sidebar, nativeOverlay, sidePane, terminal, sideChats, openSideChat, onSideChatAction, toggleSidebar, toggleSidePane, toggleTerminal }: TitlebarProps) {
   const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
   const title = chat?.title ?? (session ? "New session" : project ? "Sessions" : "Workspace")
   const titleClip = useRef<HTMLSpanElement>(null)
@@ -73,7 +74,7 @@ export function Titlebar({ newSession, workspaceKey, computerSelector, project, 
         <span ref={titleClip} className="titlebar-chat-title" aria-current={chat ? "page" : undefined}><span>{title}</span></span>
       </div>
     </div>
-    <TitlebarBrand nativeOverlay={nativeOverlay} loading={loading || running || workingTree.busy} />
+    <TitlebarBrand nativeOverlay={nativeOverlay} loading={loading || processing || workingTree.busy} />
     <div className="titlebar-actions">
       {computerSelector}
       {project && workingTree.data?.repository && <GitMenu key={`${projectKey(project)}:${workspaceKey ?? "default"}`} directory={project.directory} workingTree={workingTree} running={running} />}

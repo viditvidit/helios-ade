@@ -1,4 +1,5 @@
-import { participantLabel } from "../src/shared/runtime.ts"
+import { codexPermissionRequest, participantLabel } from "../src/shared/runtime.ts"
+import { recordApprovalActivity } from "./approvalActivity.ts"
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice, deviceAccount } from "../src/shared/devices.ts"
@@ -18,7 +19,7 @@ import { SharedContext } from "./context.ts"
 import type { Participant } from "../src/shared/participants.ts"
 import { randomUUID } from "node:crypto"
 import { loginCallback } from "./agentLogin.ts"
-import type { AgentLogin, LoginStatus } from "../src/shared/runtime.ts"
+import type { AgentLogin, LoginStatus, QueuedRunAction } from "../src/shared/runtime.ts"
 import { Codex, CODEX_VERSION, MIN_CODEX_TURN_VERSION, codexAtLeast } from "./codex.ts"
 import { codexBinary, codexHome } from "./detection.ts"
 import { AcpAgent, acpApproval, acpBinary, acpEnvironment, acpItem, isAcp } from "./acpAgent.ts"
@@ -46,7 +47,7 @@ export class Runtime {
   projectContext: (run: StoredRun) => string = () => ""
   projectWorkspaceLock: (directory: string, hostId: string) => "busy" | "uncertain" | undefined = () => undefined
   projectRunEnded: (runId: string) => void = () => {}
-  answerProjectCommand: (id: string, approve: boolean) => void = () => {}
+  answerProjectCommand: (id: string, decision: "accept" | "decline" | "cancel") => void = () => {}
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
   delegationEvidence: (runId: string) => string | undefined = () => undefined
@@ -176,7 +177,7 @@ export class Runtime {
   private runDigest(request: RunRequest) {
     return createHash("sha256").update(JSON.stringify(request)).digest("hex")
   }
-  private persist(run: StoredRun, event: unknown = { state: run.state }) {
+  private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer) {
     if (run.stopRequested || !activeRun(run.state) || run.state === "uncertain") {
       for (const [id, approval] of this.approvals) if (approval.runId === run.id && approval.method === "helios/projectCommand") this.approvals.delete(id)
       this.projectRunEnded(run.id)
@@ -187,6 +188,7 @@ export class Runtime {
     try {
       if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId)
       this.store.orchestration.saveRun(run, event)
+      if (answer?.decision) this.store.orchestration.recordDecision(run, answer.id, answer.decision)
       const pending = [...this.approvals.values()].filter(approval => approval.runId === run.id)
         .map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval)
       this.store.orchestration.syncRequests(run, pending)
@@ -848,6 +850,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     }
     const account = this.accounts().find(account => account.id === run.accountId)
     if (!account) throw new Error("The selected account is unavailable")
+    run.context.text += "\n\nFor an authorized Git operation blocked by the sandbox, use the native approval flow when the selected mode permits it. Report the attempted command and its actual error. Identify steps you did not attempt."
     return this.adapter(run.turn.providerKind).start({ run, member, account, importedNativeId })
   }
   private async launchCodex(run: StoredRun, member: Participant, importedNativeId?: string) {
@@ -873,6 +876,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     const approvalPolicy = run.request.permission === "auto" || full ? "never" : "on-request"
     const sandbox = plan ? "read-only" : full ? "danger-full-access" : "workspace-write"
     const settings = { config: { "mcp_servers.helios_context": contextServer,
+      ...(modern && { "features.request_permissions_tool": !plan && approvalPolicy === "on-request" }),
       ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
       approvalPolicy, approvalsReviewer: "user", sandbox }
@@ -995,7 +999,9 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       const approval: PendingApproval = { ...details, acp: respond, id: randomUUID(), rpcId: message.id, accountId: run.accountId,
         runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName,
         providerKind: cursor ? "cursor" : "antigravity" }
-      this.approvals.set(approval.id, approval); this.persist(run, { approval: approval.id })
+      this.approvals.set(approval.id, approval)
+      recordApprovalActivity(run, approval, "requested")
+      this.persist(run, { approval: approval.id })
       return
     }
     const item = cursor && message.method === "cursor/update_todos"
@@ -1027,7 +1033,13 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       this.persist(run)
     }
   }
-  private clearApprovals(runId: string) { for (const [id, a] of this.approvals) if (a.runId === runId) this.approvals.delete(id) }
+  private clearApprovals(runId: string) {
+    const run = this.runs.get(runId)
+    for (const [id, approval] of this.approvals) if (approval.runId === runId) {
+      this.approvals.delete(id)
+      if (run && !run.runtimeHostId && approval.method !== "helios/projectCommand") recordApprovalActivity(run, approval, "closed without a response")
+    }
+  }
   private receive(accountId: string, frame: Frame) {
     if (frame.method === "account/login/completed") {
       const login = this.logins.get(accountId)
@@ -1037,10 +1049,30 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     const p = frame.params ?? {}
     const run = [...this.runs.values()].find(r => r.accountId === accountId && r.nativeThreadId === p.threadId && activeRun(r.state))
     if (!run) { if (frame.method && frame.id !== undefined) void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+    if (frame.method === "serverRequest/resolved") {
+      const pending = [...this.approvals.values()].find(a => a.runId === run.id && a.rpcId === p.requestId)
+      if (pending) {
+        this.approvals.delete(pending.id)
+        recordApprovalActivity(run, pending, "closed by provider")
+        this.persist(run, frame)
+      }
+      return
+    }
     if (frame.id !== undefined && frame.method) {
-      if (!["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/tool/requestUserInput"].includes(frame.method)) { void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
-      const approval: PendingApproval = { id: randomUUID(), rpcId: frame.id, accountId, runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName, method: frame.method, details: JSON.stringify(p, null, 2), questions: p.questions as Approval["questions"] }
-      this.approvals.set(approval.id, approval); this.persist(run, { approval }); return
+      if (!["item/commandExecution/requestApproval", "item/fileChange/requestApproval", codexPermissionRequest, "item/tool/requestUserInput"].includes(frame.method)) { void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+      const approval: PendingApproval = { id: randomUUID(), rpcId: frame.id, accountId, runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName, method: frame.method, details: JSON.stringify(p, null, 2), questions: frame.method === "item/tool/requestUserInput" ? p.questions as Approval["questions"] : undefined }
+      if (frame.method === codexPermissionRequest && (run.stopRequested || run.state !== "running" ||
+        (run.nativeTurnId && run.nativeTurnId !== p.turnId) || run.request.mode !== "build" || (run.request.permission ?? "ask") !== "ask")) {
+        if (run.state === "running" && !run.stopRequested && run.nativeTurnId === p.turnId) {
+          recordApprovalActivity(run, approval, "denied by mode")
+          this.persist(run, frame)
+        }
+        void this.process(accountId).then(rpc => rpc.reply(frame.id!, { permissions: {}, scope: "turn" }))
+        return
+      }
+      this.approvals.set(approval.id, approval)
+      recordApprovalActivity(run, approval, "requested")
+      this.persist(run, { approval }); return
     }
     if (!run.goalStatus && typeof p.turnId === "string") run.nativeTurnId = p.turnId
     if (frame.method === "turn/started" && typeof (p.turn as { id?: string } | undefined)?.id === "string") {
@@ -1068,7 +1100,11 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       // The turn already records the user prompt and artifact references.
       if (item.type === "userMessage") return
       const index = run.items.findIndex(i => i.id === item.id)
-      if (index < 0) run.items.push(item); else run.items[index] = item
+      if (index < 0) run.items.push(item)
+      else {
+        item.aggregatedOutput ??= run.items[index].aggregatedOutput
+        run.items[index] = item
+      }
     } else if (frame.method === "turn/completed") {
       const turn = p.turn as { id: string; status: string; error?: { message: string } }
       run.nativeTurnId = turn.id
@@ -1099,13 +1135,14 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
   }
   async answer(input: ApprovalAnswer) {
     const approval = this.approvals.get(input.id)
-    if (!approval || (approval.providerKind && this.runs.get(approval.runId)?.state !== "running")) throw new Error("This approval is no longer pending")
+    const run = approval && this.runs.get(approval.runId)
+    if (!approval || !run || run.state !== "running" || run.stopRequested) throw new Error("This approval is no longer pending")
     if (approval.method === "helios/projectCommand") {
-      const run = this.runs.get(approval.runId)
-      if (!run || run.stopRequested || run.state !== "running" || !["accept", "decline", "cancel"].includes(input.decision ?? "")) throw new Error("This project command approval is no longer pending")
+      const decision = input.decision
+      if (decision !== "accept" && decision !== "decline" && decision !== "cancel") throw new Error("This project command approval is no longer pending")
       this.approvals.delete(input.id)
-      this.answerProjectCommand(input.id, input.decision === "accept")
-      this.persist(run, { approvalId: input.id, responding: true })
+      this.answerProjectCommand(input.id, decision)
+      this.persist(run, { method: "approval/answered" }, input)
       return input.decision === "cancel" ? this.stop(run.threadId, run.id) : this.view()
     }
     let response: unknown
@@ -1123,20 +1160,31 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     const owner = accountDevice(approval.accountId)
     if (owner) {
       const result = await this.devices!.call<RuntimeView>(owner.hostId, "/device/control", { id: approval.runId, action: "answer", approval: { ...input, id: approval.rpcId } })
-      this.approvals.delete(input.id); this.acceptDevice(owner.hostId, result); return this.view()
+      this.acceptDevice(owner.hostId, result)
+      if (!approval.questions && input.decision) this.persist(run, { method: "approval/answered" }, input)
+      return this.view()
     }
+    const decision = approval.options?.find(option => option.id === input.decision)?.label ??
+      ({ accept: "allowed", decline: "declined", cancel: "cancelled" } as Record<string, string>)[input.decision ?? ""]
     if (approval.acp) {
       const agent = this.acpRuns.get(approval.runId)
-      const run = this.runs.get(approval.runId)
-      if (!agent || run?.state !== "running" || !this.approvals.delete(input.id)) throw new Error("This approval is no longer pending")
-      this.persist(run, { approvalId: input.id, responding: true })
+      if (!agent || !this.approvals.delete(input.id)) throw new Error("This approval is no longer pending")
+      if (decision) recordApprovalActivity(run, approval, decision)
+      this.persist(run, { method: "approval/answered" }, approval.questions ? undefined : input)
       agent.rpc.reply(approval.rpcId, approval.acp(input))
       return this.view()
     }
     const rpc = await this.process(approval.accountId)
-    if (!this.approvals.delete(input.id)) throw new Error("Approval was already answered")
-    this.persist(this.runs.get(approval.runId)!, { approvalId: input.id, responding: true })
+    if (run.stopRequested || run.state !== "running" || !this.approvals.delete(input.id)) throw new Error("This approval is no longer pending")
+    if (approval.method === codexPermissionRequest) {
+      const requested = record(JSON.parse(approval.details).permissions)
+      const permissions = input.decision === "accept" ? { network: requested.network ?? undefined, fileSystem: requested.fileSystem ?? undefined } : {}
+      response = { permissions, scope: "turn" }
+    }
+    if (decision) recordApprovalActivity(run, approval, decision)
+    this.persist(run, { method: "approval/answered" }, approval.questions ? undefined : input)
     rpc.reply(approval.rpcId, response)
+    if (approval.method === codexPermissionRequest && input.decision === "cancel") return this.stop(run.threadId, run.id)
     return this.view()
   }
   async steer(input: SteerRequest) {
@@ -1175,9 +1223,10 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     this.followUps.add(input.id, input.prompt, run)
     return this.view()
   }
-  changeFollowUp(input: { id: string; action: "resume" | "discard" }) {
-    if (!input || typeof input.id !== "string" || !["resume", "discard"].includes(input.action)) throw new Error("Invalid follow-up action")
-    this.followUps.change(input.id, input.action)
+  changeFollowUp(input: QueuedRunAction) {
+    if (!input || typeof input.id !== "string" || !["resume", "discard", "edit"].includes(input.action)) throw new Error("Invalid follow-up action")
+    if (input.action === "edit" && (typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000)) throw new Error("Enter a valid follow-up")
+    this.followUps.change(input)
     return this.view()
   }
   async stop(threadId: string, runId?: string) {
@@ -1243,6 +1292,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       const run = this.runs.get(approval.runId)
       if (run?.runtimeHostId !== hostId) continue
       const id = `${hostId}:${approval.id}`
+      if (this.store.db.prepare("SELECT 1 FROM orchestration_requests WHERE id=? AND status='answered'").get(id)) continue
       this.approvals.set(id, { ...approval, id, rpcId: approval.id, accountId: run.accountId, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName })
       affected.add(run.id)
     }

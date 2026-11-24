@@ -196,7 +196,7 @@ function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, l
         {results.data && <>
           {results.data.entries.length ? <ul className="inspector-list">
             {results.data.entries.map(({ path, line, excerpt }) => <li key={path}>
-              <Button variant="ghost" className="inspector-row file-search-result" size="sm" onClick={() => openFile(path)}>
+              <Button variant="ghost" className="file-search-result" size="sm" title={path} onClick={() => openFile(path)}>
                 <FileTypeIcon path={path} />
                 <span>
                   <span className="truncate">{path}{line === null ? "" : `:${line}`}</span>
@@ -204,7 +204,7 @@ function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, l
                 </span>
               </Button>
             </li>)}
-          </ul> : <p role="status" className="inspector-note workbench-empty">No matching files.</p>}
+          </ul> : <p role="status" className="inspector-note">No matching files.</p>}
           {results.data.limited && <p className="inspector-note">Search was limited by project or file size. Try a more specific query or use Find in an open file.</p>}
         </>}
       </> : showTree && <>

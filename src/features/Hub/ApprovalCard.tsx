@@ -5,7 +5,7 @@ import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import type { Approval } from "@/shared/runtime"
+import { codexPermissionRequest, type Approval, type ApprovalAnswer } from "@/shared/runtime"
 
 function requestFields(details: string): Record<string, unknown> {
   try {
@@ -14,13 +14,13 @@ function requestFields(details: string): Record<string, unknown> {
   } catch { return {} }
 }
 
-export function ApprovalCard({ approval, answer }: { approval: Approval; answer: (body: unknown) => Promise<void> }) {
+export function ApprovalCard({ approval, answer }: { approval: Approval; answer: (body: ApprovalAnswer) => Promise<void> }) {
   if (approval.questions) return <QuestionCard approval={approval} questions={approval.questions} answer={answer} />
-  if (approval.providerKind && approval.method !== "helios/projectCommand") return <AcpApprovalCard approval={approval} answer={answer} />
+  if (approval.providerKind && approval.providerKind !== "codex" && approval.method !== "helios/projectCommand") return <AcpApprovalCard approval={approval} answer={answer} />
   return <CodexApprovalCard approval={approval} answer={answer} />
 }
 
-function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (body: unknown) => Promise<void> }) {
+function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (body: ApprovalAnswer) => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const fields = requestFields(approval.details)
@@ -28,7 +28,9 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
   const reason = typeof fields.reason === "string" ? fields.reason : undefined
   const location = typeof fields.cwd === "string" ? fields.cwd : typeof fields.grantRoot === "string" ? fields.grantRoot : undefined
   const computer = typeof fields.computer === "string" ? fields.computer : undefined
-  const title = computer ? `Run this command on ${computer}?` : approval.method === "item/commandExecution/requestApproval" ? "Run this command?" : approval.method === "item/fileChange/requestApproval" ? "Allow file changes?" : "Allow this action?"
+  const scoped = approval.method === codexPermissionRequest
+  const access = scoped ? fields.permissions : fields.additionalPermissions
+  const title = scoped ? "Grant access for this turn?" : computer ? `Run this command on ${computer}?` : approval.method === "item/commandExecution/requestApproval" ? "Run this command?" : approval.method === "item/fileChange/requestApproval" ? "Allow file changes?" : "Allow this action?"
   async function submit(decision: string) {
     if (busy) return
     setBusy(true); setError("")
@@ -47,6 +49,10 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
       {reason && <p className="max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere text-xs text-muted-foreground">{reason}</p>}
     </div>
     {command && <CommandPreview command={command} />}
+    {!!access && <div className="space-y-1">
+      <p className="text-xs font-medium">Requested access</p>
+      <pre tabIndex={0} aria-label="Requested access" className="rounded-md bg-muted p-3 text-xs whitespace-pre-wrap wrap-anywhere select-text">{JSON.stringify(access, (_key, value) => value ?? undefined, 2)}</pre>
+    </div>}
     {location && <p className="wrap-anywhere text-xs text-muted-foreground"><span className="font-medium">{fields.grantRoot ? "Requested write access" : "Working directory"}</span> · <span className="select-text">{location}</span></p>}
     <details open={!command && !reason ? true : undefined} className="text-xs text-muted-foreground">
       <summary className="w-fit cursor-pointer rounded-sm focus-visible:bg-accent focus-visible:text-foreground">Request details</summary>
@@ -61,7 +67,7 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
       <Button type="button" disabled={busy} size="sm" variant="ghost" onClick={() => void submit("cancel")}>Cancel turn</Button>
       <div className="ms-auto flex flex-wrap justify-end gap-2">
         <Button type="button" disabled={busy} size="sm" variant="secondary" onClick={() => void submit("decline")}>Decline</Button>
-        <Button type="button" disabled={busy} size="sm" variant="secondary" onClick={() => void submit("accept")}>Allow once</Button>
+        <Button type="button" disabled={busy} size="sm" variant="secondary" onClick={() => void submit("accept")}>{scoped ? "Allow for this turn" : "Allow once"}</Button>
       </div>
     </div>
     {error && <p role="alert" className="wrap-anywhere text-xs text-destructive">Couldn’t send the response. {error} Try again if the request is still pending.</p>}
