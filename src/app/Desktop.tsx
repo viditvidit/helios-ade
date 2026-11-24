@@ -1,6 +1,6 @@
-import type { TerminalTabs } from "@/features/Terminal/TerminalPane"
+import { closeShell, useTerminalTabs } from "@/features/Terminal/terminalTabs"
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
-import { localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Alert02Icon } from "@hugeicons/core-free-icons"
 import { useDefaultLayout } from "react-resizable-panels"
@@ -86,8 +86,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [folderRefresh, setFolderRefresh] = useState(0)
   const projectSave = useRef<{ next: Project; previous?: Project; resolve: () => void; reject: (error: unknown) => void }>(undefined)
   const projectReturnFocus = useRef<HTMLElement>(null)
-  const terminalsByChat = useRef(new Map<string, TerminalTabs>())
-  const [terminalDocks, setTerminalDocks] = useState<ReadonlySet<string>>(new Set())
   const [opening, setOpening] = useState(false)
   const [folderError, setFolderError] = useState("")
   const [storageError, setStorageError] = useState("")
@@ -196,12 +194,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [activeId, chatVisibility, updatePreferences])
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
-  const terminal = activeId ? terminalDocks.has(activeId) : false
-  const terminalTabs = useMemo<TerminalTabs>(() => {
-    const saved = activeId ? terminalsByChat.current.get(activeId) : undefined
-    return saved?.nextId ? saved : { nextId: activeId ?? uid() }
-  }, [activeId])
-  useEffect(() => { if (activeId) terminalsByChat.current.set(activeId, terminalTabs) }, [activeId, terminalTabs])
+  const { chats: chatTerminals, edit: editTerminalTabs, forget: forgetTerminals } = useTerminalTabs(activeId, setStorageError)
+  const terminalTabs = activeId ? chatTerminals[activeId] : undefined
+  const terminal = Boolean(terminalTabs?.visible)
   const inheritedWorkspace = useWorkspaceAccess()
   const localFolder = checkoutComputer?.kind === "local" ? checkoutComputer.projectFolder : undefined
   const offlineWorkspace = useMemo(() => localFolder && directory && localFolder !== directory
@@ -303,12 +298,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (!activeId) return
     if (projectId && draft) setDesktop(state => state.newDrafts?.[projectId] ? state :
       { ...state, newDrafts: { ...state.newDrafts, [projectId]: draft } })
-    setTerminalDocks((docks) => {
-      const next = new Set(docks)
-      if (!next.delete(activeId)) next.add(activeId)
-      return next
-    })
-  }, [activeId, projectId, draft])
+    editTerminalTabs(current => ({ ...current, visible: !current.visible }))
+  }, [activeId, projectId, draft, editTerminalTabs])
 
   useEffect(() => {
     const pending = projectSave.current
@@ -536,22 +527,26 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       return
     }
     if (runner?.subscribe && running.has(id)) { setStorageError("Stop or reconcile this thread before deleting it."); setChatDialog(undefined); return }
-    removeChat(ownerId, id)
+    void closeChatShells(ownerId, id).then(() => removeChat(ownerId, id)).catch(error => setStorageError(String(error)))
     setChatDialog(undefined)
+  }
+
+  async function closeChatShells(ownerId: string, id: string) {
+    const project = desktop.projects.find(item => projectKey(item) === ownerId)
+    await Promise.all((chatTerminals[id]?.shells ?? []).map(shell =>
+      closeShell(shell, checkoutAccess(runner, shell.root, project?.directory ?? "", ownerId))))
   }
 
   function removeChat(ownerId: string, id: string) {
     inflight.current.get(id)?.abort()
     inflight.current.delete(id)
-    const shells = terminalsByChat.current.get(id)?.group?.shells ?? []
-    terminalsByChat.current.delete(id)
-    setTerminalDocks((docks) => new Set([...docks].filter((sessionId) => sessionId !== id)))
-    setDesktop((state) => editProject(state, ownerId, (current) => deleteSession(current, id)))
+    forgetTerminals(id)
+    setDesktop(state => editProject(state, ownerId, current => deleteSession(current, id)))
 
     if (isTauri()) {
       const target = desktop.projects.find((project) => projectKey(project) === ownerId)?.sessions.find((session) => session.id === id)
       const browserTabs = target ? workbenchTabs(target).filter((tab) => tab.kind === "browser") : []
-      void Promise.allSettled([...browserTabs.map((tab) => discardBrowser(tab.id)), ...shells.map(shell => shell.close?.()), invoke("terminal_discard", { sessionId: id })]).then((results) => {
+      void Promise.allSettled([...browserTabs.map((tab) => discardBrowser(tab.id)), invoke("terminal_discard", { sessionId: id })]).then((results) => {
         if (results.some((result) => result.status === "rejected")) setCleanupError(true)
       })
     }
@@ -570,6 +565,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       expiringChats.current.add(id)
       try {
         const ownerId = projectKey(owner)
+        await closeChatShells(ownerId, id)
         const next = editProject(desktop, ownerId, current => deleteSession(current, id))
         if (persistence) {
           if (!await persistence.expireChat(next, id)) return
@@ -587,7 +583,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       }
     }, Math.max(0, expiry - Date.now()))
     return () => clearTimeout(timer)
-  }, [desktop, preferences.expiresAt, running, connecting, persistence, runner])
+  }, [desktop, chatTerminals, preferences.expiresAt, running, connecting, persistence, runner])
 
   function updateSession(projectId: string, id: string, update: (session: Session) => Session) {
     setDesktop((state) => editProject(state, projectId, (project) => editSession(project, id, update)))
@@ -827,7 +823,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session.id)}
                       loading={connecting || opening || source.loading}
-                      sidePane={sidePane} terminal={terminal} terminalTabs={terminalTabs} trees={trees}
+                      sidePane={sidePane} terminal={terminal} terminalTabs={terminalTabs ?? {}} editTerminalTabs={editTerminalTabs} trees={trees}
                       reviewFiles={reviewChat?.files}
                       sideChats={relatedChats}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}

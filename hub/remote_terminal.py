@@ -31,6 +31,5 @@ try:
                     elif action['kind']=='close': raise EOFError()
 except (EOFError, BrokenPipeError): pass
 finally:
-    try: os.killpg(pid,signal.SIGHUP)
-    except ProcessLookupError: pass
+    stop_terminal_session(pid)
     emit({'type':'exit','code':None})

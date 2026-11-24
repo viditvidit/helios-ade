@@ -196,7 +196,7 @@ const server = createServer(async (request, response) => {
           case "/devices/terminal/control": result = await deviceWorkbench.terminal("control", input); break
           case "/device/terminal/attach": result = await deviceTerminals.attach(input); break
           case "/device/terminal/read": result = deviceTerminals.read(input.sessionId, input.owner, input.after); break
-          case "/device/terminal/control": result = deviceTerminals.control(input) ?? {}; break
+          case "/device/terminal/control": await deviceTerminals.control(input); result = {}; break
           case "/device/source-model": result = await runtime.sourceModel(input.home, input.nativeId, input.directory, input.modelId); break
           case "/skills": result = await runtime.skills(input); break
           case "/device/skills":
@@ -225,7 +225,7 @@ const server = createServer(async (request, response) => {
           case "/imports/remote/discover": result = await remoteImports.discover(input); break
           case "/imports/remote/link": result = await remoteImports.link(input); break
           case "/hosts/terminal/attach": result = await terminals.attach(input); break
-          case "/hosts/terminal/control": result = terminals.control(input) ?? {}; break
+          case "/hosts/terminal/control": await terminals.control(input); result = {}; break
           case "/hosts/reconcile":
             if (input.reviewed !== true) throw new Error("Inspect workspace changes before reconciling")
             if (projectCommandId(input.id)) await projectOperations.reconcile(input.id)
