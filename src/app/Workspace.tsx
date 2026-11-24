@@ -5,8 +5,8 @@ import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/re
 import { Spinner } from "@/components/ui/spinner"
 import { AssistantWorkspace } from "@/features/Conversations"
 import { localWorkspaceAccess, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
-import { Workbench, workingTreeChangeCount } from "@/features/Workbench"
-import type { WorkingTree } from "@/features/Workbench"
+import { Workbench } from "@/features/Workbench"
+import { workingTreeChangeCount, type WorkingTree } from "@/features/Workbench/projectGit"
 import type { SendPrompt, WorkspaceRunner } from "@/shared/runner"
 import { SessionRouteFrame } from "@/components/SessionFrame"
 import { uid } from "@/features/Sessions"
@@ -51,7 +51,7 @@ type WorkspaceProps = {
   showWorkbench: () => void
   terminal: boolean
   terminalTabs: TerminalTabs
-  workingTree: WorkingTree
+  trees: WorkingTree[]
   reviewFiles?: Session["files"]
   edit: (update: SessionEdit) => void
   send: SendPrompt
@@ -61,7 +61,7 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalTabs, workingTree, reviewFiles, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalTabs, trees, reviewFiles, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
@@ -87,7 +87,8 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const [revealedFolder, setRevealedFolder] = useState<{ root: FileRoot; path: string }>()
   useEffect(() => { if (!sidePane) setRevealedFolder(undefined) }, [sidePane])
   const nameFor = (root: FileRoot) => delegationComputerName?.(root.computerId) ?? root.computerId
-  const changeCount = workingTreeChangeCount(workingTree.data, session.files)
+  const workingTree = trees[0]
+  const changeCount = trees.reduce((sum, tree, index) => sum + workingTreeChangeCount(tree.data, index === 0 ? session.files : []), 0)
   function openPlan(markdown: string) {
     const id = uid()
     edit(current => openWorkbenchTab(current, { id, kind: "plan", markdown }, changeCount > 0))
@@ -134,7 +135,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
               <AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
                 openAgentSettings={openAgentSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
-                running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}
+                running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
                 runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} />
             </div>
           </ResizablePanel>
@@ -142,7 +143,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
             <ResizeHandle aria-label="Resize workbench" />
             <ResizablePanel id="context" panelRef={contextPanel} defaultSize={width ?? 494} minSize="168px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
               <aside className="side-pane" aria-label="Workbench">
-                <Workbench directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={reviewFiles ? { ...session, files: reviewFiles } : session} edit={edit} workingTree={workingTree} sideChats={sideChats} renderSideChat={renderSideChat} />
+                <Workbench directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={reviewFiles ? { ...session, files: reviewFiles } : session} edit={edit} trees={trees} sideChats={sideChats} renderSideChat={renderSideChat} />
               </aside>
             </ResizablePanel>
           </>}

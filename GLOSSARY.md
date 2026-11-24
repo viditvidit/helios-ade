@@ -7,7 +7,7 @@ A shared Helios record that groups chats and one or more folders. Its folders ca
 A directory registered to a project on a particular computer. Each folder keeps its own files and, when it contains a Git checkout, its current branch and uncommitted changes.
 
 **Execution checkout**
-The working directory used for a turn. The computer selector also uses this checkout for Git, terminals, and previews.
+The working directory recorded for a turn. A normal Codex Build turn can also use native tools in the other registered folders on its computer. Each file in Changes keeps its originating checkout, and the Git menu selects a repository for its own actions.
 
 **Chat**
 The shared conversation in a Helios project. It can contain turns from several participants and linked history.

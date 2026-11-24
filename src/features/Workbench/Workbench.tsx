@@ -4,9 +4,10 @@ import type { ReactNode } from "react"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BrowserPane, discardBrowser } from "./BrowserPane"
-import { Changes, workingTreeFileRevision } from "./Changes"
+import { Changes } from "./Changes"
 import type { FileRevision } from "./FileDiff"
-import { workingTreeChangeCount } from "./projectGit"
+import { sameFileRoot } from "./projectRoots"
+import { hasWorkingTreeChanges } from "./projectGit"
 import type { WorkingTree } from "./projectGit"
 import { FileTypeIcon, fileName } from "./FileTypeIcon"
 import { IconButton } from "@/components/IconButton"
@@ -32,7 +33,7 @@ function tabTitle(tab: WorkbenchTab, sideChats: Session[]) {
   }
 }
 
-export function Workbench({ directory, roots, activeRoot, revealedFolder, accessFor, session, edit, workingTree, sideChats, renderSideChat }: {
+export function Workbench({ directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, sideChats, renderSideChat }: {
   directory: string
   roots: FileRoot[]
   activeRoot?: FileRoot
@@ -40,14 +41,15 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
   accessFor: (root: FileRoot) => WorkspaceAccess | undefined
   session: Session
   edit: (update: SessionEdit) => void
-  workingTree: WorkingTree
+  trees: WorkingTree[]
   sideChats: Session[]
   renderSideChat: (chat: Session) => ReactNode
 }) {
   const inherited = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const tabs = workbenchTabs(session, preferences.showAgentNativeThreads ? undefined : sideChats)
-  const hasChanges = workingTreeChangeCount(workingTree.data, session.files) > 0
+  const workingTree = trees[0]
+  const hasChanges = hasWorkingTreeChanges(trees, session.files)
   const active = activeWorkbenchTab(session, tabs, hasChanges)
   const heading = useRef<HTMLElement>(null)
   const previous = useRef<string>(undefined)
@@ -80,8 +82,8 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     edit(current => openWorkbenchTab(current, tab, hasChanges))
   }
 
-  function openFile(path: string, revision?: FileRevision) {
-    open({ id: uid(), kind: "file", path, root: activeRoot, staged: revision?.stage === "staged" || undefined })
+  function openFile(path: string, revision: FileRevision, root: FileRoot) {
+    open({ id: uid(), kind: "file", path, root, staged: revision?.stage === "staged" || undefined })
   }
 
   function close(tab: WorkbenchTab, restoreFocus: boolean) {
@@ -104,15 +106,6 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     edit((current) => ({
       workbenchTabs: workbenchTabs(current).map((tab) => tab.kind === "browser" && tab.id === id ? { ...tab, url } : tab),
     }))
-  }
-
-  function fileRevision(path: string, staged?: true): FileRevision | undefined {
-    const tree = workingTree.data
-    if (tree?.repository) {
-      return (staged ? workingTreeFileRevision(tree, path, "staged") : undefined) ?? workingTreeFileRevision(tree, path, "unstaged")
-    }
-    const report = session.files.find((file) => file.file === path && file.status !== "deleted")
-    return report && { stage: "unstaged", reportedPatch: report.patch }
   }
 
   return <Tabs value={active} onValueChange={select} activationMode="manual" className="workbench"
@@ -139,20 +132,22 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     </header>
     {closeError && <p className="inspector-note" role="alert">{closeError}</p>}
     {hasChanges && <TabsContent value="changes" className="workbench-view" forceMount>
-      <Changes key={directory + inherited.id} viewKey={JSON.stringify([session.id, directory, inherited.id])} directory={directory} reported={session.files} openFile={openFile} workingTree={workingTree} />
+      <Changes viewKey={JSON.stringify([session.id, workingTree.root.computerId])} reported={session.files} openFile={openFile} trees={trees} />
     </TabsContent>}
     <TabsContent value="files" className="workbench-view" forceMount>
-      <ProjectFiles chatId={session.id} directory={directory} revision={workingTree.filesRevision} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}
+      <ProjectFiles chatId={session.id} directory={directory} revision={trees.reduce((sum, tree) => sum + tree.filesRevision, 0)} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}
         openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
     </TabsContent>
     {tabs.map(tab => {
       if (tab.kind === "file") {
         const access = tab.root ? accessFor(tab.root) : inherited
-        const canShowDiff = !tab.directory && (!tab.root || tab.root.computerId === activeRoot?.computerId && tab.root.directory === activeRoot?.directory)
+        const owner = tab.root ? trees.find(tree => sameFileRoot(tree.root, tab.root)) : workingTree
         return <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount={tab.directory ? undefined : true}>
           {access ? <WorkspaceAccessContext.Provider value={access}>
             <ProjectFile tabId={tab.id} active={active === tab.id} key={`${tab.staged}:${tab.fragment ?? ""}`} directory={tab.root?.directory ?? tab.directory ?? directory} path={tab.path} staged={tab.staged}
-              revision={canShowDiff ? fileRevision(tab.path, tab.staged) : undefined} refreshKey={workingTree.revision}
+              status={tab.directory ? undefined : owner?.data} readStatus={!!tab.root && !owner}
+              report={!tab.directory && owner === workingTree ? session.files.find(file => file.file === tab.path && file.status !== "deleted") : undefined}
+              refreshKey={owner?.revision ?? 0}
               fragment={active === tab.id ? tab.fragment : undefined} openFile={(path, fragment) =>
                 open({ id: uid(), kind: "file", path, directory: tab.directory, root: tab.root, fragment })} />
           </WorkspaceAccessContext.Provider> : <p className="inspector-note" role="alert">This file’s original folder is unavailable.</p>}
