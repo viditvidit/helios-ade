@@ -25,9 +25,9 @@ export function ReasoningEffortSlider({ model, preferred, choose }: {
     </div>
     {options.length > 1 && <Slider.Root value={[index]} max={options.length - 1} step={1}
       onValueChange={([next]) => choose(options[next])}
-      className="effort-slider relative mt-1 flex h-8 w-full touch-none select-none items-center">
+      className="motion-safe:[&>span:has(>[role=slider])]:transition-[left,right] motion-safe:[&>span:has(>[role=slider])]:duration-120 motion-safe:[&>span:has(>[role=slider])]:ease-[cubic-bezier(.2,0,0,1)] relative mt-1 flex h-8 w-full touch-none select-none items-center">
       <Slider.Track className="relative h-5 w-full grow rounded-md bg-muted">
-        <Slider.Range className="effort-slider-fill absolute h-full rounded-md" />
+        <Slider.Range className="bg-[linear-gradient(90deg,var(--helios-mark-start),var(--helios-mark-middle)_52%,var(--helios-mark-end))] motion-safe:transition-[left,right] motion-safe:duration-120 motion-safe:ease-[cubic-bezier(.2,0,0,1)] absolute h-full rounded-md" />
         <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-between px-2.5">
           {options.map((effort, stop) => <span key={effort ?? ""} className={`h-1.5 w-0.5 rounded-full ${stop <= index ? "bg-white" : "bg-muted-foreground"}`} />)}
         </span>

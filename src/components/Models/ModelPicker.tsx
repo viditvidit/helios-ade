@@ -2,7 +2,7 @@ import { ArrowDown01Icon, FlashIcon } from "@hugeicons/core-free-icons"
 import { Popover } from "radix-ui"
 import type { UsageSource } from "@/shared/usage"
 import { useState, useSyncExternalStore } from "react"
-import { AgentIcon } from "./AgentIcon"
+import { AgentIcon } from "../AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
@@ -89,7 +89,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
     setOpen(next)
   }}>
     <Popover.Trigger asChild>
-      <Button type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "composer-select" : "min-w-0"} disabled={disabled} aria-label={accessibleLabel} title={showAccount ? selectionLabel : undefined}>
+      <Button type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "min-w-0 rounded-full border-transparent bg-transparent px-1.5 font-normal hover:enabled:bg-secondary data-[state=open]:enabled:bg-secondary disabled:bg-transparent disabled:text-muted-foreground" : "min-w-0"} disabled={disabled} aria-label={accessibleLabel} title={showAccount ? selectionLabel : undefined}>
         {selected && <AgentIcon agent={selectedAgent} compact size={16} />}{fastIcon}<span className="truncate">{selectionLabel}</span>
         {reasoning && <span className="shrink-0 text-xs text-muted-foreground">{reasoning}</span>}
         <Icon icon={ArrowDown01Icon} data-icon="inline-end" />
