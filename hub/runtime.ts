@@ -26,6 +26,7 @@ import { AcpAgent, acpApproval, acpBinary, acpEnvironment, acpItem, isAcp } from
 import type { AcpAccount } from "./acpAgent.ts"
 import { record, string } from "./acp.ts"
 import { cursorTodos } from "./acpCursor.ts"
+import { codexTurnFiles } from "./codexTurnDiff.ts"
 import type { AcpMessage } from "./acp.ts"
 import type { AcpApproval } from "./acp.ts"
 import { acpAttachments } from "./acpAttachments.ts"
@@ -48,6 +49,7 @@ function runOverlaps(run: StoredRun, directory: string) {
 
 type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
 export class Runtime {
+  private turnDiffs = new WeakMap<StoredRun, { turnId: string; diff: string }>()
   projectContext: (run: StoredRun) => string = () => ""
   projectWorkspaceLock: (directory: string, hostId: string) => "busy" | "uncertain" | undefined = () => undefined
   projectRunEnded: (runId: string) => void = () => {}
@@ -188,6 +190,7 @@ export class Runtime {
     }
     run.turn.contextStatus = run.contextStatus
     run.turn.runState = run.state
+    if (!activeRun(run.state)) this.turnDiffs.delete(run)
     this.store.db.exec("BEGIN IMMEDIATE")
     try {
       if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId)
@@ -1075,6 +1078,12 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     const p = frame.params ?? {}
     const run = [...this.runs.values()].find(r => r.accountId === accountId && r.nativeThreadId === p.threadId && activeRun(r.state))
     if (!run) { if (frame.method && frame.id !== undefined) void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+    if (frame.method === "turn/diff/updated") {
+      if (!run.goalStatus && typeof p.turnId === "string" && typeof p.diff === "string") {
+        this.turnDiffs.set(run, { turnId: p.turnId, diff: p.diff })
+      }
+      return
+    }
     if (frame.method === "serverRequest/resolved") {
       const pending = [...this.approvals.values()].find(a => a.runId === run.id && a.rpcId === p.requestId)
       if (pending) {
@@ -1139,6 +1148,8 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       }
     } else if (frame.method === "turn/completed") {
       const turn = p.turn as { id: string; status: string; error?: { message: string } }
+      const latest = this.turnDiffs.get(run)
+      if (turn.status === "completed" && latest?.turnId === turn.id) run.turn.fileChanges = codexTurnFiles(latest.diff, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
       run.nativeTurnId = turn.id
       if (run.goalStatus) {
         run.goalTurnActive = false
@@ -1338,6 +1349,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       if (run.nativeThreadId && incoming.nativeThreadId && run.nativeThreadId !== incoming.nativeThreadId) throw new Error("Device changed the native session identity")
       run.nativeThreadId = incoming.nativeThreadId; run.nativeTurnId = incoming.nativeTurnId
       run.agentMode = incoming.agentMode
+      if (incoming.branch && run.context) run.context.branch = incoming.branch
       run.deviceSequence = incoming.sequence; run.state = incoming.state; run.contextStatus = run.request.operation ? undefined : incoming.contextStatus
       run.turn = { ...incoming.turn, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.request.prompt, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"

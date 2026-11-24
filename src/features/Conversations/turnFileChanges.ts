@@ -1,0 +1,85 @@
+import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff"
+import type { SavedTurn } from "@/shared/hub"
+import type { TurnFileChange } from "@/shared/runner"
+
+type Edit = { path: string; before?: string; after?: string; patch?: string }
+export type FileChanges = TurnFileChange & { patches?: string[] }
+
+function list(output: string): unknown[] {
+  if (!output.startsWith("[")) return []
+  try {
+    const value: unknown = JSON.parse(output)
+    return Array.isArray(value) ? value : []
+  } catch { return [] } // Older ACP transcripts can contain a truncated preview.
+}
+
+function editFrom(value: unknown, codex: boolean): Edit | undefined {
+  if (!value || typeof value !== "object" || !("path" in value) || typeof value.path !== "string" || !value.path) return
+  const path = value.path
+  if (!codex) {
+    if (!("type" in value) || value.type !== "diff" || !("newText" in value) || typeof value.newText !== "string") return
+    const before = "oldText" in value ? value.oldText : undefined
+    return { path, before: typeof before === "string" ? before : "", after: value.newText }
+  }
+  if (!("kind" in value) || !value.kind || typeof value.kind !== "object" || !("type" in value.kind)) return
+  const kind = value.kind
+  const destination = "move_path" in kind ? kind.move_path : "movePath" in kind ? kind.movePath : undefined
+  const file = typeof destination === "string" && destination ? destination : path
+  if (!("diff" in value) || typeof value.diff !== "string") return { path: file }
+  if (kind.type === "add") return { path: file, before: "", after: value.diff }
+  if (kind.type === "delete") return { path: file, before: value.diff, after: "" }
+  return { path: file, patch: kind.type === "update" && value.diff.startsWith("@@") ? value.diff : undefined }
+}
+
+function patchFor({ path, before, after, patch }: Edit) {
+  if (before === undefined || after === undefined) return patch
+  const diff = structuredPatch(path, path, before, after, undefined, undefined, { maxEditLength: 16384, timeout: 40 })
+  return diff && formatPatch(diff, OMIT_HEADERS)
+}
+
+function historicalChanges(turn: SavedTurn) {
+  const files = new Map<string, Edit[]>()
+  function record(edit: Edit) {
+    const edits = files.get(edit.path) ?? []
+    const last = edits.at(-1)
+    if (last?.after !== undefined && last.after === edit.before) edits[edits.length - 1] = { ...edit, before: last.before }
+    else edits.push(edit)
+    files.set(edit.path, edits)
+  }
+  for (const part of turn.parts) {
+    if (part.type !== "tool" || part.status !== "completed") continue
+    if (turn.id.startsWith("import-") && part.name === "Edited files") {
+      for (const path of part.output.split("\n").filter(Boolean)) record({ path })
+      continue
+    }
+    const codex = part.name === "fileChange"
+    if (!codex && turn.providerKind !== "cursor" && turn.providerKind !== "antigravity") continue
+    const edits = list(part.output).map(value => editFrom(value, codex)).filter(edit => edit !== undefined)
+    for (const edit of edits) record(edit)
+    for (const path of part.editedPaths ?? []) if (!edits.some(edit => edit.path === path)) record({ path })
+  }
+  return files
+}
+
+// Only the saved turn and its successful edit receipts describe what this reply changed.
+export function turnFileChanges(turn: SavedTurn, checkout?: string): FileChanges[] {
+  if (turn.fileChanges?.every(file => file.patch)) return turn.fileChanges
+  const edits = historicalChanges(turn)
+  if (turn.fileChanges) return turn.fileChanges.map(file => {
+    if (file.patch) return file
+    const history = edits.get(file.path) ?? (checkout && !file.path.startsWith("/") ? edits.get(checkout + "/" + file.path) : undefined)
+    return { ...file, patches: history?.map(patchFor).filter((p): p is string => !!p) }
+  })
+  return Array.from(edits).flatMap<FileChanges>(([path, history]) => {
+    const only = history.length === 1 ? history[0] : undefined
+    if (only?.before !== undefined && only.before === only.after && only.before !== "") return []
+    const patches = history.map(patchFor).filter((p): p is string => !!p)
+    if (!only || !patches.length) return [{ path, patches }]
+    let additions = 0, deletions = 0
+    for (const line of patches[0].split("\n")) {
+      if (line.startsWith("+")) additions++
+      else if (line.startsWith("-")) deletions++
+    }
+    return [{ path, patches, additions, deletions }]
+  })
+}

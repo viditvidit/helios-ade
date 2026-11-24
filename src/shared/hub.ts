@@ -1,7 +1,7 @@
 import { codexPermissions, type Change, type CodexPermission, type Mode, type TranscriptPart } from "./runner.ts"
 import { validateChatAttachments, type ChatAttachment } from "./chatAttachments.ts"
 
-export type SavedTurn = { modelId?: string; reasoningEffort?: string; steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; startedAt?: number; error?: string; stopped?: true }
+export type SavedTurn = { fileChanges?: import("./runner.ts").TurnFileChange[]; modelId?: string; reasoningEffort?: string; steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; startedAt?: number; error?: string; stopped?: true }
 export type SavedThread = { agentMode?: string; permission?: CodexPermission; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type ProjectFolder = { hostId: string; directory: string }
 export type ProjectFolderListing = { directory: string; folders: string[]; truncated: boolean }
@@ -34,9 +34,9 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
     return v as Record<string, unknown>
   }
   function string(v: unknown) { if (typeof v !== "string") throw new Error("Expected text") }
-  function id(v: unknown) {
-    if (typeof v !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(v) || ids.has(v)) throw new Error("Invalid or duplicate identity")
-    ids.add(v)
+  function id(v: unknown, seen = ids) {
+    if (typeof v !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(v) || seen.has(v)) throw new Error(seen === turnIds ? "Invalid or duplicate turn identity" : "Invalid or duplicate workspace or chat identity")
+    seen.add(v)
   }
   function array(v: unknown): unknown[] { if (!Array.isArray(v)) throw new Error("Expected a list"); return v }
   function timestamp(v: unknown) { if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0)) throw new Error("Invalid timestamp") }
@@ -82,7 +82,19 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
       if (t.fast !== undefined && typeof t.fast !== "boolean") throw new Error("Invalid Fast setting")
       if (t.participantId !== undefined) string(t.participantId)
       for (const input of array(t.turns)) {
-        const turn = object(input); id(turn.id); string(turn.prompt); timestamp(turn.startedAt)
+        const turn = object(input); id(turn.id, turnIds); string(turn.prompt); timestamp(turn.startedAt)
+        if (turn.fileChanges !== undefined) for (const entry of array(turn.fileChanges)) {
+          const file = object(entry)
+          string(file.path)
+          if (file.patch !== undefined) {
+            const patch = object(file.patch)
+            string(patch.runId)
+            if (typeof patch.hash !== "string" || !/^[0-9a-f]{64}$/.test(patch.hash)) throw new Error("Invalid turn diff artifact")
+          }
+          for (const key of ["additions", "deletions"]) {
+            if (file[key] !== undefined && (!Number.isSafeInteger(file[key]) || Number(file[key]) < 0)) throw new Error("Invalid turn change count")
+          }
+        }
         if (turn.attachments !== undefined) validateChatAttachments(turn.attachments)
         for (const key of ["participantId", "participantName", "handoffFrom", "modelId", "reasoningEffort"]) if (turn[key] !== undefined) string(turn[key])
         if (turn.contextStatus !== undefined && !["preparing", "ready", "delivered"].includes(String(turn.contextStatus))) throw new Error("Invalid context status")
@@ -97,6 +109,7 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
           else if (part.type === "tool") {
             string(part.name); string(part.status); string(part.output)
             if (part.activity !== undefined) string(part.activity)
+            if (part.editedPaths !== undefined) array(part.editedPaths).forEach(string)
           }
           else throw new Error("Unknown transcript part")
         }

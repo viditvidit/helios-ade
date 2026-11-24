@@ -2,6 +2,7 @@ import type { Change, CodexPermission, Mode, TranscriptPart } from "@/shared/run
 import type { ChatAttachment } from "@/shared/chatAttachments"
 
 export type Turn = {
+  fileChanges?: import("@/shared/runner").TurnFileChange[]
   modelId?: string
   reasoningEffort?: string
   pendingAdmission?: true
