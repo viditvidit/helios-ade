@@ -4,7 +4,7 @@ import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { AssistantWorkspace } from "@/features/Conversations"
-import { localWorkspaceAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { localWorkspaceAccess, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { Workbench, workingTreeChangeCount } from "@/features/Workbench"
 import type { WorkingTree } from "@/features/Workbench"
 import type { SendPrompt, WorkspaceRunner } from "@/shared/runner"
@@ -52,7 +52,7 @@ type WorkspaceProps = {
   terminal: boolean
   terminalTabs: TerminalTabs
   workingTree: WorkingTree
-  workbenchReview?: { files: Session["files"]; workspace: ReturnType<typeof useWorkspaceAccess>; workingTree: WorkingTree }
+  reviewFiles?: Session["files"]
   edit: (update: SessionEdit) => void
   send: SendPrompt
   editFrom: (turnId: string) => void
@@ -61,7 +61,7 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalTabs, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalTabs, workingTree, reviewFiles, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
@@ -142,9 +142,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
             <ResizeHandle aria-label="Resize workbench" />
             <ResizablePanel id="context" panelRef={contextPanel} defaultSize={width ?? 494} minSize="168px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
               <aside className="side-pane" aria-label="Workbench">
-                <WorkspaceAccessContext.Provider value={workbenchReview?.workspace ?? workspaceAccess}>
-                  <Workbench directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={workbenchReview ? { ...session, files: workbenchReview.files } : session} edit={edit} workingTree={workbenchReview?.workingTree ?? workingTree} sideChats={sideChats} renderSideChat={renderSideChat} />
-                </WorkspaceAccessContext.Provider>
+                <Workbench directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={reviewFiles ? { ...session, files: reviewFiles } : session} edit={edit} workingTree={workingTree} sideChats={sideChats} renderSideChat={renderSideChat} />
               </aside>
             </ResizablePanel>
           </>}

@@ -10,7 +10,7 @@ import { FileDiff } from "./FileDiff"
 import type { ChangeStage, FileRevision } from "./FileDiff"
 import { FileTypeIcon, fileName } from "./FileTypeIcon"
 import { workingTreeChangeCount } from "./projectGit"
-import type { Counts, GitChange, GitChanges, WorkingTree } from "./projectGit"
+import type { Counts, GitChange, GitChanges, IndexAction, WorkingTree } from "./projectGit"
 import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./ProjectSearch"
 
 type ChangedFile = { path: string; revision: FileRevision; counts: Counts | null; deleted: boolean; moved?: boolean; canOpen: boolean }
@@ -40,6 +40,25 @@ export function workingTreeFileRevision(data: GitChanges, path: string, stage: C
     .find((entry) => entry.revision.stage === stage)?.revision
 }
 
+function moveIndexEntry(entries: ChangedFile[], { kind, path }: IndexAction): ChangedFile[] {
+  const target = kind === "stage" ? "staged" : "unstaged"
+  const source = entries.find(entry => entry.path === path && entry.revision.stage !== target)
+  if (!source) return entries
+  const existing = entries.find(entry => entry.path === path && entry.revision.stage === target)
+  const workingCopy = target === "unstaged" && existing ? existing : source
+  return entries.flatMap(entry => {
+    if (entry.path !== path) return [entry]
+    if (entry !== source) return []
+    const rename = source.moved ? source : existing?.moved ? existing : undefined
+    return [{
+      ...workingCopy,
+      revision: { stage: target, previousPath: rename?.revision.previousPath },
+      moved: rename?.moved,
+      counts: existing ? null : source.counts,
+    }]
+  })
+}
+
 export function DiffCounts({ additions, deletions, label, compact }: Counts & { label?: string; compact?: boolean }) {
   if (additions == null || deletions == null || !Number.isFinite(additions) || !Number.isFinite(deletions) || (compact && !additions && !deletions)) return null
   return <span className="diff-counts" role="group" aria-label={(label ? label + ": " : "") + additions + " additions, " + deletions + " deletions"}>
@@ -63,10 +82,10 @@ function ExpandedDiff({ id, directory, entry, refreshKey }: {
   </motion.div>
 }
 
-function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile, stageFile, busy }: {
+function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile, stageFile, busy, updatingIndex }: {
   directory: string; entry: ChangedFile; expanded: boolean; refreshKey: number
   toggle: () => void; openFile: (path: string, revision: FileRevision) => void
-  stageFile?: () => void; busy: boolean
+  stageFile?: () => void; busy: boolean; updatingIndex: boolean
 }) {
   const id = useId()
   const name = fileName(entry.path)
@@ -84,7 +103,7 @@ function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile, s
           <span id={id + "-name"} className="truncate">{name}</span>
         </span>
       </span>
-      {entry.canOpen && <IconButton className="change-open-file" label={"Open " + name} size="icon-xs" onClick={() => openFile(entry.path, entry.revision)}>
+      {entry.canOpen && <IconButton className="change-open-file" label={"Open " + name} size="icon-xs" disabled={updatingIndex} onClick={() => openFile(entry.path, entry.revision)}>
         <Icon icon={ArrowUpRight01Icon} size={14} />
       </IconButton>}
       <span className="change-row-meta">
@@ -94,12 +113,13 @@ function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile, s
         </>}
       </span>
       {stageFile && <IconButton className="change-stage-file" label={(staged ? "Unstage " : "Stage ") + name} size="icon-xs"
-        disabled={busy} onClick={stageFile}>
+        disabled={busy || updatingIndex} onClick={stageFile}>
         <Icon icon={staged ? MinusSignIcon : Add01Icon} size={14} />
       </IconButton>}
     </div>
     <AnimatePresence initial={false}>
-      {expanded && <ExpandedDiff id={id} directory={directory} entry={entry} refreshKey={refreshKey} />}
+      {expanded && (updatingIndex ? <p id={id} role="status" className="inspector-note">Updating Git index…</p>
+        : <ExpandedDiff id={id} directory={directory} entry={entry} refreshKey={refreshKey} />)}
     </AnimatePresence>
   </li>
 }
@@ -115,17 +135,18 @@ export function Changes({ viewKey, directory, reported, openFile, workingTree }:
   openFile: (path: string, revision: FileRevision) => void
   workingTree: WorkingTree
 }) {
-  const { data, error, refresh, revision } = workingTree
+  const { data, error, refresh, revision, staging } = workingTree
   const [expanded, setExpanded] = useWorkbenchViewState<ReadonlySet<string>>(viewKey + ":expanded", new Set())
   const [collapsed, setCollapsed] = useWorkbenchViewState<ReadonlySet<ChangeStage>>(viewKey + ":collapsed", new Set())
   const [query, setQuery] = useWorkbenchViewState(viewKey + ":changes-query", "")
   const groupId = useId()
   const useReported = !data?.repository && reported.length > 0
-  const entries = useMemo<ChangedFile[]>(() => useReported ? reported.map((file) => ({
+  const savedEntries = useMemo<ChangedFile[]>(() => useReported ? reported.map((file) => ({
     path: file.file, revision: { stage: "unstaged", reportedPatch: file.patch }, counts: file,
     deleted: file.status === "deleted", canOpen: file.status !== "deleted",
   })) : (data?.entries ?? []).flatMap(changedFiles), [data?.entries, reported, useReported])
-  const paths = useMemo(() => [...new Set(entries.filter((entry) => !entry.deleted).map((entry) => entry.path))], [entries])
+  const entries = staging.reduce(moveIndexEntry, savedEntries)
+  const paths = useMemo(() => [...new Set(savedEntries.filter((entry) => !entry.deleted).map((entry) => entry.path))], [savedEntries])
   const { term, scope } = parseProjectSearch(query)
   const nameTerm = term.toLowerCase()
   const search = useProjectSearch(directory, scope === "contents" ? term : "", scope, revision, paths)
@@ -181,8 +202,9 @@ export function Changes({ viewKey, directory, reported, openFile, workingTree }:
                   if (next.has(key)) next.delete(key)
                   else next.add(key)
                   return next
-                })} openFile={openFile} busy={workingTree.busy}
-                stageFile={data?.repository ? () => void workingTree.act({
+                })} openFile={openFile} busy={workingTree.exclusiveBusy}
+                updatingIndex={staging.some(move => move.path === entry.path || move.previousPath === entry.path)}
+                stageFile={data?.repository ? () => workingTree.stage({
                   kind: stage === "staged" ? "unstage" : "stage",
                   path: entry.path,
                   previousPath: entry.moved ? entry.revision.previousPath : undefined,
