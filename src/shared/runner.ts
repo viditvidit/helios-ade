@@ -1,7 +1,7 @@
 import type { ChatAttachment } from "./chatAttachments.js"
 
 export type Mode = "plan" | "build"
-export const codexPermissions = ["ask", "auto", "full"] as const
+export const codexPermissions = ["ask", "auto-review", "auto", "full"] as const
 export type CodexPermission = typeof codexPermissions[number]
 
 export type Model = { id: string; name: string; provider?: string; providerKind?: import("./runtime.js").ProviderKind; capabilities?: import("./runtime.js").ProviderCapabilities; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }

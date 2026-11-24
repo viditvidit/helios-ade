@@ -2,6 +2,31 @@ import { codexPermissionRequest, itemParts, type Approval } from "../src/shared/
 import type { StoredRun } from "./orchestrationStore.ts"
 import { record } from "./acp.ts"
 
+const commandDecisions: Record<string, string> = {
+  accept: "Allow once", acceptForSession: "Allow for this session", decline: "Decline", cancel: "Cancel turn",
+}
+
+export function commandApprovalChoices(fields: Record<string, unknown>) {
+  const offered = Array.isArray(fields.availableDecisions) ? fields.availableDecisions : [
+    "cancel", "decline", "accept", ...(Array.isArray(fields.proposedExecpolicyAmendment) ? [
+      { acceptWithExecpolicyAmendment: { execpolicy_amendment: fields.proposedExecpolicyAmendment } },
+    ] : []),
+    ...(Array.isArray(fields.proposedNetworkPolicyAmendments) ? fields.proposedNetworkPolicyAmendments.map(rule =>
+      ({ applyNetworkPolicyAmendment: { network_policy_amendment: rule } })) : []),
+  ]
+  return offered.flatMap((decision, index) => {
+    if (typeof decision === "string") return Object.hasOwn(commandDecisions, decision)
+      ? [{ id: decision, label: commandDecisions[decision], decision }] : []
+    const rule = record(record(decision).acceptWithExecpolicyAmendment).execpolicy_amendment
+    const network = record(record(record(decision).applyNetworkPolicyAmendment).network_policy_amendment)
+    const label = Array.isArray(rule) && rule.every(value => typeof value === "string")
+      ? `Always allow prefix ${JSON.stringify(rule)}`
+      : typeof network.host === "string" && ["allow", "deny"].includes(String(network.action))
+        ? `${network.action === "allow" ? "Always allow" : "Always deny"} network access to ${network.host}` : undefined
+    return label ? [{ id: `rule-${index}`, label, decision }] : []
+  })
+}
+
 function requestSummary(approval: Approval) {
   if (approval.method === "cursor/create_plan") return "Cursor plan"
   const fields = record(JSON.parse(approval.details || "{}"))

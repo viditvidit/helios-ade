@@ -291,6 +291,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             </SelectTrigger>
             <SelectContent position="popper" className="[&_[data-slot=select-item]]:rounded-full"><SelectGroup>
               <SelectItem value="ask" aria-description="Use workspace access and ask before going outside it">Ask</SelectItem>
+              {commandModel?.capabilities?.autoReview && <SelectItem value="auto-review" aria-description="Let Codex review escalation requests">Auto-review</SelectItem>}
               <SelectItem value="auto" aria-description="Use workspace access without prompting for escalation">Auto (sandboxed)</SelectItem>
               <SelectItem value="full" aria-description="Run without workspace or network sandboxing">Full access</SelectItem>
             </SelectGroup></SelectContent>

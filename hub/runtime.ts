@@ -1,5 +1,5 @@
 import { codexPermissionRequest, participantLabel } from "../src/shared/runtime.ts"
-import { recordApprovalActivity } from "./approvalActivity.ts"
+import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivity.ts"
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
 import { accountDevice, deviceAccount } from "../src/shared/devices.ts"
@@ -453,7 +453,7 @@ export class Runtime {
       if (!auth.account) { account.authRequired = true; return available }
       account.identity = auth.account.email ?? auth.account.type
       account.usageAccountKey = codexUsageAccountKey(auth)
-      account.capabilities = this.adapter(account.providerKind).capabilities
+      account.capabilities = { ...this.adapter(account.providerKind).capabilities, autoReview: codexAtLeast(rpc.version, CODEX_VERSION) }
       if (!codexAtLeast(rpc.version, MIN_CODEX_TURN_VERSION)) {
         account.error = `Codex ${rpc.version} can be inspected but managed turns require ${MIN_CODEX_TURN_VERSION} or later`
         return available
@@ -884,6 +884,8 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"
     const approvalPolicy = run.request.permission === "auto" || full ? "never" : "on-request"
+    const reviewer = run.request.permission === "auto-review" ? "auto_review" : "user"
+    if (reviewer === "auto_review" && !modern) throw new Error("This Codex runtime does not support Auto-review")
     const roots = run.workspaceRoots ?? [directory]
     const sandbox = plan ? "read-only" : full ? "danger-full-access" : "workspace-write"
     const settings = { ...(modern && { runtimeWorkspaceRoots: roots }), config: {
@@ -891,7 +893,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       ...(modern && { "features.request_permissions_tool": !plan && approvalPolicy === "on-request" }),
       ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
-      approvalPolicy, approvalsReviewer: "user", sandbox }
+      approvalPolicy, approvalsReviewer: reviewer, sandbox }
     const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null } }>(
       run.nativeThreadId ? "thread/resume" : "thread/start",
       run.nativeThreadId ? { ...settings, threadId: run.nativeThreadId, excludeTurns: true } : { ...settings, ephemeral: false },
@@ -916,7 +918,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       ...(modern ? { runtimeWorkspaceRoots: roots, environments: [{ environmentId: "local", cwd: directory, runtimeWorkspaceRoots: roots }] } : { effort: run.request.reasoningEffort }),
       threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [...(context.text ? [{ type: "text", text: context.text }] : []), { type: "text", text: (context.text ? "Current user message:\n" : "") + agentProjectPrompt(run.request.prompt) }, ...attachments, ...skillInputs], model,
       serviceTierForTurn: run.request.serviceTier,
-      approvalPolicy, approvalsReviewer: "user",
+      approvalPolicy, approvalsReviewer: reviewer,
       sandboxPolicy: plan ? { type: "readOnly", networkAccess: false } : full ? { type: "dangerFullAccess" } : { type: "workspaceWrite", writableRoots: roots, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
       ...(modern && { collaborationMode: { mode: plan ? "plan" : "default", settings: { model, reasoning_effort: run.request.reasoningEffort, developer_instructions: null } } }),
     })
@@ -1073,8 +1075,14 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     if (frame.id !== undefined && frame.method) {
       if (!["item/commandExecution/requestApproval", "item/fileChange/requestApproval", codexPermissionRequest, "item/tool/requestUserInput"].includes(frame.method)) { void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
       const approval: PendingApproval = { id: randomUUID(), rpcId: frame.id, accountId, runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName, method: frame.method, details: JSON.stringify(p, null, 2), questions: frame.method === "item/tool/requestUserInput" ? p.questions as Approval["questions"] : undefined }
+      if (frame.method === "item/commandExecution/requestApproval") {
+        approval.options = commandApprovalChoices(p).map(({ id, label }) => ({ id, label }))
+      } else if (frame.method === "item/fileChange/requestApproval" && typeof p.grantRoot === "string" && p.grantRoot) {
+        approval.options = [{ id: "cancel", label: "Cancel turn" }, { id: "decline", label: "Decline" },
+          { id: "accept", label: "Allow once" }, { id: "acceptForSession", label: "Allow for this session" }]
+      }
       if (frame.method === codexPermissionRequest && (run.stopRequested || run.state !== "running" ||
-        (run.nativeTurnId && run.nativeTurnId !== p.turnId) || run.request.mode !== "build" || (run.request.permission ?? "ask") !== "ask")) {
+        (run.nativeTurnId && run.nativeTurnId !== p.turnId) || run.request.mode !== "build" || !["ask", "auto-review"].includes(run.request.permission ?? "ask"))) {
         if (run.state === "running" && !run.stopRequested && run.nativeTurnId === p.turnId) {
           recordApprovalActivity(run, approval, "denied by mode")
           this.persist(run, frame)
@@ -1165,6 +1173,10 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
         if (q.options?.some(option => option.id !== undefined) && ((!q.multiple && answers.length !== 1) || new Set(answers).size !== answers.length || answers.some(a => !q.options!.some(option => option.id === a)))) throw new Error("Select the offered answers")
       }
       response = { answers: input.answers }
+    } else if (approval.method === "item/commandExecution/requestApproval") {
+      const choice = commandApprovalChoices(JSON.parse(approval.details)).find(option => option.id === input.decision)
+      if (!choice) throw new Error("Choose a decision offered for this command")
+      response = { decision: choice.decision }
     } else {
       if (!(approval.options ? ["cancel", ...approval.options.map(option => option.id)] : ["accept", "decline", "cancel"]).includes(input.decision ?? "")) throw new Error("Invalid approval decision")
       response = { decision: input.decision }
