@@ -1,6 +1,6 @@
 import { participantLabel } from "@/shared/runtime"
 import { Fragment, memo, useContext, useMemo } from "react"
-import { AlertCircleIcon, CommandLineIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, CommandLineIcon, HelpCircleIcon } from "@hugeicons/core-free-icons"
 import type { ComponentProps, ReactNode } from "react"
 import { PlanMessage, proposedPlans } from "./PlanView"
 import { MessageFiles, MessageText, messageAttachments } from "./MessageText"
@@ -19,6 +19,7 @@ import { HeliosMark } from "@/components/HeliosMark"
 import { SessionTime } from "@/features/Sessions"
 import type { TranscriptPart, WorkspaceRunner } from "@/shared/runner"
 import type { Turn } from "@/features/Sessions"
+import type { ApprovalActivity } from "@/features/Hub/pendingApprovals"
 
 function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "tool" }>) {
   const trailing = status && <span className="text-xs">{status === "inProgress" ? "Running" : status}</span>
@@ -88,12 +89,14 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   </Message>
 })
 
-export function ConversationTimeline({ turns, running, sourceChat, planDecision, editFrom, readAttachment, agent = "codex", monochrome = false }: { turns: Turn[]; running: boolean; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string) => void; readAttachment?: WorkspaceRunner["readAttachment"]; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
+export function ConversationTimeline({ turns, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, agent = "codex", monochrome = false }: { turns: Turn[]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string) => void; readAttachment?: WorkspaceRunner["readAttachment"]; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
   return (
     <section aria-label="Conversation" className="thread-messages">
       {turns.map((turn, index) => {
         const active = turn.runState ? ["starting", "running"].includes(turn.runState) : running && index === turns.length - 1
-        const hasResponse = turn.parts.length > 0 || active || turn.stopped || turn.error
+        const request = approvalActivity?.approval.runId === turn.id ? approvalActivity : undefined
+        const waiting = request && !request.sending
+        const hasResponse = turn.parts.length > 0 || active || request || turn.stopped || turn.error
         return <Fragment key={turn.id}>
           {turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {index > 0 && <AgentIcon agent={turns[index - 1].providerKind ?? "codex"} size={12} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
           {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
@@ -106,9 +109,11 @@ export function ConversationTimeline({ turns, running, sourceChat, planDecision,
                 {turn.steers.map(steer => <li key={steer.id}><span className="font-medium">{steer.state === "accepted" ? "Live follow-up" : steer.state === "sending" ? "Sending follow-up" : "Follow-up delivery uncertain"}</span><p className="whitespace-pre-wrap wrap-anywhere">{steer.prompt}</p></li>)}
               </ul>}
               <ResponseParts parts={turn.parts} planDecision={index === turns.length - 1 ? planDecision : undefined} />
-              {active && <div className="flex min-w-0 items-start gap-1 text-sm text-muted-foreground" role="status">
-                <span className="shrink-0"><HeliosMark cubesOnly size={22} decorative loading monochrome={monochrome} /></span>
-                <span className="wrap-anywhere">{turnActivity(turn)}</span>
+              {(active || request) && <div className="flex min-w-0 items-start gap-1 text-sm text-muted-foreground" role="status">
+                <span className="grid size-[22px] shrink-0 place-items-center">
+                  {waiting ? <Icon icon={HelpCircleIcon} size={15} /> : <HeliosMark cubesOnly size={22} decorative loading monochrome={monochrome} />}
+                </span>
+                <span className="wrap-anywhere">{request?.sending ? "Sending response…" : waiting ? request.approval.questions ? "Waiting for your answer" : "Waiting for approval" : turnActivity(turn)}</span>
               </div>}
               {turn.stopped && <span className="text-xs text-muted-foreground">Stopped</span>}
               {turn.error && <Alert variant="destructive">

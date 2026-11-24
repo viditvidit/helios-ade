@@ -17,6 +17,7 @@ import { RemoteImportSettings } from "./RemoteImportSettings"
 import { ImportSettings } from "./ImportSettings"
 import { HubClient } from "./client"
 import { RuntimeRequests, RuntimeSettings, useRuntimeControls } from "./RuntimeControls"
+import { PendingApprovals } from "./pendingApprovals"
 
 const managedHubPort = 1422
 
@@ -106,5 +107,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
         <RemoteImportSettings client={client} state={state} restore={restore} lock={setBusy} />
       </> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to import conversations.</p>,
     })} />
-  return client ? <WorkspaceAccessContext.Provider value={client.workspace}>{desktop}</WorkspaceAccessContext.Provider> : desktop
+  return client ? <WorkspaceAccessContext.Provider value={client.workspace}>
+    <PendingApprovals.Provider value={controls.pendingApprovals}>{desktop}</PendingApprovals.Provider>
+  </WorkspaceAccessContext.Provider> : desktop
 }

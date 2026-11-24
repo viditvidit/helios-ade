@@ -1,6 +1,6 @@
 # Workbench
 
-[`index.ts`](index.ts) exposes [Workbench](Workbench.tsx) and supporting workspace controls. The workbench opens files, Git changes, plans, browser previews, and side chats in tabs. Files browses and searches every registered local and SSH folder and shows the active worktree. [ProjectRoots](projectRoots.ts) shares root identity and access with the composer. File tabs keep their computer and root when paths overlap. Git uses the selected checkout.
+[`index.ts`](index.ts) exposes [Workbench](Workbench.tsx) and supporting workspace controls. The workbench opens files, Git changes, plans, browser previews, and side chats in tabs. Files browses and searches every registered local and SSH folder and shows the active worktree. [ProjectRoots](projectRoots.ts) shares root identity and access with the composer. File tabs keep their computer and root when paths overlap. Git uses the selected checkout. Changes moves each file between Staged and Unstaged as soon as you click. Index writes run serially, and the next Git status read confirms the result. Each file’s index control becomes available again after confirmation or failure. Changes shows status read failures beside its refresh control. Failed Git actions use the desktop toast.
 
 A relative link in a Markdown preview opens a file from the original root in a Workbench tab. Heading fragments scroll to the destination section.
 

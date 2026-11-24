@@ -17,12 +17,14 @@ export type ProviderCapabilities = { readOnlyPlan?: boolean; nativeChatOperation
 export type SteerRequest = { id: string; runId: string; prompt: string }
 export type RunSteer = { id: string; prompt: string; state: "sending" | "accepted" | "uncertain" }
 export type ApprovalAnswer = { id: string; decision?: string; answers?: Record<string, { answers: string[] }> }
+export const codexPermissionRequest = "item/permissions/requestApproval"
 
 export type RunRequest = { id: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
 export type RunState = "starting" | "running" | "completed" | "interrupted" | "failed" | "uncertain"
 export type RunView = { projectDirectory?: string; modelId?: string; branch?: string; runtimeHostId?: string; hostId?: string; executionDirectory?: string; assignmentId?: string; sideChat?: true; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; agentMode?: string; state: RunState; turn: SavedTurn; sequence: number }
 export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; providerKind?: ProviderKind; options?: { id: string; label: string }[]; questions?: { id: string; question: string; isSecret?: boolean; multiple?: boolean; options?: { id?: string; label: string; description?: string }[] | null }[] }
 export type QueuedRun = { id: string; threadId: string; prompt: string; state: "waiting" | "ready" | "held"; reason?: string }
+export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { id: string; action: "edit"; prompt: string }
 export type RuntimeView = { runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[] }
 export type AgentLogin = { verificationUrl?: string; userCode?: string; needsCode?: boolean; loopback?: boolean }
 export type LoginStatus = { state: "pending" | "connected" | "ended" }
@@ -35,7 +37,7 @@ export function delegationHoldsChat(task: Pick<import("./delegation.js").Delegat
   return task.state === "queued" || task.state === "preparing" || activeRun(task.state) || task.continuation === "ready" || task.continuation === "held"
 }
 
-export type NativeItem = { childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; aggregatedOutput?: string; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; query?: string | null }[] }
+export type NativeItem = { childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; exitCode?: number | null; aggregatedOutput?: string | null; error?: { message: string } | null; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; query?: string | null }[] }
 export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
 
 function activityTitle(item: NativeItem): string {
@@ -68,9 +70,13 @@ function itemPart(item: NativeItem): TranscriptPart | undefined {
   if (item.type === "agentMessage") return { type: "text", text: item.text ?? "", ...(item.phase === "commentary" ? { phase: "commentary" } : {}) }
   if (item.type === "plan" && typeof item.text === "string" && item.text.trim()) return { type: "text", text: proposedPlanText(item.text) }
   if (item.type === "reasoning" && Array.isArray(item.summary)) return { type: "text", text: item.summary.filter(s => typeof s === "string").join("\n\n"), phase: "reasoning" }
-  if (["commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"].includes(item.type)) return {
+  if (item.type === "commandExecution" && typeof item.exitCode === "number") return {
+    type: "tool", name: item.command ?? "Command", status: item.exitCode !== 0 ? "failed" : item.status ?? "completed",
+    output: [`Exit code ${item.exitCode}`, item.aggregatedOutput].filter(Boolean).join("\n"),
+  }
+  if (["approval", "commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"].includes(item.type)) return {
     type: "tool", name: item.command ?? item.tool ?? item.type, status: item.status ?? "completed",
-    output: item.aggregatedOutput ?? (item.result !== undefined ? JSON.stringify(item.result) : item.changes !== undefined ? JSON.stringify(item.changes) : ""),
+    output: item.aggregatedOutput ?? item.error?.message ?? (item.result != null ? JSON.stringify(item.result) : item.changes !== undefined ? JSON.stringify(item.changes) : ""),
     ...(item.status === "inProgress" ? { activity: activityTitle(item) } : {}),
   }
 }

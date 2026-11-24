@@ -1,5 +1,5 @@
 import { HoverCard } from "radix-ui"
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react"
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type PointerEvent, type ReactElement } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { SessionTime, sideChatParent, type Project, type Session } from "@/features/Sessions"
@@ -33,12 +33,22 @@ export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenCh
   children: ReactElement; project: Project; session: Session; lastChatRun?: WorkspaceRunner["lastChatRun"]
 }) {
   const row = useRef<HTMLAnchorElement>(null)
+  const card = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
+  const closePreview = useEffectEvent(() => {
+    if (open) onOpenChange(false)
+  })
   useEffect(() => {
     if (!row.current) return
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting))
+    const observer = new IntersectionObserver(([entry]) => {
+      setVisible(entry.isIntersecting)
+      if (!entry.isIntersecting) closePreview()
+    })
     observer.observe(row.current)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      closePreview()
+    }
   }, [])
   const run = lastChatRun?.(session.id)
   const source = session.importInfo
@@ -75,10 +85,33 @@ export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenCh
 
   const gitRows = Array.from(queries, ([key, query]) => <ChatGitRows key={key} query={query} mentioned={mentioned} visible={open} />)
 
-  return <HoverCard.Root open={open} onOpenChange={onOpenChange} openDelay={0}>
-    <HoverCard.Trigger asChild ref={row}>{children}</HoverCard.Trigger>
-    <HoverCard.Portal><HoverCard.Content side="right" align="start" sideOffset={8} className="chat-hover-card z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
-      <div className="grid max-h-[min(24rem,var(--radix-hover-card-content-available-height))] min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 overflow-x-hidden overflow-y-auto">
+  function containsTarget(target: EventTarget | null) {
+    return target instanceof Node && (row.current?.contains(target) || card.current?.contains(target))
+  }
+
+  // Radix can keep a HoverCard open after a text selection or pointer press.
+  function enter(event: PointerEvent) {
+    event.preventDefault()
+    if (event.pointerType !== "touch") onOpenChange(true)
+  }
+
+  function leave(event: PointerEvent) {
+    event.preventDefault()
+    if (event.pointerType !== "touch" && !containsTarget(event.relatedTarget)) onOpenChange(false)
+  }
+
+  return <HoverCard.Root open={open} onOpenChange={onOpenChange}>
+    <HoverCard.Trigger asChild ref={row} onPointerEnter={enter} onPointerLeave={leave}
+      onFocus={event => {
+        event.preventDefault()
+        if (event.target.matches(":focus-visible")) onOpenChange(true)
+      }} onBlur={event => {
+        event.preventDefault()
+        if (!containsTarget(event.relatedTarget) && !row.current?.matches(":hover") && !card.current?.matches(":hover")) onOpenChange(false)
+      }}>{children}</HoverCard.Trigger>
+    <HoverCard.Portal><HoverCard.Content ref={card} onPointerEnter={enter} onPointerLeave={leave}
+      side="right" align="start" sideOffset={8} className="chat-hover-card z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
+      <div className="grid max-h-[min(24rem,var(--radix-hover-card-content-available-height))] min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain">
         <div className="flex min-w-0 items-center gap-2">
           <span className="chat-hover-title min-w-0 flex-1 overflow-hidden whitespace-nowrap">{session.title}</span>
           {device && <span title={device} aria-label={device} role="img"><DeviceIcon kind={device === "This computer" ? "laptop" : "computer"} /></span>}

@@ -5,7 +5,7 @@ import { deviceWorkspace } from "./deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
 import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
-import type { Catalog, RunView, RuntimeView } from "@/shared/runtime"
+import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView } from "@/shared/runtime"
 import { activeRun, CATALOG_VERSION } from "@/shared/runtime"
 import { resolveReasoningEffort, type Model, type WorkspaceRunner } from "@/shared/runner"
 import { projectKey, type DesktopState } from "../Sessions/workspaceState"
@@ -301,12 +301,15 @@ export class HubClient implements WorkspaceRunner {
     try {
       const cursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
       const update = await this.api<RuntimeView>(`/runtime?after=${cursor}`)
+      for (const [id, state] of this.approvalResponses) {
+        if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
+      }
       this.applyRuntime(update)
       this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
-    finally { this.polling = false; for (const listener of this.listeners) listener(this.runtime.runs) }
+    finally { this.polling = false; this.notifyRuntimeListeners() }
   }
-  private applyRuntime(update: RuntimeView) {
+  private applyRuntime(update: Pick<RuntimeView, "runs"> & Partial<RuntimeView>) {
     const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
     const completedAccounts = new Set<string>()
     for (const run of update.runs) {
@@ -320,6 +323,23 @@ export class HubClient implements WorkspaceRunner {
     this.runtime = { ...this.runtime, ...update, runs: [...runs.values()] }
     if (completedAccounts.size) this.usage.afterResponses(completedAccounts)
   }
+  private notifyRuntimeListeners() {
+    for (const listener of this.listeners) listener(this.runtime.runs)
+  }
+  private approvalResponses = new Map<string, "sending" | "sent">()
+  approvalResponse(id: string) { return this.approvalResponses.get(id) }
+  async answerApproval(input: ApprovalAnswer) {
+    if (this.approvalResponses.has(input.id)) return
+    this.approvalResponses.set(input.id, "sending")
+    this.notifyRuntimeListeners()
+    try {
+      await this.api("/answer", input)
+      this.approvalResponses.set(input.id, "sent")
+    } catch (error) {
+      this.approvalResponses.delete(input.id)
+      throw error
+    } finally { this.notifyRuntimeListeners() }
+  }
   subscribe = (listener: (runs: RunView[]) => void) => {
     this.listeners.add(listener)
     if (!this.poll) { void this.refreshRuntime(); this.poll = setInterval(() => void this.refreshRuntime(), 1000) }
@@ -327,6 +347,10 @@ export class HubClient implements WorkspaceRunner {
   }
   queueFollowUp: NonNullable<WorkspaceRunner["queueFollowUp"]> = async (id, runId, prompt) => {
     await this.api("/runs/queue", { id, runId, prompt })
+    await this.refreshRuntime()
+  }
+  async changeQueuedFollowUp(input: QueuedRunAction) {
+    await this.api("/runs/queue/action", input)
     await this.refreshRuntime()
   }
   steer: NonNullable<WorkspaceRunner["steer"]> = async input => { await this.api("/steer", input); await this.refreshRuntime() }
@@ -345,7 +369,7 @@ export class HubClient implements WorkspaceRunner {
     const serviceTier = model?.supportsFast && request.fast !== undefined ? request.fast ? "priority" : "default" : undefined
     const input = { id: request.turnId, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
     const view = await this.api<RuntimeView>("/runs", input)
-    this.applyRuntime(view)
+    this.applyRuntime({ runs: view.runs })
     return new Promise<void>((resolve, reject) => {
       const receive = (runs: RunView[]) => {
         const run = runs.find(r => r.id === input.id)

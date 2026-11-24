@@ -1,4 +1,4 @@
-import type { TerminalRoutes } from "@/features/Terminal/TerminalPane"
+import type { TerminalTabs } from "@/features/Terminal/TerminalPane"
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { invoke, isTauri } from "@tauri-apps/api/core"
@@ -9,6 +9,7 @@ import { Icon } from "@/components/ui/icon"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { useSourceChat } from "@/features/Hub/useSourceChat"
+import { PendingApprovals } from "@/features/Hub/pendingApprovals"
 import { SideChatPane } from "@/features/Hub/SideChatPane"
 import { CreateProjectDialog, ProjectFoldersDialog, type ProjectFolderClient } from "@/features/Hub/ProjectFoldersDialog"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -20,7 +21,7 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { SettingsPage, type SettingsPanels } from "@/features/Settings/SettingsPage"
 import { ProjectRenameDialog } from "@/features/Settings/ProjectRenameDialog"
 import type { SettingsSection } from "@/features/Settings/sections"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
 import { closeBrowser, discardBrowser, useWorkingTree, workingTreeChangeCount } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
@@ -85,7 +86,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [folderRefresh, setFolderRefresh] = useState(0)
   const projectSave = useRef<{ next: Project; previous?: Project; resolve: () => void; reject: (error: unknown) => void }>(undefined)
   const projectReturnFocus = useRef<HTMLElement>(null)
-  const terminalRoutes = useRef(new Map<string, TerminalRoutes>())
+  const terminalsByChat = useRef(new Map<string, TerminalTabs>())
   const [terminalDocks, setTerminalDocks] = useState<ReadonlySet<string>>(new Set())
   const [opening, setOpening] = useState(false)
   const [folderError, setFolderError] = useState("")
@@ -94,6 +95,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const expiringChats = useRef(new Set<string>())
   const inflight = useRef(new Map<string, AbortController>())
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
+  const pendingApprovals = useContext(PendingApprovals)
 
   useEffect(() => runner?.subscribe?.(runs => {
     setRunning(new Set(runs.filter(r => !r.assignmentId && activeRun(r.state)).map(r => r.threadId)))
@@ -166,9 +168,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const checkoutComputer = useMemo<WorkspaceComputer | undefined>(() => {
     if (!selectedHostId || !directory) return
     const row = rows?.find(computer => computer.id === selectedHostId) ?? chosen
-    const folders = row?.folders ?? projectFolders.filter(folder => folder.hostId === selectedHostId).map(folder => folder.directory)
-    const folder = selectedFolder ?? folders[0]
     const local = selectedHostId === "local"
+    const registered = projectFolders.filter(folder => folder.hostId === selectedHostId).map(folder => folder.directory)
+    const folders = local ? registered : [...new Set([...registered, ...row?.folders ?? []])]
+    const folder = selectedFolder ?? folders[0]
     return { id: selectedHostId, kind: local ? "local" : "device", name: row?.name ?? (local ? "This computer" : runner?.computerName?.(selectedHostId) ?? selectedHostId),
       directory: folder ?? "", projectFolder: folder, projectDirectory: directory, projectId, folders,
       available: (row?.available ?? local) && !!folder && folders.includes(folder) }
@@ -193,8 +196,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
   const terminal = activeId ? terminalDocks.has(activeId) : false
-  const routes = useMemo(() => activeId ? terminalRoutes.current.get(activeId) ?? new Map() : new Map(), [activeId])
-  useEffect(() => { if (activeId) terminalRoutes.current.set(activeId, routes) }, [activeId, routes])
+  const terminalTabs = useMemo<TerminalTabs>(() => {
+    const saved = activeId ? terminalsByChat.current.get(activeId) : undefined
+    return saved?.nextId ? saved : { nextId: activeId ?? uid() }
+  }, [activeId])
+  useEffect(() => { if (activeId) terminalsByChat.current.set(activeId, terminalTabs) }, [activeId, terminalTabs])
   const inheritedWorkspace = useWorkspaceAccess()
   const localFolder = checkoutComputer?.kind === "local" ? checkoutComputer.projectFolder : undefined
   const offlineWorkspace = useMemo(() => localFolder && directory && localFolder !== directory
@@ -238,10 +244,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const workspace = unavailableWorkspace ?? runner?.workspaceFor?.(session?.id ?? "", parentParticipant, session?.modelId, sideComputer) ?? offlineWorkspace ?? inheritedWorkspace
   const workingTree = useWorkingTree(follow && !sideComputer ? undefined : directory, workspace)
   const reviewChat = relatedChats.find(chat => chat.id === reviewChatId)
-  const reviewWorkspace = reviewChat && workspace
-  const reviewTree = useWorkingTree(reviewChat ? directory : undefined, reviewWorkspace ?? workspace)
   const hasChanges = workingTreeChangeCount(workingTree.data, session?.files ?? []) > 0
-  const gitError = workingTree.actionError ?? (isTauri() ? workingTree.error : undefined)
   const { refresh: refreshWorkingTree } = workingTree
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "helios:projects", panelIds: sidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
@@ -525,8 +528,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   function removeChat(ownerId: string, id: string) {
     inflight.current.get(id)?.abort()
     inflight.current.delete(id)
-    const shells = [...terminalRoutes.current.get(id)?.values() ?? []].flatMap(group => group.shells)
-    terminalRoutes.current.delete(id)
+    const shells = terminalsByChat.current.get(id)?.group?.shells ?? []
+    terminalsByChat.current.delete(id)
     setTerminalDocks((docks) => new Set([...docks].filter((sessionId) => sessionId !== id)))
     setDesktop((state) => editProject(state, ownerId, (current) => deleteSession(current, id)))
 
@@ -729,13 +732,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       <AlertDescription>Restart Helios to close any remaining preview or terminal.</AlertDescription>
       <Button variant="ghost" size="xs" className="w-fit" onClick={() => setCleanupError(false)}>Dismiss</Button>
     </Alert>}
-    {gitError && <Alert variant="destructive" className="desktop-alert">
-      <Icon icon={Alert02Icon} /><AlertTitle>{workingTree.actionError ? "Git action failed" : "Couldn’t read Git status"}</AlertTitle>
-      <AlertDescription className="whitespace-pre-line wrap-anywhere">{gitError}</AlertDescription>
-      <Button variant="ghost" size="xs" className="w-fit" onClick={workingTree.actionError ? workingTree.dismissError : refreshWorkingTree}>
-        {workingTree.actionError ? "Dismiss" : "Retry"}
-      </Button>
-    </Alert>}
   </>
 
   return (
@@ -751,6 +747,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         computerSelector={<ComputerSelector projectId={projectId ?? ""} label={workspace.label(directory ?? "")} selected={computer} list={runner?.computers ?? (async () => checkoutComputer ? [checkoutComputer] : [])}
           workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />}
         workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
+        processing={project?.sessions.some(chat => {
+          const request = pendingApprovals.get(chat.id)
+          return running.has(chat.id) && (!request || request.sending)
+        }) ?? false}
         loading={connecting || opening || source.loading}
         terminal={terminal} nativeOverlay={nativeOverlay}
         sideChats={relatedChats} openSideChat={selectSession} onSideChatAction={chatAction}
@@ -809,8 +809,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session.id)}
                       loading={connecting || opening || source.loading}
-                      sidePane={sidePane} terminal={terminal} terminalRoutes={routes} workingTree={workingTree}
-                       workbenchReview={reviewChat && reviewWorkspace ? { files: reviewChat.files, workspace: reviewWorkspace, workingTree: reviewTree } : undefined}
+                      sidePane={sidePane} terminal={terminal} terminalTabs={terminalTabs} workingTree={workingTree}
+                      reviewFiles={reviewChat?.files}
                       sideChats={relatedChats}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
                       renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} runner={runner} computer={sideComputer}

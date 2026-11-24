@@ -7,7 +7,7 @@ import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import type { Approval } from "@/shared/runtime"
+import type { Approval, ApprovalAnswer } from "@/shared/runtime"
 
 hljs.registerLanguage("bash", bash)
 
@@ -26,7 +26,7 @@ export function isCursorPermission(approval: Approval) {
   return approval.providerKind === "cursor" && approval.method === "session/request_permission"
 }
 
-export function AcpApprovalCard({ approval, answer }: { approval: Approval; answer: (body: unknown) => Promise<void> }) {
+export function AcpApprovalCard({ approval, answer }: { approval: Approval; answer: (body: ApprovalAnswer) => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const fields = requestFields(approval.details)
