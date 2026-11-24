@@ -74,6 +74,8 @@ Each harness owns its native sessions and provider execution. The hub owns manag
 
 Read the [hub README](hub/README.md) before changing execution, account routing, storage, recovery, or SSH packaging.
 
+Keep runtime recovery available for paired devices whose service is down. Bundle hub runtime dependencies with the SSH and macOS releases.
+
 ## UI rules
 
 - Show the files changed by a completed turn in a separate card beneath its reply. Show aggregate additions and deletions in the collapsed header and omit dividers between the header and file rows. Label partial counts when some file totals are unavailable. Place each delegation between its originating turn’s model details and response. Fade the single-line message when it overflows. Vertically center status, elapsed time, and available line totals. Highlight the entire card on hover and align Stop to the right of the agent and computer row. Open the child in the right-hand workbench on its recorded checkout for details. Use recorded turn changes or provider edit records. Keep checkout-wide Git status in Changes.

@@ -83,4 +83,6 @@ Choose the device in **Settings → Agents**, then choose **Sign in**. Helios op
 
 **Settings → Updates** checks the device runtime against your local hub build. If an update is blocked, finish the listed activity or choose **Stop processes and update…**. Confirming interrupts active Helios agent runs and ends Helios terminal jobs on that device, including foreground programs. Older devices may report only that work is active. Helios identifies terminals owned by the paired service and checks device health again before replacement. Resolve pending sign-ins, installations and uncertain operations if the update remains blocked. A reachable SSH computer can serve files while its agent runtime needs an update.
 
+For a paired device whose Helios service is down, choose **Recover runtime**. Helios uses SSH to check whether it can start the bundled runtime with the device’s existing state. If the machine itself is suspended, resume it with its hosting provider first.
+
 The same page offers Helios-managed Codex builds on devices and managed Antigravity releases on computers with a managed Antigravity installation or account. Select the install or update action under the computer that owns the agent. Rebuild the desktop and bundled hub locally.
