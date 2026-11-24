@@ -12,7 +12,7 @@ This feature supplies the connection, agent, import, device, and project panels 
 
 [AcpApprovalCard](AcpApprovalCard.tsx) shows Cursor permission requests above the composer. It shows the tool’s command or action first and keeps the provider’s payload under **Technical details**. The buttons use the choices supplied by Cursor.
 
-Codex approval requests use the same floating card and terminal-styled, syntax-highlighted command preview in main and side chats. The card identifies the computer and directory for direct project commands. Approval actions remain tied to their originating run. [Runtime requests](RuntimeControls.tsx) also displays the hub’s saved follow-ups and sends edit, delete, and resume actions back to the hub.
+Codex approval requests use the same floating card and terminal-styled, syntax-highlighted command preview in main and side chats. The card identifies the computer and directory for direct project commands. Approval actions remain tied to their originating run. Each chat shows one request at a time and advances as soon as you submit a response. A failed response returns the request when it is still pending. [Runtime requests](RuntimeControls.tsx) also displays the hub’s saved follow-ups and sends edit, delete, and resume actions back to the hub.
 
 The runtime client looks up enabled Codex skills for the composer and sends native goal, compaction, and review requests through the ordinary run queue. Fast uses the selected model’s advertised service tier. The runtime client also supplies saved ACP command lists for the selected account, chat, and checkout when switching agents.
 

@@ -9,6 +9,7 @@ import { Icon } from "@/components/ui/icon"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { useSourceChat } from "@/features/Hub/useSourceChat"
+import { PendingApprovals } from "@/features/Hub/pendingApprovals"
 import { SideChatPane } from "@/features/Hub/SideChatPane"
 import { CreateProjectDialog, ProjectFoldersDialog, type ProjectFolderClient } from "@/features/Hub/ProjectFoldersDialog"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -20,7 +21,7 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { SettingsPage, type SettingsPanels } from "@/features/Settings/SettingsPage"
 import { ProjectRenameDialog } from "@/features/Settings/ProjectRenameDialog"
 import type { SettingsSection } from "@/features/Settings/sections"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
 import { closeBrowser, discardBrowser, useWorkingTree, workingTreeChangeCount } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
@@ -94,6 +95,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const expiringChats = useRef(new Set<string>())
   const inflight = useRef(new Map<string, AbortController>())
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
+  const pendingApprovals = useContext(PendingApprovals)
 
   useEffect(() => runner?.subscribe?.(runs => {
     setRunning(new Set(runs.filter(r => !r.assignmentId && activeRun(r.state)).map(r => r.threadId)))
@@ -747,6 +749,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         computerSelector={<ComputerSelector projectId={projectId ?? ""} label={workspace.label(directory ?? "")} selected={computer} list={runner?.computers ?? (async () => checkoutComputer ? [checkoutComputer] : [])}
           workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />}
         workingTree={workingTree} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
+        processing={project?.sessions.some(chat => {
+          const request = pendingApprovals.get(chat.id)
+          return running.has(chat.id) && (!request || request.sending)
+        }) ?? false}
         loading={connecting || opening || source.loading}
         terminal={terminal} nativeOverlay={nativeOverlay}
         sideChats={relatedChats} openSideChat={selectSession} onSideChatAction={chatAction}
