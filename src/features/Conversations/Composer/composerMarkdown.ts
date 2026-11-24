@@ -1,3 +1,4 @@
+import syntax from "@/shared/highlightCode.module.css"
 import { guessCodeLanguage, highlightCode, type CodeNode } from "@/shared/highlightCode"
 import { codeBodyEnd, codeFences } from "@/shared/codeFences"
 
@@ -5,7 +6,7 @@ import { codeBodyEnd, codeFences } from "@/shared/codeFences"
 // always use Markdown source, while the composer displays the formatted content.
 function marker(text: string) {
   const span = document.createElement("span")
-  span.className = "composer-markdown-marker"
+  span.className = "text-[length:0px] leading-none"
   span.textContent = text
   return span
 }
@@ -23,7 +24,8 @@ function renderCodeToken(node: CodeNode): Node {
 
 function fenceMarker(text: string) {
   const span = marker(text)
-  span.className = "composer-code-fence"
+  span.className = "hidden"
+  span.dataset.codeFence = ""
   return span
 }
 
@@ -41,7 +43,8 @@ export function composerMarkdown(text: string, lineStart = true): DocumentFragme
     if (!fence.closed && text[fence.bodyStart - 1] !== "\n" && fence.bodyStart === fence.end) continue
     fragment.append(inlineMarkdown(text.slice(offset, fence.start), offset === 0 ? lineStart : text[offset - 1] === "\n"))
     const block = document.createElement("span")
-    block.className = "composer-code"
+    block.dataset.codeBlock = ""
+    block.className = `block min-h-[1.5em] my-[3px] rounded-md bg-muted px-2 py-1.5 font-mono text-[length:12px]/[1.6] whitespace-break-spaces ${syntax.syntax}`
     const end = codeBodyEnd(text, fence)
     const code = text.slice(fence.bodyStart, end)
     const tokens = highlightCode(code, fence.language || guessCodeLanguage(code))
@@ -74,7 +77,8 @@ function inlineMarkdown(text: string, lineStart: boolean): DocumentFragment {
       span.className = heading ? "font-semibold text-[1.1em]" : "border-l-2 border-border pl-2 text-muted-foreground"
       span.append(marker(token.slice(0, prefix)), inlineMarkdown(token.slice(prefix), false))
     } else if (list) {
-      span.className = "composer-list-marker"
+      span.className = "inline-block min-w-[1em] text-muted-foreground data-[bullet=true]:after:content-['•']"
+      span.dataset.listMarker = ""
       const bullet = /[-+*] $/.test(token)
       span.dataset.bullet = bullet ? "true" : "false"
       const prefix = token.slice(0, -1)

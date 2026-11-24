@@ -3,12 +3,12 @@ import type { ComponentProps } from "react"
 import { ArrowLeft01Icon, ArrowRight01Icon, CommandLineIcon, ComputerIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
-import { FileTypeIcon } from "@/features/Workbench/FileTypeIcon"
-import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { FileTypeIcon } from "@/features/Workbench"
+import { useWorkspaceAccess } from "@/features/Hub"
 import { composerArrow, PromptEditor } from "./PromptEditor"
 import { projectName } from "@/features/Sessions"
-import { ProjectRoots, sameFileRoot } from "@/features/Workbench/projectRoots"
-import type { FileRoot } from "@/features/Sessions/workspaceState"
+import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
+import type { FileRoot } from "@/features/Sessions"
 import { projectReferenceToken } from "@/shared/projectReference"
 import type { Skill, WorkspaceRunner } from "@/shared/runner"
 import type { WorkspaceComputer } from "@/shared/hosts"
@@ -139,7 +139,7 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
     ...(slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline) &&
       command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
       label: "/" + command.name, path: "", detail: command.description,
-      icon: <Icon icon={command.native ? CubeIcon : CommandLineIcon} size={14} data-mention-kind={command.native ? "skill" : undefined} />,
+      icon: <Icon icon={command.native ? CubeIcon : CommandLineIcon} size={14} className={command.native ? "text-(--skill-mention)" : undefined} />,
       token: (command.native ? "/$" : "/") + command.name, select: command.select,
       selectInline: commandSlash ? undefined : command.selectInline,
     })) : []),
@@ -152,7 +152,7 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
         .filter(skill => skill.name.toLowerCase().includes((slash?.[1] ?? "").toLowerCase())).slice(0, 12).map(skill => {
         const separator = skill.name.lastIndexOf(":")
         return { label: skill.name.slice(separator + 1), author: separator > 0 ? skill.name.slice(0, separator) : undefined,
-          path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} data-mention-kind="skill" />, token: "$" + skill.name }
+          path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name }
       }) : []),
     ...(mention ? matchingPaths : []).map(({ path, directory, root }) => ({
       label: matchLabel({ path, root, directory }), path,
@@ -233,8 +233,8 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
   }
 
   return <>
-    {trigger && <div className="prompt-mentions">
-      {within && <div className="prompt-mention-location">
+    {trigger && <div className="absolute inset-x-0 bottom-[calc(100%+4px)] z-10 max-h-[min(240px,32vh)] overflow-auto overscroll-contain rounded-[16px] border bg-popover p-1 text-popover-foreground">
+      {within && <div className="sticky -top-1 z-1 flex items-center gap-2 bg-popover px-1 py-0.5">
         <IconButton label="Back to previous folder or search" title="Back (←)" size="icon-xs" tabIndex={-1}
           onPointerDown={event => event.preventDefault()} onClick={leaveFolder}><Icon icon={ArrowLeft01Icon} className="translate-y-px" /></IconButton>
         <span className="truncate text-xs font-semibold" title={within.root ? `${project?.nameFor(within.root)} · ${within.root.directory}/${within.path}` : within.path}>
@@ -244,29 +244,30 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
       <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, and device mentions"}>
         {options.map((option, position) => <div
           id={`${id}-${position}`} key={option.token} ref={index === position ? selectedOption : undefined}
+          className="flex items-center justify-between gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent [&>svg]:shrink-0 [&>img]:shrink-0 [&>button]:shrink-0"
           role="option" aria-selected={index === position}
           aria-keyshortcuts={option.folder ? "ArrowRight" : undefined}
           aria-description={option.folder ? `${option.title ?? option.path}. Press Right Arrow to browse this folder.` : option.title ?? (option.path || undefined)}
           onPointerDown={event => event.preventDefault()}
           onMouseEnter={() => setActive(position)} onClick={() => insert(option)}>
           {option.icon}
-          <span className="prompt-mention-label">
+          <span className="grid min-w-0 flex-1">
             <span className="flex min-w-0 items-baseline gap-2">
               <span className="min-w-0 truncate">{option.label}</span>
-              {option.author && <small className="truncate">{option.author}</small>}
+              {option.author && <small className="truncate text-[length:11px] text-muted-foreground">{option.author}</small>}
             </span>
-            {!mention && <small className="truncate">{option.detail}</small>}
-            {option.path.includes("/") && <small className="truncate">{option.path.slice(0, option.path.lastIndexOf("/"))}</small>}
+            {!mention && <small className="truncate text-[length:11px] text-muted-foreground">{option.detail}</small>}
+            {option.path.includes("/") && <small className="truncate text-[length:11px] text-muted-foreground">{option.path.slice(0, option.path.lastIndexOf("/"))}</small>}
           </span>
-          {mention && <small className="truncate" title={option.title ?? option.detail}>{option.detail}</small>}
+          {mention && <small className="min-w-0 max-w-[45%] truncate text-[length:11px] text-muted-foreground" title={option.title ?? option.detail}>{option.detail}</small>}
           {option.folder && <IconButton label={`Browse ${option.label}`} title={`Browse ${option.label} (→)`} size="icon-xs" tabIndex={-1}
             onClick={event => { event.stopPropagation(); enterFolder(option.folder!) }}><Icon icon={ArrowRight01Icon} /></IconButton>}
         </div>)}
       </div>
-      {browsing && Boolean(result?.errors) && <p role="status">{within ? "Couldn’t open this folder." : "Some folders couldn’t be searched."}</p>}
-      {showDevices && listing?.error && <p role="status">Couldn’t load devices. Close and reopen mentions to retry.</p>}
-      {wantSkills && skillList?.error && <p role="status">Couldn’t load skills. Close and reopen the list to retry.</p>}
-      {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantSkills && skillList?.error) && <p role="status">
+      {browsing && Boolean(result?.errors) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">{within ? "Couldn’t open this folder." : "Some folders couldn’t be searched."}</p>}
+      {showDevices && listing?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load devices. Close and reopen mentions to retry.</p>}
+      {wantSkills && skillList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load skills. Close and reopen the list to retry.</p>}
+      {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantSkills && skillList?.error) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">
         {(browsing && (!result || result.pending > 0)) || (showDevices && !listing) || (wantSkills && !skillList) ? "Searching…" : within ? "No visible files or folders" : "No matches"}
       </p>}
     </div>}

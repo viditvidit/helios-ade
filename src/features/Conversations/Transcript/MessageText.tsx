@@ -1,3 +1,4 @@
+import { MarkdownSurface } from "@/components/MarkdownSurface"
 import { BubbleChatIcon } from "@hugeicons/core-free-icons"
 import { WebLink } from "@/components/WebLink"
 import { Children, createContext, memo, useContext } from "react"
@@ -6,11 +7,11 @@ import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Icon } from "@/components/ui/icon"
 import { isRasterImageData } from "@/shared/chatImages"
-import { ChatImage, isImagePath } from "./ChatImage"
+import { ChatImage, isImagePath } from "../Attachments/ChatImage"
 import { MessageCode } from "./MessageCode"
-import { PromptTokenLabel } from "./PromptTokenLabel"
-import { promptTokens, type PromptToken } from "./promptTokens"
-import { ProjectRoots, sameFileRoot } from "@/features/Workbench/projectRoots"
+import { PromptTokenLabel } from "../Composer/PromptTokenLabel"
+import { promptTokens, type PromptToken } from "../Composer/promptTokens"
+import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
 import type { Root } from "mdast"
 
 function mentionLinks() {
@@ -70,7 +71,7 @@ function FileMention({ path }: { path: string }) {
   const target = files && fileTarget(path, files.directory)
   const mention: PromptToken = { kind: "file", name: path.replaceAll("\\", "/"), token: path, start: 0 }
   const label = <PromptTokenLabel mention={mention} />
-  return target && files ? <button type="button" className="file-mention text-left hover:underline focus-visible:underline"
+  return target && files ? <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline"
     onClick={() => files.open(target.path, target.directory)} aria-label={`Preview ${path}`}>{label}</button> : label
 }
 
@@ -83,7 +84,7 @@ function InlineMention({ mention }: { mention: PromptToken }) {
     const label = <PromptTokenLabel mention={mention} computerName={computerName} />
     if (!root || !project) return label
     const folder = mention.kind === "folder"
-    return <button type="button" className="file-mention text-left hover:underline focus-visible:underline"
+    return <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline"
       aria-label={`${folder ? "Reveal" : "Preview"} ${mention.name} on ${project.nameFor(root)}`}
       onClick={() => folder ? project.reveal(root, reference.path) : project.open(root, reference.path)}>{label}</button>
   }
@@ -186,8 +187,8 @@ const markdownComponents: Components = {
 const transformUrl = (url: string, key: string) =>
   (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:"))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
 
-export const MessageText = memo(function MessageText({ text }: { text: string }) {
-  return <div className="message-markdown">
+export const MessageText = memo(function MessageText({ text, inBubble }: { text: string; inBubble?: boolean }) {
+  return <MarkdownSurface className={inBubble ? "[&>:first-child]:mt-0! [&>:last-child]:mb-0!" : undefined}>
     <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={markdownComponents}>{text}</Markdown>
-  </div>
+  </MarkdownSurface>
 })

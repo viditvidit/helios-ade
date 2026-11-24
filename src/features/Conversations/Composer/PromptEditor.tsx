@@ -86,7 +86,7 @@ function placeCaret(editor: HTMLElement, offset: number) {
   if (!selection) return
   const locate = (parent: Node): boolean => {
     for (const [index, node] of Array.from(parent.childNodes).entries()) {
-      if (node instanceof HTMLElement && node.classList.contains("composer-code-fence")) {
+      if (node instanceof HTMLElement && node.hasAttribute("data-code-fence")) {
         offset = Math.max(0, offset - (node.textContent?.length ?? 0))
         continue
       }
@@ -97,7 +97,7 @@ function placeCaret(editor: HTMLElement, offset: number) {
         }
         continue
       }
-      if (node instanceof HTMLElement && node.classList.contains("composer-list-marker")) {
+      if (node instanceof HTMLElement && node.hasAttribute("data-list-marker")) {
         offset = Math.max(0, offset - (node.textContent?.length ?? 0))
         continue
       }
@@ -106,7 +106,7 @@ function placeCaret(editor: HTMLElement, offset: number) {
         offset -= node.dataset.token.length
       } else if (node instanceof Text) {
         const next = node.nextSibling
-        const skipBoundary = next instanceof HTMLElement && (next.classList.contains("composer-list-marker") || next.hasAttribute("data-code-caret"))
+        const skipBoundary = next instanceof HTMLElement && (next.hasAttribute("data-list-marker") || next.hasAttribute("data-code-caret"))
         if (offset < node.length || (offset === node.length && !skipBoundary)) {
           selection.collapse(node, offset)
           return true
@@ -187,7 +187,7 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
     }
     const tail = composerMarkdown(value.slice(offset), offset === 0 || value[offset - 1] === "\n")
     if (value.endsWith("\n")) {
-      const endsAfterCode = tail.lastElementChild?.classList.contains("composer-code") && tail.lastChild?.textContent === ""
+      const endsAfterCode = tail.lastElementChild?.hasAttribute("data-code-block") && tail.lastChild?.textContent === ""
       tail.append(endsAfterCode ? composerCaret() : document.createElement("br"))
     }
     nodes.push(tail)
@@ -472,7 +472,7 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
   return <>
     <div {...props} ref={field} role="textbox" aria-multiline="true" aria-readonly={readOnly || undefined}
       aria-placeholder={placeholder} data-placeholder={placeholder} data-empty={!value || undefined} tabIndex={0}
-      className="composer-input" contentEditable={readOnly ? false : "plaintext-only"}
+      className="block min-h-[45px] max-h-[27vh] w-full overflow-y-auto rounded-t-[17px] rounded-b-[5px] px-3 pt-2 pb-[3px] text-[length:14px] whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-[color-mix(in_srgb,var(--muted-foreground)_82%,var(--card))] data-empty:before:content-[attr(data-placeholder)]" contentEditable={readOnly ? false : "plaintext-only"}
       onInput={event => {
         if (!composing.current) input(event.currentTarget, event.nativeEvent as InputEvent)
       }}
