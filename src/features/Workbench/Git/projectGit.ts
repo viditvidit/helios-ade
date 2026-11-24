@@ -1,6 +1,6 @@
 import type { WorkspaceAccess } from "@/shared/hosts"
-import type { FileRoot } from "@/features/Sessions/workspaceState"
-import { fileRootKey } from "./projectRoots"
+import type { FileRoot } from "@/features/Sessions"
+import { fileRootKey } from "../projectRoots"
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import type { Change } from "@/shared/runner"
 

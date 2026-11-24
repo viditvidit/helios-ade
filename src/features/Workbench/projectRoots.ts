@@ -1,5 +1,5 @@
 import { createContext } from "react"
-import type { FileRoot } from "@/features/Sessions/workspaceState"
+import type { FileRoot } from "@/features/Sessions"
 import type { WorkspaceAccess } from "@/shared/hosts"
 
 export const sameFileRoot = (left?: FileRoot, right?: FileRoot) =>

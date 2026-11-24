@@ -1,5 +1,5 @@
 import { Search01Icon } from "@hugeicons/core-free-icons"
-import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { useWorkspaceAccess } from "@/features/Hub"
 import { useEffect, useRef, useState } from "react"
 import { Icon } from "@/components/ui/icon"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
@@ -45,13 +45,13 @@ export function ProjectSearchInput({ target, query, setQuery }: {
   const input = useRef<HTMLInputElement>(null)
   const { scope } = parseProjectSearch(query)
   const label = scope === "names" ? `Search ${target}` : `Search contents of ${target}`
-  return <div className="project-search">
-    <InputGroup className="project-search-field">
+  return <div className="px-3">
+    <InputGroup className="h-[30px] border-border/30 bg-card transition-none dark:bg-card">
       <InputGroupAddon><Icon icon={Search01Icon} size={14} /></InputGroupAddon>
-      <InputGroupInput ref={input} type="search" aria-label={label} placeholder={`Search ${target}…`}
+      <InputGroupInput className="appearance-none text-[length:12px] text-foreground shadow-none transition-none" ref={input} type="search" aria-label={label} placeholder={`Search ${target}…`}
         value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
       {scope === "names" && <InputGroupAddon align="inline-end">
-        <InputGroupButton className="project-search-command" aria-label="Search file contents" onClick={() => {
+        <InputGroupButton className="font-mono text-[length:11px]/[1.4] text-muted-foreground" aria-label="Search file contents" onClick={() => {
           setQuery(contentsCommand + " " + query.trimStart())
           input.current?.focus()
         }}>{contentsCommand}</InputGroupButton>

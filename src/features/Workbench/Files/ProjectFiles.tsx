@@ -1,6 +1,6 @@
-import { FileViewKey, useWorkbenchViewState } from "./useWorkbenchViewState"
+import { FileViewKey, useWorkbenchViewState } from "../useWorkbenchViewState"
 import { ArrowRight01Icon, ReloadIcon, TextWrapIcon } from "@hugeicons/core-free-icons"
-import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { useReducedMotion } from "motion/react"
 import { lazy, Suspense, useContext, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -13,24 +13,25 @@ import {
 import { FileTypeIcon, fileType } from "./FileTypeIcon"
 import { FileFind } from "./FileFind"
 import { DiffSource, useFileDiff } from "./FileDiff"
-import { workingTreeFileRevision } from "./Changes"
-import type { GitChanges } from "./projectGit"
+import { workingTreeFileRevision } from "../Git/Changes"
+import type { GitChanges } from "../Git/projectGit"
 import type { Change } from "@/shared/runner"
-import { useProjectRead } from "./useProjectRead"
-import type { TextPreview } from "./useProjectRead"
+import { useProjectRead } from "../useProjectRead"
+import type { TextPreview } from "../useProjectRead"
 import type { SourceMatch } from "./CodeLines"
 import { IconButton } from "@/components/IconButton"
 import type { WorkspaceAccess } from "@/shared/hosts"
-import type { FileRoot } from "@/features/Sessions/workspaceState"
+import type { FileRoot } from "@/features/Sessions"
 import { projectName } from "@/features/Sessions"
 import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./ProjectSearch"
-import { ChatImage, isImagePath } from "@/features/Conversations/ChatImage"
-import { fileRootKey, ProjectRoots, sameFileRoot } from "./projectRoots"
+import { ChatImage, isImagePath } from "@/features/Conversations"
+import { fileRootKey, ProjectRoots, sameFileRoot } from "../projectRoots"
 
 const FileSource = lazy(() => import("./FileSource").then(({ FileSource }) => ({ default: FileSource })))
 const FileMarkdown = lazy(() => import("./FileSource").then(({ FileMarkdown }) => ({ default: FileMarkdown })))
 
 type FileList = { entries: { name: string; directory: boolean; ignored?: boolean }[]; truncated: boolean }
+const folderContentClass = "invisible grid grid-rows-[0fr] opacity-0 data-expanded:visible data-expanded:grid-rows-[1fr] data-expanded:opacity-100 motion-safe:[transition:grid-template-rows_180ms_cubic-bezier(.2,0,0,1),opacity_140ms_ease-out,visibility_0s_180ms] motion-safe:data-expanded:delay-0"
 
 export function ProjectFile({ tabId, active, directory, path, status, readStatus, report, staged, refreshKey, fragment, openFile }: {
   tabId: string; active: boolean; directory: string; path: string; status?: GitChanges; readStatus?: boolean; report?: Change; staged?: true; refreshKey: number; fragment?: string; openFile: (path: string, fragment?: string) => void
@@ -51,14 +52,14 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
   const markdown = type.grammar === "markdown"
   const showPreview = markdown && preview && !showDiff
   const searchText = showDiff ? diffSource.view?.text ?? "" : data?.text ?? ""
-  const loading = <p className="inspector-note" role="status">Opening file…</p>
+  const loading = <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening file…</p>
 
   return <>
-    <div className="inspector-toolbar file-toolbar">
-      <FileTypeIcon path={path} /><span className="truncate">{path}</span>
-      {revision && <Button type="button" variant="ghost" size="xs" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>}
-      {markdown && !showDiff && <Button type="button" variant="ghost" size="xs" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>}
-      <IconButton label="Wrap lines" title="Wrap lines" size="icon-xs" aria-pressed={!showPreview && wrap} disabled={!searchText} onClick={() => {
+    <div className="flex min-h-[38px] items-center gap-[7px] px-3 text-[12px] text-muted-foreground flex-wrap py-[3px]">
+      <FileTypeIcon path={path} /><span className="flex-[1_1_5rem] truncate text-foreground">{path}</span>
+      {revision && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>}
+      {markdown && !showDiff && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>}
+      <IconButton label="Wrap lines" title="Wrap lines" size="icon-xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={!showPreview && wrap} disabled={!searchText} onClick={() => {
         if (showPreview) setPreview(false)
         setWrap(showPreview || !wrap)
       }}><Icon icon={TextWrapIcon} /></IconButton>
@@ -68,51 +69,53 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
         if (showDiff) diffSource.refresh()
       }}><Icon icon={ReloadIcon} /></IconButton>
     </div>
-    <FileViewKey.Provider value={active ? tabId : undefined}><div className="file-viewer">
-      {showDiff ? <DiffSource {...diffSource} grammar={type.grammar} wrap={wrap} match={match} />
+    <FileViewKey.Provider value={active ? tabId : undefined}><div className="mx-1.5 mb-1.5 flex min-h-0 min-w-0 flex-auto flex-col overflow-clip rounded-md bg-background">
+      {showDiff ? <DiffSource viewer {...diffSource} grammar={type.grammar} wrap={wrap} match={match} />
         : image ? <div className="overflow-auto p-4"><ChatImage key={`${refreshKey}:${previewRevision}`} directory={directory} source={path} alt={path} /></div>
-        : error ? <p role="alert" className="inspector-note">{error}</p>
+        : error ? <p role="alert" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">{error}</p>
         : !data ? loading
-        : data.text === null ? <p className="inspector-note">Text preview is unavailable for this file.</p>
-        : !data.text ? <p className="inspector-note">Empty file.</p>
+        : data.text === null ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Text preview is unavailable for this file.</p>
+        : !data.text ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Empty file.</p>
         : <Suspense fallback={loading}>{showPreview
             ? <FileMarkdown text={data.text} path={path} fragment={fragment} openFile={openFile} />
             : <FileSource text={data.text} grammar={type.grammar} wrap={wrap} match={match} />}
           </Suspense>}
-      {!showDiff && data?.truncated && <p className="inspector-note">Showing the first 128 KB.</p>}
+      {!showDiff && data?.truncated && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Showing the first 128 KB.</p>}
     </div></FileViewKey.Provider>
   </>
 }
 
-function ProjectBranch({ directory, folder = "", level = 0, openFile }: {
-  directory: string; folder?: string; level?: number; openFile: (path: string) => void
+function ProjectBranch({ directory, folder = "", level = 0, openFile, expanded }: {
+  directory: string; folder?: string; level?: number; openFile: (path: string) => void; expanded: ReadonlySet<string>
 }) {
   const { data, error, refresh } = useProjectRead<FileList>("project_files", directory, folder)
   const noteStyle = { paddingInlineStart: `min(${12 + level * 14}px, 35%)` }
 
   return <>
-    {error ? <div className="inspector-note" style={noteStyle}>
+    {error ? <div className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" style={noteStyle}>
       <p role="alert" className="text-destructive">{error}</p>
       <Button variant="ghost" size="xs" onClick={refresh}>Try again</Button>
     </div> : data ? <>
       {data.entries.map((entry) => {
         const path = folder ? `${folder}/${entry.name}` : entry.name
         return <TreeNode key={path} nodeId={path} level={level}>
-          <TreeNodeTrigger className="project-tree-row" data-hidden={entry.ignored || (entry.directory && entry.name.startsWith(".")) || undefined} hasChildren={entry.directory}
+          <TreeNodeTrigger className="rounded-md data-[hidden]:[&:not(:hover,:focus-visible)]:text-[color-mix(in_srgb,var(--muted-foreground)_84%,var(--sidebar))] data-[hidden]:[&:not(:hover,:focus-visible)>span]:text-inherit" data-hidden={entry.ignored || (entry.directory && entry.name.startsWith(".")) || undefined} hasChildren={entry.directory}
             onClick={entry.directory ? undefined : () => openFile(path)}>
             <TreeExpander hasChildren={entry.directory} className="text-muted-foreground" />
             <TreeIcon hasChildren={entry.directory} className="text-muted-foreground" icon={entry.directory ? undefined : <FileTypeIcon path={path} />} />
             <TreeLabel>{entry.name}</TreeLabel>
           </TreeNodeTrigger>
-          {entry.directory && <TreeNodeContent hasChildren>
-            <ProjectBranch directory={directory} folder={path} level={level + 1} openFile={openFile} />
+          {entry.directory && <TreeNodeContent hasChildren className={folderContentClass} data-expanded={expanded.has(path) || undefined}>
+            <div className="min-h-0 overflow-hidden">
+              <ProjectBranch directory={directory} folder={path} level={level + 1} openFile={openFile} expanded={expanded} />
+            </div>
           </TreeNodeContent>}
         </TreeNode>
       })}
-      {!data.entries.length && <p className={folder ? "inspector-note" : "inspector-note workbench-empty"}
+      {!data.entries.length && <p className={folder ? "px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" : "px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive grid flex-1 place-content-center text-center"}
         style={folder ? noteStyle : undefined}>This folder is empty.</p>}
-      {data.truncated && <p className="inspector-note" style={noteStyle}>Showing up to 500 entries.</p>}
-    </> : <p className="inspector-note" style={noteStyle} role="status">Loading files…</p>}
+      {data.truncated && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" style={noteStyle}>Showing up to 500 entries.</p>}
+    </> : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" style={noteStyle} role="status">Loading files…</p>}
   </>
 }
 
@@ -127,11 +130,11 @@ export function ProjectFiles({ chatId, directory, roots, activeRoot, revealedFol
   useEffect(() => { if (revealedFolder) setQuery("") }, [revealedFolder])
   const searching = Boolean(parseProjectSearch(query).term)
   const grouped = roots.length > 1
-  return <div className="workbench-list-pane">
-    <div className="workbench-list-header pt-2">
+  return <div className="flex min-h-0 flex-[1_1_auto] flex-col">
+    <div className="shrink-0 pb-[7px] pt-2">
       <ProjectSearchInput target="project files" query={query} setQuery={setQuery} />
     </div>
-    <ScrollEdges label={searching ? "File search results" : "Project file tree"}>
+    <ScrollEdges sidebar fill label={searching ? "File search results" : "Project file tree"}>
       {(roots.length ? roots : [undefined]).map(root => {
         const key = root ? fileRootKey(root) : directory
         const access = root ? accessFor(root) : inherited
@@ -143,7 +146,7 @@ export function ProjectFiles({ chatId, directory, roots, activeRoot, revealedFol
             offline={Boolean(root && project?.offline(root))}
             reveal={sameFileRoot(root, revealedFolder?.root) ? revealedFolder : undefined}
             revisionKey={revision} openFile={path => openFile(path, root)} onRefresh={!root || current ? onRefresh : undefined} />
-            : <p className="inspector-note" role="alert">{root && projectName(root.directory)}{location && ` · ${location}`} is unavailable.</p>}
+            : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="alert">{root && projectName(root.directory)}{location && ` · ${location}`} is unavailable.</p>}
         </WorkspaceAccessContext.Provider>
       })}
     </ScrollEdges>
@@ -184,9 +187,9 @@ function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, l
 
   const showTree = !grouped || rootOpen
   return <section aria-label={location ? `${directory} on ${location}` : directory}>
-    <div className="change-group-header file-root-header">
+    <div className="mx-2 flex min-h-[30px] items-center rounded-md group/file-root hover:bg-accent focus-within:bg-accent">
       {grouped && !searching
-        ? <button type="button" className="change-group-toggle min-w-0" aria-expanded={rootOpen} title={directory} onClick={() => setRootOpen(!rootOpen)}>
+        ? <button type="button" className="group-hover/file-root:bg-transparent group-hover/file-root:text-foreground group-focus-within/file-root:bg-transparent group-focus-within/file-root:text-foreground flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-[inherit] px-[7px] text-start text-[12px] font-medium text-muted-foreground hover:text-foreground aria-expanded:[&>svg]:rotate-90" aria-expanded={rootOpen} title={directory} onClick={() => setRootOpen(!rootOpen)}>
             <Icon icon={ArrowRight01Icon} size={14} /><span className="truncate">{projectName(directory)}</span>
           </button>
         : <span className="flex-1 truncate px-2 text-xs" title={directory}>{projectName(directory)}</span>}
@@ -197,27 +200,27 @@ function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, l
       }}><Icon icon={ReloadIcon} /></IconButton>
     </div>
       {searching ? <>
-        {results.pending && <p role="status" className="inspector-note">Searching files…</p>}
-        {results.error && <p role="alert" className="inspector-note">{results.error}</p>}
+        {results.pending && <p role="status" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Searching files…</p>}
+        {results.error && <p role="alert" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">{results.error}</p>}
         {results.data && <>
-          {results.data.entries.length ? <ul className="inspector-list">
+          {results.data.entries.length ? <ul className="px-2 pt-0.5 pb-2">
             {results.data.entries.map(({ path, line, excerpt }) => <li key={path}>
-              <Button variant="ghost" className="file-search-result" size="sm" title={path} onClick={() => openFile(path)}>
+              <Button variant="ghost" className="h-auto min-h-8 w-full min-w-0 justify-start gap-[7px] py-[5px] text-start font-normal focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" size="sm" title={path} onClick={() => openFile(path)}>
                 <FileTypeIcon path={path} />
-                <span>
+                <span className="grid min-w-0 grid-cols-1">
                   <span className="truncate">{path}{line === null ? "" : `:${line}`}</span>
-                  {excerpt && <span className="truncate">{excerpt}</span>}
+                  {excerpt && <span className="truncate font-mono text-[length:11px]/[1.5] text-muted-foreground">{excerpt}</span>}
                 </span>
               </Button>
             </li>)}
-          </ul> : <p role="status" className="inspector-note">No matching files.</p>}
-          {results.data.limited && <p className="inspector-note">Search was limited by project or file size. Try a more specific query or use Find in an open file.</p>}
+          </ul> : <p role="status" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">No matching files.</p>}
+          {results.data.limited && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Search was limited by project or file size. Try a more specific query or use Find in an open file.</p>}
         </>}
       </> : showTree && <>
-        <TreeProvider className="project-tree" showLines={false} indent={14} animateExpand={!reduceMotion}
+        <TreeProvider className="flex flex-1 flex-col" showLines={false} indent={14} animateExpand={!reduceMotion}
           selectable={false} expandedIds={expanded} onExpandedChange={setExpanded}>
-          <TreeView role="group" aria-label="Project files" className="project-tree-list px-1.5 py-0.5">
-            <ProjectBranch key={`${revision}:${revisionKey}`} directory={directory} openFile={openFile} />
+          <TreeView role="group" aria-label="Project files" className="flex flex-1 flex-col px-1.5 py-0.5">
+            <ProjectBranch key={`${revision}:${revisionKey}`} directory={directory} openFile={openFile} expanded={expanded} />
           </TreeView>
         </TreeProvider>
       </>}

@@ -11,12 +11,17 @@ import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
 import { projectName } from "@/features/Sessions"
-import { fileRootKey } from "./projectRoots"
+import { fileRootKey } from "../projectRoots"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import type { GitBranches, WorkingTree } from "./projectGit"
-import { useProjectRead } from "./useProjectRead"
+import { useProjectRead } from "../useProjectRead"
 
 import { prIcons, prColor } from "./pullRequestStatus"
+
+const noteClass = "px-2 py-1 text-[length:12px] wrap-anywhere text-muted-foreground [&[role=alert]]:text-destructive"
+const branchAction = "text-muted-foreground disabled:bg-transparent disabled:opacity-55"
+const remoteAction = "flex-[1_0_68px] px-1 disabled:bg-transparent disabled:opacity-55"
+const deleteAction = "hover:enabled:bg-(--destructive-background) hover:enabled:text-destructive focus-visible:enabled:bg-(--destructive-background) focus-visible:enabled:text-destructive"
 
 const remoteActions = [
   { kind: "fetch", label: "Fetch", icon: ReloadIcon, success: "Fetched remotes." },
@@ -127,13 +132,13 @@ export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boo
     }
   }}>
     <Popover.Trigger asChild>
-      <Button type="button" variant="ghost" size="sm" className="titlebar-git" aria-label={`Git, ${label}`}>
-        {branch && !detached && states.has(branch) ? <><Icon icon={prIcons[states.get(branch)!]} className={prColor(states.get(branch))} /><span className="truncate">{label}</span></> : <WorkspaceBranch branch={label} />}
+      <Button type="button" variant="ghost" size="sm" className="h-[26px] min-w-0 flex-[0_1_auto] rounded-full px-2 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]" aria-label={`Git, ${label}`}>
+        {branch && !detached && states.has(branch) ? <><Icon icon={prIcons[states.get(branch)!]} className={prColor(states.get(branch))} /><span className="truncate">{label}</span></> : <WorkspaceBranch variant="detail" branch={label} />}
         <Icon icon={ArrowDown01Icon} size={12} />
       </Button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content side="top" align="start" sideOffset={5} className="git-menu" data-slot="git-menu" aria-label="Git"
+      <Popover.Content side="top" align="start" sideOffset={5} className="z-50 max-h-(--radix-popover-content-available-height) w-[min(328px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl border bg-popover p-[5px] text-popover-foreground shadow-[0_6px_24px_rgb(0_0_0/.14)] outline-none" data-slot="git-menu" aria-label="Git"
         onEscapeKeyDown={(event) => {
           if (!form) return
           event.preventDefault()
@@ -150,44 +155,46 @@ export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boo
         </div> : <>
           {repositories.length > 1 && <Button size="xs" variant="ghost" onClick={() => setTarget(undefined)}>{projectName(selected.root.directory)} · Change repository</Button>}
         <Command shouldFilter={false} label="Find or create a branch" className="h-auto bg-transparent p-0">
-          <CommandInput ref={searchInput} autoFocus placeholder="Find or create a branch…" value={query} onValueChange={setQuery}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-              if (offerCreate && matchingGroups.every(({ names }) => !names.length)) {
-                event.preventDefault()
-                void createBranch()
-              }
-            }} />
+          <div className="[--radius:14px]">
+            <CommandInput ref={searchInput} autoFocus placeholder="Find or create a branch…" value={query} onValueChange={setQuery}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+                if (offerCreate && matchingGroups.every(({ names }) => !names.length)) {
+                  event.preventDefault()
+                  void createBranch()
+                }
+              }} />
+          </div>
           <CommandList className="mt-1 max-h-[min(16rem,45vh)] px-1">
-            {offerCreate && <CommandItem value="create-branch" className="git-menu-option font-medium" data-action="create"
+            {offerCreate && <CommandItem value="create-branch" className="min-h-[30px] rounded-xl font-medium" data-action="create"
               disabled={busy || running} onSelect={() => void createBranch()}>
-              <Icon icon={Add01Icon} />
+              <Icon icon={Add01Icon} className="text-(--success)" />
               <span className="min-w-0 flex-1 truncate">Create branch “{name}”</span>
-              <CommandShortcut aria-hidden="true"><Kbd>Enter</Kbd></CommandShortcut>
+              <CommandShortcut className="invisible group-data-selected/command-item:visible" aria-hidden="true"><Kbd>Enter</Kbd></CommandShortcut>
             </CommandItem>}
-            {branches.error ? <p className="git-menu-note" role="alert">{branches.error}</p>
-              : !branches.data ? <p className="git-menu-note" role="status">Loading branches…</p>
+            {branches.error ? <p className={noteClass} role="alert">{branches.error}</p>
+              : !branches.data ? <p className={noteClass} role="status">Loading branches…</p>
               : !offerCreate && <CommandEmpty className="py-3 text-muted-foreground">No branches to switch to.</CommandEmpty>}
             {matchingGroups.map(({ title, names, remote }) => names.length > 0 && <CommandGroup key={title} heading={title} className="px-0">
               {names.map((name) => {
                 const pr = remote ? (name.startsWith("origin/") ? states.get(name.slice(7)) : undefined) : states.get(name)
                 const current = !remote && !detached && name === branch
                 const protectedBranch = !remote && isProtected(name)
-                return <div key={name} role="presentation" className="git-branch-row">
+                return <div key={name} role="presentation" className="flex min-w-0 items-center gap-0.5 rounded-xl pe-[3px] focus-within:bg-muted has-[[data-selected=true]]:bg-muted">
                   <CommandItem value={`${title} ${name}`} data-checked={current || undefined}
-                    className="git-menu-option" data-pr={pr} title={pr ? `${name} · ${pr} pull request` : name} disabled={busy || running || current} onSelect={() => void switchBranch(name, remote)}>
-                    {pr ? <Icon icon={prIcons[pr]} /> : <WorkspaceBranch branch="" />}
+                    className="min-h-[30px] min-w-0 flex-1 rounded-xl bg-transparent data-selected:bg-transparent data-[checked=true]:opacity-100" title={pr ? `${name} · ${pr} pull request` : name} disabled={busy || running || current} onSelect={() => void switchBranch(name, remote)}>
+                    {pr ? <Icon icon={prIcons[pr]} className={prColor(pr)} /> : <WorkspaceBranch branch="" />}
                     {pr && <span className="sr-only">{pr} pull request</span>}
                     <span className="truncate">{name}</span>
                     {current && <span className="sr-only">Current branch</span>}
                     {protectedBranch && <span className="sr-only">Protected branch</span>}
                   </CommandItem>
-                  {!remote && !protectedBranch && <div className="git-branch-controls" onKeyDown={(event) => event.stopPropagation()}>
-                    <IconButton size="icon-xs" label={`Rename branch ${name}`}
+                  {!remote && !protectedBranch && <div className="flex shrink-0 gap-0.5" onKeyDown={(event) => event.stopPropagation()}>
+                    <IconButton className={branchAction} size="icon-xs" label={`Rename branch ${name}`}
                       disabled={busy || running} onClick={() => openForm({ kind: "rename", name })}>
                       <Icon icon={Edit03Icon} size={14} />
                     </IconButton>
-                    <IconButton size="icon-xs" label={`Delete branch ${name}`}
+                    <IconButton className={`${branchAction} ${deleteAction}`} size="icon-xs" label={`Delete branch ${name}`}
                       data-action="delete" disabled={busy || running || current} onClick={() => openForm({ kind: "delete", name })}>
                       <Icon icon={Delete02Icon} size={14} />
                     </IconButton>
@@ -197,38 +204,38 @@ export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boo
             </CommandGroup>)}
           </CommandList>
         </Command>
-        {running && <p className="git-menu-note">Branch changes are paused while a session runs.</p>}
-        <div className="git-menu-footer" role="group" aria-label="Git actions">
-          {data?.has_staged && <Button type="button" variant="ghost" size="xs" data-action="commit" disabled={busy}
+        {running && <p className={noteClass}>Branch changes are paused while a session runs.</p>}
+        <div className="flex flex-wrap gap-1 p-1" role="group" aria-label="Git actions">
+          {data?.has_staged && <Button type="button" variant="ghost" size="xs" className={remoteAction} data-action="commit" disabled={busy}
             aria-label="Commit staged changes" aria-expanded={commitOpen} aria-controls={commitOpen ? formId : undefined}
             onClick={() => commitOpen ? closeForm() : openForm({ kind: "commit" })}>
-            <Icon icon={GitCommitHorizontalIcon} size={15} />Commit
+            <Icon icon={GitCommitHorizontalIcon} size={15} className="text-(--success)" />Commit
           </Button>}
-          {remoteActions.map(({ kind, label, icon, success }) => <Button key={kind} type="button" variant="ghost" size="xs" data-action={kind}
+          {remoteActions.map(({ kind, label, icon, success }) => <Button key={kind} type="button" variant="ghost" size="xs" className={remoteAction} data-action={kind}
             disabled={busy || !branches.data?.has_remote || (kind !== "fetch" && (detached || !branch)) || (kind === "pull" && running)}
             onClick={async () => {
               setNotice("")
               if (await selected?.act({ kind })) setNotice(success)
-            }}><Icon icon={icon} size={15} />{label}</Button>)}
+            }}><Icon icon={icon} size={15} className={kind === "pull" ? "text-(--syntax-name)" : kind === "push" ? "text-(--syntax-keyword)" : "text-muted-foreground"} />{label}</Button>)}
         </div>
-        {form && (!commitOpen || data?.has_staged) && <form key={form.kind === "commit" ? form.kind : `${form.kind}:${form.name}`} id={formId} className="git-menu-form" onSubmit={(event) => {
+        {form && (!commitOpen || data?.has_staged) && <form key={form.kind === "commit" ? form.kind : `${form.kind}:${form.name}`} id={formId} className="flex flex-wrap items-center gap-1.5 px-2 py-1" onSubmit={(event) => {
           event.preventDefault()
           void submitForm()
         }}>
           {form.kind === "delete" ? <>
-            <p className="git-delete-prompt">Delete local branch <strong>{form.name}</strong>?</p>
+            <p className="basis-full text-[length:12px] wrap-anywhere">Delete local branch <strong>{form.name}</strong>?</p>
             <Button autoFocus variant="ghost" size="xs" type="button" className="ml-auto" onClick={closeForm}>Cancel</Button>
-            <Button variant="destructive" data-action="delete" size="xs" type="submit" disabled={formDisabled}>Delete branch</Button>
+            <Button variant="destructive" className={`${deleteAction} enabled:text-destructive`} data-action="delete" size="xs" type="submit" disabled={formDisabled}>Delete branch</Button>
           </> : <>
-            <Input autoFocus aria-label={commitOpen ? "Commit message" : "New branch name"}
+            <Input className="h-[30px] flex-[1_1_130px] rounded-xl" autoFocus aria-label={commitOpen ? "Commit message" : "New branch name"}
               placeholder={commitOpen ? "Commit message" : "New branch name"} value={input}
               onFocus={commitOpen ? undefined : (event) => event.currentTarget.select()}
               onChange={(event) => setInput(event.currentTarget.value)} />
             <Button size="xs" type="submit" disabled={formDisabled}>{commitOpen ? "Commit staged" : "Rename branch"}</Button>
           </>}
         </form>}
-        {selected.actionError && <p className="git-menu-note whitespace-pre-line" role="alert">{selected.actionError}</p>}
-        {(busy || notice) && <p className="git-menu-note" role="status">{busy ? "Running Git…" : notice}</p>}
+        {selected.actionError && <p className={`${noteClass} whitespace-pre-line`} role="alert">{selected.actionError}</p>}
+        {(busy || notice) && <p className={noteClass} role="status">{busy ? "Running Git…" : notice}</p>}
         </>}
       </Popover.Content>
     </Popover.Portal>

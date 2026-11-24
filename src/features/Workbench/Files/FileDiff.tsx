@@ -1,8 +1,8 @@
 import { lazy, Suspense, useMemo } from "react"
 import { CodeLines } from "./CodeLines"
 import type { CodeLine, SourceMatch } from "./CodeLines"
-import { useProjectRead } from "./useProjectRead"
-import type { TextPreview } from "./useProjectRead"
+import { useProjectRead } from "../useProjectRead"
+import type { TextPreview } from "../useProjectRead"
 import { fileType } from "./FileTypeIcon"
 
 const HighlightedCodeLines = lazy(() => import("./FileSource").then(module => ({ default: module.HighlightedCodeLines })))
@@ -45,19 +45,19 @@ export function FileDiff({ directory, path, revision }: { directory: string; pat
   return <DiffSource {...useFileDiff(directory, path, revision)} grammar={fileType(path).grammar} />
 }
 
-export function DiffSource({ view, error, wrap = false, match, grammar }: {
-  view?: DiffView; error?: string; wrap?: boolean; match?: SourceMatch; grammar?: string
+export function DiffSource({ view, error, wrap = false, match, grammar, viewer }: {
+  viewer?: boolean; view?: DiffView; error?: string; wrap?: boolean; match?: SourceMatch; grammar?: string
 }) {
-  if (error) return <p className="inspector-note" role="alert">{error}</p>
-  if (!view) return <p className="inspector-note" role="status">Loading diff…</p>
-  const code = { lines: view.lines, className: "patch", label: view.label, wrap, match }
+  if (error) return <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="alert">{error}</p>
+  if (!view) return <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Loading diff…</p>
+  const code = { lines: view.lines, view: "diff" as const, viewer, label: view.label, wrap, match }
   return <>
     {view.lines.length
       ? grammar
         ? <Suspense fallback={<CodeLines {...code} />}><HighlightedCodeLines {...code} grammar={grammar} diff /></Suspense>
         : <CodeLines {...code} />
-      : <p className="inspector-note">{view.empty}</p>}
-    {view.notice && <p className="inspector-note">{view.notice}</p>}
+      : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">{view.empty}</p>}
+    {view.notice && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">{view.notice}</p>}
   </>
 }
 

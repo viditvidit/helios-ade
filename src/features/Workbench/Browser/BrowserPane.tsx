@@ -1,4 +1,4 @@
-import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { useWorkspaceAccess } from "@/features/Hub"
 import { resolveBrowserAddress } from "./browserAddress"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { invoke } from "@tauri-apps/api/core"
@@ -52,9 +52,9 @@ const overlaySelector = 'dialog[open], [data-slot="dialog-overlay"], [data-slot=
 function paneBounds(element: HTMLElement): Bounds | null {
   if (document.hidden || document.querySelector(overlaySelector)) return null
   const area = element.getBoundingClientRect()
-  const page = element.closest(".workbench-view")?.getBoundingClientRect()
-  const header = element.closest(".side-pane")?.querySelector(".workbench-heading")?.getBoundingClientRect()
-  const toolbar = element.closest(".browser-pane")?.querySelector(".browser-toolbar")?.getBoundingClientRect()
+  const page = element.closest('[data-slot="workbench-view"]')?.getBoundingClientRect()
+  const header = element.closest('[data-slot="workbench"]')?.querySelector('[data-slot="workbench-header"]')?.getBoundingClientRect()
+  const toolbar = element.closest('[data-slot="browser-pane"]')?.querySelector('[data-slot="browser-address"]')?.getBoundingClientRect()
   const left = Math.ceil(Math.max(0, area.left, page?.left ?? 0))
   const top = Math.ceil(Math.max(0, area.top + element.clientTop, page?.top ?? 0, header?.bottom ?? 0, toolbar?.bottom ?? 0))
   const width = Math.floor(Math.min(window.innerWidth, area.right, page?.right ?? window.innerWidth)) - left
@@ -75,18 +75,18 @@ function scopedBrowserTab(id: string, scope: string) {
 function BrowserAddress({ address, setAddress, navigate, onHistory, input }: {
   address: string; setAddress: (value: string) => void; navigate: () => void; onHistory?: (action: HistoryAction) => void; input?: Ref<HTMLInputElement>
 }) {
-  return <form className="browser-toolbar" aria-label="Browser address" onSubmit={event => {
+  return <form className={onHistory ? "flex min-h-[38px] shrink-0 items-center gap-1.5 px-[9px] py-0.5 max-[690px]:gap-[3px] max-[690px]:px-1.5" : "flex min-h-0 shrink-0 items-center gap-1.5"} data-slot="browser-address" aria-label="Browser address" onSubmit={event => {
     event.preventDefault()
     if (address.trim()) navigate()
   }}>
-    {onHistory && <div className="browser-history" role="group" aria-label="Page navigation">
-      <IconButton label="Back" title="Back" size="icon-xs" onClick={() => onHistory("back")}><Icon icon={ArrowLeft01Icon} /></IconButton>
-      <IconButton label="Forward" title="Forward" size="icon-xs" onClick={() => onHistory("forward")}><Icon icon={ArrowRight01Icon} /></IconButton>
-      <IconButton label="Refresh" title="Refresh" size="icon-xs" onClick={() => onHistory("reload")}><Icon icon={ReloadIcon} /></IconButton>
+    {onHistory && <div className="flex shrink-0 gap-0.5" role="group" aria-label="Page navigation">
+      <IconButton className="focus-visible:bg-accent" label="Back" title="Back" size="icon-xs" onClick={() => onHistory("back")}><Icon icon={ArrowLeft01Icon} /></IconButton>
+      <IconButton className="focus-visible:bg-accent" label="Forward" title="Forward" size="icon-xs" onClick={() => onHistory("forward")}><Icon icon={ArrowRight01Icon} /></IconButton>
+      <IconButton className="focus-visible:bg-accent" label="Refresh" title="Refresh" size="icon-xs" onClick={() => onHistory("reload")}><Icon icon={ReloadIcon} /></IconButton>
     </div>}
-    <InputGroup>
-      <InputGroupAddon><Icon icon={Globe02Icon} /></InputGroupAddon>
-      <InputGroupInput ref={input} aria-label="Browser address" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+    <InputGroup className={`h-7 min-w-0 flex-1 rounded-md border-0 bg-(--settings-surface) dark:bg-(--settings-surface) has-[input:focus-visible]:bg-accent! ${onHistory ? "" : "h-auto! min-h-11 rounded-2xl!"}`}>
+      <InputGroupAddon className={onHistory ? undefined : "ps-3"}><Icon icon={Globe02Icon} /></InputGroupAddon>
+      <InputGroupInput className={`placeholder:text-[color-mix(in_srgb,var(--muted-foreground)_82%,var(--card))] ${onHistory ? "text-[length:12px]" : "text-[length:14px]"}`} ref={input} aria-label="Browser address" autoCapitalize="none" autoCorrect="off" spellCheck={false}
         placeholder="Enter a URL" value={address} onChange={event => setAddress(event.currentTarget.value)} />
     </InputGroup>
     <Button type="submit" tabIndex={-1} className="sr-only">Open URL</Button>
@@ -258,17 +258,17 @@ function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: Browser
   }
 
   const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={navigate} onHistory={ready ? navigateHistory : undefined} />
-  const browserError = error && <Alert variant="destructive" className="pane-alert"><Icon icon={Alert02Icon} /><AlertTitle>Browser error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
+  const browserError = error && <Alert variant="destructive" className="mx-1.5 my-1 w-auto"><Icon icon={Alert02Icon} /><AlertTitle>Browser error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
 
   return (
-    <div className="browser-pane" data-start={!requested || undefined}>
-      {requested ? <>{addressBar}{browserError}</> : <div className="workbench-start">
+    <div className="flex min-h-full min-w-0 flex-[1_0_auto] flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)]" data-slot="browser-pane" data-start={!requested || undefined}>
+      {requested ? <>{addressBar}{browserError}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
         {browserError}
         {launcher}
       </div>}
-      <div className="browser-host" ref={host} hidden={!requested} data-open={ready || undefined}>
-        {!ready && requested && !error && <p className="inspector-note" role="status">Opening page…</p>}
+      <div className="min-h-[60px] flex-1 overflow-hidden bg-background data-open:border-t data-open:border-border/30" ref={host} hidden={!requested} data-open={ready || undefined}>
+        {!ready && requested && !error && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening page…</p>}
       </div>
     </div>
   )

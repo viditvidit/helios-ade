@@ -1,5 +1,5 @@
 import type { WorkspaceAccess } from "@/shared/hosts"
-import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { useWorkspaceAccess } from "@/features/Hub"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 export type TextPreview = { text: string | null; truncated: boolean }

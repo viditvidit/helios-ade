@@ -36,8 +36,8 @@ export function FileFind({ text, showSource, onMatch }: {
       <IconButton label="Find in file" size="icon-xs" disabled={!text}><Icon icon={Search01Icon} /></IconButton>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content data-slot="code-find" className="code-find" align="end" sideOffset={6} aria-label="Find in file">
-        <Input aria-label="Search file contents" placeholder="Find in file…" value={query} onChange={(event) => {
+      <Popover.Content data-slot="code-find" className="z-50 flex w-[335px] max-w-[calc(100vw-20px)] items-center gap-1 rounded-lg border bg-popover p-1.5" align="end" sideOffset={6} aria-label="Find in file">
+        <Input className="h-7 flex-1 border-border shadow-none transition-none" aria-label="Search file contents" placeholder="Find in file…" value={query} onChange={(event) => {
           setQuery(event.currentTarget.value)
           setIndex(0)
         }} onKeyDown={(event) => {
@@ -45,9 +45,9 @@ export function FileFind({ text, showSource, onMatch }: {
           event.preventDefault()
           step(event.shiftKey ? -1 : 1)
         }} />
-        <span role="status">{query && (matches.length ? (active + 1) + " of " + matches.length : "No matches")}</span>
-        <IconButton label="Previous match" disabled={!matches.length} onClick={() => step(-1)}><Icon icon={ArrowUp01Icon} /></IconButton>
-        <IconButton label="Next match" disabled={!matches.length} onClick={() => step(1)}><Icon icon={ArrowDown01Icon} /></IconButton>
+        <span className="shrink-0 px-1 text-[length:11px] text-muted-foreground tabular-nums" role="status">{query && (matches.length ? (active + 1) + " of " + matches.length : "No matches")}</span>
+        <IconButton className="rounded-md" label="Previous match" disabled={!matches.length} onClick={() => step(-1)}><Icon icon={ArrowUp01Icon} /></IconButton>
+        <IconButton className="rounded-md" label="Next match" disabled={!matches.length} onClick={() => step(1)}><Icon icon={ArrowDown01Icon} /></IconButton>
       </Popover.Content>
     </Popover.Portal>
   </Popover.Root>
