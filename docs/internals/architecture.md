@@ -43,7 +43,7 @@ Choosing a computer and registered folder sets the execution route for the next 
 | Participant and account | The participant keeps its owning account and native conversation inside the chat. | A Cursor diagnosis and a Codex follow-up appear in the same chat with separate participant identities. |
 | Run and turn | The run records a submission and execution route. Its turn is the prompt, reply, and activity shown in the chat. | A Linux run keeps its Linux account and directory after the workbench switches back to the Mac. |
 
-The workbench uses Tauri for local files, Git reads, and terminals. The connected desktop sends Git mutations and device workspace operations through the hub. Agent turns use the selected account and checkout. Their context bridge can route a project read or sandboxed command to another registered folder without changing the participant’s native session. [Renderer entry points](../../src/README.md) · [Device workbench](../../hub/deviceWorkbench.ts) · [Direct project access](../../hub/README.md#direct-project-access)
+The workbench uses Tauri for local files, Git reads, and terminals. The connected desktop sends Git mutations and device workspace operations through the hub. Agent turns use the selected account and checkout. Normal Codex turns resume the same account’s native session on the same computer and receive its registered project roots for native tools. The context bridge routes Codex project reads and commands to other computers. [Renderer entry points](../../src/README.md) · [Device workbench](../../hub/deviceWorkbench.ts) · [Direct project access](../../hub/README.md#direct-project-access)
 
 ## From Send to a running agent
 

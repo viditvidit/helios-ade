@@ -6,6 +6,7 @@ import type { TranscriptPart } from "../src/shared/runner.ts"
 import type { Approval, NativeItem, RunRequest, RunView } from "../src/shared/runtime.ts"
 
 export type StoredRun = RunView & {
+  workspaceRoots?: string[]
   request: RunRequest; items: NativeItem[]; injectedContext?: string; deviceSequence?: number
   context?: ContextPacket; runtimePid?: number; dispatched?: boolean; goalStatus?: string; goalTurnActive?: boolean
   parentRunId?: string; sideChatRootId?: string; stopRequested?: boolean; projectHostId?: string

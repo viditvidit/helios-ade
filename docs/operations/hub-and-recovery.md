@@ -37,7 +37,7 @@ For a migration problem, preserve both database files and the artifacts director
 
 1. Read the status in the original chat. Check the recorded computer and checkout.
 2. If the run was device-owned, reconnect that device in **Settings → Devices**. The hub checks the original run receipt and can recover its outcome when the device has it.
-3. If the run is still uncertain, inspect the working tree and, where possible, the native process on the recorded computer. Check for running commands, edits, and staged changes before choosing **Reconcile**.
+3. If the run is still uncertain, inspect the run’s working checkout, any other registered folders it could write, and, where possible, the native process on the recorded computer. Check for running commands, edits, and staged changes before choosing **Reconcile**.
 4. Reconcile when the original work is inactive. If the provider still reports it active, resolve it there first. Review any resulting changes before sending a fresh turn.
 5. Resume or discard held follow-ups explicitly. A follow-up retains its original account, participant, computer, and checkout.
 

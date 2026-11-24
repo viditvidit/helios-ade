@@ -29,7 +29,7 @@ const projectTarget = {
 
 export const projectReadTool = {
   name: "helios_project_read",
-  description: "Inspect a registered project folder on another computer, or use this when native tools cannot read a registered folder on the current computer. Prefer native reads on the current computer. Use a root-relative path for file, diff, or listing. Use changes to discover modified paths before reading diffs.",
+  description: "Inspect a registered project folder on another computer. For Codex this tool is cross-computer only. ACP agents may also use it when a native read is unavailable. Prefer native reads on the current computer. Use a root-relative path for file, diff, or listing. Use changes to discover modified paths before reading diffs.",
   annotations: { readOnlyHint: true },
   inputSchema: {
     type: "object", additionalProperties: false, required: ["hostId", "directory", "operation"],
@@ -40,7 +40,7 @@ export const projectReadTool = {
 
 export const projectExecTool = {
   name: "helios_project_exec",
-  description: "Run one bounded sandboxed edit or command in another registered project folder. Use native tools for the active checkout and for reads on its computer. This sandbox has no network access. Use a native turn on the target checkout for Git branch creation, staging, commits, and pushes. If pending, repeat the exact same call with the same ID to get its result. Never retry an uncertain command with a new ID.",
+  description: "Run one bounded sandboxed edit or command in another registered project folder. For Codex the target must be on another computer. Use native tools for the active checkout and for reads on its computer. This sandbox has no network access. Use a native turn on the target checkout for Git branch creation, staging, commits, and pushes. If pending, repeat the exact same call with the same ID to get its result. Never retry an uncertain command with a new ID.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["hostId", "directory", "id", "command"],
     properties: { ...projectTarget, id: { type: "string", description: "Stable operation ID for this turn" },
