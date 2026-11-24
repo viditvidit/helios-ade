@@ -37,6 +37,15 @@ function patchFor({ path, before, after, patch }: Edit) {
   return diff && formatPatch(diff, OMIT_HEADERS)
 }
 
+function lineCounts(patch: string) {
+  let additions = 0, deletions = 0
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("+")) additions++
+    else if (line.startsWith("-")) deletions++
+  }
+  return { additions, deletions }
+}
+
 function historicalChanges(turn: SavedTurn) {
   const files = new Map<string, Edit[]>()
   function record(edit: Edit) {
@@ -68,18 +77,14 @@ export function turnFileChanges(turn: SavedTurn, checkout?: string): FileChanges
   if (turn.fileChanges) return turn.fileChanges.map(file => {
     if (file.patch) return file
     const history = edits.get(file.path) ?? (checkout && !file.path.startsWith("/") ? edits.get(checkout + "/" + file.path) : undefined)
-    return { ...file, patches: history?.map(patchFor).filter((p): p is string => !!p) }
+    const patches = history?.map(patchFor).filter((p): p is string => !!p)
+    const counts = history?.length === 1 && patches?.length ? lineCounts(patches[0]) : undefined
+    return { ...file, patches, additions: file.additions ?? counts?.additions, deletions: file.deletions ?? counts?.deletions }
   })
   return Array.from(edits).flatMap<FileChanges>(([path, history]) => {
     const only = history.length === 1 ? history[0] : undefined
     if (only?.before !== undefined && only.before === only.after && only.before !== "") return []
     const patches = history.map(patchFor).filter((p): p is string => !!p)
-    if (!only || !patches.length) return [{ path, patches }]
-    let additions = 0, deletions = 0
-    for (const line of patches[0].split("\n")) {
-      if (line.startsWith("+")) additions++
-      else if (line.startsWith("-")) deletions++
-    }
-    return [{ path, patches, additions, deletions }]
+    return [{ path, patches, ...(only && patches.length ? lineCounts(patches[0]) : undefined) }]
   })
 }

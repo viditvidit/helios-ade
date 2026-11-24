@@ -23,7 +23,7 @@ For a standalone hub, paste the token into **Settings → Connections** if the a
 
 ## Storage
 
-Delegated chats may share an ID with their initial run. The workspace validator checks turn IDs for uniqueness across turns and checks chat IDs separately. Completed Codex turns save per-file line counts from the native turn diff when available. ACP edit receipts keep their file paths even when tool output is too large for the transcript preview.
+Delegated chats may share an ID with their initial run. The workspace validator checks turn IDs for uniqueness across turns and checks chat IDs separately. Completed Codex turns save per-file line counts from the native turn diff when available. [ACP turn files](acpTurnFiles.ts) use bounded before-and-after text snapshots of the execution checkout to capture edits made through shell tools. Overlapping Helios runs skip the snapshot attribution. ACP edit receipts still supply file paths and available diff details.
 
 The default directory for development and standalone hubs is `~/.helios/hub`. The hub stores shared state in `state-v2.sqlite`, content-addressed files under `artifacts/`, and managed account homes under `accounts/`. The exclusive SQLite ownership lock is acquired before opening or migrating shared state.
 
