@@ -6,7 +6,7 @@ export const delegateTool = {
     properties: {
       id: { type: "string", description: "Stable request ID for retries" },
       prompt: { type: "string" },
-      computerId: { type: "string", description: "Mapped computer ID; defaults to the current computer" },
+      computerId: { type: "string", description: "Mapped computer ID (the ID in @device:<id> when the user names the target). Defaults to the current computer." },
       projectFolder: { type: "string", description: "Exact registered directory on the target computer" },
       modelId: { type: "string", description: "Account-qualified model ID on the target computer; defaults to the current model" },
       mode: { enum: ["plan", "build"], description: "Use plan for a read-only task on a supported agent" },

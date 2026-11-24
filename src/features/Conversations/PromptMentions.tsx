@@ -122,7 +122,7 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
   const showDevices = Boolean(mention && !within && (!filter || filter === "device") && computers)
   const listing = devices?.projectId === projectId ? devices : undefined
   const matchingDevices = showDevices ? (listing?.entries ?? []).filter(device =>
-    device.id !== currentComputerId && (device.name.toLowerCase().includes(needle) || device.id.toLowerCase().includes(needle))).slice(0, 4) : []
+    device.name.toLowerCase().includes(needle) || device.id.toLowerCase().includes(needle)).slice(0, 4) : []
   const matches = (result?.matches ?? [])
     .filter(entry => within || (filter !== "folder" || entry.directory) && (filter !== "file" || !entry.directory))
     .sort((a, b) => Number(b.directory) - Number(a.directory) ||
@@ -144,7 +144,7 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
       selectInline: commandSlash ? undefined : command.selectInline,
     })) : []),
     ...matchingDevices.map(device => ({
-      label: device.name, path: "", detail: device.available && device.directory ? "Delegate task" : "Device · unavailable for delegation",
+      label: device.name, path: "", detail: device.available && device.directory ? "Computer" : "Computer · unavailable",
       icon: <Icon icon={ComputerIcon} size={14} />, token: "@device:" + device.id,
     })),
     ...(wantSkills ? (skillList?.entries ?? [])
