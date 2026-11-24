@@ -1,8 +1,9 @@
+import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import { GitMenu } from "@/features/Workbench"
-import { closeShell, useTerminalTabs } from "@/features/Terminal/terminalTabs"
+import { closeShell, useTerminalTabs } from "@/features/Terminal"
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
-import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Alert02Icon } from "@hugeicons/core-free-icons"
 import { useDefaultLayout } from "react-resizable-panels"
@@ -10,31 +11,32 @@ import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { useSourceChat } from "@/features/Hub/useSourceChat"
-import { PendingApprovals } from "@/features/Hub/pendingApprovals"
-import { SideChatPane } from "@/features/Hub/SideChatPane"
-import { CreateProjectDialog, ProjectFoldersDialog, type ProjectFolderClient } from "@/features/Hub/ProjectFoldersDialog"
+import { useSourceChat } from "@/features/Hub"
+import { PendingApprovals } from "@/features/Hub"
+import { SideChatPane } from "@/features/Hub"
+import { CreateProjectDialog, ProjectFoldersDialog, type ProjectFolderClient } from "@/features/Hub"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
+import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
+import { WorkspaceDivider } from "./WorkspaceDivider"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import { SettingsPage, type SettingsPanels } from "@/features/Settings/SettingsPage"
-import { ProjectRenameDialog } from "@/features/Settings/ProjectRenameDialog"
-import type { SettingsSection } from "@/features/Settings/sections"
+import { SettingsPage, type SettingsPanels } from "@/features/Settings"
+import { ProjectRenameDialog } from "@/features/Settings"
+import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
 import { closeBrowser, discardBrowser, useComputerWorkingTrees } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
-import { ProjectSidebar } from "./ProjectSidebar"
+import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
 import { ComputerSelector } from "./ComputerSelector"
 import type { WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { ChatOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
 import { Workspace } from "./Workspace"
-import { FindReferencedThread } from "@/features/Conversations/MessageText"
+import { FindReferencedThread } from "@/features/Conversations"
 import {
   addSession, closeSession, copyTurns, deleteSession, editProject, editSession, loadDesktop,
   openSession, projectKey, saveDesktop, SessionSearch, sideChatParent, uid, workbenchTabs,
@@ -42,10 +44,10 @@ import {
 import { projectName, type Project, type Session, type ThreadAction, type Turn } from "@/features/Sessions"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { activeRun, delegationHoldsChat } from "@/shared/runtime"
-import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions/workspaceState"
-import type { DesktopState, SessionEdit } from "@/features/Sessions/workspaceState"
+import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions"
+import type { DesktopState, SessionEdit } from "@/features/Sessions"
 
-import { workbenchParent } from "@/features/Sessions/workbenchParent"
+import { workbenchParent } from "@/features/Sessions"
 import type { DelegationView } from "@/shared/delegation"
 
 function openChat(project: Project, id: string, delegations: readonly DelegationView[] = []): Project {
@@ -278,14 +280,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     id: "helios:projects", panelIds: sidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
   })
 
-  // Restore a child selected by older versions as a tab on its parent.
-  const legacySideChat = parentSession ? selectedSession?.id : undefined
   useEffect(() => {
-    if (!projectId || !legacySideChat) return
-    setWorkbenchVisible(true)
-    setDesktop(state => editProject(state, projectId, project =>
-      project.active === legacySideChat ? openChat(project, legacySideChat, delegations) : project))
-  }, [projectId, legacySideChat, setWorkbenchVisible, delegations])
+    const keys = new Map<string, string[]>()
+    for (const project of desktop.projects) if (project.id && (project.hostId ?? "local") === "local") {
+      keys.set(project.directory, [...keys.get(project.directory) ?? [], project.id])
+    }
+    updatePreferences(current => {
+      const next = [...new Set(current.expandedProjects.flatMap(key => keys.get(key) ?? key))]
+      return next.length === current.expandedProjects.length && next.every((key, index) => key === current.expandedProjects[index])
+        ? current : { expandedProjects: next }
+    })
+  }, [desktop.projects, updatePreferences])
 
   const openSettings = useCallback((section: SettingsSection = "general") => {
     if (!settingsOpen && document.activeElement instanceof HTMLElement) settingsReturnFocus.current = document.activeElement
@@ -426,7 +431,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         ? { ...state.newDrafts, [projectId]: { ...saved, temporary: false } } : state.newDrafts }
     })
     setSettingsOpen(false)
-    requestAnimationFrame(() => mainRef.current?.querySelector<HTMLElement>('.session-start [role="textbox"]')?.focus())
+    requestAnimationFrame(() => mainRef.current?.querySelector<HTMLElement>('[data-slot="session-start"] [role="textbox"]')?.focus())
   }, [browse, projectId])
 
   useEffect(() => {
@@ -472,7 +477,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           const offset = event.shiftKey ? -1 : 1
           return selectWorkbenchTab(current, order[(index + offset + order.length) % order.length])
         })
-        requestAnimationFrame(() => mainRef.current?.querySelector<HTMLButtonElement>('.workbench [role="tab"][data-state="active"]')?.focus({ preventScroll: true }))
+        requestAnimationFrame(() => mainRef.current?.querySelector<HTMLButtonElement>('[data-slot="workbench"] [role="tab"][data-state="active"]')?.focus({ preventScroll: true }))
       } else if (!event.shiftKey && activeId && (
         (mac && command && key === "j") || (event.ctrlKey && !event.metaKey && key === "`")
       )) {
@@ -772,11 +777,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   </>
 
   const workspaceAlerts = <>
-    {(folderError || storageError) && <Alert variant="destructive" className="desktop-alert">
+    {(folderError || storageError) && <Alert variant="destructive" className="mx-3 my-2 w-auto">
       <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>
       <AlertDescription>{folderError || storageError}</AlertDescription>
     </Alert>}
-    {cleanupError && <Alert variant="warning" className="desktop-alert">
+    {cleanupError && <Alert variant="warning" className="mx-3 my-2 w-auto">
       <Icon icon={Alert02Icon} /><AlertTitle>Couldn’t close a workspace pane</AlertTitle>
       <AlertDescription>Restart Helios to close any remaining preview or terminal.</AlertDescription>
       <Button variant="ghost" size="xs" className="w-fit" onClick={() => setCleanupError(false)}>Dismiss</Button>
@@ -784,7 +789,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   </>
 
   return (
-    <WorkspaceAccessContext.Provider value={workspace}><div className="desktop" onDrop={event => {
+    <WorkspaceAccessContext.Provider value={workspace}><div className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" onDrop={event => {
       if (event.dataTransfer.types.includes("Files")) event.preventDefault()
     }} onDragOver={event => {
       if (!event.defaultPrevented && event.dataTransfer.types.includes("Files")) {
@@ -802,7 +807,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         loading={connecting || opening || source.loading}
         nativeOverlay={nativeOverlay}
         toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} sidePaneToggleRef={rightSidebarToggle} />}
-      <div className="desktop-body">
+      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-clip">
         {/* Keep the group measurable so Settings navigation preserves the sidebar’s pixel width. */}
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}
           className={settingsOpen ? "absolute inset-0 invisible" : undefined} inert={settingsOpen}>
@@ -828,21 +833,21 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                   })
                 }} addSession={newSession} newProjectSession={project => setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) }))} onChatAction={chatAction} openSettings={() => openSettings()} />
             </ResizablePanel>
-            <ResizeHandle aria-label="Resize project sidebar" />
+            <WorkspaceDivider aria-label="Resize project sidebar" />
           </>}
           <ResizablePanel id="main">
-            <div className="desktop-main">
-              <main ref={settingsOpen ? undefined : mainRef} tabIndex={-1} className="main">
+            <div className="flex h-full min-w-0 flex-col">
+              <main ref={settingsOpen ? undefined : mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 {!settingsOpen && workspaceAlerts}
                 {settingsOpen ? null : session && projectId && directory
                   ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={sideComputer} openDelegation={selectSession} delegationComputerName={id => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id} directory={directory} projectId={projectId} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
-                        <DropdownMenu.Trigger asChild><button type="button" className="session-start-project" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>
-                        <DropdownMenu.Portal><DropdownMenu.Content className="workspace-menu" data-slot="workspace-menu" align="center" sideOffset={5}>
+                        <DropdownMenu.Trigger asChild><button type="button" className="inline cursor-pointer rounded-sm px-1 [font:inherit] text-inherit hover:bg-muted focus-visible:bg-muted" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>
+                        <DropdownMenu.Portal><WorkspaceMenu align="center" sideOffset={5}>
                           {registeredProjects.map(item => <DropdownMenu.Item key={projectKey(item)} onSelect={() => {
                             setDesktop(state => ({ ...state, projectId: projectKey(item), draftProjectId: projectKey(item) }))
                           }}>{projectName(item)}</DropdownMenu.Item>)}
-                        </DropdownMenu.Content></DropdownMenu.Portal>
+                        </WorkspaceMenu></DropdownMenu.Portal>
                       </DropdownMenu.Root>}
                       openAgentSettings={() => { setSettingsSection("agent"); setSettingsOpen(true) }}
                       continueSource={session.importInfo?.providerKind && session.importInfo.providerKind !== "codex" ? () => {
@@ -885,11 +890,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       closeTerminal={toggleTerminal} /></FindReferencedThread.Provider>
                   : <SessionRouteFrame>
                       <SessionPanelFrame>
-                        <div className="project-landing">
+                        <div className="flex flex-1 flex-col items-center px-5 py-8">
                           <Empty>
                             <EmptyHeader>
-                              <EmptyTitle>{project ? "Start a conversation" : "Open a project"}</EmptyTitle>
-                              <EmptyDescription>{project ? "Create a new session to plan or work on this project." : "Choose folders on this computer or a connected device."}</EmptyDescription>
+                              <EmptyTitle className="text-[length:22px] tracking-[-.035em]">{project ? "Start a conversation" : "Open a project"}</EmptyTitle>
+                              <EmptyDescription className="max-w-80">{project ? "Create a new session to plan or work on this project." : "Choose folders on this computer or a connected device."}</EmptyDescription>
                             </EmptyHeader>
                             <EmptyContent><Button onClick={project ? newSession : browse} disabled={opening}>
                               {project ? "New session" : "Open project"}
@@ -902,7 +907,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             </div>
           </ResizablePanel>
         </ResizableGroup>
-        {settingsOpen && <main ref={mainRef} tabIndex={-1} className="main">
+        {settingsOpen && <main ref={mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {workspaceAlerts}
           <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId)} />
         </main>}
@@ -914,7 +919,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       }} restoreFocus={() => {
         if (searchOpenedSettings.current) {
           searchOpenedSettings.current = false
-          requestAnimationFrame(() => mainRef.current?.querySelector<HTMLElement>('.settings-section[data-state="active"] h2')?.focus())
+          requestAnimationFrame(() => mainRef.current?.querySelector<HTMLElement>('[data-slot="settings-section"][data-state="active"] h2')?.focus())
           return
         }
         const trigger = searchReturnFocus.current
