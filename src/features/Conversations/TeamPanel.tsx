@@ -30,9 +30,11 @@ export function TeamPanel({ access, threadId }: { access: TeamAccess; threadId: 
   }
   if (!assignments.length) return null
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button type="button" variant="ghost" size="xs">
-      Previous Team work
-    </Button></DialogTrigger>
+    <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
+      <div className="chat-control-actions">
+        <DialogTrigger asChild><Button type="button" variant="ghost" size="xs">Previous Team work</Button></DialogTrigger>
+      </div>
+    </div>
     <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader><DialogTitle>Previous Team work</DialogTitle><DialogDescription>Review results and recover assignments created before delegated chats.</DialogDescription></DialogHeader>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
