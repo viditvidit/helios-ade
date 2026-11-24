@@ -213,12 +213,6 @@ export class HubClient implements WorkspaceRunner {
   async refreshHosts() { this.hosts = await this.api<HostCatalog>("/hosts"); this.workspace = this.workspaceAccess(); return this.hosts }
   delegations: import("@/shared/delegation").DelegationAccess = {
     views: () => this.runtime.delegations ?? [],
-    start: async input => {
-      await this.queue
-      const result = await this.api<import("@/shared/delegation").DelegationView>("/delegations", input)
-      await this.refreshRuntime()
-      return result
-    },
     action: async (id, action) => {
       const result = await this.api("/delegations/action", { id, action })
       await this.refreshRuntime()

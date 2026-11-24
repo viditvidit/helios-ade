@@ -31,6 +31,5 @@ export type DelegationView = {
 export type DelegationAction = "stop" | "reconcile" | "resume" | "discard"
 export type DelegationAccess = {
   views: () => DelegationView[]
-  start: (input: DelegationInput) => Promise<DelegationView>
   action: (id: string, action: DelegationAction) => Promise<unknown>
 }

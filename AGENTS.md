@@ -42,7 +42,7 @@ Hide linked, source-only chats from workspace navigation by default. **Settings 
 
 ### Orchestration and parallel work
 
-Delegate bounded work through a computer `@mention` in the composer or the context bridge. Each delegation creates a linked chat with its own account, native session, run receipt, and checkout. Use the selected checkout or an explicit Git worktree. Transfer code with Git before delegating work that depends on changes from another computer.
+Send the full request to the selected agent, including any computer mentions. When the user asks another agent to help, the selected agent delegates the requested part through the context bridge. Each delegation creates a linked chat with its own account, native session, run receipt, and checkout. Use the selected checkout or an explicit Git worktree. Transfer code with Git before delegating work that depends on changes from another computer.
 
 Agents prefer native tools for reads on their execution computer, including in sibling folders. Use the context bridge for reads on other computers or when a native read of a registered folder is unavailable. Direct project commands outside the active checkout use a sandbox on the owning computer and durable checkout locks. Run Git mutations in a native turn on the target checkout. Connected desktop Git actions share the checkout locks on the local computer. Keep Full access scoped to the native run. Use the linked-chat flow when the user asks another agent to act, including for read-only review.
 
@@ -97,7 +97,7 @@ Read the [hub README](hub/README.md) before changing execution, account routing,
 - Offer reversible sidebar archiving and mark temporary chats. Start their configured lifetime on first send and defer removal during active runs, outstanding delegated work, and ready or held continuations. Clear the expiry only after deletion succeeds.
 - In the sidebar, replace a chat’s timestamp with the Helios activity mark while it or one of its side chats is running.
 - Keep unsent new-session drafts in the renderer's local view state. Register the chat with the hub when the user sends the first turn. Send attachments through the hub artifact store and honor the selected agent's media capabilities.
-- Scope provider commands and skill suggestions to the selected agent and its execution route. Offer Antigravity’s native `/plan` when the ACP command list omits it. Use `/side` for side chats and `/` for provider shortcuts and Codex skills. Offer supported Codex Fast and Plan toggles inline and preserve the rest of the draft when selected. Search all project roots for visible, non-ignored files and folders for `@mentions`. Show folders first and let their chevrons browse their contents. Keep the original computer, root, and path in the reference. A computer `@mention` opens the delegation flow.
+- Scope provider commands and skill suggestions to the selected agent and its execution route. Offer Antigravity’s native `/plan` when the ACP command list omits it. Use `/side` for side chats and `/` for provider shortcuts and Codex skills. Offer supported Codex Fast and Plan toggles inline and preserve the rest of the draft when selected. Search all project roots for visible, non-ignored files and folders for `@mentions`. Show folders first and let their chevrons browse their contents. Keep the original computer, root, and path in the reference. Computer mentions follow normal composer submission and queueing.
 
 ## Repository map and READMEs
 
