@@ -4,22 +4,22 @@ import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { BrowserPane, discardBrowser, type BrowserPage } from "./BrowserPane"
-import { Changes } from "./Changes"
-import type { FileRevision } from "./FileDiff"
+import { BrowserPane, discardBrowser, type BrowserPage } from "./Browser/BrowserPane"
+import { Changes } from "./Git/Changes"
+import type { FileRevision } from "./Files/FileDiff"
 import { sameFileRoot } from "./projectRoots"
-import type { WorkingTree } from "./projectGit"
-import { FileTypeIcon, fileName } from "./FileTypeIcon"
+import type { WorkingTree } from "./Git/projectGit"
+import { FileTypeIcon, fileName } from "./Files/FileTypeIcon"
 import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import { ProjectFile, ProjectFiles } from "./ProjectFiles"
+import { ProjectFile, ProjectFiles } from "./Files/ProjectFiles"
 import { activeWorkbenchTab, projectName, uid, workbenchTabs } from "@/features/Sessions"
 import type { Session, SessionEdit, WorkbenchTab } from "@/features/Sessions"
-import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import type { WorkspaceAccess } from "@/shared/hosts"
-import type { FileRoot } from "@/features/Sessions/workspaceState"
-import { closeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions/workspaceState"
-import { PlanPane, planTitle } from "@/features/Conversations/PlanView"
+import type { FileRoot } from "@/features/Sessions"
+import { closeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions"
+import { PlanPane, planTitle } from "@/features/Conversations"
 
 function tabTitle(tab: WorkbenchTab, sideChats: Session[]) {
   if (tab.kind === "panel") return tab.id === "changes" ? "Changes" : "Files"
@@ -73,7 +73,7 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     const strip = trigger?.closest('[role="tablist"]')
     if (strip && trigger) {
       const viewport = strip.getBoundingClientRect()
-      const tab = (trigger.closest(".workbench-tab") ?? trigger).getBoundingClientRect()
+      const tab = (trigger.closest('[data-slot="workbench-tab"]') ?? trigger).getBoundingClientRect()
       if (tab.left < viewport.left) strip.scrollLeft += tab.left - viewport.left
       if (tab.right > viewport.right) strip.scrollLeft += tab.right - viewport.right
     }
@@ -125,9 +125,9 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
 
   useEffect(() => {
     const track = (event: Event) => {
-      inWorkbench.current = event.target instanceof Element && Boolean(event.target.closest(".workbench"))
+      inWorkbench.current = event.target instanceof Element && Boolean(event.target.closest('[data-slot="workbench"]'))
     }
-    inWorkbench.current = Boolean(document.activeElement?.closest(".workbench"))
+    inWorkbench.current = Boolean(document.activeElement?.closest('[data-slot="workbench"]'))
     document.addEventListener("pointerdown", track, true)
     document.addEventListener("focusin", track, true)
     window.addEventListener("helios-close-workbench", closeFromShortcut)
@@ -156,15 +156,16 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
 
   useLayoutEffect(() => { setBrowserPages({}) }, [browserScope])
 
+  const shortcutClass = "h-auto min-h-[70px] min-w-0 flex-col items-start gap-2 rounded-xl bg-(--settings-surface) px-3 py-2.5 text-start whitespace-normal wrap-anywhere hover:bg-accent focus-visible:bg-accent aria-pressed:bg-accent [&>svg]:text-muted-foreground"
   const launcher = <>
-    <div className="workbench-launcher" role="group" aria-label="Workspace shortcuts">
-      <Button variant="ghost" aria-pressed={terminalOpen} onClick={toggleTerminal}><Icon icon={ComputerTerminal01Icon} />Terminal</Button>
-      <Button variant="ghost" onClick={() => open({ kind: "panel", id: "changes" })}><Icon icon={GitPullRequestIcon} />Changes</Button>
-      <Button variant="ghost" onClick={() => open({ kind: "panel", id: "files" })}><Icon icon={Folder01Icon} />Files</Button>
-      {createSideChat && <Button variant="ghost" onClick={() => createSideChat()}><Icon icon={MessageMultiple01Icon} />Side chat</Button>}
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,88px),1fr))] gap-2" role="group" aria-label="Workspace shortcuts">
+      <Button className={shortcutClass} variant="ghost" aria-pressed={terminalOpen} onClick={toggleTerminal}><Icon icon={ComputerTerminal01Icon} />Terminal</Button>
+      <Button className={shortcutClass} variant="ghost" onClick={() => open({ kind: "panel", id: "changes" })}><Icon icon={GitPullRequestIcon} />Changes</Button>
+      <Button className={shortcutClass} variant="ghost" onClick={() => open({ kind: "panel", id: "files" })}><Icon icon={Folder01Icon} />Files</Button>
+      {createSideChat && <Button className={shortcutClass} variant="ghost" onClick={() => createSideChat()}><Icon icon={MessageMultiple01Icon} />Side chat</Button>}
     </div>
-    {visibleSideChats.length > 0 && <section className="workbench-side-chats" aria-label="Side chats">
-      <h2>Side chats</h2>
+    {visibleSideChats.length > 0 && <section aria-label="Side chats">
+      <h2 className="mb-1 px-2 text-[length:12px] text-muted-foreground">Side chats</h2>
       <ul>
         {visibleSideChats.map(chat => <li key={chat.id}>
           <Button className="w-full min-w-0 justify-start" variant="ghost" size="sm" title={chat.title}
@@ -176,11 +177,11 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     </section>}
   </>
 
-  return <Tabs value={active} onValueChange={select} activationMode="manual" className="workbench"
+  return <Tabs value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0 data-side-chat:bg-background data-browser:bg-background" data-slot="workbench"
     onFocusCapture={markWorkbenchFocus} onPointerDownCapture={markWorkbenchFocus}
     data-side-chat={activeTab?.kind === "side-chat" || undefined} data-browser={activeTab?.kind === "browser" || undefined}>
-    <header ref={heading} className="workbench-heading">
-      {tabs.length > 0 && <TabsList aria-label="Workspace tabs" className="workbench-tabs">
+    <header ref={heading} data-slot="workbench-header" className="flex min-h-(--header-height) shrink-0 items-center gap-1 px-1">
+      {tabs.length > 0 && <TabsList aria-label="Workspace tabs" className="min-h-(--header-height) min-w-0 flex-1 gap-1 overflow-x-auto py-[3px] [overscroll-behavior-inline:contain] [scrollbar-width:thin]">
         {tabs.map((tab) => {
           const url = tab.kind === "browser" ? browserAddresses[tab.id] ?? (preferences.browserRemember ? tab.url : undefined) : undefined
           const page = tab.kind === "browser" ? browserPages[tab.id] : undefined
@@ -188,25 +189,26 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
             : tabTitle(tab.kind === "browser" ? { ...tab, url: url ?? page?.url } : tab, sideChats))
           const icon = tab.kind === "panel" ? tab.id === "changes" ? GitPullRequestIcon : Folder01Icon
             : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" ? Note01Icon : url || page?.url ? Globe02Icon : Add01Icon
-          return <div className="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
-            <TabsTrigger value={tab.id} title={title} aria-description={tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : url} aria-keyshortcuts="Delete"
+          return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted" data-slot="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
+            <TabsTrigger className="group/workbench-tab min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+              value={tab.id} title={title} aria-description={tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
               {tab.kind === "file" ? <FileTypeIcon path={tab.path} />
-                : page?.favicon ? <img className="browser-favicon" width={14} height={14} src={page.favicon} alt="" draggable={false} />
+                : page?.favicon ? <img className="shrink-0 object-contain" width={14} height={14} src={page.favicon} alt="" draggable={false} />
                 : <Icon icon={icon} size={14} />}
-              <span className="truncate">{title}{tab.kind === "file" && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
+              <span className="truncate group-focus-visible/workbench-tab:underline group-focus-visible/workbench-tab:underline-offset-[3px]">{title}{tab.kind === "file" && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
             </TabsTrigger>
-            {active === tab.id && <IconButton className="workbench-tab-close" label={`Close ${title}`} title={`Close ${title}`} size="icon-xs"
+            {active === tab.id && <IconButton className="me-0.5 shrink-0 text-muted-foreground" label={`Close ${title}`} title={`Close ${title}`} size="icon-xs"
               onClick={() => close(tab, true)}><Icon icon={Cancel01Icon} size={13} /></IconButton>}
           </div>
         })}
       </TabsList>}
-      <IconButton className="workbench-add" label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
+      <IconButton className="ms-auto shrink-0" label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
     </header>
-    <TabsContent value="changes" className="workbench-view">
+    <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
       <Changes viewKey={JSON.stringify([session.id, workingTree.root.computerId])} reported={session.files} openFile={openFile} trees={trees} />
     </TabsContent>
-    {tabs.some(tab => tab.id === "files") && <TabsContent value="files" className="workbench-view" forceMount>
+    {tabs.some(tab => tab.id === "files") && <TabsContent value="files" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
       <ProjectFiles chatId={session.id} directory={directory} revision={trees.reduce((sum, tree) => sum + tree.filesRevision, 0)} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}
         openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
     </TabsContent>}
@@ -215,7 +217,7 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
       if (tab.kind === "file") {
         const access = tab.root ? accessFor(tab.root) : inherited
         const owner = tab.root ? trees.find(tree => sameFileRoot(tree.root, tab.root)) : workingTree
-        return <TabsContent key={tab.id} value={tab.id} className="workbench-view" forceMount={tab.directory ? undefined : true}>
+        return <TabsContent key={tab.id} value={tab.id} className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount={tab.directory ? undefined : true}>
           {access ? <WorkspaceAccessContext.Provider value={access}>
             <ProjectFile tabId={tab.id} active={active === tab.id} key={`${tab.staged}:${tab.fragment ?? ""}`} directory={tab.root?.directory ?? tab.directory ?? directory} path={tab.path} staged={tab.staged}
               status={tab.directory ? undefined : owner?.data} readStatus={!!tab.root && !owner}
@@ -223,12 +225,12 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
               refreshKey={owner?.revision ?? 0}
               fragment={active === tab.id ? tab.fragment : undefined} openFile={(path, fragment) =>
                 open({ id: uid(), kind: "file", path, directory: tab.directory, root: tab.root, fragment })} />
-          </WorkspaceAccessContext.Provider> : <p className="inspector-note" role="alert">This file’s original folder is unavailable.</p>}
+          </WorkspaceAccessContext.Provider> : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="alert">This file’s original folder is unavailable.</p>}
         </TabsContent>
       }
       if (active !== tab.id) return null
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
-      return <TabsContent key={tab.id} value={tab.id} className="workbench-view">
+      return <TabsContent key={tab.id} value={tab.id} className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
         {tab.kind === "browser" && <BrowserPane directory={directory} tabId={tab.id} url={tab.url} launcher={launcher}
           onUrl={url => saveUrl(tab.id, url)} onPage={page => savePage(tab.id, page)} />}
         {tab.kind === "plan" && <PlanPane markdown={tab.markdown} />}

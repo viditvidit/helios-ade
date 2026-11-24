@@ -1,4 +1,6 @@
-import { useFileScroll } from "./useWorkbenchViewState"
+import syntax from "@/shared/highlightCode.module.css"
+import { MarkdownSurface } from "@/components/MarkdownSurface"
+import { useFileScroll } from "../useWorkbenchViewState"
 import { highlightCode, type CodeNode } from "@/shared/highlightCode"
 import { Markdown } from "@tanstack/markdown/react"
 import { useLayoutEffect, useMemo, useRef } from "react"
@@ -37,7 +39,7 @@ function splitTokens(tokens: CodeNode[]) {
 
 export function FileSource({ text, grammar, wrap, match }: { text: string; grammar?: string; wrap: boolean; match?: SourceMatch }) {
   const lines = useMemo(() => text.split("\n").map((text, index) => ({ text, number: index + 1 })), [text])
-  return <HighlightedCodeLines lines={lines} grammar={grammar} className="file-source" label="File source" wrap={wrap} match={match} />
+  return <HighlightedCodeLines lines={lines} grammar={grammar} viewer label="File source" wrap={wrap} match={match} />
 }
 
 export function HighlightedCodeLines({ grammar, diff, ...props }: Omit<ComponentPropsWithoutRef<typeof CodeLines>, "renderLine"> & {
@@ -150,7 +152,7 @@ export function FileMarkdown({ text, path, fragment, openFile }: {
         } : undefined} />
     },
   }), [path])
-  return <article ref={preview} className="message-markdown file-markdown" tabIndex={0} aria-label="Markdown preview">
+  return <MarkdownSurface as="article" ref={preview} className={`min-h-0 flex-auto overflow-auto overscroll-contain bg-background p-[18px] ${syntax.syntax}`} tabIndex={0} aria-label="Markdown preview">
     <Markdown components={components}>{text}</Markdown>
-  </article>
+  </MarkdownSurface>
 }

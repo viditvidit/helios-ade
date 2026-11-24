@@ -74,6 +74,6 @@ export function FileTypeIcon({ path }: { path: string }) {
   const type = fileType(path)
   const Logo = (dark && type.darkIcon) || type.icon
   return Logo
-    ? <Logo className="file-type-icon" width={14} height={14} aria-hidden="true" focusable="false" />
-    : <Icon icon={File01Icon} className="file-type-icon text-muted-foreground" size={14} />
+    ? <Logo className="size-3.5 shrink-0 object-contain" width={14} height={14} aria-hidden="true" focusable="false" />
+    : <Icon icon={File01Icon} className="size-3.5 shrink-0 object-contain text-muted-foreground" size={14} />
 }
