@@ -15,7 +15,7 @@ Read in order to follow a request from the desktop to the agent, then back into 
 
 | Symptom or question | Start with |
 | --- | --- |
-| Files belong to one computer and provider credentials belong to another | [Execution routes](architecture.md#example--three-ways-to-work-on-the-same-repository) |
+| Files belong to one computer and provider credentials belong to another | [Execution routes](architecture.md#example--work-on-the-same-repository) |
 | Send is blocked or a checkout is busy | [Admission and scheduling](run-lifecycle.md#admission-and-scheduling) |
 | Stop, an approval, or reconnect must reach the original run | [Approval routing](run-lifecycle.md#approval-routing) · [Disconnect and recovery](run-lifecycle.md#disconnect-and-recovery) |
 | A handoff missed details or history appeared twice | [Handoffs](context-and-history.md#handoffs) · [Source discovery](context-and-history.md#source-discovery) |

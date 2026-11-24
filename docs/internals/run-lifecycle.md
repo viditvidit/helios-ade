@@ -14,12 +14,12 @@ Before launching a provider, the hub checks these boundaries.
 | --- | --- |
 | Submission identity | The same run ID and request digest return the existing runtime view. A changed request with the same ID is rejected. |
 | Account and route | The account must be available on the selected route. Device-owned accounts use their owning device. New remote work uses an account on the destination computer. |
-| Workspace | The chat must belong to the saved project. The runtime checks for active work in the execution folder and locks from direct project commands, remote workspace operations, and Team work. |
+| Workspace | The chat must belong to the saved project. The runtime records the workspace roots and checks them for conflicting runs, direct project commands, remote workspace operations, and Team work. Ordinary Codex turns use the registered roots on the execution computer. Delegated turns reserve their assigned checkout. |
 | Concurrency | Up to three active or uncertain runs per hub. The same participant and ordinary chat turn cannot overlap. Runs in separate worktrees can proceed independently when slots are available. |
 
 A side chat and its direct parent can run together on the same checkout with their selected permissions. Device-owned runs use the coordinator’s chat identities to recognize that relationship. The scheduler also permits overlapping, enforceably read-only Plan turns in specific cases. Cursor and Antigravity native modes reserve the folder as writers because the provider owns their tool permissions. An uncertain run can continue occupying both a slot and its workspace reservation.
 
-For example, two independent chats with different agents still compete for the same checkout when both want to edit locally. A delegated chat uses the same admission checks. Work on distinct checkouts can overlap when slots are available. [Admission and adapters](../../hub/runtime.ts) · [Delegation scheduler](../../hub/delegations.ts)
+For example, two independent chats with different agents still compete for the same checkout when both want to edit locally. A delegated chat uses the same admission checks. Runs whose reserved roots do not overlap can proceed when slots are available. [Admission and adapters](../../hub/runtime.ts) · [Delegation scheduler](../../hub/delegations.ts)
 
 ## First dispatch and continuation
 
