@@ -28,6 +28,11 @@ fn session_key(id: &str) -> Result<&str, String> {
 }
 
 pub fn run() {
+    #[cfg(unix)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--terminal-worker")) {
+        terminal::worker::serve();
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(terminal::Terminals::default())
