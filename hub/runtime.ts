@@ -826,7 +826,7 @@ export class Runtime {
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
     const run: StoredRun = { workspaceRoots, parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
-      turn: { id: input.id, providerKind: account.providerKind, senderName: assignment?.senderName, prompt: input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
+      turn: { id: input.id, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, senderName: assignment?.senderName, prompt: input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(previousMember && (previousMember.accountId !== accountId || previousMember.hostId !== execution?.hostId || !codex && previousMember.participantId !== member.id) ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
     void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
@@ -1327,7 +1327,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       run.nativeThreadId = incoming.nativeThreadId; run.nativeTurnId = incoming.nativeTurnId
       run.agentMode = incoming.agentMode
       run.deviceSequence = incoming.sequence; run.state = incoming.state; run.contextStatus = run.request.operation ? undefined : incoming.contextStatus
-      run.turn = { ...incoming.turn, id: run.id, prompt: run.request.prompt, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      run.turn = { ...incoming.turn, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.request.prompt, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
       this.persist(run)
       affected.delete(run.id)

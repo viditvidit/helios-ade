@@ -2,6 +2,8 @@ import type { Change, CodexPermission, Mode, TranscriptPart } from "@/shared/run
 import type { ChatAttachment } from "@/shared/chatAttachments"
 
 export type Turn = {
+  modelId?: string
+  reasoningEffort?: string
   pendingAdmission?: true
   providerKind?: import("@/shared/runtime").ProviderKind
   commands?: import("@/shared/runtime").AgentCommand[]
