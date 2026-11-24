@@ -18,7 +18,7 @@ import { fileRootKey, ProjectRoots, sameFileRoot } from "@/features/Workbench/pr
 import { OpenPlan, OpenedPlans } from "@/features/Conversations/planContext"
 import { MessageFiles } from "@/features/Conversations/MessageText"
 
-import type { TerminalRoutes } from "@/features/Terminal/TerminalPane"
+import type { TerminalTabs } from "@/features/Terminal/TerminalPane"
 
 const TerminalPane = lazy(() => import("@/features/Terminal/TerminalPane"))
 
@@ -50,7 +50,7 @@ type WorkspaceProps = {
   renderSideChat: (chat: Session) => ReactNode
   showWorkbench: () => void
   terminal: boolean
-  terminalRoutes: TerminalRoutes
+  terminalTabs: TerminalTabs
   workingTree: WorkingTree
   workbenchReview?: { files: Session["files"]; workspace: ReturnType<typeof useWorkspaceAccess>; workingTree: WorkingTree }
   edit: (update: SessionEdit) => void
@@ -61,7 +61,7 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalRoutes, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalTabs, workingTree, workbenchReview, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
@@ -154,7 +154,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         <ResizeHandle aria-label="Resize terminal" />
         <ResizablePanel id="terminal" defaultSize="190px" minSize="105px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
           <Suspense fallback={<section className="terminal-pane" aria-label="Terminal pane"><div className="pane-heading terminal-heading" /><div className="terminal-host terminal-loading" role="status"><Spinner />Opening terminal…</div></section>}>
-            <TerminalPane sessionId={session.id} directory={directory} checkout={commandComputer?.directory || directory} hide={closeTerminal} routes={terminalRoutes} />
+            <TerminalPane directory={directory} activeRoot={activeRoot} activeAvailable={viewed?.available !== false} hide={closeTerminal} tabs={terminalTabs} />
           </Suspense>
         </ResizablePanel>
       </>}
