@@ -186,6 +186,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }) : undefined
   const selectedSession = drafting ? undefined : visibleSelection
   const delegations = runner?.delegations?.views() ?? []
+  const delegatedChatIds = new Set(delegations.map(task => task.child.id))
+  const sidebarProjects = registeredProjects.map(item => ({
+    ...item,
+    // Cached chats can load before the hub supplies their delegation records.
+    sessions: item.sessions.filter(chat => chatVisible(chat, showAgentNativeThreads)
+      && !delegatedChatIds.has(chat.id) && !/^delegate-[0-9a-f]{40}$/.test(chat.id)),
+  }))
   const parentSession = workbenchParent(chatProject, selectedSession, delegations)
   const source = useSourceChat(parentSession ?? selectedSession, readSource, !settingsOpen)
   const session = source.session ?? draft
@@ -782,9 +789,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           className={settingsOpen ? "absolute inset-0 invisible" : undefined} inert={settingsOpen}>
           {sidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
-              <ProjectSidebar lastChatRun={runner?.lastChatRun} projects={showAgentNativeThreads ? registeredProjects : registeredProjects.map(item => ({
-                ...item, sessions: item.sessions.filter(chat => chatVisible(chat, false)),
-              }))} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
+              <ProjectSidebar lastChatRun={runner?.lastChatRun} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
                 remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
                 connected={Boolean(runner)} running={running}
                 onProjectAction={(project, action, trigger) => {
