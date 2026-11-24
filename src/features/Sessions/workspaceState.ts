@@ -59,8 +59,6 @@ export type Session = {
   turns: Turn[]
   files: Change[]
   updatedAt?: number
-  sidePanel?: SidePanel
-  browserUrl?: string
   workbenchTabs?: WorkbenchTab[]
   activeWorkbenchTab?: string
   workbenchHistory?: string[]
@@ -85,16 +83,8 @@ export function recentSessions(sessions: Session[]) {
 }
 
 export function workbenchTabs(session: Session, visibleSideChats?: readonly Session[]): WorkbenchTab[] {
-  const tabs: WorkbenchTab[] = session.workbenchTabs ?? (session.browserUrl ? [{ kind: "browser", id: session.id, url: session.browserUrl }] : [])
-  const saved = tabs.filter(tab => !(tab.kind === "browser" && tab.id === session.id && !tab.url))
-  const legacyPanel = session.activeWorkbenchTab ?? session.sidePanel
-  // Older sessions stored Files, Changes, and the launcher outside the tab list.
-  if ((legacyPanel === "changes" || legacyPanel === "files") && !saved.some(tab => tab.id === legacyPanel)) {
-    saved.unshift({ kind: "panel", id: legacyPanel })
-  } else if (legacyPanel === "home" || (!saved.length && (legacyPanel === undefined || legacyPanel === "browser"))) {
-    saved.unshift({ kind: "browser", id: `new-tab-${session.id}` })
-  }
-  return visibleSideChats ? saved.filter(tab => tab.kind !== "side-chat" || visibleSideChats.some(chat => chat.id === tab.chatId)) : saved
+  const tabs: WorkbenchTab[] = session.workbenchTabs ?? (session.activeWorkbenchTab === "" ? [] : [{ kind: "browser", id: `new-tab-${session.id}` }])
+  return visibleSideChats ? tabs.filter(tab => tab.kind !== "side-chat" || visibleSideChats.some(chat => chat.id === tab.chatId)) : tabs
 }
 
 export function openWorkbenchTab(session: Session, tab: WorkbenchTab): Session {
@@ -160,15 +150,39 @@ export function sideChatParent(project: Project | undefined, chat: Session | und
 
 const storageKey = "helios.workspace.v1"
 
+type OldSession = Session & { sidePanel?: SidePanel; browserUrl?: string }
+type SavedDesktop = DesktopState & { layoutVersion?: 2; directory?: string; draftDirectory?: string }
+
+function upgradeSession({ sidePanel, browserUrl, ...session }: OldSession): Session {
+  if (session.activeWorkbenchTab === "") return session
+  const tabs: WorkbenchTab[] = (session.workbenchTabs ?? (browserUrl ? [{ kind: "browser", id: session.id, url: browserUrl }] : []))
+    .filter(tab => tab.kind !== "browser" || tab.id !== session.id || Boolean(tab.url))
+  const panel = session.activeWorkbenchTab ?? sidePanel
+  if ((panel === "changes" || panel === "files") && !tabs.some(tab => tab.id === panel)) tabs.unshift({ kind: "panel", id: panel })
+  if (panel === "home" || (!tabs.length && (panel === undefined || panel === "browser"))) {
+    tabs.unshift({ kind: "browser", id: `new-tab-${session.id}` })
+  }
+  const active = panel === "home" ? tabs[0]?.id : panel
+  return { ...session, workbenchTabs: tabs, activeWorkbenchTab: activeWorkbenchTab({ ...session, activeWorkbenchTab: active }, tabs) }
+}
+
 export function loadDesktop(): DesktopState {
   try {
-    const saved: (DesktopState & { directory?: string; draftDirectory?: string }) | null = JSON.parse(localStorage.getItem(storageKey) ?? "null")
+    const saved: SavedDesktop | null = JSON.parse(localStorage.getItem(storageKey) ?? "null")
     if (saved && Array.isArray(saved.projects)) {
-      const { directory, draftDirectory, ...state } = saved
+      const { directory, draftDirectory, layoutVersion, ...state } = saved
+      if (layoutVersion === 2) return state
       const fromPath = (path?: string) => state.projects.find(project => (project.hostId ?? "local") === "local" && project.directory === path)
       const keyForPath = (path?: string) => { const project = fromPath(path); return project && projectKey(project) }
-      return { ...state, projectId: state.projectId ?? keyForPath(directory), draftProjectId: state.draftProjectId ?? keyForPath(draftDirectory),
-        newDrafts: state.newDrafts && Object.fromEntries(Object.entries(state.newDrafts).map(([key, draft]) => [keyForPath(key) ?? key, draft])) }
+      const projects = state.projects.map(project => {
+        const next = { ...project, sessions: project.sessions.map(upgradeSession) }
+        const selected = next.sessions.find(session => session.id === next.active)
+        const parent = sideChatParent(next, selected)
+        return selected && parent ? editSession(openSession(closeSession(next, selected.id), parent.id), parent.id,
+          session => openWorkbenchTab(session, { kind: "side-chat", id: `side-chat:${selected.id}`, chatId: selected.id })) : next
+      })
+      return { ...state, projects, projectId: state.projectId ?? keyForPath(directory), draftProjectId: state.draftProjectId ?? keyForPath(draftDirectory),
+        newDrafts: state.newDrafts && Object.fromEntries(Object.entries(state.newDrafts).map(([key, draft]) => [keyForPath(key) ?? key, upgradeSession(draft)])) }
     }
   } catch {
     // A fresh workspace is still usable if local storage is unavailable.
@@ -192,7 +206,7 @@ export function desktopForStorage(state: DesktopState, hubConnected = false): De
 }
 
 export function saveDesktop(state: DesktopState, hubConnected = false) {
-  localStorage.setItem(storageKey, JSON.stringify(desktopForStorage(state, hubConnected)))
+  localStorage.setItem(storageKey, JSON.stringify({ ...desktopForStorage(state, hubConnected), layoutVersion: 2 }))
 }
 
 export function uid() {
