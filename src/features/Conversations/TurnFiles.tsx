@@ -61,10 +61,10 @@ export function TurnChangeCounts({ turn, checkout }: { turn: SavedTurn; checkout
   return <TotalCounts files={files} />
 }
 
-export function TurnFiles({ turn, readPatch }: { turn: SavedTurn; readPatch?: PatchReader }) {
-  const files = useMemo(() => turnFileChanges(turn), [turn])
+export function TurnFiles({ turn, readPatch, checkout, embedded }: { turn: SavedTurn; checkout?: string; embedded?: boolean; readPatch?: PatchReader }) {
+  const files = useMemo(() => turnFileChanges(turn, checkout), [turn, checkout])
   if (!files.length) return null
-  return <Collapsible className="min-w-0 overflow-hidden rounded-lg border bg-card px-2 py-1">
+  return <Collapsible className={embedded ? "min-w-0 border-t px-2 py-1" : "min-w-0 overflow-hidden rounded-lg border bg-card px-2 py-1"}>
     <CollapsibleTrigger asChild><ActivityRow label={`${files.length} ${files.length === 1 ? "file" : "files"} changed`} trailing={<TotalCounts files={files} />} /></CollapsibleTrigger>
     <CollapsibleContent><ul className="divide-y border-t">
       {files.map(file => {
