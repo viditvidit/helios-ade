@@ -451,7 +451,7 @@ div.chat-git-rows { display: grid; min-width: 0; gap: 4px; }
 .prompt-mentions p { padding: 5px 8px; }
 .chat-composer .composer-input { display: block; width: 100%; min-height: 45px; max-height: 27vh; overflow-y: auto; padding: 8px 12px 3px; border-radius: 17px 17px 5px 5px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer-input:focus { outline: none; }
-.composer-input[data-empty]::before { content: attr(data-placeholder); color: var(--muted-foreground); pointer-events: none; }
+.composer-input[data-empty]::before { content: attr(data-placeholder); color: color-mix(in srgb, var(--muted-foreground) 82%, var(--card)); pointer-events: none; }
 .composer-markdown-marker { font-size: 0; line-height: 0; }
 .composer-code { display: block; min-height: 1.5em; margin-block: 3px; padding: 6px 8px; border-radius: var(--radius-md); background: var(--muted); font: 12px/1.6 var(--font-mono); white-space: break-spaces; }
 .composer-code-fence { display: none; }
