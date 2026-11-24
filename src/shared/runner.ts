@@ -40,7 +40,6 @@ export interface WorkspaceRunner {
   computerFor?: (directory: string, threadId: string, participantId?: string, modelId?: string) => Promise<import("./hosts.js").WorkspaceComputer>
   workspaceFor?: (threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./hosts.js").WorkspaceAccess
   delegations?: import("./delegation.js").DelegationAccess
-  team?: import("./team.js").TeamAccess
   resumeSource?: (threadId: string, modelId?: string) => Promise<import("./imports.js").SourceContinuation>
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
   queueFollowUp?: (id: string, runId: string, prompt: string) => Promise<void>

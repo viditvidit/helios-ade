@@ -14,7 +14,7 @@ Before launching a provider, the hub checks these boundaries.
 | --- | --- |
 | Submission identity | The same run ID and request digest return the existing runtime view. A changed request with the same ID is rejected. |
 | Account and route | The account must be available on the selected route. Device-owned accounts use their owning device. New remote work uses an account on the destination computer. |
-| Workspace | The chat must belong to the saved project. The runtime records the workspace roots and checks them for conflicting runs, direct project commands, remote workspace operations, and Team work. Ordinary Codex turns use the registered roots on the execution computer. Delegated turns reserve their assigned checkout. |
+| Workspace | The chat must belong to the saved project. The runtime records the workspace roots and checks them for conflicting runs, direct project commands, and remote workspace operations. Ordinary Codex turns use the registered roots on the execution computer. Delegated turns reserve their assigned checkout. |
 | Concurrency | Up to three active or uncertain runs per hub. The same participant and ordinary chat turn cannot overlap. Runs in separate worktrees can proceed independently when slots are available. |
 
 A side chat and its direct parent can run together on the same checkout with their selected permissions. Device-owned runs use the coordinator’s chat identities to recognize that relationship. The scheduler also permits overlapping, enforceably read-only Plan turns in specific cases. Cursor and Antigravity native modes reserve the folder as writers because the provider owns their tool permissions. An uncertain run can continue occupying both a slot and its workspace reservation.
@@ -63,14 +63,14 @@ For example, if a Cursor turn on **Dev Linux** asks for permission, changing the
 
 A queued follow-up saves the original participant, model, computer, and checkout. The hub checks those again when the preceding work completes. It waits when run capacity is full or a conflicting active run occupies the workspace. Acknowledging the queue entry and admitting its run happen in the same transaction. Stop, failure, uncertainty, or an unavailable original target can hold the follow-up for manual action. Live steering sends to the active run only when the provider and route expose that capability.
 
-Provider-reported child activity is part of the parent run. On normal completion, ACP waits while reported children are still active, so finishing the response text alone does not release the checkout. A delegated child has a separate chat, run, and bound route. Its known outcome becomes an attributed result and schedules a parent follow-up. [Queue implementation](../../hub/queuedRuns.ts) · [Team worktree results](workspaces-and-team.md#capture-and-integrate-a-result)
+Provider-reported child activity is part of the parent run. On normal completion, ACP waits while reported children are still active, so finishing the response text alone does not release the checkout. A delegated child has a separate chat, run, and bound route. Its known outcome becomes an attributed result and schedules a parent follow-up. [Queue implementation](../../hub/queuedRuns.ts)
 
 ## Disconnect and recovery
 
 | What the hub knows | What it can do |
 | --- | --- |
 | Dispatch had not been recorded before the hub restarted | Mark the interrupted preparation as failed. |
-| A local or executor run may have reached the provider | Mark it uncertain. Reconcile after verifying that the old runtime or native turn is inactive. |
+| A local run may have reached the provider | Mark it uncertain. Reconcile after verifying that the old runtime or native turn is inactive. |
 | A device-owned run disconnected | Read the same device receipt and poll its run views on reconnect. The device can report an outcome produced while the desktop was offline. |
 | A device confirms no native run was dispatched | Record failure. The user can choose whether to send a fresh turn. |
 

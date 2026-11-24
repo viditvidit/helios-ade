@@ -22,6 +22,7 @@ Stop the desktop's dev hub or the standalone hub before backing it up. Copy the 
 | Location | What it contains |
 | --- | --- |
 | `~/.helios/hub/state-v2.sqlite` | Active shared projects, chats, orchestration records, and routing state on the coordinating hub. |
+| `~/.helios/hub/state-before-legacy-workspace-upgrade.sqlite`, if present | The consistent SQLite snapshot taken before Team and executor retirement. |
 | `~/.helios/hub/state.sqlite`, if present | The legacy file retained when v2 was created. Its contents stop following v2 after cutover. |
 | `~/.helios/hub/artifacts/` | Stored payloads and other content addressed by hash. Keep these with the database that references them. |
 | `~/.helios/hub/accounts/` | Managed account profiles. Detected native accounts and some secrets have their own locations. |
@@ -29,7 +30,7 @@ Stop the desktop's dev hub or the standalone hub before backing it up. Copy the 
 
 Drafts and layout preferences live in the desktop's storage. Provider credentials and external chat histories may live in the provider's native store or the operating system's credential store. A hub backup alone does not move those credentials or duplicate the project checkouts.
 
-For a migration problem, preserve both database files and the artifacts directory before troubleshooting. Use separate data directories when you compare a legacy build with v2. [SQLite cutover](../internals/orchestration-and-storage.md#database-cutover)
+For a migration problem, preserve the database files and the artifacts directory before troubleshooting. Use separate data directories when you compare a legacy build with v2. [SQLite cutover](../internals/orchestration-and-storage.md#database-cutover)
 
 ## Recover a run
 
@@ -55,6 +56,8 @@ flowchart TD
 
 For example, if SSH drops while a Linux Codex turn edits a file, reopen the same Linux checkout after reconnecting and inspect **Changes**. If the device still has the completed receipt, the original turn can settle from that receipt. If it remains uncertain, verify the original work has stopped and reconcile. The hub never sends the old prompt again to recover it. [Device reconnection](../device-workspaces.md) · [Provider inactivity checks](../../hub/providerRuns.ts)
 
-## Recover an interrupted patch integration
+## Upgrade a legacy workspace
 
-A worker can finish successfully while its patch integration remains uncertain. In this case, inspect **Changes** on the recorded integration destination and compare its staged files with the reviewed patch. The worker's worktree is still available. Reconcile the assignment after inspection, then handle any remaining changes manually. [Workspace operation receipts](../internals/workspaces-and-team.md#recover-an-interrupted-workspace-operation)
+The hub creates `state-before-legacy-workspace-upgrade.sqlite` in its data directory before retiring Team and local-account SSH execution. It preserves assignment records, run receipts, SSH connections, native bindings, patch artifacts, and worktrees. Earlier Team records remain available for manual recovery from the database and artifacts directory.
+
+If the upgrade reports active or uncertain records, start the previous release with the same data directory and use it to finish or reconcile those records. Close any listed SSH terminals. Quit the previous release before retrying the upgrade. Review or export any captured patches you need to apply. Use a device-owned account to replace a queued follow-up held on an old executor route.

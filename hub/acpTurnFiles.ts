@@ -3,7 +3,7 @@ import { open, realpath } from "node:fs/promises"
 import { resolve, sep } from "node:path"
 import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff"
 import type { TurnFileChange } from "../src/shared/runner.ts"
-import { git } from "./teamWorkspace.ts"
+import { git } from "./gitWorktree.ts"
 
 const MAX_FILE_BYTES = 512 * 1024
 const MAX_CHANGED_FILES = 64

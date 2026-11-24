@@ -8,26 +8,11 @@ export class Participants {
   private store: Store
   constructor(store: Store) {
     this.store = store
-    store.db.exec(`CREATE TABLE IF NOT EXISTS participants (
-      id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,name TEXT NOT NULL,account_id TEXT NOT NULL,
-      model_id TEXT NOT NULL,native_id TEXT,cursor INTEGER NOT NULL DEFAULT 0,UNIQUE(account_id,native_id));`)
-    // Old bindings remain as migration evidence; all subsequent writes use participants.
-    for (const row of store.db.prepare("SELECT * FROM native_sessions").all()) {
-      if (this.list(String(row.thread_id)).length) continue
-      const run = store.db.prepare("SELECT data FROM runs WHERE thread_id=? ORDER BY rowid DESC LIMIT 1").get(row.thread_id)
-      const model = run ? JSON.parse(String(run.data)).request.modelId : ""
-      const participantId = `participant-${row.thread_id}`
-      store.db.prepare("INSERT INTO participants(id,thread_id,name,account_id,model_id) VALUES (?,?,?,?,?)")
-        .run(participantId, row.thread_id, "Codex", row.account_id, model)
-      this.bind(participantId, String(row.native_id))
-    }
   }
   list(threadId: string): Participant[] {
     const rows = this.store.db.prepare("SELECT p.*, b.native_id AS bound_native_id, a.kind AS provider_kind FROM participants p LEFT JOIN agent_accounts a ON a.account_id=p.account_id LEFT JOIN orchestration_provider_threads b ON b.participant_id=p.id LEFT JOIN imports i ON i.thread_id=p.thread_id AND i.archive<>'' AND i.native_id=b.native_id WHERE p.thread_id=? ORDER BY i.thread_id IS NULL,p.rowid").all(threadId)
-    const legacyCodex = rows.some(row => row.name === "Codex" && (row.provider_kind === "cursor" || row.provider_kind === "antigravity"))
-    const realCodex = rows.some(row => row.name === "Codex" && row.provider_kind !== "cursor" && row.provider_kind !== "antigravity")
     return rows.map(row => ({
-      runtimeHostId: accountDevice(String(row.account_id))?.hostId, id: String(row.id), threadId, name: legacyCodex && !realCodex && row.name === "Codex 2" && (!row.provider_kind || row.provider_kind === "codex") ? "Codex" : participantLabel(String(row.name), row.provider_kind as ProviderKind | undefined), accountId: String(row.account_id), modelId: String(row.model_id),
+      runtimeHostId: accountDevice(String(row.account_id))?.hostId, id: String(row.id), threadId, name: participantLabel(String(row.name), row.provider_kind as ProviderKind | undefined), accountId: String(row.account_id), modelId: String(row.model_id),
       ...(row.bound_native_id ? { nativeId: String(row.bound_native_id) } : {}),
     }))
   }
@@ -46,7 +31,8 @@ export class Participants {
   }
   resolve(threadId: string, id: string | undefined, modelId: string, eligible: (member: Participant) => boolean, preferred: readonly string[], defaultName: string) {
     const members = this.list(threadId)
-    const candidates = members.filter(member => member.accountId === modelId.split("/")[0] && eligible(member))
+    const retired = new Set(this.store.db.prepare("SELECT id FROM participants WHERE thread_id=? AND retired=1").all(threadId).map(row => row.id))
+    const candidates = members.filter(member => member.accountId === modelId.split("/")[0] && !retired.has(member.id) && eligible(member))
     const member = id ? candidates.find(member => member.id === id) :
       preferred.map(id => candidates.find(member => member.id === id)).find(Boolean) ?? candidates[0]
     if (id && !member) throw new Error("The saved agent session is unavailable for this account and checkout.")

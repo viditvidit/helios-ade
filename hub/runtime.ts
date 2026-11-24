@@ -13,7 +13,6 @@ import { accessSync, constants, mkdirSync, realpathSync, statSync } from "node:f
 import { isAbsolute, join, resolve } from "node:path"
 import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
-import type { Assignment } from "../src/shared/team.ts"
 import type { Hosts } from "./hosts.ts"
 import { Participants } from "./participants.ts"
 import { SharedContext } from "./context.ts"
@@ -69,7 +68,6 @@ export class Runtime {
 
   workspaceLockState: (directory: string) => "busy" | "uncertain" | undefined = () => undefined
   workspaceLocked(directory: string) { return this.workspaceLockState(directory) !== undefined }
-  participantWorkspace: (id: string) => string | undefined = () => undefined
   readonly participants: Participants
   readonly context: SharedContext
   readonly executionHosts?: Hosts
@@ -120,11 +118,9 @@ export class Runtime {
     this.agentSetup = new AgentSetup(store, directory)
     this.followUps = new QueuedRuns(store)
     this.store = store; this.directory = directory; this.devices = devices; this.executionHosts = hosts
-    if (hosts) hosts.lost = id => { for (const run of this.runs.values()) if (run.hostId === id && activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = "SSH connection lost. Reconcile the remote outcome before continuing."; this.persist(run) } }
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
       CREATE TABLE IF NOT EXISTS account_sources(account_id TEXT PRIMARY KEY REFERENCES accounts(id),home TEXT NOT NULL UNIQUE);
-      CREATE TABLE IF NOT EXISTS native_sessions(thread_id TEXT PRIMARY KEY,account_id TEXT NOT NULL,native_id TEXT NOT NULL, UNIQUE(account_id,native_id));
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS run_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,data TEXT NOT NULL,created_at INTEGER NOT NULL);`)
     OrchestrationStore.runColumns(store.db)
@@ -729,27 +725,27 @@ export class Runtime {
       this.devices!.requireCurrentCatalog(device.hostId)
       return this.devices!.call<import("../src/shared/runner.ts").Skill[]>(device.hostId, "/device/skills", { accountId: device.accountId, directory: projectFolder(device.hostId) })
     }
-    if (input.computerId ? input.computerId !== "local" : this.executionHosts?.location(input.threadId)) throw new Error("Skill discovery is unavailable for remote execution using a local account")
+    if (input.computerId && input.computerId !== "local") throw new Error("Select an account on the destination computer to discover skills")
     return (await this.skillCatalog(account, this.delegatedWorkspace(input.threadId)?.directory ?? projectFolder("local"), true)).map(({ name, description }) => ({ name, description }))
   }
   startInteractive(input: RunRequest) {
     return this.start(input, { allowFolderSwitch: true })
   }
 
-  start(input: RunRequest, { assignment, injectedContext, deviceChat, parentRunId, allowFolderSwitch, continuationOf }: {
-    assignment?: Assignment; injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean; projectHostId?: string; directory?: string; workspaceRoots?: string[] }
+  start(input: RunRequest, { injectedContext, deviceChat, parentRunId, allowFolderSwitch, continuationOf }: {
+    injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean; projectHostId?: string; directory?: string; workspaceRoots?: string[] }
     parentRunId?: string; allowFolderSwitch?: boolean; continuationOf?: string
   } = {}) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
     if (input.attachments !== undefined) validateChatAttachments(input.attachments)
     if (!input.prompt.trim() && !input.attachments?.length) throw new Error("Enter a prompt or attach a file")
-    if (input.permission !== undefined && (!codexPermissions.includes(input.permission) || input.mode !== "build" || assignment || input.operation)) throw new Error("Invalid Codex permission")
+    if (input.permission !== undefined && (!codexPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid Codex permission")
     if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
     if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
     if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) throw new Error("Invalid project folder")
     const operation = input.operation
-    if (operation !== undefined && (!operation || !["compact", "review", "goal"].includes(operation.kind) || assignment)) throw new Error("Invalid chat command")
-    if (input.attachments?.length && (operation || assignment)) throw new Error("Send attachments in a regular message")
+    if (operation !== undefined && (!operation || !["compact", "review", "goal"].includes(operation.kind))) throw new Error("Invalid chat command")
+    if (input.attachments?.length && (operation)) throw new Error("Send attachments in a regular message")
     if (operation?.kind === "goal" && input.prompt.length > 4000) throw new Error("Keep the goal within 4,000 characters")
     if (operation?.kind === "review" && operation.baseBranch !== undefined && (typeof operation.baseBranch !== "string" || !/^[^\s\x00-\x1f]{1,255}$/.test(operation.baseBranch))) throw new Error("Enter a valid base branch")
     if (this.shuttingDown) throw new Error("Hub is shutting down")
@@ -757,14 +753,14 @@ export class Runtime {
     if (previous) { if (this.store.orchestration.receipt(input.id) !== this.runDigest(input)) throw new Error("Run identity reused"); return this.view() }
     if ([...this.runs.values()].filter(r => activeRun(r.state)).length >= 3) throw new AdmissionBusyError("Three runs are already active or awaiting reconciliation")
     const thread = this.store.db.prepare("SELECT p.directory,p.host_id,t.project_id,t.data FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
-    if (!thread || (!assignment && thread.directory !== input.directory && (thread.host_id !== "local" || realpathSync(String(thread.directory)) !== realpathSync(input.directory)))) throw new Error("Save this thread in its project before running")
+    if (!thread || (thread.directory !== input.directory && (thread.host_id !== "local" || realpathSync(String(thread.directory)) !== realpathSync(input.directory)))) throw new Error("Save this thread in its project before running")
     const { parentThreadId } = JSON.parse(String(thread.data)) as { parentThreadId?: string }
     const sideChat = deviceChat?.sideChat ?? Boolean(parentThreadId)
     const sideChatRootId = deviceChat?.rootId ?? parentThreadId ?? input.threadId
     const source = this.store.db.prepare("SELECT archive,native_id,host,home,source_directory FROM imports WHERE thread_id=?").get(input.threadId)
     const chatRuns = [...this.runs.values()].filter(run => run.threadId === input.threadId)
     if (input.replacesTurnId !== undefined) {
-      if (!allowFolderSwitch || assignment || operation || source || typeof input.replacesTurnId !== "string") throw new Error("Only managed chat messages can be replaced")
+      if (!allowFolderSwitch || operation || source || typeof input.replacesTurnId !== "string") throw new Error("Only managed chat messages can be replaced")
       if (this.store.threadBusy(input.threadId) || this.followUps.view().some(queued => queued.threadId === input.threadId) ||
         [...this.runs.values()].some(run => activeRun(run.state) && (run.sideChatRootId ?? run.threadId) === sideChatRootId)) {
         throw new AdmissionBusyError("Finish active and queued work before editing a message")
@@ -790,33 +786,32 @@ export class Runtime {
     if (delegated && delegated.computerId !== (device?.hostId ?? "local")) throw new Error("This delegated chat is bound to its original computer")
     if (delegated && input.id !== delegated.firstRunId && !this.runs.has(delegated.firstRunId)) throw new Error("Wait for the delegated task to start first")
     if (delegated && !device && realpathSync(delegated.directory) !== delegated.directory) throw new Error("The delegated workspace moved")
-    const physicalDirectory = deviceChat?.directory ?? delegated?.directory ?? (execution && assignment?.workspace ? assignment.workspace : execution?.directory ?? realpathSync(this.store.threadFolder(input.threadId, "local", input.projectFolder)))
+    const physicalDirectory = deviceChat?.directory ?? delegated?.directory ?? execution?.directory ?? realpathSync(this.store.threadFolder(input.threadId, "local", input.projectFolder))
     const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
     if (!account || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     const hostId = device?.hostId ?? "local"
     const codex = !isAcp(account)
     const folders = deviceChat ? deviceChat.workspaceRoots ?? [physicalDirectory] : this.store.projectFolders(String(thread.project_id), hostId)
-    const workspaceRoots = codex && !assignment && !delegated
+    const workspaceRoots = codex && !delegated
       ? [...new Set([physicalDirectory, ...folders.map(folder => device ? folder : realpathSync(folder))])]
       : [physicalDirectory]
-    if (this.executionHosts?.pending().some(p => p.hostId ? p.hostId === execution?.hostId && workspaceRoots.some(root => overlappingDirectories(root, p.directory))
-      : thread.host_id === "local" && p.directory === input.directory)) throw new Error("Reconcile the remote workspace operation before starting another turn")
+    if (this.executionHosts?.pending().some(p => p.hostId === execution?.hostId && workspaceRoots.some(root => overlappingDirectories(root, p.directory)))) throw new Error("Reconcile the remote workspace operation before starting another turn")
     if (device && (codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
     const preparations = workspaceRoots.map(root => this.delegationPreparation(root, hostId))
     if (preparations.includes("uncertain")) throw new Error("Reconcile the worktree preparation before starting another turn")
     if (preparations.includes("preparing")) throw new AdmissionBusyError("A worktree is being prepared for this checkout")
     const conflicts = [...this.runs.values()].filter(run => {
       if (!activeRun(run.state)) return false
-      if ((!assignment && !run.assignmentId && run.threadId === input.threadId) || (input.participantId && run.participantId === input.participantId)) return true
-      const parentAndSideChat = !assignment && !run.assignmentId && run.state !== "uncertain" &&
+      if ((!run.assignmentId && run.threadId === input.threadId) || (input.participantId && run.participantId === input.participantId)) return true
+      const parentAndSideChat = !run.assignmentId && run.state !== "uncertain" &&
         sideChat !== Boolean(run.sideChat) && sideChatRootId === (run.sideChatRootId ?? run.threadId)
       if (parentAndSideChat) return false
       const canShare = input.mode === "plan" && run.request.mode === "plan" &&
-        (sideChat || run.sideChat ? run.state !== "uncertain" : assignment?.senderId || injectedContext)
+        (sideChat || run.sideChat ? run.state !== "uncertain" : injectedContext)
       return !canShare && (run.hostId ?? "local") === (execution?.hostId ?? "local") &&
         workspaceRoots.some(root => runOverlaps(run, root))
     })
-    const locks = assignment ? [] : [
+    const locks = [
       thread.host_id === "local" ? this.workspaceLockState(input.directory) : undefined,
       ...(!execution ? workspaceRoots.map(root => this.workspaceLockState(root)) : []),
     ]
@@ -839,17 +834,14 @@ export class Runtime {
     const participantId = input.replacesTurnId || supersededParticipant ? undefined : input.participantId
     const checkout = (run: StoredRun) => run.runtimeHostId || !run.hostId
       ? run.executionDirectory ?? realpathSync(run.request.directory) : realpathSync(run.request.directory)
-    const selectedRun = !codex && allowFolderSwitch && !operation && !delegated && participantId && input.computerId !== undefined &&
-      !this.participantWorkspace(participantId)
+    const selectedRun = !codex && allowFolderSwitch && !operation && !delegated && participantId && input.computerId !== undefined
       ? previousRuns.find(run => run.participantId === participantId) : undefined
     const switchedFolder = selectedRun && selectedRun.accountId === accountId &&
       selectedRun.hostId === execution?.hostId && selectedRun.runtimeHostId === device?.hostId && checkout(selectedRun) !== physicalDirectory
-    const automaticBinding = codex && allowFolderSwitch && !assignment && !delegated &&
+    const automaticBinding = codex && allowFolderSwitch && !delegated &&
       (!participantId || previousRuns.some(run => run.participantId === participantId))
     const member = this.participants.resolve(input.threadId, automaticBinding || switchedFolder ? undefined : participantId, input.modelId, candidate => {
       if (input.replacesTurnId || (revisionStart >= 0 && candidate.nativeId && !currentRuns.some(run => run.participantId === candidate.id))) return false
-      if (assignment) return candidate.id === input.participantId
-      if (this.participantWorkspace(candidate.id)) return false
       const previous = previousRuns.find(run => run.participantId === candidate.id)
       if (!previous && source?.archive && candidate.nativeId === source.native_id && ((device?.hostId ?? "local") !== source.host ||
         (source.source_directory && source.source_directory !== physicalDirectory))) return false
@@ -865,11 +857,10 @@ export class Runtime {
     const originalNativeId = source?.archive && member.nativeId === source.native_id && !previousRuns.some(run => run.participantId === member.id && run.contextStatus === "delivered") ? member.nativeId : undefined
     if (originalNativeId && ((device?.hostId ?? "local") !== source?.host ||
       (source?.source_directory && source.source_directory !== physicalDirectory))) throw new Error("Select the original session’s computer, folder, and account")
-    if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = previousRuns[0]
-    const run: StoredRun = { workspaceRoots, parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
-      turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, senderName: assignment?.senderName, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
+    const run: StoredRun = { workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+      turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(!input.replacesTurnId && previousMember && (previousMember.accountId !== accountId || previousMember.hostId !== execution?.hostId || !codex && previousMember.participantId !== member.id) ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
     void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })

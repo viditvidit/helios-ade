@@ -100,7 +100,9 @@ impl ManagedHub {
         std::thread::spawn(move || {
             let mut send = Some(send);
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if matches!(line.as_str(), "HELIOS_HUB_READY" | "HELIOS_HUB_PORT_IN_USE") {
+                if matches!(line.as_str(), "HELIOS_HUB_READY" | "HELIOS_HUB_PORT_IN_USE")
+                    || line.starts_with("HELIOS_HUB_UPGRADE_BLOCKED ")
+                {
                     if let Some(send) = send.take() {
                         let _ = send.send(line);
                     }
@@ -115,6 +117,10 @@ impl ManagedHub {
             Ok("HELIOS_HUB_PORT_IN_USE") => {
                 running.stop();
                 Err(format!("Port {MANAGED_HUB_PORT} is already in use. Stop the process using it and retry."))
+            }
+            Ok(message) if message.starts_with("HELIOS_HUB_UPGRADE_BLOCKED ") => {
+                running.stop();
+                Err(message.trim_start_matches("HELIOS_HUB_UPGRADE_BLOCKED ").into())
             }
             _ => {
                 running.stop();
