@@ -105,6 +105,8 @@ Ask the current agent to involve another agent. A computer mention in the messag
 
 See [Work on a project across computers](../docs/device-workspaces.md) for setup.
 
+[Hub service packaging](remotePackage.ts) is shared by the SSH installer and the macOS build. The release includes the JavaScript hub, its shared modules, and the `diff` runtime dependency and license. Devices load the shipped files using their own Node installation.
+
 [Device GitHub sign-in](deviceGithub.ts) uses the saved SSH connection to run GitHub CLI under the device’s SSH user. The hub returns the account name or one-time verification code to Settings. GitHub CLI stores credentials and configures HTTPS Git on the device.
 
 - **Device-owned account.** In **Settings → Devices**, connect an existing Linux SSH host with a trusted host key. Helios packages its hub as JavaScript and runs it on the device with Git and a Node installation that supports `fetch` and `AbortSignal.timeout`. Python 3 is used for terminals and for SQLite when the device's Node lacks native SQLite. Device account credentials and native sessions stay on the device.

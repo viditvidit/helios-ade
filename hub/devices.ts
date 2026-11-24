@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import type { Store } from './store.ts'
 import type { Hosts } from './hosts.ts'
-import { remoteFiles } from './remotePackage.ts'
+import { hubServiceFiles } from './remotePackage.ts'
 import { remoteRuntime } from './remoteRuntime.ts'
 import { DEVICE_PROTOCOL, accountDevice, deviceAccount } from '../src/shared/devices.ts'
 import type { DeviceCatalog, DeviceConnection, DeviceHealth } from '../src/shared/devices.ts'
@@ -12,9 +12,7 @@ import type { Catalog } from '../src/shared/runtime.ts'
 import { CATALOG_VERSION } from '../src/shared/runtime.ts'
 
 function packageDevice() {
-  const paths = ['hub', 'src/shared'].flatMap(folder => readdirSync(new URL(`../${folder}/`, import.meta.url)).sort()
-    .filter(name => /\.(ts|js|mjs|py)$/.test(name)).map(name => `${folder}/${name}`))
-  const files = { 'package.json': '{"type":"module"}', ...remoteFiles(paths) }
+  const files = hubServiceFiles()
   return { files, release: createHash('sha256').update(JSON.stringify(files)).digest('hex') }
 }
 
