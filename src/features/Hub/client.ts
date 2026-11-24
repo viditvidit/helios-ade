@@ -372,7 +372,7 @@ export class HubClient implements WorkspaceRunner {
     const model = this.models.find(model => model.id === modelId)
     const reasoningEffort = resolveReasoningEffort(model, request.reasoningEffort)
     const serviceTier = model?.supportsFast && request.fast !== undefined ? request.fast ? "priority" : "default" : undefined
-    const input = { id: request.turnId, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
+    const input = { id: request.turnId, replacesTurnId: request.replacesTurnId, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
     const view = await this.api<RuntimeView>("/runs", input)
     this.applyRuntime({ runs: view.runs })
     return new Promise<void>((resolve, reject) => {

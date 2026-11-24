@@ -18,7 +18,7 @@ Use folders from the same repository to share changes through Git. You can also 
 2. Choose **Open project** or **Settings → Projects → Add project**. Add local folders with the native picker. For a connected device, browse from its SSH user’s home directory or enter an absolute path or a path starting with `~/` and choose **Browse**. The folder currently shown is selected.
 3. Review the folders. Selecting the same set of folders reopens its project in any order.
 4. To link more folders later, choose **Add folders** from the project’s sidebar menu or **Add computer or folder** in the project’s **Computers** tab. The dialog closes after saving the folders. Choose **Set up a checkout from a local folder** to copy a registered local folder or clone its repository to a device without a linked folder.
-5. Select a registered computer and folder in the title bar. To run an agent over SSH, configure its account on that device in **Settings → Agents**, then choose the account and model in the composer. [Provider setup](user/accounts-and-models.md#connect-the-account-on-the-right-computer)
+5. Select a registered computer in the composer dock. To run an agent over SSH, configure its account on that device in **Settings → Agents**, then choose the account and model in the composer. [Provider setup](user/accounts-and-models.md#connect-the-account-on-the-right-computer)
 
 For example, add a local frontend and a backend from your connected Linux computer. Expand either folder in Files, or reference files and folders from both with `@` in the composer. The computer name identifies each root and result. To create an SSH-only project, add folders from the device.
 
@@ -30,7 +30,7 @@ New remote turns use a device-owned account. Earlier **Use local account** runs 
 
 For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to see its active GitHub CLI account. Install GitHub CLI (`gh`) on the device if Helios reports that it is missing. Choose **Sign in to GitHub**, copy the one-time code, and enter it on the GitHub page Helios opens in your local browser. The login and Git credential helper are configured on the remote device. If you signed in outside Helios and Git still needs credentials, run `gh auth setup-git --hostname github.com` as the same SSH user.
 
-## Use the titlebar computer selector
+## Use the composer dock computer selector
 
 The closed selector shows **This computer** or the device name. Open it to see a branch and added/deleted line counts for each registered folder under its computer. Each computer is one choice, even when two folders have the same branch. An offline computer is marked unavailable.
 
@@ -67,7 +67,7 @@ Use a disposable repository or branch for the editing checks.
 
 Before checking execution, create a project from a single SSH folder and a separate project from mixed local and SSH folders. Reopen the mixed project by selecting both folders. Use **Add folders** to attach another folder. Its project name and chats should be preserved. If any selected folder fails verification, the dialog should retain the selection and the project should remain unchanged.
 
-1. **Verify the computer and path.** Open the terminal dock and add a tab for each mapped folder. Run `hostname`, `pwd`, `git remote -v`, and `git rev-parse HEAD` in each tab. Expect its own computer, path, and repository. Change the titlebar computer and confirm both terminals stay in the dock. For a new collaboration, align the base commit on the checkouts before assigning work.
+1. **Verify the computer and path.** Open the terminal dock and add a tab for each mapped folder. Run `hostname`, `pwd`, `git remote -v`, and `git rev-parse HEAD` in each tab. Expect its own computer, path, and repository. Change the computer in the composer dock and confirm both terminals stay in the dock. For a new collaboration, align the base commit on the checkouts before assigning work.
 2. **Verify folder routing.** Create distinguishable disposable files with the same relative path in the local and remote checkout. Open each from Files and from its sent file mention. Check the computer label and contents. Select **This computer** to review its changes and verify the remote file is still accessible under the remote root in Files. Remove the disposable files when finished.
 3. **Verify account ownership.** Add a participant using the remote device's labeled account. Ask it to report its hostname and working directory. Compare those with the terminal. Check the account identity in Settings → Agents. Switch computers between turns and confirm the earlier run retains its recorded account and execution location.
 4. **Verify worker isolation.** Give a worker a small edit, then use **Follow active agent** to inspect its worktree. The mapped main checkout should stay unchanged until you review and integrate the result. Integration requires a clean, compatible base; a divergent checkout should be rejected rather than overwritten.
