@@ -25,7 +25,7 @@ One managed execution of an agent turn. It has a specific participant, account, 
 The transition to another account or computer and the attributed shared context supplied to its participant. Returning to a compatible Codex session supplies intervening messages and workspace changes.
 
 **Delegated chat**
-A linked chat with its own run and checkout that returns a result to its parent.
+A linked chat with its own run and checkout that returns a result to its parent. Opening it shows its transcript in the parent’s right-hand workbench.
 
 **Linked history**
 A source conversation Helios associates with a project. The source retains its original account and session identity.

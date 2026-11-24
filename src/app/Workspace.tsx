@@ -78,11 +78,15 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     return {
       roots: activeRoot && !rootMap.has(fileRootKey(activeRoot)) ? [activeRoot, ...rootMap.values()] : [...rootMap.values()],
       accessFor(root: FileRoot) {
-        if (!rootMap.has(fileRootKey(root))) return sameFileRoot(root, activeRoot) ? workspaceAccess : undefined
+        if (!rootMap.has(fileRootKey(root))) {
+          if (sameFileRoot(root, activeRoot)) return workspaceAccess
+          const child = runner?.delegations?.views().find(task => task.computerId === root.computerId && task.directory === root.directory && sideChats.some(chat => chat.id === task.child.id))
+          return child && runner?.workspaceFor?.(child.child.id, undefined, child.child.modelId)
+        }
         return checkoutAccess(runner, root, directory, projectId)
       },
     }
-  }, [activeRoot, directory, projectComputers, projectFolders, projectId, runner, workspaceAccess])
+  }, [activeRoot, directory, projectComputers, projectFolders, projectId, runner, sideChats, workspaceAccess])
   const [revealedFolder, setRevealedFolder] = useState<{ root: FileRoot; path: string }>()
   useEffect(() => { if (!sidePane) setRevealedFolder(undefined) }, [sidePane])
   const nameFor = (root: FileRoot) => delegationComputerName?.(root.computerId) ?? root.computerId
