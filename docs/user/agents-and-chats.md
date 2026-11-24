@@ -40,7 +40,8 @@ For the login example, a good first Codex message is “Apply Cursor's fix to to
 | Mode or control | Behavior |
 | --- | --- |
 | Codex **Read-only Plan** | Uses Helios's read-only sandbox. The agent can inspect the project and propose changes. |
-| Codex **Build · Ask** | Allows workspace edits and asks before escalating outside the sandbox. For a scoped request, review the paths or network access and choose **Allow for this turn** or **Decline**. This is the default mode. |
+| Codex **Build · Ask** | Runs routine commands and edits natively across the registered folders on the execution computer. Escalations show the choices Codex offers, including session approval or a proposed command prefix when available. For a scoped request, review the paths or network access and choose **Allow for this turn** or **Decline**. This is the default mode. |
+| Codex **Build · Auto-review** | On supported runtimes, Codex reviews escalation requests. Cross-computer command approvals still go through Helios. |
 | Codex **Build · Auto (sandboxed)** | Allows workspace edits. Actions requiring escalation are denied without an approval prompt. |
 | Codex **Build · Full access** | Runs with the agent account's file and network access without the workspace sandbox. |
 | Cursor and Antigravity native modes | Use the modes and permissions advertised by the connected CLI. They hold the workspace write lock even when the label describes planning or questions. |
