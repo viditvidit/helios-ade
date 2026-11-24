@@ -47,7 +47,7 @@ This diagram shows local dispatch. On a device-owned route, the coordinating hub
 
 | Runtime | Continuation and update handling |
 | --- | --- |
-| Codex | A supervised app-server for the account starts or resumes the native thread. Each prompt uses the chosen model and sandbox. Turn and tool notifications update the run. |
+| Codex | A supervised app-server for the account starts or resumes the native thread. Each prompt sets the working directory, model, reasoning effort, and sandbox. A folder or model change on the same account and computer reuses the native thread. Turn and tool notifications update the run. |
 | Cursor | An ACP process opens a new session or loads a known session through `session/load`. Replay from loading is kept out of the active turn. |
 | Antigravity | An ACP process opens a new session or resumes it through `session/resume`. Runtime capability checks determine which modes, commands, attachments, and live follow-ups are available. |
 

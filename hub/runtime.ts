@@ -797,20 +797,21 @@ export class Runtime {
     const previousRuns = [...this.runs.values()].filter(run => run.dispatched && run.threadId === input.threadId).reverse()
     const checkout = (run: StoredRun) => run.runtimeHostId || !run.hostId
       ? run.executionDirectory ?? realpathSync(run.request.directory) : realpathSync(run.request.directory)
-    const selectedRun = allowFolderSwitch && !operation && !delegated && input.participantId && input.computerId !== undefined &&
+    const selectedRun = !codex && allowFolderSwitch && !operation && !delegated && input.participantId && input.computerId !== undefined &&
       !this.participantWorkspace(input.participantId)
       ? previousRuns.find(run => run.participantId === input.participantId) : undefined
-    // A normal send can switch folders without changing the participant's native binding.
     const switchedFolder = selectedRun && selectedRun.accountId === accountId &&
       selectedRun.hostId === execution?.hostId && selectedRun.runtimeHostId === device?.hostId && checkout(selectedRun) !== physicalDirectory
-    const member = this.participants.resolve(input.threadId, switchedFolder ? undefined : input.participantId, input.modelId, candidate => {
+    const automaticBinding = codex && allowFolderSwitch && !assignment && !delegated &&
+      (!input.participantId || previousRuns.some(run => run.participantId === input.participantId))
+    const member = this.participants.resolve(input.threadId, automaticBinding || switchedFolder ? undefined : input.participantId, input.modelId, candidate => {
       if (assignment) return candidate.id === input.participantId
       if (this.participantWorkspace(candidate.id)) return false
-      if (source?.archive && candidate.nativeId === source.native_id && ((device?.hostId ?? "local") !== source.host ||
-        (source.source_directory && source.source_directory !== physicalDirectory))) return false
       const previous = previousRuns.find(run => run.participantId === candidate.id)
+      if (!previous && source?.archive && candidate.nativeId === source.native_id && ((device?.hostId ?? "local") !== source.host ||
+        (source.source_directory && source.source_directory !== physicalDirectory))) return false
       if (!previous) return true
-      return (previous.runtimeHostId ?? "local") === (device?.hostId ?? "local") && checkout(previous) === physicalDirectory
+      return (previous.runtimeHostId ?? "local") === hostId && (codex ? previous.hostId === execution?.hostId : checkout(previous) === physicalDirectory)
     }, previousRuns.flatMap(run => run.participantId ? [run.participantId] : []), participantLabel(undefined, account.providerKind))
     if (operation?.kind === "compact" && !member.nativeId) throw new Error("Send a message before compacting this participant’s context")
     if (operation && !device) {
@@ -818,7 +819,7 @@ export class Runtime {
       const latest = [...this.runs.values()].findLast(run => run.participantId === member.id && run.dispatched)
       if (latest?.hostId && !latest.runtimeHostId) throw new Error("Send a message on This computer before running this command locally")
     }
-    const originalNativeId = source?.archive && member.nativeId === source.native_id ? member.nativeId : undefined
+    const originalNativeId = source?.archive && member.nativeId === source.native_id && !previousRuns.some(run => run.participantId === member.id && run.contextStatus === "delivered") ? member.nativeId : undefined
     if (originalNativeId && ((device?.hostId ?? "local") !== source?.host ||
       (source?.source_directory && source.source_directory !== physicalDirectory))) throw new Error("Select the original session’s computer, folder, and account")
     if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
@@ -826,7 +827,7 @@ export class Runtime {
     const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
     const run: StoredRun = { workspaceRoots, parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, providerKind: account.providerKind, senderName: assignment?.senderName, prompt: input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
-        ...(previousMember && previousMember.participantId !== member.id ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
+        ...(previousMember && (previousMember.accountId !== accountId || previousMember.hostId !== execution?.hostId || !codex && previousMember.participantId !== member.id) ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
     void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
     return this.view()
@@ -834,17 +835,16 @@ export class Runtime {
   private async launch(run: StoredRun, importedNativeId?: string, sourceHome?: string) {
     const member = this.participants.list(run.threadId).find(p => p.id === run.participantId)!
     const remoteContext = run.hostId ? await this.executionHosts!.call<{ branch?: string }>(run.hostId, { command: "context", directory: run.executionDirectory }) : undefined
-    run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.executionDirectory ?? run.request.directory, remoteContext)
-    if (run.injectedContext) run.context.text = run.injectedContext
+    const previous = member.nativeId && (!run.turn.providerKind || run.turn.providerKind === "codex")
+      ? [...this.runs.values()].findLast(prior => prior !== run && prior.participantId === member.id &&
+          prior.nativeThreadId === member.nativeId && prior.context?.delivery === "acknowledged") : undefined
+    run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.executionDirectory ?? run.request.directory,
+      remoteContext, previous?.context, run.injectedContext === undefined ? this.projectContext(run) : "")
+    if (run.injectedContext !== undefined) run.context.text = run.injectedContext
     else if (run.sideChat) run.context.text = `Answer the request in this side chat. Use the parent transcript as reference. Change files, Git state, or other workspace state only when explicitly asked in the side chat. Keep those changes scoped to the request and avoid disrupting work in the parent chat.\n\n${run.context.text}`
     const evidence = this.delegationEvidence(run.id)
     if (evidence) run.context.text += `
 Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
-    if (!run.injectedContext) {
-      const project = this.projectContext(run)
-      if (project) run.context.text += "\n\n" + project
-    }
-
     if (run.state !== "starting") return
     run.contextStatus = "ready"; this.persist(run)
     if (run.runtimeHostId) {
@@ -860,7 +860,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     }
     const account = this.accounts().find(account => account.id === run.accountId)
     if (!account) throw new Error("The selected account is unavailable")
-    run.context.text += "\n\nFor an authorized Git operation blocked by the sandbox, use the native approval flow when the selected mode permits it. Report the attempted command and its actual error. Identify steps you did not attempt."
+    if (!previous) run.context.text += "\n\nFor an authorized Git operation blocked by the sandbox, use the native approval flow when the selected mode permits it. Report the attempted command and its actual error. Identify steps you did not attempt."
     return this.adapter(run.turn.providerKind).start({ run, member, account, importedNativeId })
   }
   private async launchCodex(run: StoredRun, member: Participant, importedNativeId?: string) {
@@ -914,7 +914,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
       cwd: directory,
       ...(modern ? { runtimeWorkspaceRoots: roots, environments: [{ environmentId: "local", cwd: directory, runtimeWorkspaceRoots: roots }] } : { effort: run.request.reasoningEffort }),
-      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: context.text }, { type: "text", text: `Current user message:\n${agentProjectPrompt(run.request.prompt)}` }, ...attachments, ...skillInputs], model,
+      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [...(context.text ? [{ type: "text", text: context.text }] : []), { type: "text", text: (context.text ? "Current user message:\n" : "") + agentProjectPrompt(run.request.prompt) }, ...attachments, ...skillInputs], model,
       serviceTierForTurn: run.request.serviceTier,
       approvalPolicy, approvalsReviewer: "user",
       sandboxPolicy: plan ? { type: "readOnly", networkAccess: false } : full ? { type: "dangerFullAccess" } : { type: "workspaceWrite", writableRoots: roots, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },

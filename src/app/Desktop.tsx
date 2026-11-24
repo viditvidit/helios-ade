@@ -652,13 +652,16 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       }))
     }
 
+    let observedParticipant = session.participantId
     function onUpdate(update: RunnerUpdate) {
       if (inflight.current.get(id) !== controller || controller.signal.aborted) return
       if (update.type === "turn") {
         updateTurn(() => update.turn)
-        if (update.turn.participantId && !session.participantId) updateSession(ownerId, id, current => (
-          current.participantId || current.modelId !== session.modelId ? current : { ...current, participantId: update.turn.participantId }
-        ))
+        if (update.turn.participantId && update.turn.participantId !== observedParticipant) {
+          observedParticipant = update.turn.participantId
+          updateSession(ownerId, id, current => current.modelId === session.modelId
+            ? { ...current, participantId: update.turn.participantId } : current)
+        }
       } else if (update.type === "changes") {
         updateSession(ownerId, id, (session) => ({ ...session, files: update.files }))
         refreshWorkingTree()

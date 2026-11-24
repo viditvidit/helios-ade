@@ -104,11 +104,13 @@ export class HubClient implements WorkspaceRunner {
       run.nativeThreadId === latest.nativeThreadId && run.turn.commands !== undefined)?.turn.commands
   }
   computerFor: NonNullable<WorkspaceRunner["computerFor"]> = async (directory, threadId, participantId, modelId) => {
-    const runs = this.runtime.runs.filter(run => run.threadId === threadId && (!participantId || run.participantId === participantId))
-    const current = runs.find(run => activeRun(run.state) && !run.assignmentId)
-    const last = runs.at(-1)
-    const recorded = current ?? (participantId || !modelId ? last : runs.filter(run => run.accountId === modelId.split("/")[0]).at(-1))
+    const runs = this.runtime.runs.filter(run => run.threadId === threadId && !run.assignmentId)
+    const current = runs.find(run => activeRun(run.state))
+    const last = runs.filter(run => !participantId || run.participantId === participantId).at(-1)
     const account = modelId?.split("/")[0] ?? last?.accountId
+    const recorded = current ?? runs.slice().reverse().find(run => run.accountId === account &&
+      (!participantId || run.participantId === participantId || (run.turn.providerKind ?? "codex") === "codex") &&
+      (run.nativeTurnId || run.state === "completed")) ?? last
     const hostId = current ? current.hostId ?? current.runtimeHostId : accountDevice(account ?? recorded?.accountId ?? "")?.hostId
     const project = this.identities.get(this.threadProjects.get(threadId) ?? "")
     const child = this.delegations.views().find(task => task.child.id === threadId)
@@ -119,7 +121,7 @@ export class HubClient implements WorkspaceRunner {
     if (!target) throw new Error("The parent agent’s computer is unavailable.")
     if (child) return { ...target, directory: child.directory, projectFolder: child.directory }
     const previous = recorded?.runtimeHostId === (target.id === "local" ? undefined : target.id) ? recorded : undefined
-    const folder = previous?.executionDirectory ?? (source?.sourceHost === target.id ? source?.sourceDirectory : undefined) ?? target.directory
+    const folder = previous?.executionDirectory ?? previous?.projectDirectory ?? (source?.sourceHost === target.id ? source?.sourceDirectory : undefined) ?? target.directory
     return { ...target, directory: folder, projectDirectory: directory,
       projectFolder: folder || undefined,
       available: target.available && !!folder && (target.folders?.includes(folder) ?? false) }

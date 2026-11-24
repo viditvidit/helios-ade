@@ -13,7 +13,7 @@ The working directory used for a turn. The computer selector also uses this chec
 The shared conversation in a Helios project. It can contain turns from several participants and linked history.
 
 **Participant**
-An internal binding between a chat, account, native session, and working folder. Following the active agent opens that folder, which can be a worker’s isolated worktree.
+An agent’s binding to a native session in a shared chat. Codex reuses the same binding across folders, models, and reasoning levels on the same account and computer. Each run records where it worked. Following the active agent opens that checkout, including an isolated worker worktree.
 
 **Native session**
 The provider-owned conversation bound to a participant. Its identity belongs to the original provider account.
@@ -22,7 +22,7 @@ The provider-owned conversation bound to a participant. Its identity belongs to 
 One managed execution of an agent turn. It has a specific participant, account, computer, and working folder.
 
 **Handoff**
-The attributed context a participant receives from work already recorded in the shared chat.
+The transition to another account or computer and the attributed shared context supplied to its participant. Returning to a compatible Codex session supplies intervening messages and workspace changes.
 
 **Delegated chat**
 A linked chat with its own run and checkout that returns a result to its parent.
