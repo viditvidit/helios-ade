@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { createRequire } from "node:module"
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import { Codex, CodexRequestError, CODEX_VERSION, codexAtLeast } from "./codex.ts"
 import { codexBinary } from "./detection.ts"
 import { projectRelativePath } from "../src/shared/projectReference.ts"
@@ -19,6 +21,20 @@ export const validCommand = (value: unknown): value is string[] => Array.isArray
   Boolean(value[0]) && JSON.stringify(value).length <= 14_000
 
 type Running = { stop: boolean; rpc?: Codex; result: Promise<CommandResult> }
+
+function linuxCodexExecutable(binary: string) {
+  const launcher = realpathSync(binary)
+  if (!launcher.endsWith("/@openai/codex/bin/codex.js")) return launcher
+  const target = process.arch === "arm64" ? "aarch64-unknown-linux-musl" : "x86_64-unknown-linux-musl"
+  let vendor = resolve(dirname(launcher), "../vendor")
+  try {
+    const platformPackage = createRequire(launcher).resolve(`@openai/codex-linux-${process.arch}/package.json`)
+    vendor = join(dirname(platformPackage), "vendor")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "MODULE_NOT_FOUND") throw error
+  }
+  return realpathSync(join(vendor, target, "bin", "codex"))
+}
 
 export class ProjectCommandRunner {
   private store: Store
@@ -78,20 +94,30 @@ export class ProjectCommandRunner {
       const running = this.running.get(id)!
       if (running.stop) return this.save(id, { state: "cancelled", error: "Stopped before dispatch." })
       if (!codexAtLeast(found.version, CODEX_VERSION)) throw new Error(`Update Codex to ${CODEX_VERSION} or later on the target computer`)
+      const device = process.env.HELIOS_DEVICE === "1"
+      const linuxDevice = device && process.platform === "linux"
+      const binary = linuxDevice && !isAbsolute(found.binary)
+        ? resolve(execFileSync("/bin/sh", ["-c", 'command -v "$1"', "sh", found.binary], { encoding: "utf8" }).trim())
+        : found.binary
+      // Bubblewrap re-enters the native Codex executable inside the sandbox.
+      const executable = linuxDevice ? linuxCodexExecutable(binary) : undefined
       home = mkdtempSync(join(this.stateDirectory, "project-sandbox-"))
       writeFileSync(join(home, "config.toml"), [
         'default_permissions = "helios-project"',
         '[permissions.helios-project.filesystem]',
         '":minimal" = "read"',
         '":workspace_roots" = "write"',
+        ...(executable ? [`${JSON.stringify(executable)} = "read"`] : []),
         '[permissions.helios-project.workspace_roots]',
         `${JSON.stringify(directory)} = true`,
         '[permissions.helios-project.network]',
         'enabled = false',
       ].join("\n"), { mode: 0o600 })
-      // Use the system path plus the resolved Codex installation. Keep credentials out of the command environment.
-      const rpc = running.rpc = new Codex(found.version, found.binary, home, () => {}, () => {},
-        { cwd: home, env: { HOME: home, PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", LANG: "C" } })
+      const systemPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+      // The npm Codex launcher on a device needs the same Node as the device service.
+      const path = device ? `${dirname(process.execPath)}${delimiter}${systemPath}` : systemPath
+      const rpc = running.rpc = new Codex(found.version, binary, home, () => {}, () => {},
+        { cwd: home, env: { HOME: home, PATH: path, LANG: "C" } })
       this.store.db.prepare("UPDATE project_command_runs SET pid=? WHERE id=?").run(rpc.pid ?? null, id)
       try {
         await rpc.request("config/read", { cwd })

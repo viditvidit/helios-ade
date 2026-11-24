@@ -145,11 +145,16 @@ export function Changes({ viewKey, directory, reported, openFile, workingTree }:
           <span>{data?.repository || useReported ? `${fileCount.toLocaleString()} changed ${fileCount === 1 ? "file" : "files"}` : "Working tree"}</span>
           {fileCount > 0 && total && <DiffCounts {...total} label={useReported ? "Reported line totals" : "Tracked line totals"} />}
         </div>
-        <IconButton label="Refresh changes" onClick={refresh} size="icon-xs"><Icon icon={ReloadIcon} size={14} /></IconButton>
+        <IconButton label="Refresh changes" title="Refresh changes" onClick={refresh} size="icon-xs"
+          className="focus-visible:ring-2 focus-visible:ring-ring"><Icon icon={ReloadIcon} size={14} /></IconButton>
       </div>
       <ProjectSearchInput target="changed files" query={query} setQuery={setQuery} />
     </div>
     <ScrollEdges label="Changed files">
+      {error && <div className="inspector-note" role="alert">
+        <p className="font-medium">Couldn’t read Git status</p>
+        <p className="whitespace-pre-line">{error.replace(/^Error:\s*/, "")}</p>
+      </div>}
       {visible.length > 0 ? stages.map(({ stage, label }) => {
         const files = visible.filter((entry) => entry.revision.stage === stage)
         if (!files.length) return null
@@ -185,7 +190,8 @@ export function Changes({ viewKey, directory, reported, openFile, workingTree }:
             })}
           </ul>
         </section>
-      }) : error || search.error ? <p className="inspector-note" role="alert">{error || search.error}</p>
+      }) : search.error ? <p className="inspector-note" role="alert">{search.error}</p>
+        : error && !useReported ? null
         : search.pending ? <p className="inspector-note" role="status">Searching changed files…</p>
         : term && entries.length > 0 ? <p className="inspector-note workbench-empty" role="status">No matching changed files.</p>
         : !data ? <p className="inspector-note" role="status">Checking Git changes…</p>

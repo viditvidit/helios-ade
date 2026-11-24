@@ -154,7 +154,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         <ResizeHandle aria-label="Resize terminal" />
         <ResizablePanel id="terminal" defaultSize="190px" minSize="105px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
           <Suspense fallback={<section className="terminal-pane" aria-label="Terminal pane"><div className="pane-heading terminal-heading" /><div className="terminal-host terminal-loading" role="status"><Spinner />Opening terminal…</div></section>}>
-            <TerminalPane sessionId={session.id} directory={directory} hide={closeTerminal} routes={terminalRoutes} />
+            <TerminalPane sessionId={session.id} directory={directory} checkout={commandComputer?.directory || directory} hide={closeTerminal} routes={terminalRoutes} />
           </Suspense>
         </ResizablePanel>
       </>}

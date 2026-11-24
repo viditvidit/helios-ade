@@ -18,7 +18,7 @@ import { SharedContext } from "./context.ts"
 import type { Participant } from "../src/shared/participants.ts"
 import { randomUUID } from "node:crypto"
 import { loginCallback } from "./agentLogin.ts"
-import type { AgentLogin, LoginStatus } from "../src/shared/runtime.ts"
+import type { AgentLogin, LoginStatus, QueuedRunAction } from "../src/shared/runtime.ts"
 import { Codex, CODEX_VERSION, MIN_CODEX_TURN_VERSION, codexAtLeast } from "./codex.ts"
 import { codexBinary, codexHome } from "./detection.ts"
 import { AcpAgent, acpApproval, acpBinary, acpEnvironment, acpItem, isAcp } from "./acpAgent.ts"
@@ -1175,9 +1175,10 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
     this.followUps.add(input.id, input.prompt, run)
     return this.view()
   }
-  changeFollowUp(input: { id: string; action: "resume" | "discard" }) {
-    if (!input || typeof input.id !== "string" || !["resume", "discard"].includes(input.action)) throw new Error("Invalid follow-up action")
-    this.followUps.change(input.id, input.action)
+  changeFollowUp(input: QueuedRunAction) {
+    if (!input || typeof input.id !== "string" || !["resume", "discard", "edit"].includes(input.action)) throw new Error("Invalid follow-up action")
+    if (input.action === "edit" && (typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000)) throw new Error("Enter a valid follow-up")
+    this.followUps.change(input)
     return this.view()
   }
   async stop(threadId: string, runId?: string) {

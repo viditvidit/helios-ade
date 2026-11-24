@@ -1,5 +1,6 @@
 import type { WorkspaceAccess } from "@/shared/hosts"
 import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { useToast } from "@/components/ui/toast"
 import { useEffect, useRef, useState } from "react"
 import type { Change } from "@/shared/runner"
 import { useProjectRead } from "./useProjectRead"
@@ -23,13 +24,12 @@ export function workingTreeChangeCount(data: GitChanges | undefined, reported: C
 
 export function useWorkingTree(directory: string | undefined, access?: WorkspaceAccess) {
   const inherited = useWorkspaceAccess()
+  const toast = useToast()
   const { invoke } = access ?? inherited
   const result = useProjectRead<GitChanges>("project_changes", directory, "", undefined, undefined, access)
   const { refresh } = result
   const actionInProgress = useRef(false)
   const [pending, setPending] = useState<{ directory: string; updatesFiles: boolean }>()
-  const scope = (access ?? inherited).id
-  const [failure, setFailure] = useState<{ directory: string; scope?: string; message: string }>()
   const [filesRevision, setFilesRevision] = useState(0)
 
   useEffect(() => {
@@ -43,13 +43,12 @@ export function useWorkingTree(directory: string | undefined, access?: Workspace
     const updatesFiles = action.kind === "switchBranch" || action.kind === "createBranch" || action.kind === "pull"
     actionInProgress.current = true
     setPending({ directory, updatesFiles })
-    setFailure(undefined)
     try {
       await invoke("project_git_action", { directory, action })
       if (updatesFiles) setFilesRevision((value) => value + 1)
       return true
     } catch (error) {
-      setFailure({ directory, scope, message: String(error) })
+      toast(`Git action failed. ${error instanceof Error ? error.message : String(error)}`, true)
       return false
     } finally {
       refresh()
@@ -62,8 +61,6 @@ export function useWorkingTree(directory: string | undefined, access?: Workspace
     ...result, act, filesRevision,
     busy: Boolean(pending),
     updatingFiles: pending?.directory === directory && !!pending?.updatesFiles,
-    actionError: failure?.directory === directory && failure?.scope === scope ? failure?.message : undefined,
-    dismissError: () => setFailure(undefined),
   }
 }
 

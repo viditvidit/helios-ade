@@ -74,7 +74,6 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   const [checkout, setCheckout] = useState(false)
   const [sourceDirectory, setSourceDirectory] = useState<string>()
   const [destination, setDestination] = useState("")
-  const [saved, setSaved] = useState(false)
 
   useEffect(() => {
     if (!client) return
@@ -148,8 +147,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
 
   async function save() {
     if (checkout && canClone && client) {
-      const { directory } = await client.addProjectToDevice(id, hostId, destination.trim(), source)
-      setFolders([{ hostId, directory }])
+      await client.addProjectToDevice(id, hostId, destination.trim(), source)
       if (onCheckoutAdded) void client.computers(id).then(onCheckoutAdded).catch(() => {})
     } else {
       const verified = await Promise.all(selectedFolders.map(verify))
@@ -157,30 +155,28 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
       const workspaces = !project && client ? (await client.folderCatalog(id)).workspaces : []
       const match = project ? undefined : findProjectByFolders(projects, verified, workspaces)
       await submit(verified, (match ? projectName(match) : name ?? suggested).trim(), match)
-      setFolders(verified)
-      setRemoteFolder(undefined)
     }
-    if (project) setSaved(true)
+    if (project) close()
   }
 
-  const title = !project ? "Open or create project" : saved ? editing ? "Project folder updated" : "Project folders added"
+  const title = !project ? "Open or create project"
     : `${editing ? "Edit folder in" : "Add folders to"} ${projectName(project)}`
   const action = checkout ? "Set up checkout" : editing ? "Save folder" : project ? "Add folders"
     : existing ? "Open project" : "Create project"
-  const canSave = !busy && !saved && Boolean(project || !client || catalog || catalogError) && (checkout ? canClone && (!destination.trim() || destination.trim().startsWith("/"))
+  const canSave = !busy && Boolean(project || !client || catalog || catalogError) && (checkout ? canClone && (!destination.trim() || destination.trim().startsWith("/"))
     : selectedFolders.length > 0 && selectedFolders.length <= (project ? 64 : 65) && Boolean(project || projectLabel.trim()))
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) close() }}>
-    <DialogContent showCloseButton={!busy} aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] overflow-auto sm:max-w-lg"
+    <DialogContent showCloseButton={!busy} aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] overflow-auto overscroll-contain sm:max-w-lg"
       onCloseAutoFocus={event => { if (returnFocus?.isConnected) { event.preventDefault(); returnFocus.focus() } }}>
-      <DialogHeader><DialogTitle aria-live="polite" className="pe-5 wrap-anywhere">{title}</DialogTitle></DialogHeader>
+      <DialogHeader><DialogTitle className="pe-5 wrap-anywhere">{title}</DialogTitle></DialogHeader>
       <form className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); if (canSave) void perform(save) }}>
         {!project && <div className="space-y-2">
           <Label htmlFor="new-project-name">Project name</Label>
           <Input id="new-project-name" className="border-border/50" value={projectLabel} maxLength={120} disabled={busy || Boolean(existing)}
             placeholder="Project name" onChange={event => setName(event.target.value)} />
         </div>}
-        {!saved && <div className="space-y-2">
+        <div className="space-y-2">
           <Label htmlFor="project-folder-computer">Add a folder from</Label>
           <Select value={hostId} disabled={busy} onValueChange={id => {
             if (currentRemote) setFolders(current => editing ? [currentRemote] : [...current, currentRemote])
@@ -213,24 +209,22 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
             <RemoteFolderPicker key={hostId} client={client} hostId={hostId} name={computer.name} initialPath={editing?.hostId === hostId ? editing.directory : undefined}
               busy={busy} onFolderChange={onRemoteFolderChange} />}
           {catalogError && <p role="alert" className="text-sm text-destructive wrap-anywhere">{catalogError}</p>}
-        </div>}
-        {showSelectedFolders && <ul className="divide-y rounded-md border" aria-label={saved ? "Saved folders" : "Selected folders"}>
+        </div>
+        {showSelectedFolders && <ul className="divide-y rounded-md border" aria-label="Selected folders">
           {selectedFolders.map(folder => <li key={JSON.stringify(folder)} className="flex min-w-0 items-center gap-2 p-2">
             <Icon icon={Folder01Icon} className="shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1 text-sm"><DeviceIcon kind={folder.hostId === "local" ? "computer" : "server"} />{computerName(folder.hostId)}</p>
               <p className="text-xs text-muted-foreground wrap-anywhere">{folder.directory}</p>
             </div>
-            {!saved && <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={`Remove ${folder.directory} on ${computerName(folder.hostId)}`}
-              onClick={() => { setFolders(current => current.filter(item => !sameProjectFolder(item, folder))); setRemovedRemote(folder) }}>Remove</Button>}
+            <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={`Remove ${folder.directory} on ${computerName(folder.hostId)}`}
+              onClick={() => { setFolders(current => current.filter(item => !sameProjectFolder(item, folder))); setRemovedRemote(folder) }}>Remove</Button>
           </li>)}
         </ul>}
         {error && <p role="alert" className="text-sm text-destructive wrap-anywhere">{error}</p>}
         <DialogFooter className="m-0 border-0 bg-transparent p-0">
-          {saved ? <Button type="button" onClick={close}>Done</Button> : <>
-            <Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button>
-            <Button type="submit" disabled={!canSave}>{busy ? "Working…" : action}</Button>
-          </>}
+          <Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button>
+          <Button type="submit" disabled={!canSave}>{busy ? "Working…" : action}</Button>
         </DialogFooter>
       </form>
     </DialogContent>
