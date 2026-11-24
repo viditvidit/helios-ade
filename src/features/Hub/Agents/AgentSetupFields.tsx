@@ -1,11 +1,11 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { OpenUpdates } from "@/features/Settings/OpenUpdates"
+import { OpenUpdates } from "@/features/Settings"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { AccountView } from "@/shared/runtime"
-import type { HubClient } from "./client"
+import type { HubClient } from "../client"
 
 export function AgentSetupFields({ account, client, disabled, refresh }: {
   account: AccountView; client: HubClient; disabled: boolean; refresh: () => Promise<void>

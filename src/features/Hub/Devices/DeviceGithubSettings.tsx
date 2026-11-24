@@ -2,7 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import type { DeviceGithubAuth, Host } from '@/shared/hosts'
-import type { HubClient } from './client'
+import type { HubClient } from '../client'
 
 const verificationUrl = 'https://github.com/login/device'
 type GithubAction = 'check' | 'start' | 'poll' | 'cancel'
@@ -14,7 +14,7 @@ function openVerification() {
 }
 
 export function useDeviceGithub(client: HubClient, host: Host) {
-  const available = host.status === 'connected' || !!host.updateRequired
+  const available = host.status === 'connected'
   const [state, setState] = useState<DeviceGithubAuth>()
   const [busy, setBusy] = useState(false)
   const [browserError, setBrowserError] = useState(false)

@@ -83,7 +83,7 @@ export function QuestionCard({ approval, questions, answer }: { approval: Approv
     void submit({ id: approval.id, answers: Object.fromEntries(questions.map((item, position) => [item.id, { answers: values[position] }])) })
   }
 
-  return <form aria-labelledby={titleId} aria-busy={busy} tabIndex={questions.length > 1 ? 0 : undefined} onKeyDown={navigate} onSubmit={continueOrSend} className="agent-question-card flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col rounded-2xl border border-border/30 bg-card text-sm text-card-foreground focus-visible:outline-2 focus-visible:outline-ring [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring">
+  return <form aria-labelledby={titleId} aria-busy={busy} tabIndex={questions.length > 1 ? 0 : undefined} onKeyDown={navigate} onSubmit={continueOrSend} className="shadow-[0_8px_24px_rgb(0_0_0/.15)] flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col rounded-2xl border border-border/30 bg-card text-sm text-card-foreground focus-visible:outline-2 focus-visible:outline-ring [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring">
     <header className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-1 text-xs text-muted-foreground">
       <AgentIcon agent={approval.providerKind ?? "codex"} compact />
       <h3 id={titleId} className="min-w-0 flex-1 wrap-anywhere font-medium text-foreground">{agent}</h3>
@@ -113,7 +113,8 @@ export function QuestionCard({ approval, questions, answer }: { approval: Approv
           const value = option.id ?? option.label
           const selected = textAnswer ? draft.text === value : draft.choices.includes(position)
           return <label key={position} className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-1.5 has-checked:bg-accent has-disabled:cursor-default has-[input:enabled:not(:checked)]:hover:bg-muted has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-ring">
-            <input className="mt-0.5 size-3.5 shrink-0 cursor-pointer accent-primary focus-visible:outline-none disabled:cursor-default" type={multiple ? "checkbox" : "radio"} name={`${approval.id}-choice`} checked={selected} onChange={event => {
+            <input className={`mt-0.5 size-3.5 shrink-0 cursor-pointer accent-primary focus-visible:outline-none disabled:cursor-default ${multiple ? "" :
+              "appearance-none rounded-full border border-muted-foreground/70 checked:bg-[radial-gradient(circle,var(--foreground)_2px,transparent_2.5px)] disabled:opacity-55 forced-colors:appearance-auto forced-colors:[border:revert] forced-colors:[border-radius:revert] forced-colors:checked:bg-none"}`} type={multiple ? "checkbox" : "radio"} name={`${approval.id}-choice`} checked={selected} onChange={event => {
               if (textAnswer) updateDraft({ text: value })
               else if (!multiple) updateDraft({ choices: [position] })
               else updateDraft({ choices: event.currentTarget.checked ? [...draft.choices, position] : draft.choices.filter(choice => choice !== position) })

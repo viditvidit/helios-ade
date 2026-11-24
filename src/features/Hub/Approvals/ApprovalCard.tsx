@@ -32,7 +32,7 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
     try { await answer({ id: approval.id, decision }) }
     catch (error) { setError(error instanceof Error ? error.message : String(error)); setBusy(false) }
   }
-  return <section aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className="agent-approval-card flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-border/30 bg-card p-4 text-sm [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-ring">
+  return <section aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className="shadow-[0_8px_24px_rgb(0_0_0/.15)] flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-border/30 bg-card p-4 text-sm [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-ring">
     <div className="flex shrink-0 flex-wrap items-center gap-2">
       <AgentIcon agent={approval.providerKind ?? "codex"} compact />
       <span className="min-w-0 flex-1 wrap-anywhere font-medium">{approval.participantName ?? "Codex"}</span>

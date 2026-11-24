@@ -1,8 +1,8 @@
 import { AssistantWorkspace } from "@/features/Conversations"
 import { useContext, useState, type ComponentProps } from "react"
-import { MessageFiles } from "@/features/Conversations/MessageText"
-import { ProjectRoots } from "@/features/Workbench/projectRoots"
-import { WorkspaceAccessContext, useWorkspaceAccess } from "./workspaceAccess"
+import { MessageFiles } from "@/features/Conversations"
+import { ProjectRoots } from "@/features/Workbench"
+import { WorkspaceAccessContext, useWorkspaceAccess } from "../Workspace/workspaceAccess"
 import type { DelegationView } from "@/shared/delegation"
 import { ComputerIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
@@ -42,12 +42,12 @@ export function SideChatPane({ session, read, delegation, targetPending, targetE
   const delegatedName = delegation && (workspace.computer?.name ?? (delegation.computerId === "local" ? "This computer"
     : workspace.runner?.computerName?.(delegation.computerId) ?? delegation.computerId))
   const dock = delegation ? <>
-    <span className="composer-route-location" title={delegation.directory}>
-      <Icon icon={ComputerIcon} size={14} className="shrink-0" /><span>{delegatedName}</span>
+    <span className="inline-flex h-[26px] min-w-0 flex-[0_1_auto] items-center gap-1.5 px-2 text-[12px] text-muted-foreground" title={delegation.directory}>
+      <Icon icon={ComputerIcon} size={14} className="shrink-0" /><span className="min-w-0 truncate">{delegatedName}</span>
     </span>
-    {branch && <span className="composer-route-location" title={branch}><WorkspaceBranch branch={branch} /></span>}
+    {branch && <span className="inline-flex h-[26px] min-w-0 flex-[0_1_auto] items-center gap-1.5 px-2 text-[12px] text-muted-foreground" title={branch}><WorkspaceBranch variant="detail" branch={branch} /></span>}
   </> : routeControls
-  return <section className="chat-pane" aria-label={`${delegation ? "Delegated" : "Side"} chat: ${session.title}`}>
+  return <section className="@container flex h-full min-h-0 min-w-0 shrink-0 flex-col" aria-label={`${delegation ? "Delegated" : "Side"} chat: ${session.title}`}>
     {targetError && <div className="p-3 text-sm text-destructive"><p role="alert">{targetError}</p>
       {retryTarget && <Button size="xs" variant="outline" onClick={retryTarget}>Retry</Button>}
     </div>}

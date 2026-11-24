@@ -12,8 +12,8 @@ import { compareProjectFolders, projectFolderSetKey, projectVisible, sameProject
 import { projectKey, projectName, registeredProjectFolders, type Project } from "@/features/Sessions"
 import type { WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceWorkspace } from "@/shared/devices"
-import { RemoteFolderPicker } from "./RemoteFolderPicker"
-import type { HubClient } from "./client"
+import { RemoteFolderPicker } from "../Devices/RemoteFolderPicker"
+import type { HubClient } from "../client"
 
 export type ProjectFolderClient = Pick<HubClient, "computers" | "folderCatalog" | "verifyProjectFolder" | "listProjectFolders" | "addProjectToDevice">
 

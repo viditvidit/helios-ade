@@ -1,5 +1,5 @@
-import type { HubClient } from "./client"
-import { OpenUpdates } from "@/features/Settings/OpenUpdates"
+import type { HubClient } from "../client"
+import { OpenUpdates } from "@/features/Settings"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import type { DeviceCatalog } from "@/shared/devices"
 import { DeviceGithubSettings, useDeviceGithub } from "./DeviceGithubSettings"
@@ -42,7 +42,6 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
         {device?.detection && <p className="text-sm">Codex {device.detection.codexVersion ?? 'unavailable'}</p>}
         {(device?.runtimeUpdate === 'available' || device?.runtimeUpdate === 'newer' || device?.detection?.codexUpdate) && <div><OpenUpdates /></div>}
         {host.error&&<Alert variant="destructive"><AlertDescription>{host.error}</AlertDescription></Alert>}
-        {host.executorRestartRequired&&<Alert><AlertDescription>Restart this executor to recover an earlier run:<code className="break-all">{host.codex} exec-server --listen ws://127.0.0.1:{host.executorPort}</code></AlertDescription></Alert>}
         {host.passwordSaved && !changingPassword ? <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span className="text-muted-foreground">Password saved</span>
           <div className="flex gap-2"><Button size="xs" variant="outline" disabled={busy} onClick={()=>setChangingPassword(true)}>Replace password</Button><Button size="xs" variant="ghost" disabled={busy} onClick={()=>void action('/hosts/password',{id:host.id,password:''})}>Forget</Button></div>

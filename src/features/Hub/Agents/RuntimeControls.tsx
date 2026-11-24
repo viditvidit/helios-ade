@@ -1,5 +1,5 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { OpenUpdates } from "@/features/Settings/OpenUpdates"
+import { OpenUpdates } from "@/features/Settings"
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
@@ -10,16 +10,16 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import type { DeviceCatalog } from "@/shared/devices"
 import { AgentSetupFields } from "./AgentSetupFields"
-import { ApprovalCard } from "./ApprovalCard"
-import { QueuedFollowUps } from "@/features/Conversations/QueuedFollowUps"
+import { ApprovalCard } from "../Approvals/ApprovalCard"
+import { QueuedFollowUps } from "@/features/Conversations"
 import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "cn"
 import type { AccountView, AgentLogin, ApprovalAnswer, Catalog, LoginStatus, ProviderKind, RuntimeView } from "@/shared/runtime"
-import type { ApprovalActivity } from "./pendingApprovals"
-import type { HubClient } from "./client"
+import type { ApprovalActivity } from "../Approvals/pendingApprovals"
+import type { HubClient } from "../client"
 
 export function useRuntimeControls(client?: HubClient) {
   const [removed, setRemoved] = useState<AccountView>()
@@ -202,7 +202,7 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
         </div>
       </div>
       <TabsContent key={hostId} value={hostId} className="flex flex-col gap-4">
-        <section className="settings-card divide-y divide-border [&>p]:p-3">
+        <section className="rounded-lg border bg-(--settings-surface) divide-y divide-border [&>p]:p-3">
           <div className="flex items-center gap-3 p-3">
             <strong className="text-sm">Accounts</strong>
             {(checking || deviceChecking || checkError || deviceError || !connected) && <Badge variant={status === "Check failed" || detection?.error ? "error" : "neutral"} aria-live="polite">
@@ -259,7 +259,7 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
             </div>
           </div>}
         </section>
-          {(local || device?.status === "connected") && <details className="settings-card p-4 text-sm">
+          {(local || device?.status === "connected") && <details className="rounded-lg border bg-(--settings-surface) p-4 text-sm">
             <summary className="cursor-pointer font-medium focus-visible:bg-accent focus-visible:text-foreground">Add a separate account</summary>
             <form className="mt-3 flex flex-col gap-3" onSubmit={event => {
               event.preventDefault()

@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { SettingRow } from "@/features/Settings/SettingRow"
-import type { HubClient } from "./client"
+import { SettingRow } from "@/features/Settings"
+import type { HubClient } from "../client"
 
 type ReleaseStatus = {
   installation?: { state: "installing" | "installed" | "failed"; version?: string; error?: string }

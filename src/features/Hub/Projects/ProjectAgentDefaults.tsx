@@ -2,9 +2,9 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { useState } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
-import { ModelPicker } from "@/components/ModelPicker"
+import { ModelPicker } from "@/components/Models/ModelPicker"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { SettingRow } from "@/features/Settings/SettingRow"
+import { SettingRow } from "@/features/Settings"
 import { modelRunsOn } from "@/shared/devices"
 import type { WorkspaceComputer } from "@/shared/hosts"
 import type { ProjectPreferences } from "@/shared/hub"
@@ -39,7 +39,7 @@ export function ProjectAgentDefaults({ computers, hostId, models, defaults, mode
     if (await save(next)) setDraftAccount(undefined)
   }
 
-  return <section className="settings-card">
+  return <section className="rounded-lg border bg-(--settings-surface)">
     <header className="border-b px-4 py-3">
       <h3 className="font-medium">Defaults for new sessions</h3>
       <p className="text-xs text-muted-foreground">Set an agent and model for each computer on this project.</p>

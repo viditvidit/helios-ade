@@ -6,8 +6,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner"
 import type { RemoteDiscovery, RemoteSource } from "@/shared/imports"
 import { projectVisible } from "@/shared/hub"
-import { projectName, type DesktopState } from "../Sessions/workspaceState"
-import type { HubClient } from "./client"
+import { projectName, type DesktopState } from "@/features/Sessions"
+import type { HubClient } from "../client"
 export function RemoteImportSettings({client,state,restore,lock}:{client:HubClient;state:DesktopState;restore:(state:DesktopState)=>void;lock:(busy:boolean)=>void}) {
   const [sources,setSources]=useState<RemoteSource[]>([]),[sourceId,setSourceId]=useState(''),[hostId,setHostId]=useState(''),[home,setHome]=useState('')
   const [found,setFound]=useState<RemoteDiscovery>(),[keys,setKeys]=useState<string[]>([]),[projectId,setProjectId]=useState(''),[filter,setFilter]=useState('')
@@ -45,7 +45,7 @@ export function RemoteImportSettings({client,state,restore,lock}:{client:HubClie
     finally{setBusy(false);lock(false)}
   }
   const visible=displayed?.conversations.filter(c=>`${c.title} ${c.directory}`.toLowerCase().includes(filter.toLowerCase()))??[]
-  return <section className="settings-card min-w-0 p-4" aria-busy={busy || loadingSources}>
+  return <section className="rounded-lg border bg-(--settings-surface) min-w-0 p-4" aria-busy={busy || loadingSources}>
     <h3 className="font-medium">Codex chats on another computer</h3><p className="mt-1 text-sm text-muted-foreground">Link chats from their original source. Opening them requires that computer to be available.</p>
     {loadingSources && !displayed && <p role="status" className="mt-3 text-sm text-muted-foreground">Checking saved sources…</p>}
     {!client.hosts.hosts.length?<p className="mt-3 text-sm text-muted-foreground">Connect an SSH host in Devices to add a source.</p>:<form className="mt-4 flex flex-col gap-3" onSubmit={e=>{e.preventDefault();void discover()}}>

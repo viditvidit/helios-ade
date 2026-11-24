@@ -1,6 +1,6 @@
 import { useId, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { ConversationTimeline } from "@/features/Conversations/ConversationTimeline"
+import { ConversationTimeline } from "@/features/Conversations"
 import type { Turn } from "@/features/Sessions"
 
 const providers = {

@@ -1,3 +1,4 @@
+import syntax from "@/shared/highlightCode.module.css"
 import { participantLabel } from "@/shared/runtime"
 import hljs from "highlight.js/lib/core"
 import bash from "highlight.js/lib/languages/bash"
@@ -13,7 +14,7 @@ import type { Approval, ApprovalAnswer } from "@/shared/runtime"
 hljs.registerLanguage("bash", bash)
 
 export function CommandPreview({ command }: { command: string }) {
-  return <pre tabIndex={0} aria-label="Requested command" className="terminal-command max-h-[min(24dvh,9rem)] min-h-0 overflow-auto overscroll-contain rounded-md p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text"><code dangerouslySetInnerHTML={{ __html: hljs.highlight(command, { language: "bash" }).value }} /></pre>
+  return <pre tabIndex={0} aria-label="Requested command" className={`bg-(--terminal-surface) ${syntax.syntax} max-h-[min(24dvh,9rem)] min-h-0 overflow-auto overscroll-contain rounded-md p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text`}><code dangerouslySetInnerHTML={{ __html: hljs.highlight(command, { language: "bash" }).value }} /></pre>
 }
 
 export function AcpApprovalCard({ approval, answer }: { approval: Approval; answer: (body: ApprovalAnswer) => Promise<void> }) {
@@ -36,7 +37,7 @@ export function AcpApprovalCard({ approval, answer }: { approval: Approval; answ
     try { await answer({ id: approval.id, decision }) }
     catch (error) { setError(error instanceof Error ? error.message : String(error)); setBusy(false) }
   }
-  return <section aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className={cn("flex min-w-0 flex-col gap-3 border bg-card p-4 text-sm", permission ? "agent-approval-card max-h-[min(60dvh,26rem)] min-h-0 rounded-2xl border-border/30 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring" : "rounded-xl")}>
+  return <section aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className={cn("flex min-w-0 flex-col gap-3 border bg-card p-4 text-sm", permission ? `shadow-[0_8px_24px_rgb(0_0_0/.15)] max-h-[min(60dvh,26rem)] min-h-0 rounded-2xl border-border/30 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring` : "rounded-xl")}>
     <div className="flex shrink-0 flex-wrap items-center gap-2">
       <AgentIcon agent={approval.providerKind ?? "codex"} compact />
       <span className="min-w-0 flex-1 truncate font-medium">{participantLabel(approval.participantName, approval.providerKind)}</span>
