@@ -2,11 +2,11 @@
 
 [User guide](README.md)
 
-A Helios chat is the conversation you see. A participant is an agent in that chat with its own account, model, native session, and working folder. The native session is the conversation the provider's CLI opens and resumes. One chat can contain several of these sessions.
+A Helios chat is the conversation you see. A participant is an agent in that chat with its own account and native session. Each turn records its model and working folder. The native session is the conversation the provider's CLI opens and resumes. One chat can contain several of these sessions.
 
 ## Switch agents in the same chat
 
-Open the composer model picker and select a different model or account. The left rail shows providers. The right pane lists models under each account on the selected computer. Helios reuses a compatible session for the account and checkout when you send.
+Open the composer model picker and select a different model or account. The left rail shows providers. The right pane lists models under each account on the selected computer. Codex reuses the most recently used compatible thread for that account and computer, including when the folder or reasoning level changes. Each reply shows the model and effort recorded for that turn.
 
 For example, use Cursor to inspect a UI bug, then choose a Codex model to make the change once Cursor finishes. The first Codex turn opens its own native session and receives relevant excerpts from the chat. Both turns can use the same checkout. If you return to Cursor, Helios resumes its original native session and supplies relevant context from the intervening work.
 

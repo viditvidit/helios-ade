@@ -14,7 +14,7 @@ A project groups chats and folders across computers, including folders from diff
 
 A folder can open a standalone project while also belonging to another project. Reopen a project when the same set of registered folders is selected. Use the project ID for chats and settings, and the computer and checkout for write admission.
 
-Users select an account and model in the composer. The hub resumes a compatible native binding or starts a new session with a handoff. Handoffs supply bounded, attributed shared context and Git change summaries; the context bridge can retrieve original messages and tool output. A shared chat does not imply one shared provider session or an unlimited copy of every agent's history.
+Users select an account and model in the composer. Within a chat, reuse the most recent compatible Codex binding for the selected account and computer across folder, model, and effort changes. A continuation supplies workspace changes and unseen shared messages. Keep queued turns and isolated workers on their recorded routes. Handoffs supply bounded, attributed shared context and Git change summaries; the context bridge can retrieve original messages and tool output. A shared chat does not imply one shared provider session or an unlimited copy of every agent's history.
 
 Read the [glossary](GLOSSARY.md) before changing project, checkout, or participant behavior.
 

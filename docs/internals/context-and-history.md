@@ -24,7 +24,7 @@ flowchart LR
     A -. Read specific originals .-> T
 ```
 
-The packet includes the original objective when available, the current checkout's Git head and change summaries, and recent relevant turns. The builder targets a 24,000-character budget and marks omitted or shortened items with identities the agent can use to retrieve the originals. If Git metadata is unavailable, the packet says so. Managed turns in projects with multiple folders also receive the folder locations, their computer availability, and the active checkout.
+A new participant’s handoff includes the original objective when available, the current checkout’s Git head and change summaries, and recent relevant turns. Codex continuations reuse the most recently used compatible native thread for the chat, account, and computer. They receive unseen shared messages and a workspace snapshot when the working directory, Git summary, or registered folder information has changed. The builder targets a 24,000-character budget and marks omitted or shortened items with identities the agent can use to retrieve the originals. If Git metadata is unavailable, the packet says so. Managed turns in projects with multiple folders also receive the folder locations, their computer availability, and the active checkout.
 
 For example, on the first Codex turn after a Cursor diagnosis, Codex receives recent Cursor work as quoted evidence. When you switch back to Cursor after Codex changes the code, Cursor resumes its own conversation and receives new peer work since its last acknowledged position. If Codex wrote on a different computer, the receiving agent gets context about that work and a snapshot of its own checkout. The changed files still need to reach that checkout separately.
 
