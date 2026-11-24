@@ -1,6 +1,6 @@
 # Using Helios
 
-Helios lets several coding agents work on one project across your computer and connected Linux machines. A **project** groups checkouts and chats. A **participant** is an agent in a chat with a particular account, model, native session, and working folder. The computer selector tells you which checkout you are inspecting. Managed execution supports Codex, Cursor, and Antigravity. [Glossary](GLOSSARY.md) · [Helios documentation](docs/README.md)
+Helios lets several coding agents work on one project across your computer and connected Linux machines. A **project** groups checkouts and chats. A **participant** is an agent in a chat with a particular account and native session. The computer selector shows the machine and lists a branch and diff summary per folder. Managed execution supports Codex, Cursor, and Antigravity. [Glossary](GLOSSARY.md) · [Helios documentation](docs/README.md)
 
 ## First session
 
@@ -52,7 +52,7 @@ Helios lets several coding agents work on one project across your computer and c
 
 In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. Choose **Open project** from the sidebar or **Add project** in **Settings → Projects**. Use the native picker for local folders, or select a connected device and browse from its home directory or enter a path. Add folders from any combination of computers before saving.
 
-To attach folders later, choose **Add folders** from the project's sidebar menu or its **Computers** settings. The dialog closes when the folders are saved. **Set up a checkout from a local folder** can provision a checkout on a device. Open either computer’s folders in Files and refer to them with `@` in the same prompt. Use the title bar to change the execution checkout. [Device setup](docs/device-workspaces.md)
+To attach folders later, choose **Add folders** from the project's sidebar menu or its **Computers** settings. The dialog closes when the folders are saved. **Set up a checkout from a local folder** can provision a checkout on a device. Open either computer’s folders in Files and refer to them with `@` in the same prompt. Use the title bar to change the execution computer. [Device setup](docs/device-workspaces.md)
 
 Select a linked folder by itself in **Open project** to work on it as a standalone project. Selecting the same set of registered folders reopens the existing project. [Standalone folder setup](docs/device-workspaces.md#create-a-project-from-local-or-ssh-folders)
 
@@ -65,7 +65,7 @@ Expand a device in **Settings → Devices** to see its active GitHub CLI account
 | Your local subscription and checkout | **This computer** and a local account | The hub computer holds the provider login and native session. The agent reads and runs commands in the selected checkout, including on follow-ups. |
 | The remote computer’s subscription | The named device and its device-owned account | The device holds its own login, native session, and checkout. Device-owned workers can use isolated worktrees. |
 
-Choose **Follow active agent** to send follow-ups to the participant’s computer and inspect its actual folder, including a worker worktree. Selecting a named computer sets the checkout for Git, previews, the first shell in the chat’s terminal dock, and the next turn. Earlier runs keep their recorded location. After a device reboot, use **Check connection** or **Retry check** to reconnect to its saved state. [Routing and reconnection](hub/README.md#connected-computers)
+Choose **Follow active agent** to send follow-ups to the participant’s computer and inspect its actual folder, including a worker worktree. Selecting a computer uses the chat’s last valid working checkout there, or the project default, for previews, the first terminal, and the next turn. The Git menu has its own repository selection. Earlier runs keep their recorded location. After a device reboot, use **Check connection** or **Retry check** to reconnect to its saved state. [Routing and reconnection](hub/README.md#connected-computers)
 
 ## Preview tunnels for cross-device testing
 

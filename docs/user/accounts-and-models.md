@@ -20,7 +20,7 @@ On **This computer**, enter an **Existing Codex home folder** when adding an acc
 
 For capabilities, executable overrides, supported versions, and authentication methods, use the [hub account reference](../../hub/README.md#accounts-and-source-chats) and [Cursor and Antigravity setup](../../hub/README.md#cursor-and-antigravity).
 
-For both local and device accounts, **Sign in** opens the browser on the desktop. Use **Copy link** if you need your work browser profile. On a connected Linux computer, the device-owned runtime completes authorization and keeps credentials and native history on Linux. [Set up a device](../device-workspaces.md#connect-and-map-a-project)
+For both local and device accounts, **Sign in** opens the browser on the desktop. Use **Copy link** if you need your work browser profile. On a connected Linux computer, the device-owned runtime completes authorization and keeps credentials and native history on Linux. [Set up a device](../device-workspaces.md#create-a-project-from-local-or-ssh-folders)
 
 ## Set a project default
 

@@ -32,7 +32,7 @@ flowchart TD
 | Device hub | The remote machine's copy of the service, mapped workspace operations, and device-owned run records. |
 | Provider runtime | The agent process, its credentials, native conversation, and the provider-specific operations it supports. |
 
-Choosing a computer and registered folder sets the execution route for the next turn and the checkout for Git, terminals, and previews. The Files tree and composer search every registered root. A project can group folders from different repositories. Each run retains its recorded route, and each checkout keeps its own branch and working-tree changes.
+Choosing a computer resolves the working checkout for the next turn, terminal, and preview. Changes reads all its project folders. The Git menu chooses its own repository. The Files tree and composer search every registered root. A project can group folders from different repositories. Each run retains its recorded route, and each checkout keeps its own branch and working-tree changes.
 
 ## Identities at each boundary
 
