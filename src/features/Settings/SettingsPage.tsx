@@ -1,3 +1,4 @@
+import { OpenUpdatesContext } from "./OpenUpdates"
 import { settingsSections, type SettingsSection } from "./sections"
 import { useEffect, useRef, useState } from "react"
 import { ArrowLeft01Icon, ComputerIcon, Moon02Icon, Sun01Icon } from "@hugeicons/core-free-icons"
@@ -20,7 +21,7 @@ import type { WorkspaceRunner } from "@/shared/runner"
 import { SettingRow } from "./SettingRow"
 import { UsagePage } from "@/features/Usage"
 
-export type SettingsPanels = Partial<Record<"agent" | "devices" | "connections" | "imports" | "project", ReactNode>>
+export type SettingsPanels = Partial<Record<"agent" | "devices" | "connections" | "imports" | "project" | "updates", ReactNode>>
 const themes = [
   { value: "system", label: "System", icon: ComputerIcon },
   { value: "light", label: "Light", icon: Sun01Icon },
@@ -109,6 +110,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
   ]
 
   return (
+    <OpenUpdatesContext.Provider value={() => selectSection("updates")}>
     <Tabs value={activeSection} onValueChange={value=>selectSection(value as SettingsSection)} className="settings-layout">
       <header className="titlebar app-titlebar settings-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
         <div className="titlebar-start" data-tauri-drag-region={nativeOverlay || undefined}>
@@ -154,7 +156,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                   </RadioGroup.Root>
                 </SettingRow>
               </FieldGroup></section>}
-              {(id === "agent" || id === "devices" || id === "connections" || id === "imports" || id === "project") && panels?.[id]}
+              {(id === "agent" || id === "devices" || id === "connections" || id === "imports" || id === "project" || id === "updates") && panels?.[id]}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-terminal">
                 <h3 id="settings-terminal" className="font-medium">Terminal</h3>
                 <FieldGroup className="settings-card gap-0">
@@ -198,5 +200,6 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
         </div>
       </ScrollEdges>
     </Tabs>
+    </OpenUpdatesContext.Provider>
   )
 }

@@ -2,6 +2,8 @@
 
 [HubWorkspace](HubWorkspace.tsx) wraps the desktop shell and connects it to the loopback hub. The client implements the shared workspace runner and supplies snapshots, runs, source chats, and device operations. The packaged macOS app starts its bundled hub and connects over authenticated loopback. Connections also accepts a standalone hub token for a custom data directory. The desktop can open projects and save drafts before connecting.
 
+[UpdateSettings](UpdateSettings.tsx) groups the device runtime, managed device Codex, and managed Antigravity by computer. It checks device health before displaying restart blockers and refreshes the catalog after installation.
+
 Agents settings groups accounts and sign-in actions under the selected computer. Expand a row to manage an account or use the separate add-account bar.
 
 Resuming a linked local Codex chat binds its native session through the hub. The source reader supplies the original transcript and the runner supplies new turns.

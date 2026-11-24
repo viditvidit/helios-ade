@@ -1,6 +1,6 @@
 export const delegateTool = {
   name: "helios_delegate_task",
-  description: "Start a linked chat for a bounded task only when the user asks for another agent. Use plan for a read-only review. It returns a receipt immediately. End your turn if you need the result; Helios will resume this chat when the child settles.",
+  description: "Start a linked chat for a bounded task only when the user asks for another agent. Use plan for a read-only review. A successful call returns a receipt immediately. If the named target is unavailable, report its reason and keep its assigned work pending. End your turn if you need the result; Helios will resume this chat when the child settles.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["id", "prompt"],
     properties: {

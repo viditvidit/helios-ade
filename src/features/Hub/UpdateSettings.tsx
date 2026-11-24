@@ -1,0 +1,101 @@
+import { useEffect, useEffectEvent, useState } from "react"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Button } from "@/components/ui/button"
+import { SettingRow } from "@/features/Settings/SettingRow"
+import type { DeviceCatalog } from "@/shared/devices"
+import type { HubClient } from "./client"
+import type { Controls } from "./RuntimeControls"
+import { AntigravityUpdate } from "./AntigravityUpdate"
+
+export function UpdateSettings({ client, controls }: { client: HubClient; controls: Controls }) {
+  type Update = { id: string; name: string; kind: "runtime" | "codex" }
+  const [confirmation, setConfirmation] = useState<Update>()
+  const [busy, setBusy] = useState("")
+  const [error, setError] = useState("")
+  const [revision, setRevision] = useState(0)
+  const { devices, refresh, setDevices } = controls
+
+  async function check() {
+    await refresh()
+    setDevices(await client.api<DeviceCatalog>("/devices?check=1", undefined, AbortSignal.timeout(120_000)))
+  }
+
+  async function perform(operation: string, action?: () => Promise<unknown>) {
+    setBusy(operation); setError("")
+    try {
+      if (action) await action()
+      await check()
+      setRevision(value => value + 1)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+      if (action) await check().catch(() => {})
+    }
+    finally { setBusy("") }
+  }
+
+  function install(target: Update, stopProcesses = false) {
+    setConfirmation(undefined)
+    const codex = target.kind === "codex"
+    void perform(target.id + "/" + target.kind, () => client.api(codex ? "/hosts/update" : "/devices/update",
+      { ...(codex ? { id: target.id } : { hostId: target.id }), stopProcesses }, AbortSignal.timeout(200_000)))
+  }
+
+  const checkOnOpen = useEffectEvent(() => { void perform("check") })
+  useEffect(() => { checkOnOpen() }, [client])
+
+  const computers = [{ id: "local", name: "This computer" }, ...client.hosts.hosts]
+  return <div className="space-y-4">
+    <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void perform("check")}>{busy === "check" ? "Checking…" : "Check for updates"}</Button>
+    {!devices.expectedCatalogVersion && !busy && <p className="text-sm text-muted-foreground">Restart the hub from the current local build to enable device update checks.</p>}
+    {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p>}
+    {computers.map(({ id, name }) => {
+      const local = id === "local"
+      const device = devices.devices.find(item => item.hostId === id)
+      const online = device?.status === "connected"
+      const runtime = device?.runtimeUpdate
+      const detection = device?.detection
+      const deviceCheck = devices.checks?.find(check => check.hostId === id)
+      const pending = deviceCheck?.state === "checking"
+      const blockers = device?.updateBlockers?.join(" ")
+      const canStop = Boolean(blockers && device?.canStopForUpdate !== false)
+      const disabled = Boolean(busy || pending || !online || (blockers && !canStop))
+      function update(kind: Update["kind"]) {
+        const target = { id, name, kind }
+        if (canStop) setConfirmation(target)
+        else install(target)
+      }
+      const catalogChange = device?.catalogVersion && devices.expectedCatalogVersion && device.catalogVersion !== devices.expectedCatalogVersion
+        ? `Catalog ${device.catalogVersion} → ${devices.expectedCatalogVersion}. ` : ""
+      const runtimeStatus = deviceCheck?.error || (!online ? device?.error || "Connect this computer in Devices."
+        : runtime === "available" ? catalogChange + "Update available from this hub."
+        : runtime === "newer" ? "This device is newer. Rebuild the local desktop and hub."
+        : runtime === "current" ? "Up to date" : "Runtime version has not been verified.")
+      return <section key={id} aria-label={name} className="space-y-2">
+        <h3 className="font-medium">{name}</h3>
+        <div className="settings-card divide-y divide-border">
+          {local ? <SettingRow title="Helios desktop and hub" description="Updated together through your local build.">{null}</SettingRow> :
+            <SettingRow title="Helios device runtime" description={runtimeStatus}>
+              {online && runtime === "available" && <Button size="sm" disabled={disabled} onClick={() => update("runtime")}>{busy === id + "/runtime" ? "Updating…" : canStop ? "Stop processes and update…" : "Update runtime"}</Button>}
+            </SettingRow>}
+          {!local && detection && <SettingRow title="Codex" description={online ? [detection.codexVersion && `Installed ${detection.codexVersion}`, detection.codexUpdate && `Available ${detection.codexUpdate}`].filter(Boolean).join(" · ") || detection.error || "Version unavailable" : "Device unavailable"}>
+            {online && detection.codexUpdate && <Button size="sm" variant="outline" disabled={disabled || runtime !== "current"} onClick={() => update("codex")}>{busy === id + "/codex" ? "Updating…" : canStop ? "Stop processes and update…" : "Install " + detection.codexUpdate}</Button>}
+          </SettingRow>}
+          {online && blockers && (runtime === "available" || detection?.codexUpdate) && <p className="p-3 text-sm text-muted-foreground">{blockers}</p>}
+          {devices.expectedCatalogVersion && (local || (online && runtime === "current")) && <AntigravityUpdate client={client} hostId={id} revision={revision} disabled={Boolean(busy || pending)} refresh={refresh} />}
+        </div>
+      </section>
+    })}
+    <Dialog open={Boolean(confirmation)} onOpenChange={open => { if (!open) setConfirmation(undefined) }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Stop processes on {confirmation?.name}?</DialogTitle>
+          <DialogDescription>Helios will end its terminal shells and their jobs, interrupt active agent runs, then install the {confirmation?.kind === "codex" ? "Codex" : "device runtime"} update. Unsaved terminal work will be lost. Pending workspace operations still require reconciliation.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" autoFocus onClick={() => setConfirmation(undefined)}>Cancel</Button>
+          <Button variant="destructive" onClick={() => { if (confirmation) install(confirmation, true) }}>Stop processes and update</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </div>
+}

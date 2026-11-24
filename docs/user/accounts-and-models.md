@@ -14,7 +14,7 @@ Open **Settings → Agents** and choose **This computer** or a connected device.
 | --- | --- | --- |
 | Codex | Use the detected **Local Codex** login, or add an account and choose **Sign in** to open browser OAuth. **Use device code** is also available. | Use **Add a separate account** to give another login its own account home. |
 | Cursor | Use the detected CLI login. **Agent setup** lets you point Helios to an installed CLI. | The existing CLI login is shared on that computer. Supply a separate API key when you need another account identity. |
-| Antigravity | Use the detected native login or select the detected CLI and choose **Sign in** to create a managed profile. **Agent setup** can also install a managed CLI. | Each managed account has a private profile. Google sign-in can accept a browser code, including for a device-owned account. Cloud sign-in methods may require a project and location. |
+| Antigravity | Use the detected native login or select the detected CLI and choose **Sign in** to create a managed profile. **Settings → Updates** can install a managed CLI for that computer. | Each managed account has a private profile. Google sign-in can accept a browser code, including for a device-owned account. Cloud sign-in methods may require a project and location. |
 
 On **This computer**, enter an **Existing Codex home folder** when adding an account to reuse its native login. For an existing connection, use **Account location → Change location** before it has native chats. Helios uses the permissions and credential store of the macOS user running it.
 

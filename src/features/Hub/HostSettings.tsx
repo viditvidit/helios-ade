@@ -49,7 +49,7 @@ export function HostSettings({client,changed,devices,onDevicesChange}:{client:Hu
   function resetHostForm() {
     setEditing('');setName('');setTarget('');setNode('');setCodex('');setTokenFile('');setNewPassword('');setSshPort('22');setPort('4222');setFormOpen(false)
   }
-  async function action(path:string,input:unknown){setBusy(true);setPending(`${(input as {id?:string}).id??''}:${path}`);setError('');try{await client.api(path,input,AbortSignal.timeout(path==='/hosts/update'?200_000:70_000));if(path==='/hosts/remove'&&(input as {id?:string}).id===editing)resetHostForm();await refreshDevices()}catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false);setPending('')}}
+  async function action(path:string,input:unknown){setBusy(true);setPending(`${(input as {id?:string}).id??''}:${path}`);setError('');try{await client.api(path,input,AbortSignal.timeout(70_000));if(path==='/hosts/remove'&&(input as {id?:string}).id===editing)resetHostForm();await refreshDevices()}catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false);setPending('')}}
   async function saveHost() {
     setBusy(true);setError('')
     const id=editing||crypto.randomUUID(),password=newPassword

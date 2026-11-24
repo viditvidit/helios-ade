@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { join } from "node:path"
 import { accountDevice, modelRunsOn } from "../src/shared/devices.ts"
-import { activeRun, delegationHoldsChat, CATALOG_VERSION, type RunRequest } from "../src/shared/runtime.ts"
+import { activeRun, delegationHoldsChat, type RunRequest } from "../src/shared/runtime.ts"
 import type { DelegationAction, DelegationInput, DelegationView } from "../src/shared/delegation.ts"
 import { AdmissionBusyError } from "./queuedRuns.ts"
 import { prepareWorkspace } from "./teamWorkspace.ts"
@@ -137,7 +137,7 @@ export class Delegations {
     if (computerId === "local") return realpathSync(this.store.threadFolder(threadId, "local", folder))
     const device = this.runtime.devices?.connection(computerId)
     if (device?.status !== "connected") throw new Error("The selected computer is unavailable")
-    if (device.catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect the selected computer to update its agent service")
+    this.runtime.devices!.requireCurrentCatalog(computerId)
     return this.runtime.devices!.location(threadId, computerId, folder).directory
   }
 

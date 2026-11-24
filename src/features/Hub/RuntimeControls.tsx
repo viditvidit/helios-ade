@@ -1,4 +1,5 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OpenUpdates } from "@/features/Settings/OpenUpdates"
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
@@ -110,7 +111,7 @@ export function useRuntimeControls(client?: HubClient) {
   return { catalog, devices, setDevices, view, pendingApprovals, actionError, busy, checking, checkError, login, setLogin, refresh, action, changeAccount, renameAccount, removed, setRemoved }
 }
 
-type Controls = ReturnType<typeof useRuntimeControls>
+export type Controls = ReturnType<typeof useRuntimeControls>
 
 export function RuntimeSettings({ client, controls }: { client: HubClient; controls: Controls }) {
   const [kind, setKind] = useState<ProviderKind>("codex")
@@ -209,6 +210,9 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
               {(checking || deviceChecking) && <Spinner />} {status}
             </Badge>}
           </div>
+          {!local && (device?.runtimeUpdate === "available" || device?.runtimeUpdate === "newer" || detection?.codexUpdate) && <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
+            <span>{device?.runtimeUpdate === "newer" ? "A newer local Helios build is needed." : "An update is available on this computer."}</span><OpenUpdates />
+          </div>}
           {detection?.error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{detection.error}</p>}
           {detection && !detection.error && !detection.homeFound && <p className="text-sm text-muted-foreground">No existing Codex account home found. Add an account below to sign in.</p>}
           {!local && !checking && !deviceChecking && !accounts.length && !device?.accounts.length && <p className="text-sm text-muted-foreground">{!device ? "Agents are checked automatically when this device connects." : device.status === "unavailable" ? "This device is unavailable. Reconnect to check its accounts." : "Add an account to use an agent on this device."}</p>}
