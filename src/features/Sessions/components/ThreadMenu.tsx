@@ -1,3 +1,4 @@
+import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { useRef, useState } from "react"
 import type { ReactElement } from "react"
 import { DropdownMenu } from "radix-ui"
@@ -33,14 +34,14 @@ export function ThreadMenu({ children, closeable, pin, archived, onAction }: {
       <DropdownMenu.Trigger aria-hidden tabIndex={-1} className="pointer-events-none absolute inset-0" />
     </div>
     <DropdownMenu.Portal>
-      <DropdownMenu.Content data-slot="thread-menu" className="thread-menu" side="right" align="start" sideOffset={5}
+      <WorkspaceMenu variant="thread" side="right" align="start" sideOffset={5}
         onCloseAutoFocus={event => { event.preventDefault(); row.current?.querySelector("button")?.focus({ preventScroll: true }) }}>
         {pin && <DropdownMenu.Item onSelect={pin.toggle}><Icon icon={PinIcon} className={pin.pinned ? "fill-current text-muted-foreground" : undefined} />{pin.pinned ? "Unpin chat" : "Pin chat"}</DropdownMenu.Item>}
         <DropdownMenu.Item onSelect={() => choose("rename")}><Icon icon={Edit03Icon} />Rename</DropdownMenu.Item>
         {pin && <DropdownMenu.Item onSelect={() => choose("archive")}><Icon icon={archived ? ArchiveRestoreIcon : Archive02Icon} />{archived ? "Unarchive chat" : "Archive chat"}</DropdownMenu.Item>}
         {closeable && <DropdownMenu.Item onSelect={() => choose("close")}><Icon icon={Cancel01Icon} />Close session</DropdownMenu.Item>}
         <DropdownMenu.Item onSelect={() => choose("delete")} className="text-destructive"><Icon icon={Delete02Icon} />Delete session…</DropdownMenu.Item>
-      </DropdownMenu.Content>
+      </WorkspaceMenu>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>
 }
