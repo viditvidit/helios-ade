@@ -1,3 +1,4 @@
+import { SettingsHeading } from "../components/SettingsHeading"
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { Badge } from "@/components/ui/badge"
 import { Icon } from "@/components/ui/icon"
@@ -5,7 +6,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { projectVisible, type ProjectPreferences } from "@/shared/hub"
-import { projectKey, projectName, type Project } from "../Sessions/workspaceState"
+import { projectKey, projectName, type Project } from "@/features/Sessions"
 import { ProjectRenameDialog } from "./ProjectRenameDialog"
 
 export function ProjectsSettings({ initialProjectId, projects, add, update, computerNames, renderProject }: {
@@ -28,11 +29,11 @@ export function ProjectsSettings({ initialProjectId, projects, add, update, comp
 
   useLayoutEffect(() => {
     if (projectId) {
-      heading.current?.closest(".settings-page")?.scrollTo(0, 0)
+      heading.current?.closest('[data-slot="settings-page"]')?.scrollTo(0, 0)
       heading.current?.focus({ preventScroll: true })
       lastProject.current = projectId
     } else if (lastProject.current) {
-      const buttons = heading.current?.closest(".settings-section")?.querySelectorAll<HTMLButtonElement>("[data-project-edit]")
+      const buttons = heading.current?.closest('[data-slot="settings-section"]')?.querySelectorAll<HTMLButtonElement>("[data-project-edit]")
       const button = Array.from(buttons ?? []).find(button => button.dataset.projectEdit === lastProject.current)
       const returnTo = button ?? heading.current
       returnTo?.focus()
@@ -58,7 +59,7 @@ export function ProjectsSettings({ initialProjectId, projects, add, update, comp
         <span className="truncate" aria-current="page">{projectName(project)}</span>
       </nav>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="settings-project" ref={heading} tabIndex={-1}>{projectName(project)}</h2>
+        <SettingsHeading id="settings-project" ref={heading}>{projectName(project)}</SettingsHeading>
         <Button variant="outline" size="sm" onClick={event => {
           setError(""); setRename({ project, trigger: event.currentTarget })
         }}>Edit project name</Button>
@@ -66,10 +67,10 @@ export function ProjectsSettings({ initialProjectId, projects, add, update, comp
       {renderProject(project)}
     </> : <>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="settings-project" ref={heading} tabIndex={-1}>Projects</h2>
+        <SettingsHeading id="settings-project" ref={heading}>Projects</SettingsHeading>
         <Button onClick={add} disabled={busy}>Add project</Button>
       </div>
-      <section className="settings-card divide-y divide-border" aria-label="Projects">
+      <section className="rounded-lg border bg-(--settings-surface) divide-y divide-border" aria-label="Projects">
         {!visible.length && <p className="p-4 text-muted-foreground">Choose one or more folders to add a project.</p>}
         {visible.map(item => {
           const name = projectName(item)
