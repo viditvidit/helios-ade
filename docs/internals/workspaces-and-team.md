@@ -12,11 +12,13 @@ A stable project ID groups checkouts across computers. Files shows all registere
 | Named device | Use a registered folder on the named device. If the device is unavailable, surface that route's error. |
 | Follow active agent | Use the participant's recorded execution folder when available. A worktree stays visible here even when the named device points to the main checkout. |
 
+Changes groups the selected computer’s files by checkout. A file diff or index action uses the originating checkout. The Git menu chooses a repository independently for branch changes, commits, and pushes.
+
 The device workbench pins a remote terminal session ID to its original host and directory. File tabs and qualified mentions also retain their computer and root as the execution selection changes. [Device workbench](../../hub/deviceWorkbench.ts) · [Routing example](architecture.md#example--work-on-the-same-repository)
 
 ## Admit a delegation
 
-The parent stays in its own session and records the linked chat and target route before dispatch. The child can use the requested mapped folder, run a read-only review when its provider supports Plan, or use an isolated Git worktree for Build. Runtime admission protects the recorded physical folder. The child’s terminal and Git views follow that folder.
+The parent stays in its own session and records the linked chat and target route before dispatch. The child can use the requested mapped folder, run a read-only review when its provider supports Plan, or use an isolated Git worktree for Build. Runtime admission protects the recorded physical folder. Following the child opens its working checkout and pins the first terminal there. Changes also includes the registered folders on that computer.
 
 Results settle independently of the parent. The delegation record stores the bounded result and parent continuation together. The parent continuation ID derives from the child ID. Restart reads the existing run receipt before deciding whether the continuation still needs dispatch. [Delegation scheduler](../../hub/delegations.ts)
 

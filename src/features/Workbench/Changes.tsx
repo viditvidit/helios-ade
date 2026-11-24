@@ -5,11 +5,15 @@ import { useId, useMemo } from "react"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { ScrollEdges } from "@/components/ScrollEdges"
+import { WorkspaceAccessContext } from "@/features/Hub/workspaceAccess"
+import { projectName } from "@/features/Sessions"
+import { fileRootKey } from "./projectRoots"
+import type { FileRoot } from "@/features/Sessions/workspaceState"
 import type { Change } from "@/shared/runner"
 import { FileDiff } from "./FileDiff"
 import type { ChangeStage, FileRevision } from "./FileDiff"
 import { FileTypeIcon, fileName } from "./FileTypeIcon"
-import { workingTreeChangeCount } from "./projectGit"
+import { workingTreeTotals, workingTreeChangeCount } from "./projectGit"
 import type { Counts, GitChange, GitChanges, IndexAction, WorkingTree } from "./projectGit"
 import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./ProjectSearch"
 
@@ -128,17 +132,53 @@ function entryKey(entry: ChangedFile) {
   return entry.revision.stage + ":" + entry.path
 }
 
-export function Changes({ viewKey, directory, reported, openFile, workingTree }: {
-  directory: string
+export function Changes({ viewKey, reported, openFile, trees }: {
   viewKey: string
   reported: Change[]
-  openFile: (path: string, revision: FileRevision) => void
-  workingTree: WorkingTree
+  openFile: (path: string, revision: FileRevision, root: FileRoot) => void
+  trees: WorkingTree[]
 }) {
-  const { data, error, refresh, revision, staging } = workingTree
+  const [query, setQuery] = useWorkbenchViewState(viewKey + ":changes-query", "")
+  const fileCount = trees.reduce((sum, tree, index) => sum + workingTreeChangeCount(tree.data, index === 0 ? reported : []), 0)
+  const counts = trees.map((tree, index) => tree.data?.repository ? workingTreeTotals(tree.data) :
+    index === 0 && reported.length ? reported.reduce((sum, file) => ({
+      additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions,
+    }), { additions: 0, deletions: 0 }) : undefined)
+  const totals = counts.reduce<{ additions: number; deletions: number }>((sum, count) => ({
+    additions: sum.additions + (count?.additions ?? 0), deletions: sum.deletions + (count?.deletions ?? 0),
+  }), { additions: 0, deletions: 0 })
+  return <div className="workbench-list-pane">
+    <div className="workbench-list-header">
+      <div className="inspector-toolbar change-list-heading">
+        <div className="change-totals">
+          <span>{fileCount} changed {fileCount === 1 ? "file" : "files"}</span>
+          {fileCount > 0 && counts.some(Boolean) && <DiffCounts {...totals} label="Line totals" />}
+        </div>
+        <IconButton label="Refresh changes" title="Refresh changes" onClick={() => trees.forEach(tree => tree.refresh())} size="icon-xs"
+          className="focus-visible:ring-2 focus-visible:ring-ring"><Icon icon={ReloadIcon} size={14} /></IconButton>
+      </div>
+      <ProjectSearchInput target="changed files" query={query} setQuery={setQuery} />
+    </div>
+    <ScrollEdges label="Changed files">
+      {trees.map((tree, index) => <WorkspaceAccessContext.Provider key={fileRootKey(tree.root)} value={tree.access}>
+        <section aria-label={tree.root.directory}>
+          {trees.length > 1 && <h3 className="px-3 pt-3 text-xs font-medium" title={tree.root.directory}>{projectName(tree.root.directory)}</h3>}
+          <CheckoutChanges workingTree={tree} viewKey={viewKey + fileRootKey(tree.root)} query={query}
+            reported={index === 0 ? reported : []} openFile={(path, revision) => openFile(path, revision, tree.root)} />
+        </section>
+      </WorkspaceAccessContext.Provider>)}
+    </ScrollEdges>
+  </div>
+}
+
+function CheckoutChanges({ workingTree, viewKey, reported, query, openFile }: {
+  workingTree: WorkingTree; viewKey: string; reported: Change[]; query: string
+  openFile: (path: string, revision: FileRevision) => void
+}) {
+  const { data, error, revision, staging } = workingTree
+  const directory = workingTree.root.directory
   const [expanded, setExpanded] = useWorkbenchViewState<ReadonlySet<string>>(viewKey + ":expanded", new Set())
   const [collapsed, setCollapsed] = useWorkbenchViewState<ReadonlySet<ChangeStage>>(viewKey + ":collapsed", new Set())
-  const [query, setQuery] = useWorkbenchViewState(viewKey + ":changes-query", "")
   const groupId = useId()
   const useReported = !data?.repository && reported.length > 0
   const savedEntries = useMemo<ChangedFile[]>(() => useReported ? reported.map((file) => ({
@@ -154,24 +194,7 @@ export function Changes({ viewKey, directory, reported, openFile, workingTree }:
   const visible = !term ? entries : entries.filter((entry) => scope === "names"
     ? entry.path.toLowerCase().includes(nameTerm) || entry.revision.previousPath?.toLowerCase().includes(nameTerm)
     : contentMatches.has(entry.path))
-  const fileCount = workingTreeChangeCount(data, reported)
-  const total = useReported
-    ? reported.reduce((sum, file) => ({ additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }), { additions: 0, deletions: 0 })
-    : data?.totals
-
-  return <div className="workbench-list-pane">
-    <div className="workbench-list-header">
-      <div className="inspector-toolbar change-list-heading">
-        <div className="change-totals">
-          <span>{data?.repository || useReported ? `${fileCount.toLocaleString()} changed ${fileCount === 1 ? "file" : "files"}` : "Working tree"}</span>
-          {fileCount > 0 && total && <DiffCounts {...total} label={useReported ? "Reported line totals" : "Tracked line totals"} />}
-        </div>
-        <IconButton label="Refresh changes" title="Refresh changes" onClick={refresh} size="icon-xs"
-          className="focus-visible:ring-2 focus-visible:ring-ring"><Icon icon={ReloadIcon} size={14} /></IconButton>
-      </div>
-      <ProjectSearchInput target="changed files" query={query} setQuery={setQuery} />
-    </div>
-    <ScrollEdges label="Changed files">
+  return <>
       {error && <div className="inspector-note" role="alert">
         <p className="font-medium">Couldn’t read Git status</p>
         <p className="whitespace-pre-line">{error.replace(/^Error:\s*/, "")}</p>
@@ -220,6 +243,5 @@ export function Changes({ viewKey, directory, reported, openFile, workingTree }:
         : <p className="inspector-note workbench-empty">{data.repository ? "No uncommitted changes." : "This project isn’t a Git repository."}</p>}
       {data?.truncated && <p className="inspector-note">Showing the first {data.entries.length} changed files.</p>}
       {search.data?.limited && <p className="inspector-note">Content search was limited by file size.</p>}
-    </ScrollEdges>
-  </div>
+  </>
 }

@@ -10,6 +10,8 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
+import { projectName } from "@/features/Sessions"
+import { fileRootKey } from "./projectRoots"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import type { GitBranches, WorkingTree } from "./projectGit"
 import { useProjectRead } from "./useProjectRead"
@@ -24,19 +26,22 @@ const remoteActions = [
 
 type GitForm = { kind: "commit" } | { kind: "rename" | "delete"; name: string }
 
-export function GitMenu({ directory, workingTree, running }: {
-  directory: string; workingTree: WorkingTree; running: boolean
-}) {
+export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boolean }) {
   const [open, setOpen] = useState(false)
+  const [target, setTarget] = useState<string>()
+  const repositories = trees.filter(tree => tree.data?.repository)
+  const only = repositories.length === 1 && trees.every(tree => tree.data) ? repositories[0] : undefined
+  const selected = open ? repositories.find(tree => fileRootKey(tree.root) === target) : only
+  const directory = selected?.root.directory
   const [query, setQuery] = useState("")
   const [form, setForm] = useState<GitForm>()
   const [input, setInput] = useState("")
   const [notice, setNotice] = useState("")
   const searchInput = useRef<HTMLInputElement>(null)
   const formId = useId()
-  const { data, revision, busy, act } = workingTree
-  const branches = useProjectRead<GitBranches>("project_branches", directory, "", undefined, revision)
-  const prs = useProjectRead<string>("project_branch_prs", branches.data?.has_remote ? directory : undefined, "", undefined, revision)
+  const { data, revision, busy } = selected ?? {}
+  const branches = useProjectRead<GitBranches>("project_branches", directory, "", undefined, revision, selected?.access)
+  const prs = useProjectRead<string>("project_branch_prs", branches.data?.has_remote ? directory : undefined, "", undefined, revision, selected?.access)
   const states = useMemo(() => {
     const result = new Map<string, keyof typeof prIcons>()
     for (const line of prs.data?.trim().split("\n") ?? []) {
@@ -89,13 +94,13 @@ export function GitMenu({ directory, workingTree, running }: {
     if (!form || formDisabled) return
     setNotice("")
     if (form.kind === "commit") {
-      if (!await act({ kind: "commit", message: value })) return
+      if (!await selected?.act({ kind: "commit", message: value })) return
       setNotice("Committed staged changes.")
     } else {
       const action = form.kind === "rename"
         ? { kind: "renameBranch", name: form.name, newName: value } as const
         : { kind: "deleteBranch", name: form.name } as const
-      if (!await act(action)) return
+      if (!await selected?.act(action)) return
       if (name === form.name) setQuery("")
       setNotice(form.kind === "rename" ? `Renamed branch to ${value}.` : `Deleted branch ${form.name}.`)
     }
@@ -105,16 +110,17 @@ export function GitMenu({ directory, workingTree, running }: {
   async function createBranch() {
     if (!offerCreate || busy || running) return
     setNotice("")
-    if (await act({ kind: "createBranch", name })) setOpen(false)
+    if (await selected?.act({ kind: "createBranch", name })) setOpen(false)
   }
 
   async function switchBranch(name: string, remote: boolean) {
-    if (await act({ kind: "switchBranch", name, remote })) setOpen(false)
+    if (await selected?.act({ kind: "switchBranch", name, remote })) setOpen(false)
   }
 
   return <Popover.Root open={open} onOpenChange={(next) => {
     setOpen(next)
     if (next) {
+      setTarget(only && fileRootKey(only.root))
       setQuery("")
       setForm(undefined)
       setNotice("")
@@ -133,6 +139,16 @@ export function GitMenu({ directory, workingTree, running }: {
           event.preventDefault()
           closeForm()
         }}>
+        {!selected ? <div role="group" aria-label="Choose Git repository">
+          <p className="px-2 py-1 text-xs text-muted-foreground">Repository</p>
+          {repositories.map(tree => <Button key={fileRootKey(tree.root)} variant="ghost" size="sm"
+            className="w-full justify-start" title={tree.root.directory} onClick={() => {
+              setTarget(fileRootKey(tree.root)); setForm(undefined); setQuery(""); setNotice("")
+            }}><span className="truncate">{projectName(tree.root.directory)}</span>
+            <span className="ms-auto truncate text-xs text-muted-foreground">{tree.data?.branch}</span>
+          </Button>)}
+        </div> : <>
+          {repositories.length > 1 && <Button size="xs" variant="ghost" onClick={() => setTarget(undefined)}>{projectName(selected.root.directory)} · Change repository</Button>}
         <Command shouldFilter={false} label="Find or create a branch" className="h-auto bg-transparent p-0">
           <CommandInput ref={searchInput} autoFocus placeholder="Find or create a branch…" value={query} onValueChange={setQuery}
             onKeyDown={(event) => {
@@ -192,7 +208,7 @@ export function GitMenu({ directory, workingTree, running }: {
             disabled={busy || !branches.data?.has_remote || (kind !== "fetch" && (detached || !branch)) || (kind === "pull" && running)}
             onClick={async () => {
               setNotice("")
-              if (await act({ kind })) setNotice(success)
+              if (await selected?.act({ kind })) setNotice(success)
             }}><Icon icon={icon} size={15} />{label}</Button>)}
         </div>
         {form && <form key={form.kind === "commit" ? form.kind : `${form.kind}:${form.name}`} id={formId} className="git-menu-form" onSubmit={(event) => {
@@ -212,6 +228,7 @@ export function GitMenu({ directory, workingTree, running }: {
           </>}
         </form>}
         {(busy || notice) && <p className="git-menu-note" role="status">{busy ? "Running Git…" : notice}</p>}
+        </>}
       </Popover.Content>
     </Popover.Portal>
   </Popover.Root>
