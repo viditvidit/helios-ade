@@ -5,7 +5,7 @@ import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import type { Approval } from "@/shared/runtime"
+import type { Approval, ApprovalAnswer } from "@/shared/runtime"
 
 function requestFields(details: string): Record<string, unknown> {
   try {
@@ -14,13 +14,13 @@ function requestFields(details: string): Record<string, unknown> {
   } catch { return {} }
 }
 
-export function ApprovalCard({ approval, answer }: { approval: Approval; answer: (body: unknown) => Promise<void> }) {
+export function ApprovalCard({ approval, answer }: { approval: Approval; answer: (body: ApprovalAnswer) => Promise<void> }) {
   if (approval.questions) return <QuestionCard approval={approval} questions={approval.questions} answer={answer} />
   if (approval.providerKind && approval.method !== "helios/projectCommand") return <AcpApprovalCard approval={approval} answer={answer} />
   return <CodexApprovalCard approval={approval} answer={answer} />
 }
 
-function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (body: unknown) => Promise<void> }) {
+function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (body: ApprovalAnswer) => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const fields = requestFields(approval.details)

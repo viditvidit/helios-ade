@@ -1,10 +1,11 @@
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { antigravityPlanCommand } from "@/shared/runtime"
-import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, GitPullRequestIcon, PlusSignIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, GitPullRequestIcon, HelpCircleIcon, PlusSignIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import { useToast } from "@/components/ui/toast"
 import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { PendingApprovals } from "@/features/Hub/pendingApprovals"
 import { MentionComputerName, MessageFiles } from "./MessageText"
 import { SourceImageContext } from "./ChatImage"
 import { PromptMentions } from "./PromptMentions"
@@ -70,6 +71,8 @@ type Props = {
 
 export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
+  const approvalActivity = useContext(PendingApprovals).get(session.id)
+  const waitingForApproval = approvalActivity && !approvalActivity.sending
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
@@ -197,7 +200,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   }
 
   const identity = <header className="thread-heading">
-    <HeliosMark cubesOnly size={88} loading={loading || running} monochrome={sideChat} />
+    <HeliosMark cubesOnly size={88} loading={loading || (running && !waitingForApproval)} monochrome={sideChat} />
     <h1>{sideChat ? "Side chat" : <>{session.temporary ? "Start a temporary chat in" : "What do you want to build in"} {projectSelector ?? projectName(directory)}{session.temporary ? "" : "?"}</>}</h1>
     <div className="session-metadata">
       {branch && <WorkspaceBranch branch={branch} />}
@@ -347,7 +350,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
-        <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline turns={session.turns} running={running} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
+        <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
           planDecision={canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
@@ -385,7 +388,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       <Button type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
         aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
         <Icon icon={ArrowDown02Icon} />{unread && <span>New message</span>}
-        {running && !atLatest && <HeliosMark cubesOnly size={30} decorative loading monochrome={sideChat} />}
+        {running && !atLatest && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark cubesOnly size={30} decorative loading monochrome={sideChat} />)}
       </Button>
     </div>
     {composer}

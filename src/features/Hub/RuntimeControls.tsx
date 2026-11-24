@@ -17,7 +17,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "cn"
-import type { AccountView, AgentLogin, Catalog, LoginStatus, ProviderKind, RuntimeView } from "@/shared/runtime"
+import type { AccountView, AgentLogin, ApprovalAnswer, Catalog, LoginStatus, ProviderKind, RuntimeView } from "@/shared/runtime"
+import type { ApprovalActivity } from "./pendingApprovals"
 import type { HubClient } from "./client"
 
 export function useRuntimeControls(client?: HubClient) {
@@ -99,7 +100,14 @@ export function useRuntimeControls(client?: HubClient) {
     timer = setTimeout(() => void poll(), 1000)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [client, pendingDevices])
-  return { catalog, devices, setDevices, view, actionError, busy, checking, checkError, login, setLogin, refresh, action, changeAccount, renameAccount, removed, setRemoved }
+  const pendingApprovals = new Map<string, ApprovalActivity>()
+  for (const approval of view.approvals) {
+    const response = client?.approvalResponse(approval.id)
+    const current = pendingApprovals.get(approval.threadId)
+    if (response === "sent" || (current && (!current.sending || response === "sending"))) continue
+    pendingApprovals.set(approval.threadId, { approval, sending: response === "sending" })
+  }
+  return { catalog, devices, setDevices, view, pendingApprovals, actionError, busy, checking, checkError, login, setLogin, refresh, action, changeAccount, renameAccount, removed, setRemoved }
 }
 
 type Controls = ReturnType<typeof useRuntimeControls>
@@ -295,12 +303,23 @@ export function RuntimeRequests({ client, controls, threadId }: { client: HubCli
   const { view } = controls
   const toast = useToast()
   const [busy, setBusy] = useState(false)
+  const focusOnApproval = useRef<string>(undefined)
   const uncertain = view.runs.filter(r => r.threadId === threadId && r.state === "uncertain")
   const approvals = view.approvals.filter(approval => approval.threadId === threadId)
   const queued = view.queued?.filter(item => item.threadId === threadId) ?? []
-  const hasFloatingRequest = approvals.length > 0
-  const singleFloatingRequest = hasFloatingRequest && approvals.length === 1 && !uncertain.length && !client.connectionError
-  const requests = (hasFloatingRequest || uncertain.length > 0 || client.connectionError) && <aside aria-label="Agent requests" data-floating-agent-requests={hasFloatingRequest || undefined} className={cn("mb-3 flex min-h-0 min-w-0 flex-col gap-2",
+  const activity = controls.pendingApprovals.get(threadId)
+  const currentApproval = activity?.sending ? undefined : activity?.approval.id
+  const hasFloatingRequest = Boolean(currentApproval)
+  const showRequests = hasFloatingRequest || uncertain.length > 0 || Boolean(client.connectionError)
+  function answer(body: ApprovalAnswer) {
+    if (document.activeElement?.matches(":focus-visible")) {
+      focusOnApproval.current = approvals.find(approval => approval.id !== body.id && !client.approvalResponse(approval.id))?.id
+    }
+    return client.answerApproval(body)
+  }
+  const singleFloatingRequest = hasFloatingRequest && !uncertain.length && !client.connectionError
+  const requests = (approvals.length > 0 || uncertain.length > 0 || client.connectionError) && <aside aria-label="Agent requests"
+    hidden={!showRequests} data-floating-agent-requests={hasFloatingRequest || undefined} className={cn("mb-3 min-h-0 min-w-0 flex-col gap-2", showRequests && "flex",
     !singleFloatingRequest && "overflow-auto overscroll-contain [&>*]:shrink-0",
     !singleFloatingRequest && (hasFloatingRequest ? "-mx-3 -mt-5 -mb-2 max-h-[min(60dvh,30rem)] px-3 py-5" : "max-h-[min(42dvh,420px)]"))}>
     {client.connectionError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{client.connectionError}</p>}
@@ -311,7 +330,15 @@ export function RuntimeRequests({ client, controls, threadId }: { client: HubCli
         try { await client.api("/reconcile", { id: run.id }) } catch (error) { toast(String(error), true) } finally { setBusy(false) }
       }}>Reconcile</Button>
     </div>)}
-    {approvals.map(approval => <ApprovalCard key={approval.id} approval={approval} answer={async body => { await client.api("/answer", body) }} />)}
+    {approvals.map(approval => <div key={approval.id} hidden={approval.id !== currentApproval} tabIndex={-1}
+      ref={node => {
+        if (node && approval.id === currentApproval && approval.id === focusOnApproval.current) {
+          focusOnApproval.current = undefined
+          node.focus({ preventScroll: true })
+        }
+      }} className={approval.id === currentApproval ? "flex min-h-0 flex-col" : undefined}>
+      <ApprovalCard approval={approval} answer={answer} />
+    </div>)}
   </aside>
   return <>
     {requests}

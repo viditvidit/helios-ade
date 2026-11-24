@@ -1,11 +1,11 @@
 import {
   Add01Icon, Clock01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
-  MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon,
+  MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon,
 } from "@hugeicons/core-free-icons"
 import { ChatHoverDetails } from "./ChatHoverDetails"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { DropdownMenu } from "radix-ui"
-import { useId, useRef, useState } from "react"
+import { useContext, useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Kbd } from "@/components/ui/kbd"
@@ -14,6 +14,7 @@ import { HeliosMark } from "@/components/HeliosMark"
 import { projectKey, projectName, recentSessions, SessionStatus, sessionStatus, SessionTime, sideChatParent, ThreadMenu } from "@/features/Sessions"
 import type { Project, Session, ThreadAction } from "@/features/Sessions"
 import { usePreferences } from "@/shared/PreferencesProvider"
+import { PendingApprovals } from "@/features/Hub/pendingApprovals"
 
 type ProjectAction = "settings" | "rename" | "folders" | "delete"
 type OnProjectAction = (project: Project, action: ProjectAction, trigger: HTMLElement) => void
@@ -64,6 +65,7 @@ type SidebarProps = {
 
 export function ProjectSidebar({ lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
+  const pendingApprovals = useContext(PendingApprovals)
   const { preferences: { expandedProjects, pinnedChats, archivedChats, expiresAt }, update } = usePreferences()
   const id = useId()
   const [previewChat, setPreviewChat] = useState<string | null>(null)
@@ -75,11 +77,13 @@ export function ProjectSidebar({ lastChatRun, projects, project, drafting, openi
   const pins = new Set(pinnedChats)
 
   const runningSideChatParents = new Set<string>()
+  const waitingSideChatParents = new Set<string>()
   const pinnedRows = projects.flatMap(item => {
     for (const chat of item.sessions) {
       if (running.has(chat.id)) {
         const parent = sideChatParent(item, chat)
-        if (parent) runningSideChatParents.add(parent.id)
+        const request = pendingApprovals.get(chat.id)
+        if (parent) (request && !request.sending ? waitingSideChatParents : runningSideChatParents).add(parent.id)
       }
     }
     return recentSessions(item.sessions.filter(chat => pins.has(chat.id) && !archived.has(chat.id) && !sideChatParent(item, chat)))
@@ -91,7 +95,12 @@ export function ProjectSidebar({ lastChatRun, projects, project, drafting, openi
     const pinned = pins.has(session.id)
     const isCurrent = !drafting && project && projectKey(project) === projectKey(item) && project.active === session.id
     const chatRunning = running.has(session.id)
-    const activity = chatRunning ? "Running" : runningSideChatParents.has(session.id) ? "Side chat running" : undefined
+    const request = pendingApprovals.get(session.id)
+    const pending = request?.sending ? undefined : request?.approval
+    const processing = chatRunning && !pending || runningSideChatParents.has(session.id)
+    const activity = processing ? chatRunning && !pending ? "Running" : "Side chat running"
+      : pending ? pending.questions ? "Waiting for your answer" : "Waiting for approval"
+      : waitingSideChatParents.has(session.id) ? "Side chat waiting for a response" : undefined
     const status = sessionStatus(session, chatRunning)
     const togglePin = () => update({ pinnedChats: pinned ? pinnedChats.filter(id => id !== session.id) : [...pinnedChats, session.id] })
     return <ChatHoverDetails key={session.id} project={item} session={session} lastChatRun={lastChatRun}
@@ -109,7 +118,9 @@ export function ProjectSidebar({ lastChatRun, projects, project, drafting, openi
             <span className="block truncate">{session.title}</span>
             {pinned && <small className="block truncate text-muted-foreground">{projectName(item)}</small>}
           </span>
-          {activity ? <span role="img" aria-label={activity} title={activity} className="shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span> : <SessionTime timestamp={session.updatedAt} />}
+          {activity ? <span role="img" aria-label={activity} title={activity} className="grid size-6 shrink-0 place-items-center">
+            {processing ? <HeliosMark size={24} cubesOnly decorative loading /> : <Icon icon={HelpCircleIcon} size={15} />}
+          </span> : <SessionTime timestamp={session.updatedAt} />}
         </Button>
       </ThreadMenu>
       <IconButton className="sidebar-pin" label={`${pinned ? "Unpin" : "Pin"} ${session.title}`}
