@@ -325,12 +325,16 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       <div className="conversation-content" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
         <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline models={runner?.models} turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
+          readPatch={runner?.readTurnPatch} delegationsFor={id => {
+            const tasks = childTasks.filter(task => task.parentRunId === id)
+            return tasks.length && openDelegation && runner?.delegations ? <DelegationResults tasks={tasks} access={runner.delegations}
+              open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} readPatch={runner.readTurnPatch} /> : null
+          }}
           planDecision={canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></MentionComputerName.Provider>
         </SourceImageContext.Provider></MessageFiles.Provider>
-        {openDelegation && runner?.delegations && <DelegationResults access={runner.delegations} tasks={childTasks} open={openDelegation} models={runner.models} computerName={delegationComputerName} />}
         {sourceLoading && !session.turns.length && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />
           <span>Loading linked conversation…</span>
@@ -349,7 +353,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             </Collapsible>
           </div>
         </MessageContent></Message>}
-        {ready && changeCount > 0 && <div className="review-summary">
+        {ready && changeCount > 0 && !(childTask && isSideChat) && <div className="review-summary">
           <Icon icon={GitPullRequestIcon} />
           <div><strong>Changes ready to review</strong><p>{changeCount} {changeCount === 1 ? "file" : "files"} changed</p></div>
           <Button size="sm" variant="outline" onClick={reviewChanges}>View changes</Button>

@@ -15,6 +15,9 @@ export type DelegationInput = {
 export type DelegationView = {
   id: string
   parentThreadId: string
+  parentRunId: string
+  prompt?: string
+  finishedAt?: number
   projectDirectory: string
   child: SavedThread
   computerId: string
@@ -31,5 +34,6 @@ export type DelegationView = {
 export type DelegationAction = "stop" | "reconcile" | "resume" | "discard"
 export type DelegationAccess = {
   views: () => DelegationView[]
+  run: (task: DelegationView) => import("./runtime.js").RunView | undefined
   action: (id: string, action: DelegationAction) => Promise<unknown>
 }

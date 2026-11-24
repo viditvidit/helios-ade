@@ -11,7 +11,6 @@ import type { Store } from "./store.ts"
 
 type Delegation = DelegationView & {
   digest: string
-  parentRunId: string
   parent: RunRequest
   parentDirectory: string
   target: RunRequest
@@ -49,10 +48,19 @@ export class Delegations {
     runtime.context.delegatedParent = id => this.child(id)?.parentThreadId
     runtime.delegationEvidence = id => this.rows().find(task => task.parent.id === id)?.result
     runtime.processDelegations = () => void this.tick()
-    for (const task of this.rows()) if (task.state === "preparing") {
-      task.state = "uncertain"
-      task.error = "Inspect the retained worktree and reconcile before continuing. Preparation was not repeated."
-      this.save(task)
+    for (const task of this.rows()) {
+      if (task.state === "preparing") {
+        task.state = "uncertain"
+        task.error = "Inspect the retained worktree and reconcile before continuing. Preparation was not repeated."
+        this.save(task)
+      } else if (task.result !== undefined && task.finishedAt === undefined) {
+        const event = store.db.prepare(`SELECT created_at FROM orchestration_events WHERE run_id=? AND
+          event_type='run.projected' AND json_extract(payload,'$.state.status')=? ORDER BY sequence LIMIT 1`).get(task.id, task.state)
+        if (event) {
+          task.finishedAt = Number(event.created_at)
+          this.save(task)
+        }
+      }
     }
   }
 
@@ -71,8 +79,8 @@ export class Delegations {
   }
 
   private view(task: Delegation): DelegationView {
-    const { digest: _digest, parent: _parent, parentDirectory: _parentDirectory, target: _target, checkout: _checkout, parentRunId: _parentRunId, resumeApproved: _resumeApproved, ...view } = task
-    return view
+    const { digest: _digest, parent: _parent, parentDirectory: _parentDirectory, target, checkout: _checkout, resumeApproved: _resumeApproved, ...view } = task
+    return { ...view, prompt: target.prompt }
   }
 
   list(threadId?: string) {
@@ -142,6 +150,7 @@ export class Delegations {
   }
 
   private finish(task: Delegation, result: string) {
+    task.finishedAt = Date.now()
     task.result = result
     const parent = this.runtime.recordedRun(task.parentRunId)
     task.continuation = parent?.stopRequested || (parent && !activeRun(parent.state) && parent.state !== "completed") ? "held" : "ready"
