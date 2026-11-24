@@ -23,6 +23,8 @@ For a standalone hub, paste the token into **Settings → Connections** if the a
 
 ## Storage
 
+Delegated chats may share an ID with their initial run. The workspace validator checks turn IDs for uniqueness across turns and checks chat IDs separately. Completed Codex turns save per-file line counts from the native turn diff when available. ACP edit receipts keep their file paths even when tool output is too large for the transcript preview.
+
 The default directory for development and standalone hubs is `~/.helios/hub`. The hub stores shared state in `state-v2.sqlite`, content-addressed files under `artifacts/`, and managed account homes under `accounts/`. The exclusive SQLite ownership lock is acquired before opening or migrating shared state.
 
 On first startup with an existing `state.sqlite`, the hub takes a consistent SQLite snapshot and migrates the copy. It checks integrity and record counts before activating the new file. The original database stays available for recovery. The files diverge after cutover. Stop the hub and back up the full data directory before rolling back. Use a separate data directory if running the parent branch after cutover. Device-owned hubs follow the same migration.

@@ -314,7 +314,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           if (!persistence) receipt?.resolve()
         } catch (error) {
           const deviceError = error instanceof DOMException && error.name === "QuotaExceededError"
-            ? hubConnected ? "Chats are saved in the hub, but device storage is full. Reduce unsent drafts to save local drafts and layout." : "Device storage is full. Connect to the hub to save chats outside device storage."
+            ? hubConnected ? "Chats are saved in the hub, but device storage is full. Reduce unsent drafts to save local drafts and layout."
+              : hubError ? "The local recovery copy also exceeds the app’s storage limit."
+              : "Device storage is full. Connect to the hub to save chats outside device storage."
             : `Couldn’t save the device workspace: ${String(error)}`
           setStorageError([hubError, deviceError].filter(Boolean).join(" "))
           if (!persistence) rollback(error)
