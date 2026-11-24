@@ -155,7 +155,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     foldersForSelection.find(folder => folder.hostId === "local" || rows?.some(row => row.id === folder.hostId && row.available)) ??
     foldersForSelection[0]
   const selectedHostId = follow ? undefined : chosen?.id ?? defaultFolder?.hostId
-  const selectedFolder = chosen ? chosen.projectFolder ?? chosen.directory : defaultFolder?.directory
   useEffect(() => {
     if (settingsOpen || !projectId || !runner?.computers) return
     let cancelled = false
@@ -171,11 +170,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const local = selectedHostId === "local"
     const registered = projectFolders.filter(folder => folder.hostId === selectedHostId).map(folder => folder.directory)
     const folders = local ? registered : [...new Set([...registered, ...row?.folders ?? []])]
-    const folder = selectedFolder ?? folders[0]
+    const recent = visibleSelection && !drafting && runner?.lastCheckout?.(visibleSelection.id, selectedHostId, folders)
+    const primary = recordedHost === selectedHostId ? directory : undefined
+    const folder = recent || [primary, row?.directory].find(path => path && folders.includes(path)) || folders[0]
     return { id: selectedHostId, kind: local ? "local" : "device", name: row?.name ?? (local ? "This computer" : runner?.computerName?.(selectedHostId) ?? selectedHostId),
       directory: folder ?? "", projectFolder: folder, projectDirectory: directory, projectId, folders,
       available: (row?.available ?? local) && !!folder && folders.includes(folder) }
-  }, [rows, chosen, selectedHostId, selectedFolder, directory, projectId, projectFolders, runner])
+  }, [rows, chosen, selectedHostId, directory, projectId, projectFolders, runner, visibleSelection, drafting, recordedHost])
   const draftId = useMemo(uid, [projectId, project?.active])
   const compatibleDefault = runner?.models?.some(model => model.id === defaultModel &&
     modelRunsOn(model.id, selectedHostId ?? "local")) ? defaultModel : undefined
@@ -223,7 +224,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     : checkoutComputer
   const parentParticipant = session?.participantId ?? session?.turns.at(-1)?.participantId
   const followedHost = directory && session ? runner?.remoteExecutionHost?.(directory, session.id, parentParticipant, session.modelId) : undefined
-  const followKey = JSON.stringify([projectId, session?.id, parentParticipant, session?.modelId, followedHost, followRetry])
+  const followKey = JSON.stringify([projectId, session?.id, parentParticipant, session?.modelId, session?.turns.at(-1)?.id, followedHost, followRetry])
   useEffect(() => {
     if (computer) { setFollowingComputer(undefined); return }
     if (!directory || !selectedSession?.id || !runner?.computerFor) return
@@ -761,7 +762,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       }
     }}>
       {!settingsOpen && <Titlebar newSession={newSession} workspaceKey={workspace.id} project={project} session={session} sidebar={sidebar} sidePane={sidePane}
-        computerSelector={<ComputerSelector projectId={projectId ?? ""} label={workspace.label(directory ?? "")} selected={computer} list={runner?.computers ?? (async () => checkoutComputer ? [checkoutComputer] : [])}
+        computerSelector={<ComputerSelector projectId={projectId ?? ""} label={sideComputer?.name ?? followedHost ?? "This computer"} unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={runner?.computers ?? (async () => checkoutComputer ? [checkoutComputer] : [])}
           workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />}
         trees={trees} running={project?.sessions.some((session) => running.has(session.id)) ?? false}
         processing={project?.sessions.some(chat => {

@@ -97,6 +97,8 @@ body { -webkit-user-select: none; user-select: none; }
 .titlebar-actions > .titlebar-computer[data-slot="button"] { flex: 0 1 auto; min-width: 0; max-width: 180px; border-radius: var(--radius-pill); color: var(--muted-foreground); }
 .computer-menu { max-width: min(360px, calc(100vw - 24px)); }
 .computer-menu-location { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.computer-menu-location .workspace-branch { min-width: 0; }
+.computer-menu-location .workspace-branch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .computer-menu-location small { color: var(--muted-foreground); font-size: 11px; }
 .computer-menu [role="menuitemradio"]:is([data-highlighted], :focus-visible) small { color: inherit; }
 .computer-menu-notice { display: flex; align-items: center; gap: 6px; margin: 0; padding: 6px 10px; font-size: 12px; color: var(--muted-foreground); }

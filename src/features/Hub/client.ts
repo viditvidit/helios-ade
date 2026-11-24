@@ -66,6 +66,12 @@ export class HubClient implements WorkspaceRunner {
     if (!this.identities.has(projectId)) throw new Error("Save this project in the hub before adding a device.")
     return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory }, AbortSignal.timeout(190_000))
   }
+  lastCheckout = (threadId: string, computerId: string, folders: readonly string[]) => {
+    const run = this.runtime.runs.slice().reverse().find(run => run.threadId === threadId && !run.assignmentId &&
+      (run.runtimeHostId ?? run.hostId ?? "local") === computerId && Boolean(run.nativeTurnId || activeRun(run.state) || run.state === "completed") &&
+      folders.includes(run.executionDirectory ?? run.projectDirectory ?? ""))
+    return run?.executionDirectory ?? run?.projectDirectory
+  }
   lastChatRun = (id: string) => {
     const run = this.runtime.runs.filter(run => run.threadId === id && (run.modelId || run.nativeTurnId || run.state === "completed")).at(-1)
     if (!run) return

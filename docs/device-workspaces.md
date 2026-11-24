@@ -32,14 +32,11 @@ For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to se
 
 ## Use the titlebar computer selector
 
-The computer selector appears immediately before the branch control. Open it to see the Git branch on each computer and the added or deleted line counts for uncommitted changes on this computer. If a computer has several project folders, each folder has its own branch row. By default, a saved chat follows its participant. A new chat uses the configured model’s computer if it has a project folder, then a local checkout or a connected device. An offline computer remains visible with its folder marked unavailable.
+The closed selector shows **This computer** or the device name. Open it to see a branch and added/deleted line counts for each registered folder under its computer. Each computer is one choice, even when two folders have the same branch. An offline computer is marked unavailable.
 
-- **Follow active agent**: inspect the selected participant's execution workspace, including its worker worktree when present.
-- **This computer**: choose a registered local folder.
-- **A named computer**: choose a registered folder on that computer.
-  Sending a follow-up from another folder on the same computer uses a participant for that checkout. Returning to the original folder resumes its saved native session when compatible.
+Select a computer to use the chat’s last valid checkout there, or the project’s default checkout for a new chat. **Follow active agent** uses the recorded working checkout, including an isolated worktree. Changes shows files from every registered folder on the selected computer. Search or refresh all folders together. Each diff and stage action uses the file’s own checkout. The Git menu asks which repository to use when several are available.
 
-The selection sets the checkout for diffs, branch operations, previews, and the first shell in the chat’s terminal dock. Use **New terminal tab** to choose any available project folder. Local and SSH tabs share the dock and stay attached to their own checkouts when the titlebar selection changes. A named computer also sets the execution target for the next turn, using an account configured for that device. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist. The Files tree shows all registered roots and the active worktree.
+The working checkout supplies previews and the first shell. Use **New terminal tab** to choose any available project folder. Local and SSH tabs share the dock and stay attached to their own checkouts when the titlebar selection changes. A named computer also sets the execution target for the next turn, using an account configured for that device. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist. The Files tree shows all registered roots and the active worktree.
 
 Side chats follow their parent chat's selected computer for new turns and can run alongside the parent on the same checkout. A running side chat keeps the computer and folder recorded when it started. Reconnect a device in **Settings → Devices** when Helios asks to update its service.
 
