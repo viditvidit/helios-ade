@@ -244,8 +244,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const workspace = unavailableWorkspace ?? runner?.workspaceFor?.(session?.id ?? "", parentParticipant, session?.modelId, sideComputer) ?? offlineWorkspace ?? inheritedWorkspace
   const workingTree = useWorkingTree(follow && !sideComputer ? undefined : directory, workspace)
   const reviewChat = relatedChats.find(chat => chat.id === reviewChatId)
-  const reviewWorkspace = reviewChat && workspace
-  const reviewTree = useWorkingTree(reviewChat ? directory : undefined, reviewWorkspace ?? workspace)
   const hasChanges = workingTreeChangeCount(workingTree.data, session?.files ?? []) > 0
   const { refresh: refreshWorkingTree } = workingTree
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
@@ -812,7 +810,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session.id)}
                       loading={connecting || opening || source.loading}
                       sidePane={sidePane} terminal={terminal} terminalTabs={terminalTabs} workingTree={workingTree}
-                       workbenchReview={reviewChat && reviewWorkspace ? { files: reviewChat.files, workspace: reviewWorkspace, workingTree: reviewTree } : undefined}
+                      reviewFiles={reviewChat?.files}
                       sideChats={relatedChats}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
                       renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} runner={runner} computer={sideComputer}
