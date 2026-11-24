@@ -378,7 +378,7 @@ div.chat-git-rows { display: grid; min-width: 0; gap: 4px; }
 .conversation-footer:has(> .composer-position > [data-floating-agent-requests]) { display: flex; flex-direction: column; max-height: 100%; }
 .conversation-footer > .composer-position:has(> [data-floating-agent-requests]) { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; }
 .conversation-footer > .composer-position:has(> [data-floating-agent-requests]) > :not([data-floating-agent-requests]) { flex-shrink: 0; }
-.agent-question-card, .cursor-approval-card, .chat-composer { box-shadow: 0 8px 24px rgb(0 0 0 / .15); }
+.agent-question-card, .agent-approval-card, .chat-composer { box-shadow: 0 8px 24px rgb(0 0 0 / .15); }
 .terminal-command { background: var(--terminal-surface); }
 .agent-question-card input[type="radio"] { appearance: none; border: 1px solid color-mix(in srgb, var(--muted-foreground) 70%, transparent); border-radius: 50%; }
 .agent-question-card input[type="radio"]:checked { background-image: radial-gradient(circle, var(--foreground) 2px, transparent 2.5px); }

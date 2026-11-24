@@ -1,4 +1,5 @@
 import { codexPermissionRequest, itemParts, type Approval } from "../src/shared/runtime.ts"
+import { acpPermissionSummary, approvalFields, isAcpPermission } from "../src/shared/approvalDetails.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
 import { record } from "./acp.ts"
 
@@ -29,7 +30,11 @@ export function commandApprovalChoices(fields: Record<string, unknown>) {
 
 function requestSummary(approval: Approval) {
   if (approval.method === "cursor/create_plan") return "Cursor plan"
-  const fields = record(JSON.parse(approval.details || "{}"))
+  const fields = approvalFields(approval.details)
+  if (isAcpPermission(approval)) {
+    const { action, command, cwd, paths } = acpPermissionSummary(approval, fields)
+    return [action, command, cwd, ...paths, fields.reason].filter(value => typeof value === "string" && value).join("\n")
+  }
   const access = fields.permissions ?? fields.additionalPermissions
   return [fields.command ?? fields.title, fields.cwd, fields.grantRoot, fields.reason, access && JSON.stringify(access, null, 2)]
     .filter(value => typeof value === "string" && value).join("\n")
