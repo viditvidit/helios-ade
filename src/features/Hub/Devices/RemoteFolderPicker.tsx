@@ -5,7 +5,7 @@ import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { ProjectFolderListing } from "@/shared/hub"
-import type { HubClient } from "./client"
+import type { HubClient } from "../client"
 
 export function RemoteFolderPicker({ client, hostId, name, initialPath = "~/", busy, onFolderChange }: {
   client: Pick<HubClient, "listProjectFolders">
@@ -58,7 +58,7 @@ export function RemoteFolderPicker({ client, hostId, name, initialPath = "~/", b
       </div>
       <ul className="max-h-40 overflow-auto p-1" aria-label={`Folders on ${name}`}>
         {listing.folders.map(folder => <li key={folder}>
-          <Button type="button" size="sm" variant="ghost" className="project-tree-row w-full min-w-0 justify-start" data-hidden={folder.startsWith(".") || undefined} disabled={busy}
+          <Button type="button" size="sm" variant="ghost" className="rounded-md data-[hidden]:[&:not(:hover,:focus-visible)]:text-[color-mix(in_srgb,var(--muted-foreground)_84%,var(--sidebar))] data-[hidden]:[&:not(:hover,:focus-visible)>span]:text-inherit w-full min-w-0 justify-start" data-hidden={folder.startsWith(".") || undefined} disabled={busy}
             onClick={() => navigate(`${directory === "/" ? "" : directory}/${folder}`)}><Icon icon={Folder01Icon} /><span className="truncate">{folder}</span></Button>
         </li>)}
         {!listing.folders.length && <li className="px-2 py-1 text-sm text-muted-foreground">No subfolders</li>}

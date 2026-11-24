@@ -7,11 +7,11 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { ProjectFolder, ProjectPreferences } from "@/shared/hub"
 import type { WorkspaceComputer } from "@/shared/hosts"
-import { projectKey, type Project } from "../Sessions/workspaceState"
+import { projectKey, type Project } from "@/features/Sessions"
 import { PreviewTunnels } from "./PreviewTunnels"
 import { ProjectAgentDefaults } from "./ProjectAgentDefaults"
 import { ProjectFoldersDialog, projectFolderGroups } from "./ProjectFoldersDialog"
-import type { HubClient } from "./client"
+import type { HubClient } from "../client"
 
 export function ProjectSettings({ client, project, hostId, update }: {
   client?: HubClient; project: Project; hostId?: string; update: (changes: Partial<ProjectPreferences>) => Promise<void>
@@ -47,7 +47,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
       <TabsTrigger value="agents"><Icon icon={ArtificialIntelligence04Icon} />Agents</TabsTrigger>
     </TabsList>
     <TabsContent value="computers" className="space-y-4">
-      <section className="settings-card">
+      <section className="rounded-lg border bg-(--settings-surface)">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
           <h3 className="font-medium">Project folders</h3>
           <Button type="button" size="sm" variant="outline" disabled={busy} aria-haspopup="dialog"
@@ -91,7 +91,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
       {client ? <ProjectAgentDefaults computers={computers.filter(row => row.directory)} hostId={hostId}
         mode={project.defaultMode} saveMode={defaultMode => perform(() => update({ defaultMode }))}
         models={client.models} defaults={project.agentDefaults} busy={busy} save={agentDefaults => perform(() => update({ agentDefaults }))} />
-        : <p className="settings-card p-4 text-muted-foreground">Connect your hub to set project agent defaults.</p>}
+        : <p className="rounded-lg border bg-(--settings-surface) p-4 text-muted-foreground">Connect your hub to set project agent defaults.</p>}
     </TabsContent>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </Tabs>

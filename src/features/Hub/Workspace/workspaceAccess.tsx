@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import type { WorkspaceRunner } from "@/shared/runner"
-import type { FileRoot } from "@/features/Sessions/workspaceState"
+import type { FileRoot } from "@/features/Sessions"
 import type { WorkspaceAccess } from "@/shared/hosts"
 export const localWorkspaceAccess: WorkspaceAccess = { invoke, remote: () => false, preview: async url => url, label: () => "Local" }
 export const WorkspaceAccessContext = createContext<WorkspaceAccess>(localWorkspaceAccess)

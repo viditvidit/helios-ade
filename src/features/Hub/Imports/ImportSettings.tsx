@@ -2,8 +2,8 @@ import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import type { AccountView } from "@/shared/runtime"
-import { mergeHistory, type DesktopState } from "../Sessions/workspaceState"
-import type { HubClient } from "./client"
+import { mergeHistory, type DesktopState } from "@/features/Sessions"
+import type { HubClient } from "../client"
 
 export function ImportSettings({ client, accounts, state, restore, lock }: {
   client: HubClient; accounts: AccountView[]; state: DesktopState; restore: (state: DesktopState) => void; lock: (busy: boolean) => void
@@ -32,7 +32,7 @@ export function ImportSettings({ client, accounts, state, restore, lock }: {
     } catch (error) { setWarnings([String(error)]) }
     finally { setBusy(false); lock(false) }
   }
-  return <section className="settings-card space-y-3 p-4" aria-busy={busy || checking}>
+  return <section className="rounded-lg border bg-(--settings-surface) space-y-3 p-4" aria-busy={busy || checking}>
     <div className="flex justify-between gap-2">
       <h3 className="font-medium">Agent chat history</h3>
       <Button variant="outline" size="sm" disabled={busy || checking || !accounts.length} onClick={() => void refresh()}>{busy && <Spinner />}Import chats</Button>

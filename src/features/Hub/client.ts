@@ -1,14 +1,14 @@
 import type { ImportInfo } from "@/shared/imports"
-import { localFolderAccess } from "./workspaceAccess"
+import { localFolderAccess } from "./Workspace/workspaceAccess"
 import { accountDevice } from "@/shared/devices"
-import { deviceWorkspace } from "./deviceWorkspace"
+import { deviceWorkspace } from "./Workspace/deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
 import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
 import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView } from "@/shared/runtime"
 import { activeRun, CATALOG_VERSION } from "@/shared/runtime"
 import { resolveReasoningEffort, type Model, type WorkspaceRunner } from "@/shared/runner"
-import { projectKey, type DesktopState } from "../Sessions/workspaceState"
+import { desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
 import type { HubSnapshot, ProjectFolderListing, SavedProject } from "@/shared/hub"
 import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
 import { HubUsage } from "./usage"
@@ -20,8 +20,7 @@ export class HubClient implements WorkspaceRunner {
   readonly usage = new HubUsage((path, timeout) => this.api(path, undefined, AbortSignal.timeout(timeout)))
   models: Model[] = []
   modelCatalogReady = false
-  hosts: HostCatalog = { hosts: [], locations: [] }
-  workspace: WorkspaceAccess = this.workspaceAccess()
+  hosts: HostCatalog = { hosts: [] }
   private deviceWorkspaces = new Map<string, WorkspaceAccess>()
   private localInvoke: WorkspaceAccess["invoke"] = (command, args) => command === "project_git_action"
     ? this.api("/project/git", { ...args, id: crypto.randomUUID() }, null)
@@ -30,6 +29,8 @@ export class HubClient implements WorkspaceRunner {
     id: "local-checkout", remote: () => false, label: () => "This computer", preview: async url => url,
     invoke: this.localInvoke,
   }
+  workspace = this.localWorkspace
+  async refreshHosts() { return this.hosts = await this.api<HostCatalog>("/hosts") }
   computerName = (id: string) => this.hosts.hosts.find(host => host.id === id)?.name
   computers = async (projectId: string, checkHostId?: string): Promise<WorkspaceComputer[]> =>
     (await this.folderCatalog(projectId, checkHostId)).computers
@@ -80,7 +81,8 @@ export class HubClient implements WorkspaceRunner {
     return {
       device: host && host !== "local" ? this.computerName(host) ?? host : "This computer",
       directory: run.executionDirectory ?? run.projectDirectory, branch: run.branch,
-      access: host && host !== "local" ? this.workspaceFor(id, run.participantId, run.modelId) : this.localWorkspace,
+      access: run.runtimeHostId ? this.workspaceFor(id, run.participantId, run.modelId) :
+        host && host !== "local" ? undefined : this.localWorkspace,
       model: model?.name ?? run.modelId?.slice(run.accountId.length + 1),
       provider: run.turn.providerKind ?? model?.providerKind ?? "codex" as const,
     }
@@ -117,7 +119,9 @@ export class HubClient implements WorkspaceRunner {
     const recorded = current ?? runs.slice().reverse().find(run => run.accountId === account &&
       (!participantId || run.participantId === participantId || (run.turn.providerKind ?? "codex") === "codex") &&
       (run.nativeTurnId || run.state === "completed")) ?? last
-    const hostId = current ? current.hostId ?? current.runtimeHostId : accountDevice(account ?? recorded?.accountId ?? "")?.hostId
+    const retiredHost = recorded && !recorded.runtimeHostId && recorded.hostId !== "local" &&
+      account === recorded.accountId ? recorded.hostId : undefined
+    const hostId = retiredHost ?? (current ? current.hostId ?? current.runtimeHostId : accountDevice(account ?? recorded?.accountId ?? "")?.hostId)
     const project = this.identities.get(this.threadProjects.get(threadId) ?? "")
     const child = this.delegations.views().find(task => task.child.id === threadId)
     const source = project?.sources?.[threadId]
@@ -126,6 +130,7 @@ export class HubClient implements WorkspaceRunner {
     const target = computers.find(computer => computer.id === targetId)
     if (!target) throw new Error("The parent agent’s computer is unavailable.")
     if (child) return { ...target, directory: child.directory, projectFolder: child.directory }
+    if (retiredHost) return { ...target, directory: recorded?.executionDirectory ?? target.directory, available: false }
     const previous = recorded?.runtimeHostId === (target.id === "local" ? undefined : target.id) ? recorded : undefined
     const folder = previous?.executionDirectory ?? previous?.projectDirectory ?? (source?.sourceHost === target.id ? source?.sourceDirectory : undefined) ?? target.directory
     return { ...target, directory: folder, projectDirectory: directory,
@@ -145,7 +150,7 @@ export class HubClient implements WorkspaceRunner {
       return this.deviceWorkspaces.get(key)!
     }
     const previous = computer ? undefined : this.runtime.runs.filter(r => r.threadId === threadId && (!participantId || r.participantId === participantId)).at(-1)
-    const hostId = computer?.id ?? accountDevice(modelId?.split("/")[0] ?? previous?.accountId ?? "")?.hostId ?? previous?.hostId
+    const hostId = computer?.id ?? accountDevice(modelId?.split("/")[0] ?? previous?.accountId ?? "")?.hostId ?? previous?.runtimeHostId
     const saved = this.threadProjects.get(threadId)
     let localFolder = computer?.kind === "local" ? computer.projectFolder : undefined
     if (!computer && !hostId) {
@@ -162,63 +167,11 @@ export class HubClient implements WorkspaceRunner {
       return this.deviceWorkspaces.get(key)!
     }
     if (computer?.kind === "local") return this.localWorkspace
-    if (computer?.kind === "executor") {
-      const key = `executor:${computer.id}:${computer.directory}`
-      if (!this.deviceWorkspaces.has(key)) {
-        const hostId = computer.id
-        this.deviceWorkspaces.set(key, { id: key, remote: () => true, label: () => computer.name,
-          invoke: (command, args) => this.workspaceInvoke(command, { ...args, hostId,
-            ...(args.sessionId ? { sessionId: `${args.sessionId}_executor_${hostId}` } : {}) }),
-          preview: (url, directory) => this.api("/hosts/preview", { hostId, directory, url }),
-        })
-      }
-      return this.deviceWorkspaces.get(key)!
-    }
     if (!hostId) return this.workspace
     const key = computer ? `${threadId}:checkout:${computer.projectId ?? saved}:${hostId}:${computer.directory}` : `${threadId}:${participantId ?? ""}:${hostId}:${previous?.executionDirectory ?? "project"}`
     if (!this.deviceWorkspaces.has(key)) this.deviceWorkspaces.set(key, deviceWorkspace(this, computer ? { threadId, hostId, projectFolder: computer.projectFolder, projectDirectory: computer.projectDirectory, projectId: computer.projectId } : { threadId, participantId, modelId }, hostId, key))
     return this.deviceWorkspaces.get(key)!
   }
-  private remoteTerminals = new Set<string>()
-  private terminalPolls = new Map<string, { owner: number; timer: ReturnType<typeof setInterval> }>()
-  private async workspaceInvoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
-    const sessionId = String(args.sessionId ?? "")
-    const remote = Boolean(args.hostId) || this.hosts.locations.some(l=>l.localDirectory===args.directory)
-    if (command === "terminal_attach" && remote) {
-      this.remoteTerminals.add(sessionId)
-      const previous = this.terminalPolls.get(sessionId); if(previous)clearInterval(previous.timer)
-      await this.api("/hosts/terminal/attach", { ...args, output: undefined })
-      let after=0, polling=false
-      const output=args.output as {onmessage:(event:unknown)=>void},owner=Number(args.owner)
-      const refresh=async()=>{
-        if(polling)return;polling=true
-        try {
-          const response=await this.api<{events:{sequence:number;type:string}[];gap:boolean}>(`/hosts/terminal/read?id=${encodeURIComponent(sessionId)}&owner=${owner}&after=${after}`)
-          if(this.terminalPolls.get(sessionId)?.owner!==owner)return
-          if(response.gap)output.onmessage({type:"data",bytes:Array.from(new TextEncoder().encode("\r\n[Earlier remote terminal output is unavailable]\r\n")),replay:true})
-          for(const event of response.events){output.onmessage(event);after=event.sequence}
-        } catch {if(this.terminalPolls.get(sessionId)?.owner===owner){clearInterval(this.terminalPolls.get(sessionId)!.timer);output.onmessage({type:"exit",code:null})}}
-        finally{polling=false}
-      }
-      this.terminalPolls.set(sessionId,{owner,timer:setInterval(()=>void refresh(),250)});void refresh();return undefined as T
-    }
-    if(command==="terminal_control"&&this.remoteTerminals.has(sessionId)){
-      const action=args.action as {kind:string},poll=this.terminalPolls.get(sessionId)!
-      if(poll && ["detach","close"].includes(action.kind))clearInterval(poll.timer)
-      return this.api<T>("/hosts/terminal/control",{...args,id:crypto.randomUUID()})
-    }
-    if(remote)return this.api<T>("/hosts/workspace",{...args,command,...(command==="project_git_action"?{id:crypto.randomUUID()}: {})})
-    return this.localInvoke<T>(command,args)
-  }
-  private workspaceAccess(): WorkspaceAccess {
-    return {
-      remote: directory => this.hosts.locations.some(l=>l.localDirectory===directory),
-      label: directory => { const location = this.hosts.locations.find(l=>l.localDirectory===directory); return location ? this.hosts.hosts.find(h=>h.id===location.hostId)?.name ?? "SSH unavailable" : "Local" },
-      invoke: <T,>(command: string, args: Record<string, unknown>) => this.workspaceInvoke<T>(command,args),
-      preview: (url, directory) => this.hosts.locations.some(l=>l.localDirectory===directory) ? this.api("/hosts/preview",{url,directory}) : Promise.resolve(url),
-    }
-  }
-  async refreshHosts() { this.hosts = await this.api<HostCatalog>("/hosts"); this.workspace = this.workspaceAccess(); return this.hosts }
   delegations: import("@/shared/delegation").DelegationAccess = {
     views: () => this.runtime.delegations ?? [],
     run: task => this.runtime.runs.find(run => run.id === task.id && run.threadId === task.child.id),
@@ -227,10 +180,6 @@ export class HubClient implements WorkspaceRunner {
       await this.refreshRuntime()
       return result
     },
-  }
-  team: import("@/shared/team").TeamAccess = {
-    list: async threadId => { await this.queue; return this.api(`/team?threadId=${encodeURIComponent(threadId)}`) },
-    action: (id, action) => this.api("/team/action", { id, action }),
   }
   readonly checkedImportSources = new Set<string>()
   private listeners = new Set<(runs: RunView[]) => void>()
@@ -481,6 +430,9 @@ export class HubClient implements WorkspaceRunner {
       else projects.push({ ...p, sessions })
     }
     if (JSON.stringify(projects) !== JSON.stringify(snapshot.projects)) {
+      if (!localStorage.getItem("helios.workspace.pre-hub")) {
+        localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(desktopForStorage(local)))
+      }
       snapshot = await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
       this.revision = snapshot.revision
     }

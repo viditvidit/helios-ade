@@ -4,7 +4,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { PreviewShare, WorkspaceComputer } from '@/shared/hosts'
-import type { HubClient } from './client'
+import type { HubClient } from '../client'
 
 export function PreviewTunnels({ client, projectId, devices }: { client: HubClient; projectId: string; devices: WorkspaceComputer[] }) {
   const [host, setHost] = useState('')
@@ -41,7 +41,7 @@ export function PreviewTunnels({ client, projectId, devices }: { client: HubClie
     finally { setBusy(false) }
   }
 
-  return <section className="settings-card">
+  return <section className="rounded-lg border bg-(--settings-surface)">
     <header className="border-b px-4 py-3">
       <h3 className="font-medium">Preview tunnels</h3>
       <p className="text-xs text-muted-foreground">Open an app running on one computer from another.</p>

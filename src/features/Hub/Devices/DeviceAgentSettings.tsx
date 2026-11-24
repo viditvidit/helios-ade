@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import type { DeviceCatalog } from '@/shared/devices'
-import type { HubClient } from './client'
+import type { HubClient } from '../client'
 
 export function DeviceAgentSettings({ client, hostId, computerName, changed, catalog, onCatalogChange }: { catalog: DeviceCatalog; onCatalogChange: (catalog: DeviceCatalog) => void; client: HubClient; hostId: string; computerName: string; changed: () => void }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('')

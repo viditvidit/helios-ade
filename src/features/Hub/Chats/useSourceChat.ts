@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import type { Session, Turn } from "../Sessions/workspaceState"
+import type { Session, Turn } from "@/features/Sessions"
 
 export function useSourceChat(session: Session | undefined, read: import("@/shared/imports").ReadSourceChat | undefined, enabled: boolean) {
   const [result, setResult] = useState<{ id: string; turns: Turn[]; loading: boolean; error: string; accountId?: string; readImage?: (path: string) => Promise<string> }>()

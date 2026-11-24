@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { SettingRow } from "@/features/Settings/SettingRow"
+import { SettingRow } from "@/features/Settings"
 import type { DeviceCatalog } from "@/shared/devices"
-import type { HubClient } from "./client"
-import type { Controls } from "./RuntimeControls"
+import type { HubClient } from "../client"
+import type { Controls } from "../Agents/RuntimeControls"
 import { AntigravityUpdate } from "./AntigravityUpdate"
 
 export function UpdateSettings({ client, controls }: { client: HubClient; controls: Controls }) {
@@ -73,7 +73,7 @@ export function UpdateSettings({ client, controls }: { client: HubClient; contro
         : runtime === "current" ? "Up to date" : "Runtime version has not been verified.")
       return <section key={id} aria-label={name} className="space-y-2">
         <h3 className="font-medium">{name}</h3>
-        <div className="settings-card divide-y divide-border">
+        <div className="rounded-lg border bg-(--settings-surface) divide-y divide-border">
           {local ? <SettingRow title="Helios desktop and hub" description="Updated together through your local build.">{null}</SettingRow> :
             <SettingRow title="Helios device runtime" description={runtimeStatus}>
               {(recover || (online && runtime === "available")) && <Button size="sm" disabled={disabled} onClick={() => update("runtime")}>{busy === id + "/runtime" ? "Updating…" : recover ? "Recover runtime" : canStop ? "Stop processes and update…" : "Update runtime"}</Button>}
