@@ -131,11 +131,11 @@ export function QuestionCard({ approval, questions, answer }: { approval: Approv
         </div>}
       </fieldset>}
     </div>
-    <footer className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-2">
+    <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-4 pb-2">
       {error && <p role="alert" className="w-full wrap-anywhere text-xs text-destructive">Couldn’t send the response. {error}</p>}
+      {busy && <span role="status" className="me-auto flex items-center gap-2 text-xs text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Sending response…</span>}
       {acp && <Button type="button" disabled={busy} size="sm" variant="ghost" onClick={() => void submit({ id: approval.id, decision: "cancel" })}>Cancel request</Button>}
-      {busy && <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Sending response…</span>}
-      <Button type="submit" size="sm" className="ms-auto" disabled={busy || !canContinue}>{actionLabel}</Button>
+      <Button type="submit" size="sm" disabled={busy || !canContinue}>{actionLabel}</Button>
     </footer>
   </form>
 }

@@ -57,13 +57,15 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
       </div>
     </details>
     </div>
-    <div className="flex shrink-0 flex-wrap items-center gap-2">
-      {busy && <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Sending response…</span>}
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+      {busy && <span role="status" className="me-auto flex items-center gap-2 text-xs text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Sending response…</span>}
       {(approval.options ?? [{ id: "cancel", label: "Cancel turn" }, { id: "decline", label: "Decline" },
-        { id: "accept", label: scoped ? "Allow for this turn" : "Allow once" }]).map(choice =>
-        <Button key={choice.id} type="button" disabled={busy} size="sm" variant={choice.id === "cancel" ? "ghost" : "secondary"}
-          className="h-auto min-h-8 max-w-full whitespace-normal break-all" onClick={() => void submit(choice.id)}>{choice.label}</Button>)}
-
+        { id: "accept", label: scoped ? "Allow for this turn" : "Allow once" }]).map(choice => {
+        const commandPrefix = choice.label.startsWith("Always allow prefix ")
+        return <Button key={choice.id} type="button" disabled={busy} size="sm" variant={choice.id === "cancel" ? "ghost" : "secondary"}
+          className="h-auto min-h-8 max-w-full whitespace-normal break-all" aria-description={commandPrefix ? choice.label : undefined}
+          onClick={() => void submit(choice.id)}>{commandPrefix ? "Always allow" : choice.label}</Button>
+      })}
     </div>
     {error && <p role="alert" className="wrap-anywhere text-xs text-destructive">Couldn’t send the response. {error} Try again if the request is still pending.</p>}
   </section>
