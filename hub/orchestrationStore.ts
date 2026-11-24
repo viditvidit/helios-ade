@@ -6,6 +6,7 @@ import type { TranscriptPart } from "../src/shared/runner.ts"
 import type { Approval, NativeItem, RunRequest, RunView } from "../src/shared/runtime.ts"
 
 export type StoredRun = RunView & {
+  workspaceRoots?: string[]
   request: RunRequest; items: NativeItem[]; injectedContext?: string; deviceSequence?: number
   context?: ContextPacket; runtimePid?: number; dispatched?: boolean; goalStatus?: string; goalTurnActive?: boolean
   parentRunId?: string; sideChatRootId?: string; stopRequested?: boolean; projectHostId?: string
@@ -147,7 +148,7 @@ export class OrchestrationStore {
       const turn = this.db.prepare("SELECT * FROM orchestration_turns WHERE run_id=?").get(row.id)
       if (!turn) throw new Error("A saved run is missing its transcript projection")
       const items = this.db.prepare("SELECT data FROM orchestration_native_items WHERE run_id=? ORDER BY ordinal").all(row.id).map(item => json<NativeItem>(item.data))
-      return { ...metadata, turn: this.readTurn(turn), items }
+      return { ...metadata, turn: { modelId: metadata.request.modelId, reasoningEffort: metadata.request.reasoningEffort, ...this.readTurn(turn) }, items }
     })
   }
 
@@ -181,7 +182,9 @@ export class OrchestrationStore {
   }
 
   history(threadId: string, managed = false) {
-    return this.db.prepare(`SELECT * FROM orchestration_turns WHERE thread_id=? AND run_id IS ${managed ? "NOT " : ""}NULL ORDER BY ordinal,turn_id`)
+    return this.db.prepare(`SELECT t.*${managed ? ",json_extract(r.data,'$.request.modelId') AS model,json_extract(r.data,'$.request.reasoningEffort') AS effort" : ""}
+      FROM orchestration_turns t ${managed ? "JOIN runs r ON r.id=t.run_id" : ""}
+      WHERE t.thread_id=? AND t.run_id IS ${managed ? "NOT " : ""}NULL ORDER BY t.ordinal,t.turn_id`)
       .all(threadId).map(row => this.readTurn(row))
   }
 
@@ -189,7 +192,7 @@ export class OrchestrationStore {
     const id = String(row.turn_id)
     const prompt = String(this.db.prepare("SELECT body FROM orchestration_messages WHERE turn_id=? AND position=-1").get(id)?.body ?? "")
     const parts = this.parts(id)
-    return { ...json<Omit<SavedTurn, "prompt" | "parts">>(row.data), prompt, parts }
+    return { ...(typeof row.model === "string" && { modelId: row.model }), ...(typeof row.effort === "string" && { reasoningEffort: row.effort }), ...json<Omit<SavedTurn, "prompt" | "parts">>(row.data), prompt, parts }
   }
 
   private parts(id: string): TranscriptPart[] {

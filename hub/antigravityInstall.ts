@@ -13,7 +13,7 @@ const execute = promisify(execFile)
 const maxBytes = 512 * 1024 * 1024
 export const antigravityManifest = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
 
-export async function installAntigravity(directory: string, signal: AbortSignal) {
+export async function antigravityRelease(signal: AbortSignal) {
   const { platform, arch } = process
   if (!["darwin", "linux", "win32"].includes(platform) || !["x64", "arm64"].includes(arch)) throw new Error("Install Antigravity manually on this platform")
   const windows = platform === "win32"
@@ -30,6 +30,12 @@ export async function installAntigravity(directory: string, signal: AbortSignal)
   const os = platform === "darwin" ? "mac" : windows ? "windows" : "linux"
   if (!/^\d+$/.test(build ?? "") || folder !== `${windows ? "windows" : platform}-${arch === "arm64" ? "arm" : "x64"}${musl ? "-musl" : ""}` || rest.length ||
     asset !== `cli_${os}_${arch}${suffix}.${windows ? "exe" : "tar.gz"}`) throw new Error("Invalid Antigravity download address")
+  return { version, url, sha512 }
+}
+
+export async function installAntigravity(directory: string, signal: AbortSignal) {
+  const { version, url, sha512 } = await antigravityRelease(signal)
+  const windows = process.platform === "win32"
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const staging = await mkdtemp(join(directory, ".pending-"))
   const executable = windows ? "agy.exe" : "antigravity"

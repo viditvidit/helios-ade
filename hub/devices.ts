@@ -1,20 +1,27 @@
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import type { Store } from './store.ts'
 import type { Hosts } from './hosts.ts'
-import { remoteFiles } from './remotePackage.ts'
+import { hubServiceFiles } from './remotePackage.ts'
 import { remoteRuntime } from './remoteRuntime.ts'
 import { DEVICE_PROTOCOL, accountDevice, deviceAccount } from '../src/shared/devices.ts'
-import type { DeviceCatalog, DeviceConnection } from '../src/shared/devices.ts'
+import type { DeviceCatalog, DeviceConnection, DeviceHealth } from '../src/shared/devices.ts'
 import { CODEX_VERSION } from './codex.ts'
 import type { Catalog } from '../src/shared/runtime.ts'
+import { CATALOG_VERSION } from '../src/shared/runtime.ts'
+
+function packageDevice() {
+  const files = hubServiceFiles()
+  return { files, release: createHash('sha256').update(JSON.stringify(files)).digest('hex') }
+}
 
 export class Devices {
   private store: Store
   private hosts: Hosts
   private failures = new Map<string, string>()
   private connecting = new Map<string, Promise<DeviceCatalog>>()
+  private bundle?: ReturnType<typeof packageDevice>
   constructor(store: Store, hosts: Hosts) {
     this.store = store; this.hosts = hosts
     store.db.exec('CREATE TABLE IF NOT EXISTS devices(host_id TEXT PRIMARY KEY,data TEXT NOT NULL)')
@@ -22,21 +29,51 @@ export class Devices {
   private connections(): DeviceConnection[] { return this.store.db.prepare('SELECT data FROM devices').all().map(r => JSON.parse(String(r.data))) }
   private save(device: DeviceConnection) { this.store.db.prepare('INSERT INTO devices VALUES (?,?) ON CONFLICT(host_id) DO UPDATE SET data=excluded.data').run(device.hostId, JSON.stringify(device)) }
   catalog(): DeviceCatalog {
-    return { checks: this.hosts.hosts().flatMap<NonNullable<DeviceCatalog['checks']>[number]>(host => this.connecting.has(host.id) ? [{ hostId: host.id, state: 'checking' as const }] : this.failures.has(host.id) ? [{ hostId: host.id, state: 'failed' as const, error: this.failures.get(host.id) }] : []), devices: this.connections().map(({ token: _token, port: _port, catalog: _catalog, ...device }) => device), workspaces: this.store.db.prepare('SELECT project_id AS projectId,host_id AS hostId,directory FROM device_workspaces').all() as DeviceCatalog['workspaces'] }
+    const devices = this.connections().map(({ token: _token, port: _port, catalog, ...device }) => {
+      const version = catalog?.version
+      const runtimeUpdate = version === undefined || version === CATALOG_VERSION ? device.runtimeUpdate
+        : version > CATALOG_VERSION ? 'newer' as const : 'available' as const
+      return { ...device, catalogVersion: version, runtimeUpdate }
+    })
+    const checks: NonNullable<DeviceCatalog['checks']> = []
+    for (const host of this.hosts.hosts()) {
+      if (this.connecting.has(host.id)) checks.push({ hostId: host.id, state: 'checking' })
+      else if (this.failures.has(host.id)) checks.push({ hostId: host.id, state: 'failed', error: this.failures.get(host.id) })
+    }
+    const workspaces = this.store.db.prepare('SELECT project_id AS projectId,host_id AS hostId,directory FROM device_workspaces').all() as DeviceCatalog['workspaces']
+    return { expectedCatalogVersion: CATALOG_VERSION, checks, devices, workspaces }
   }
   async check(hostId?: string) {
     const known = new Set(this.hosts.hosts().map(host => host.id))
     await Promise.allSettled(this.connections().filter(device => (!hostId || device.hostId === hostId) && known.has(device.hostId) && !this.connecting.has(device.hostId))
-      .map(device => this.call(device.hostId, '/device/health')))
+      .map(async device => {
+        try {
+          const health = await this.call<DeviceHealth>(device.hostId, '/device/health')
+          this.recordHealth(device.hostId, health)
+          this.failures.delete(device.hostId)
+        } catch (error) {
+          this.failures.set(device.hostId, error instanceof Error ? error.message : String(error))
+        }
+      }))
     return this.catalog()
   }
   connection(id: string) { const device = this.connections().find(d => d.hostId === id); if (!device) throw new Error('Connect this device’s agents in Settings → Devices'); return device }
+  compatibilityIssue(hostId: string) {
+    const version = this.connection(hostId).catalog?.version
+    if (version === CATALOG_VERSION) return
+    return version !== undefined && version > CATALOG_VERSION ? 'Update the local Helios build to match the newer device runtime.' : 'Update the Helios device runtime in Settings → Updates.'
+  }
+  requireCurrentCatalog(hostId: string) {
+    const issue = this.compatibilityIssue(hostId)
+    if (issue) throw new Error(issue)
+  }
   async call<T>(hostId: string, path: string, input?: unknown): Promise<T> {
     const device = this.connection(hostId)
     let responded = false
     try {
       const port = await this.hosts.tunnel(hostId, device.port)
       const response = await fetch(`http://127.0.0.1:${port}${path}`, { method: input === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${device.token}`, 'Content-Type': 'application/json' }, ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(65_000) })
+        .catch(cause => { throw new Error('Could not reach the Helios runtime through SSH.', { cause }) })
       if (response.headers.get('X-Helios-Device') !== device.deviceId) throw new Error('Device identity changed; restore its original data before continuing')
       const data = await response.json() as T & { error?: string }
       responded = true
@@ -49,22 +86,32 @@ export class Devices {
     }
   }
   discover(hostId: string) {
-    void this.connect(hostId).catch(() => { /* The catalog exposes the failure for retry. */ })
+    void this.connect(hostId, true).catch(() => { /* The catalog exposes the failure for retry. */ })
   }
-  async connect(hostId: string): Promise<DeviceCatalog> {
+  async connect(hostId: string, detectOnly = false, stopProcesses = false): Promise<DeviceCatalog> {
     const old = this.connecting.get(hostId); if (old) return old
     this.failures.delete(hostId)
-    const pending = this.install(hostId).catch(error => {
+    const pending = this.install(hostId, undefined, undefined, detectOnly, stopProcesses).catch(error => {
       this.failures.set(hostId, error instanceof Error ? error.message : String(error)); throw error
     }); this.connecting.set(hostId, pending)
     try { return await pending } finally { this.connecting.delete(hostId) }
   }
-  async updateCodex(hostId: string) {
+  async updateRuntime(hostId: string, stopProcesses = false) {
+    if (this.connecting.has(hostId)) throw new Error("Wait for the current device check or update to finish.")
+    this.connection(hostId)
+    return this.connect(hostId, false, stopProcesses)
+  }
+  async updateCodex(hostId: string, stopRuns?: () => Promise<void>) {
     if (this.connecting.has(hostId)) throw new Error("Wait for the device connection to finish")
     if (this.connection(hostId).catalog?.detection?.codexUpdate !== CODEX_VERSION) throw new Error("Check the device for an available Codex update")
     const work = async () => {
+      if (stopRuns) {
+        const health = await this.call<DeviceHealth>(hostId, '/device/health')
+        if (health.active && health.canStopForUpdate === false) throw new Error(health.blockers?.join(" ") || "Resolve pending device work before updating.")
+        await stopRuns()
+      }
       await this.hosts.update(hostId, CODEX_VERSION, async binary => {
-        try { await this.install(hostId, binary, CODEX_VERSION) }
+        try { await this.install(hostId, binary, CODEX_VERSION, false, Boolean(stopRuns)) }
         catch (error) {
           // If replacement began, restore the previous service configuration.
           await this.install(hostId).catch(() => {})
@@ -77,15 +124,23 @@ export class Devices {
     this.connecting.set(hostId, pending)
     try { return await pending } finally { this.connecting.delete(hostId) }
   }
-  private async install(hostId: string, binary?: string, expectedVersion?: string) {
-    const host = this.hosts.host(hostId), paths: string[] = []
-    // Reuse the service, compiling on the hub so remote Node need not understand TypeScript.
-    for (const folder of ['hub', 'src/shared']) for (const name of readdirSync(new URL(`../${folder}/`, import.meta.url)).sort()) {
-      if (!/\.(ts|js|mjs|py)$/.test(name)) continue
-      paths.push(`${folder}/${name}`)
-    }
-    const files = { 'package.json': '{"type":"module"}', ...remoteFiles(paths) }
-    const release = createHash('sha256').update(JSON.stringify(files)).digest('hex')
+  private recordHealth(hostId: string, health: DeviceHealth, binary?: string) {
+    const device = this.connection(hostId)
+    const host = this.hosts.host(hostId)
+    const bundle = this.bundle ??= packageDevice()
+    const version = health.catalogVersion ?? device.catalog?.version
+    const runtimeUpdate = version !== undefined && version > CATALOG_VERSION ? 'newer'
+      : version !== CATALOG_VERSION || health.release !== bundle.release || health.codex !== (binary ?? host.deviceCodex ?? host.codex ?? '') ? 'available' : 'current'
+    const updateBlockers = health.active ? health.blockers?.length ? health.blockers
+      : ['Close open terminals and finish or reconcile work on this computer.'] : undefined
+    this.save({ ...device, runtimeUpdate, updateBlockers, canStopForUpdate: health.canStopForUpdate })
+    return runtimeUpdate
+  }
+  private async install(hostId: string, binary?: string, expectedVersion?: string, detectOnly = false, stopProcesses = false) {
+    const host = this.hosts.host(hostId)
+    const old = this.connections().find(device => device.hostId === hostId)
+    if (!detectOnly && (old?.catalog?.version ?? 0) > CATALOG_VERSION) throw new Error('Update the desktop build to match the newer device runtime.')
+    const { files, release } = this.bundle ??= packageDevice()
     const ssh = this.hosts.ssh(host)
     const command = remoteRuntime(host.node, ['--input-type=module', '-e', readFileSync(new URL('./deviceInstall.mjs', import.meta.url), 'utf8')])
     const output = await new Promise<string>((resolve, reject) => {
@@ -97,14 +152,15 @@ export class Devices {
       child.stdin.on('error', () => {})
       child.on('error', e => { clearTimeout(timer); reject(e) })
       child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve(stdout) : reject(new Error(stderr || 'SSH device setup failed')) })
-      child.stdin.end(JSON.stringify({ coordinatorId: this.store.hubId, release, files, codex: binary ?? host.deviceCodex ?? host.codex }))
+      child.stdin.end(JSON.stringify({ coordinatorId: this.store.hubId, release, files, detectOnly, stopProcesses, deviceId: old?.deviceId, catalogVersion: CATALOG_VERSION, codex: binary ?? host.deviceCodex ?? host.codex }))
     })
-    const result = JSON.parse(output) as { deviceId: string; protocol: number; port: number; token: string }
+    const result = JSON.parse(output) as { deviceId: string; protocol: number; port: number; token: string; health: DeviceHealth }
     if (result.protocol !== DEVICE_PROTOCOL || !Number.isInteger(result.port) || result.port < 1 || result.port > 65535 || typeof result.token !== 'string' || result.token.length < 32 || typeof result.deviceId !== 'string') throw new Error('Incompatible device runtime')
-    const old = this.connections().find(d => d.hostId === hostId)
     if (old && old.deviceId !== result.deviceId) throw new Error('Device identity changed; its original sessions must be recovered before reconnecting')
     this.save({ ...old, hostId, deviceId: result.deviceId, port: result.port, token: result.token, status: 'connected', accounts: old?.accounts ?? [] })
     const catalog = await this.refresh(hostId)
+    const releaseStatus = this.recordHealth(hostId, result.health, binary)
+    if (!detectOnly && releaseStatus !== 'current') throw new Error('The device started a different runtime than this hub expected. Check for updates again.')
     if (expectedVersion && catalog.detection?.codexVersion !== expectedVersion) throw new Error("The device could not start with the updated Codex executable")
     return this.catalog()
   }

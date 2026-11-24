@@ -1,9 +1,9 @@
 # Native desktop shell
 
-Tauri hosts the React renderer and exposes native commands for local workspace operations. [`src/lib.rs`](src/lib.rs) registers the command handlers and stops local terminal processes and the managed hub when the app exits. [Managed hub](src/managed_hub.rs) starts the packaged Node and hub, checks readiness, and supplies the loopback token through native IPC. The packaged hub uses port 1422 and `~/.helios/hub-alpha` so it can run alongside the development hub. The hub exits when the app closes its control pipe.
+Tauri hosts the React renderer and exposes native commands for local workspace operations. [`src/lib.rs`](src/lib.rs) registers the command handlers and stops the managed hub when the app exits. [Managed hub](src/managed_hub.rs) starts the packaged Node and hub, checks readiness, and supplies the loopback token through native IPC. The packaged hub uses port 1422 and `~/.helios/hub-alpha` so it can run alongside the development hub. The hub exits when the app closes its control pipe.
 
 The main window passes file drops to the renderer so the composer can accept attachments through the webview.
 
-[`project.rs`](src/project.rs) and its Git module handle local file previews, search, diffs, branches, and Git actions when the desktop runs without the hub. [`terminal.rs`](src/terminal.rs) manages local shell sessions. [`browser.rs`](src/browser.rs) manages preview webviews and opens external links. The connected desktop routes Git mutations and remote operations through the [hub](../hub/README.md).
+[`project.rs`](src/project.rs) and its Git module handle local file previews, search, diffs, branches, and Git actions when the desktop runs without the hub. [`terminal.rs`](src/terminal.rs) manages PTYs and bounded output replay. On macOS, a [detached terminal worker](src/terminal_worker.rs) owns each shell. The desktop reconnects through a private per-user socket on relaunch. Closing the tab terminates the POSIX terminal session and removes the socket. [`browser.rs`](src/browser.rs) manages preview webviews and opens external links. The connected desktop routes Git mutations and remote operations through the [hub](../hub/README.md).
 
 Start the app from the repository root using the [development setup](../README.md#run-helios-locally).

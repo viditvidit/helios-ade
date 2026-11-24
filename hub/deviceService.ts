@@ -50,7 +50,13 @@ export class DeviceService {
     if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
     const threadId = createHash('sha256').update(input.coordinatorId + ':' + input.request.participantId).digest('hex')
     const existing = this.store.db.prepare('SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?').get(threadId)
-    if (existing && existing.directory !== directory) throw new Error('Native participant belongs to another workspace; hand off to a new participant')
+    const roots = input.workspaceRoots ?? [directory]
+    if (!Array.isArray(roots) || roots.length > 66 || !roots.includes(directory) ||
+      roots.some(root => typeof root !== "string" || !root.startsWith("/") || root.includes("\0"))) throw new Error("Invalid device workspace roots")
+    for (const root of roots) {
+      if (await realpath(root) !== root || !(await stat(root)).isDirectory()) throw new Error("Device project folder moved or is unavailable")
+    }
+    if (existing && existing.directory !== directory && !input.workspaceRoots) throw new Error("Reconnect this device to switch working folders")
     const member = this.runtime.participants.list(threadId)[0]
     if (input.nativeId && member?.nativeId !== input.nativeId) {
       if (member || !input.sourceHome || !this.runtime.accounts().some(account => account.id === input.request.modelId.split('/')[0] && account.home === input.sourceHome)) throw new Error('Original native session is unavailable on this device; no replacement was started')
@@ -63,10 +69,12 @@ export class DeviceService {
     this.store.db.exec('BEGIN IMMEDIATE')
     try {
       if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
-      const project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
-      const projectId = project ? String(project.id) : randomUUID()
-      if (!project) this.store.db.prepare('INSERT INTO projects(id,workspace_id,host_id,directory) VALUES (?,?,?,?)').run(projectId, randomUUID(), 'local', directory)
-      if (!existing) this.store.writeThread({ id: threadId, title: input.participantName, mode: input.request.mode, turns: [], files: [] }, projectId)
+      if (!existing) {
+        const project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
+        const projectId = project ? String(project.id) : randomUUID()
+        if (!project) this.store.db.prepare('INSERT INTO projects(id,workspace_id,host_id,directory) VALUES (?,?,?,?)').run(projectId, randomUUID(), 'local', directory)
+        this.store.writeThread({ id: threadId, title: input.participantName, mode: input.request.mode, turns: [], files: [] }, projectId)
+      }
       if (!member) {
         this.runtime.participants.add({ id: input.request.participantId!, threadId, name: input.participantName, modelId: input.request.modelId })
         if (input.nativeId) this.runtime.participants.bind(input.request.participantId!, input.nativeId)
@@ -77,8 +85,8 @@ export class DeviceService {
     // The admission is durable before Runtime can launch anything. An interrupted admission is never retried automatically.
     // Device threads are per participant. Side chat relationships follow the coordinator's chats.
     const rootId = JSON.stringify([input.coordinatorId, input.parentThreadId ?? input.request.threadId])
-    return this.runtime.start({ ...input.request, threadId }, {
-      injectedContext: input.context, deviceChat: { rootId, sideChat: input.sideChat === true, projectHostId: input.projectHostId }, parentRunId: input.parentRunId,
+    return this.runtime.start({ ...input.request, directory: String(existing?.directory ?? directory), threadId }, {
+      injectedContext: input.context, deviceChat: { rootId, directory, workspaceRoots: roots, sideChat: input.sideChat === true, projectHostId: input.projectHostId }, parentRunId: input.parentRunId, continuationOf: input.continuationOf,
     })
   }
   poll(after: number): DevicePoll {

@@ -2,6 +2,10 @@ import type { Change, CodexPermission, Mode, TranscriptPart } from "@/shared/run
 import type { ChatAttachment } from "@/shared/chatAttachments"
 
 export type Turn = {
+  continuationOf?: string
+  fileChanges?: import("@/shared/runner").TurnFileChange[]
+  modelId?: string
+  reasoningEffort?: string
   pendingAdmission?: true
   providerKind?: import("@/shared/runtime").ProviderKind
   commands?: import("@/shared/runtime").AgentCommand[]
@@ -187,6 +191,12 @@ export function saveDesktop(state: DesktopState, hubConnected = false) {
 
 export function uid() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16)).join("-")
+}
+
+export function copyTurns(turns: Turn[]) {
+  const ids = new Map(turns.map(turn => [turn.id, uid()]))
+  return turns.map(turn => ({ ...turn, id: ids.get(turn.id)!, participantId: undefined,
+    continuationOf: turn.continuationOf ? ids.get(turn.continuationOf) ?? turn.continuationOf : undefined }))
 }
 
 export function projectName(project: string | Pick<Project, "directory" | "name">) {

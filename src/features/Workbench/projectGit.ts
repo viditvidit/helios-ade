@@ -1,9 +1,9 @@
 import type { WorkspaceAccess } from "@/shared/hosts"
-import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import type { FileRoot } from "@/features/Sessions/workspaceState"
+import { fileRootKey } from "./projectRoots"
 import { useToast } from "@/components/ui/toast"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import type { Change } from "@/shared/runner"
-import { useProjectRead } from "./useProjectRead"
 
 export type Counts = { additions?: number | null; deletions?: number | null }
 export type GitChange = { path: string; previous_path?: string | null; index: string; worktree: string; deleted: boolean; staged_counts: Counts | null; unstaged_counts: Counts | null }
@@ -17,92 +17,136 @@ type GitAction =
   | { kind: "deleteBranch"; name: string }
   | { kind: "commit"; message: string }
   | { kind: "fetch" | "pull" | "push" }
-type IndexMove = { action: IndexAction; scope: string; invoke: WorkspaceAccess["invoke"]; refreshAt?: number }
+export type Checkout = { root: FileRoot; access: WorkspaceAccess }
+type IndexMove = { action: IndexAction; refreshAt?: number }
 
-function unconfirmedMoves(moves: IndexMove[], readRevision?: number) {
-  return moves.filter(move => move.refreshAt === undefined || readRevision === undefined || readRevision < move.refreshAt)
+export function workingTreeTotals(data: GitChanges) {
+  if (!data.totals) return null
+  const untracked = data.entries.reduce((sum, entry) =>
+    sum + (entry.index === "?" ? entry.unstaged_counts?.additions ?? 0 : 0), 0)
+  return { additions: (data.totals.additions ?? 0) + untracked, deletions: data.totals.deletions ?? 0 }
 }
 
 export function workingTreeChangeCount(data: GitChanges | undefined, reported: Change[]) {
   return data?.repository ? data.total_files : reported.length
 }
 
-export function useWorkingTree(directory: string | undefined, access?: WorkspaceAccess) {
-  const inherited = useWorkspaceAccess()
-  const toast = useToast()
-  const { invoke, id } = access ?? inherited
-  const scope = JSON.stringify([directory, id])
-  const result = useProjectRead<GitChanges>("project_changes", directory, "", undefined, undefined, access)
-  const { refresh, readRevision } = result
-  const actionInProgress = useRef(false)
-  const stageTail = useRef<Promise<void>>(undefined)
-  const [pending, setPending] = useState<{ directory: string; updatesFiles: boolean }>()
-  const [indexMoves, setIndexMoves] = useState<IndexMove[]>([])
-  const [filesRevision, setFilesRevision] = useState(0)
-  const outstanding = unconfirmedMoves(indexMoves, readRevision)
-  const staging = outstanding.filter(move => move.scope === scope && move.invoke === invoke).map(move => move.action)
+// Each checkout owns its reads and index queue, including writes finishing after navigation.
+export class WorkingTree {
+  readonly root: FileRoot
+  readonly access: WorkspaceAccess
+  private toast: ReturnType<typeof useToast>
+  private moves: IndexMove[] = []
+  private tail = Promise.resolve()
+  private listeners = new Set<() => void>()
+  version = 0
+  data?: GitChanges
+  error?: string
+  revision = 0
+  filesRevision = 0
+  exclusiveBusy = false
+  updatingFiles = false
 
-  useEffect(() => {
+  constructor(checkout: Checkout, toast: ReturnType<typeof useToast>) {
+    this.root = checkout.root
+    this.access = checkout.access
+    this.toast = toast
+  }
+  get staging() { return this.moves.map(move => move.action) }
+  get busy() { return this.exclusiveBusy || this.moves.length > 0 }
+  subscribe(listener: () => void) {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+  private changed() {
+    this.version++
+    this.listeners.forEach(listener => listener())
+  }
+  refresh = () => {
+    const directory = this.root.directory
     if (!directory) return
-    window.addEventListener("focus", refresh)
-    return () => window.removeEventListener("focus", refresh)
-  }, [directory, refresh])
-
-  useEffect(() => {
-    setIndexMoves(current => {
-      const remaining = unconfirmedMoves(current, readRevision)
-      return remaining.length === current.length ? current : remaining
+    const revision = ++this.revision
+    this.changed()
+    void this.access.invoke<GitChanges>("project_changes", { directory }).then(data => {
+      if (revision !== this.revision) return
+      this.data = data
+      this.error = undefined
+      this.moves = this.moves.filter(move => move.refreshAt === undefined || move.refreshAt > revision)
+      this.changed()
+    }, error => {
+      if (revision !== this.revision) return
+      this.error = String(error)
+      this.data = undefined
+      this.moves = this.moves.filter(move => move.refreshAt === undefined)
+      this.changed()
     })
-  }, [readRevision])
-
-  async function write(action: GitAction | IndexAction) {
+  }
+  private async write(action: GitAction | IndexAction) {
     try {
-      await invoke("project_git_action", { directory, action })
+      await this.access.invoke("project_git_action", { directory: this.root.directory, action })
       return true
     } catch (error) {
-      toast(`Git action failed. ${error instanceof Error ? error.message : String(error)}`, true)
+      this.toast(`Git action failed. ${error instanceof Error ? error.message : String(error)}`, true)
       return false
     }
   }
-
-  async function act(action: GitAction) {
-    if (!directory || actionInProgress.current || stageTail.current || outstanding.length) return false
-    const updatesFiles = action.kind === "switchBranch" || action.kind === "createBranch" || action.kind === "pull"
-    actionInProgress.current = true
-    setPending({ directory, updatesFiles })
+  act = async (action: GitAction) => {
+    if (this.busy || !this.root.directory) return false
+    this.exclusiveBusy = true
+    this.updatingFiles = ["switchBranch", "createBranch", "pull"].includes(action.kind)
+    this.changed()
     try {
-      const success = await write(action)
-      if (success && updatesFiles) setFilesRevision((value) => value + 1)
+      const success = await this.write(action)
+      if (success && this.updatingFiles) this.filesRevision++
       return success
     } finally {
-      refresh()
-      setPending(undefined)
-      actionInProgress.current = false
+      this.exclusiveBusy = false
+      this.updatingFiles = false
+      this.refresh()
     }
   }
-
-  function stage(action: IndexAction) {
-    if (!directory || actionInProgress.current || staging.some(move =>
+  stage(action: IndexAction) {
+    if (!this.root.directory || this.exclusiveBusy || this.staging.some(move =>
       [action.path, action.previousPath].some(path => path && (path === move.path || path === move.previousPath)))) return
-    const move = { action, scope, invoke }
-    setIndexMoves(current => [...current, move])
-    // Each click belongs to the selected checkout, and Git index writes must run serially.
-    const task = (stageTail.current ?? Promise.resolve()).then(async () => {
-      const success = await write(action)
-      const refreshAt = refresh()
-      setIndexMoves(current => success
-        ? current.map(item => item === move ? { ...move, refreshAt } : item)
-        : current.filter(item => item !== move))
-    }).finally(() => { if (stageTail.current === task) stageTail.current = undefined })
-    stageTail.current = task
-  }
-
-  return {
-    ...result, act, stage, staging, filesRevision,
-    busy: Boolean(pending || outstanding.length),
-    exclusiveBusy: Boolean(pending),
-    updatingFiles: pending?.directory === directory && !!pending?.updatesFiles,
+    const move: IndexMove = { action }
+    this.moves.push(move)
+    this.changed()
+    this.tail = this.tail.then(async () => {
+      if (await this.write(action)) move.refreshAt = this.revision + 1
+      else this.moves = this.moves.filter(entry => entry !== move)
+      this.refresh()
+    })
   }
 }
 
-export type WorkingTree = ReturnType<typeof useWorkingTree>
+export function useComputerWorkingTrees(checkouts: Checkout[]) {
+  const toast = useToast()
+  const cache = useRef(new Map<string, WorkingTree>())
+  const trees = useMemo(() => checkouts.map(checkout => {
+    const key = fileRootKey(checkout.root)
+    const cached = cache.current.get(key)
+    if (cached?.access.invoke === checkout.access.invoke) return cached
+    const tree = new WorkingTree(checkout, toast)
+    cache.current.set(key, tree)
+    return tree
+  }), [checkouts, toast])
+  const subscribe = useCallback((listener: () => void) => {
+    const remove = trees.map(tree => tree.subscribe(listener))
+    return () => remove.forEach(stop => stop())
+  }, [trees])
+  useSyncExternalStore(subscribe, () => trees.map(tree => tree.version).join(","))
+  const refresh = useCallback(() => trees.forEach(tree => tree.refresh()), [trees])
+  useEffect(() => {
+    for (const [key, tree] of cache.current) {
+      if (!trees.includes(tree) && !tree.busy) cache.current.delete(key)
+    }
+    refresh()
+    window.addEventListener("focus", refresh)
+    return () => window.removeEventListener("focus", refresh)
+  }, [trees, refresh])
+  return { trees, refresh }
+}
+
+export function hasWorkingTreeChanges(trees: WorkingTree[], reported: Change[]) {
+  return trees.some((tree, index) => tree.error || workingTreeChangeCount(tree.data, index === 0 ? reported : []) > 0)
+}

@@ -9,9 +9,8 @@ import { PendingApprovals } from "@/features/Hub/pendingApprovals"
 import { MentionComputerName, MessageFiles } from "./MessageText"
 import { SourceImageContext } from "./ChatImage"
 import { PromptMentions } from "./PromptMentions"
-import { nativeCommandPrompt, promptTokens } from "./promptTokens"
+import { nativeCommandPrompt } from "./promptTokens"
 import { useComposerCommands } from "./useComposerCommands"
-import { DelegationDialog } from "./DelegationDialog"
 import { DelegationResults } from "./DelegationControls"
 import { TeamPanel } from "./TeamPanel"
 import type { ReactNode } from "react"
@@ -120,13 +119,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const picker = useRef<HTMLInputElement>(null)
   const dragDepth = useRef(0)
   const [dragging, setDragging] = useState(false)
-  const [delegation, setDelegation] = useState<{ draft: string; task: string; computerId: string; open: boolean }>()
-  const deviceMentions = promptTokens(session.draft).filter(token => token.kind === "device")
-  const deviceMention = deviceMentions[0]
   const currentComputerId = commandComputer?.id ?? accountDevice(account ?? "")?.hostId ?? "local"
-  const mentionsCurrentComputer = deviceMentions.some(mention => mention.name === currentComputerId)
   const prompt = nativeCommandPrompt(session.draft)
-  const allowDelegation = Boolean(runner?.delegations && runner.computers && openDelegation && !childTask && !sideChat && lastTurn && !mentionsCurrentComputer)
   const sideCommand = createSideChat && !files.length && !attachments.busy ? {
     name: "side", description: "Open a side chat", select: () => {
       edit({ draft: "" })
@@ -135,10 +129,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   } : undefined
   const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(session.draft))
   const attachmentBlock = attachments.selectionError || (files.some(file => file.mimeType !== "text/plain") && !imagesAllowed ? "Choose an agent that accepts images or remove the image attachments."
-    : files.length && (deviceMention || prompt.trimStart().startsWith("/")) ? "Send attachments in a regular message."
+    : files.length && prompt.trimStart().startsWith("/") ? "Send attachments in a regular message."
     : files.length && running ? "Attachments can be sent after this turn finishes." : undefined)
   const canSend = !steering && !attachments.busy && !attachmentBlock &&
-    (submitSide || (deviceMention ? allowDelegation : Boolean(commands.submit) || canRun && Boolean(session.draft.trim() || files.length)))
+    (submitSide || Boolean(commands.submit) || canRun && Boolean(session.draft.trim() || files.length))
   const discoverSkills = runner?.skills
   const skillModel = commandModel?.id
   const skillComputer = commandComputer?.id
@@ -146,8 +140,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const skillProject = commandComputer?.projectId
   const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer, skillFolder, skillProject), [discoverSkills, session.id, skillModel, skillComputer, skillFolder, skillProject])
   const maySteer = !files.length && !attachments.busy && !!runner?.steer && selectedModel?.capabilities?.steer && running && lastTurn?.runState === "running" &&
-    !deviceMention && !prompt.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
-  const mayQueue = !files.length && !attachments.busy && !deviceMention && (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
+    !prompt.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
+  const mayQueue = !files.length && !attachments.busy && (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
   const sessionCommands = native && commandModel
     ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
     : undefined
@@ -177,16 +171,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
 
   function submit() {
     if (attachments.busy || attachmentBlock) return
-    if (deviceMention) {
-      if (!allowDelegation) return
-      if (deviceMentions.length !== 1) { toast("Choose one computer per delegated task.", true); return }
-      const { start, name: computerId, token } = deviceMention
-      const before = session.draft.slice(0, start)
-      const after = session.draft.slice(start + token.length)
-      const task = (before && /[ \t]$/.test(before) ? before + after.replace(/^[ \t]/, "") : before + after).trim()
-      if (!task) { toast("Describe the task to delegate.", true); return }
-      setDelegation({ draft: session.draft, task: nativeCommandPrompt(task), computerId, open: true })
-    } else if (canSend) void send(prompt, undefined, undefined, false, files.length ? files : undefined)
+    if (canSend) void send(prompt, undefined, undefined, false, files.length ? files : undefined)
     else if (canQueue && lastTurn) {
       if (!runner?.queueFollowUp) {
         edit({ draft: "", queued: { prompt: prompt.trim(), afterTurn: lastTurn.id, modelId: memberModel!, computerId: computer?.id, participantId: selectedId, agentMode } })
@@ -208,33 +193,14 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     </div>
   </header>
 
-  const controls = (runner?.team || (childTask && openDelegation)) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
-    <div className="chat-control-actions">
-      {childTask && openDelegation && <Button type="button" size="xs" variant="ghost" onClick={() => openDelegation(childTask.parentThreadId)}>Open parent chat</Button>}
-      {runner?.team && <TeamPanel access={runner.team} threadId={session.id} />}
-    </div>
-  </div>
-
   const localQueueHeld = Boolean(queued && (queued.held || (!running &&
     (runner?.queueFollowUp || !sameTarget || lastTurn?.id !== queued.afterTurn || lastTurn.runState !== "completed"))))
-  const draftStatus = mentionsCurrentComputer ? "Choose a different computer to delegate." : deviceMention && !allowDelegation ? "Send a turn in a supported parent chat before delegating." : undefined
-  const reviewDelegation = Boolean(deviceMention && allowDelegation)
   const composer = historyOnlyAcp ? <div className="composer-position">
     <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
   </div> : <div className="composer-position">
     {runtimeRequests}
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
-    {draftStatus && <p role="status" className="mb-2 text-xs text-muted-foreground">{draftStatus}</p>}
-    {controls}
-    {delegation && runner && <DelegationDialog key={delegation.draft} runner={runner} projectId={commandComputer?.projectId ?? ""} threadId={session.id}
-      computerId={delegation.computerId} modelId={memberModel && modelRunsOn(memberModel, delegation.computerId) ? memberModel : undefined}
-      task={delegation.task} open={delegation.open && delegation.computerId !== currentComputerId}
-      close={() => setDelegation({ ...delegation, open: false })}
-      complete={() => {
-        if (session.draft === delegation.draft) edit({ draft: "" })
-        setDelegation(undefined)
-      }}
-      restoreFocus={() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus()} />}
+    {runner?.team && <TeamPanel access={runner.team} threadId={session.id} />}
     <QueuedFollowUps items={queued ? [{ id: queued.afterTurn, prompt: queued.prompt, state: localQueueHeld ? "held" : "waiting" }] : []}
       resumeLabel="Restore" change={async input => {
         if (!queued || input.id !== queued.afterTurn) throw new Error("This follow-up is no longer queued")
@@ -268,7 +234,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         event.preventDefault()
         if (steering || attachments.busy || attachmentBlock) return
         if (submitSide) sideCommand?.select()
-        else if (commands.submit && !deviceMention) commands.submit()
+        else if (commands.submit) commands.submit()
         else submit()
       }}>
         <input ref={picker} type="file" hidden multiple accept={attachmentAccept} aria-label="Select attachments" onChange={event => {
@@ -318,6 +284,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             </SelectTrigger>
             <SelectContent position="popper" className="[&_[data-slot=select-item]]:rounded-full"><SelectGroup>
               <SelectItem value="ask" aria-description="Use workspace access and ask before going outside it">Ask</SelectItem>
+              {commandModel?.capabilities?.autoReview && <SelectItem value="auto-review" aria-description="Let Codex review escalation requests">Auto-review</SelectItem>}
               <SelectItem value="auto" aria-description="Use workspace access without prompting for escalation">Auto (sandboxed)</SelectItem>
               <SelectItem value="full" aria-description="Run without workspace or network sandboxing">Full access</SelectItem>
             </SelectGroup></SelectContent>
@@ -328,7 +295,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
           {(!running || canSubmit) && <InputGroupButton className="composer-action" size="icon-sm" variant={running ? "secondary" : "default"} type="submit" disabled={!canSubmit}
-            aria-label={reviewDelegation ? "Review delegation" : canQueue && !submitSide && !commands.submit ? "Send follow-up" : "Send prompt"}
+            aria-label={canQueue && !submitSide && !commands.submit ? "Send follow-up" : "Send prompt"}
             aria-description={!runner ? "Runner disconnected" : undefined}><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
           {running && <InputGroupButton className="composer-action" size="icon-sm" variant="default" aria-label="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>}
         </InputGroupAddon>
@@ -350,13 +317,17 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
-        <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
+        <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline models={runner?.models} turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
+          readPatch={runner?.readTurnPatch} delegations={childTasks} delegationsFor={id => {
+            const tasks = childTasks.filter(task => task.parentRunId === id)
+            return tasks.length && openDelegation && runner?.delegations ? <DelegationResults tasks={tasks} access={runner.delegations}
+              open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} /> : null
+          }}
           planDecision={canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></MentionComputerName.Provider>
         </SourceImageContext.Provider></MessageFiles.Provider>
-        {openDelegation && runner?.delegations && <DelegationResults access={runner.delegations} tasks={childTasks} open={openDelegation} models={runner.models} computerName={delegationComputerName} />}
         {sourceLoading && !session.turns.length && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />
           <span>Loading linked conversation…</span>
@@ -375,7 +346,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             </Collapsible>
           </div>
         </MessageContent></Message>}
-        {ready && changeCount > 0 && <div className="review-summary">
+        {ready && changeCount > 0 && !(childTask && isSideChat) && <div className="review-summary">
           <Icon icon={GitPullRequestIcon} />
           <div><strong>Changes ready to review</strong><p>{changeCount} {changeCount === 1 ? "file" : "files"} changed</p></div>
           <Button size="sm" variant="outline" onClick={reviewChanges}>View changes</Button>

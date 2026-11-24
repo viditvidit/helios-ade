@@ -1,17 +1,15 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useEffect, useState } from "react"
+import { OpenUpdates } from "@/features/Settings/OpenUpdates"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { AccountView } from "@/shared/runtime"
 import type { HubClient } from "./client"
 
-type Install = { state: "installing" | "installed" | "failed"; version?: string; error?: string }
-
 export function AgentSetupFields({ account, client, disabled, refresh }: {
   account: AccountView; client: HubClient; disabled: boolean; refresh: () => Promise<void>
 }) {
-  const [open, setOpen] = useState(false)
   const [binary, setBinary] = useState(account.binary ?? "")
   const [method, setMethod] = useState(account.authMethod ?? "oauth-personal")
   const [project, setProject] = useState(account.cloudProject ?? "")
@@ -19,39 +17,18 @@ export function AgentSetupFields({ account, client, disabled, refresh }: {
   const [apiKey, setApiKey] = useState("")
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState("")
-  const [install, setInstall] = useState<Install>()
   const antigravity = account.providerKind === "antigravity"
-  useEffect(() => {
-    if (!antigravity || !open) return
-    let cancelled = false
-    let timer: ReturnType<typeof setTimeout>
-    let wasInstalling = false
-    async function status() {
-      try {
-        const { installation } = await client.api<{ installation?: Install }>("/accounts/configure", { id: account.id, settings: { action: "status" } })
-        if (cancelled) return
-        setInstall(installation)
-        if (wasInstalling && installation?.state === "installed") void refresh().catch(() => {})
-        wasInstalling = installation?.state === "installing"
-      } catch { /* The account card displays refresh errors. */ }
-      if (!cancelled && wasInstalling) timer = setTimeout(status, 2500)
-    }
-    if (install?.state === "installing") wasInstalling = true
-    void status()
-    return () => { cancelled = true; clearTimeout(timer) }
-  }, [account.id, antigravity, client, install?.state, open])
-  async function setup(settings: object, installing = false) {
+  async function setup(settings: object) {
     setBusy(true); setMessage("")
     try {
-      const result = await client.api<{ installation?: Install }>("/accounts/configure", { id: account.id, settings })
-      if (installing) setInstall(result.installation)
-      else { setApiKey(""); setMessage("Saved"); await refresh() }
+      await client.api("/accounts/configure", { id: account.id, settings })
+      setApiKey(""); setMessage("Saved"); await refresh()
     } catch (error) { setMessage(String(error)) }
     finally { setBusy(false) }
   }
   const cloud = method === "oauth-business" || method === "agent-platform"
   const key = method === "gemini-api-key" || method === "agent-platform"
-  return <details className="mt-3 text-sm" onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className="mt-3 text-sm">
     <summary className="cursor-pointer">Agent setup</summary>
     <form className="mt-3 flex flex-col gap-2" onSubmit={event => {
       event.preventDefault()
@@ -78,9 +55,8 @@ export function AgentSetupFields({ account, client, disabled, refresh }: {
       </>}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" disabled={disabled || busy}>Save setup</Button>
-        {antigravity && <Button type="button" size="sm" variant="outline" disabled={disabled || busy || install?.state === "installing"} onClick={() => void setup({ action: "install" }, true)}>Install or update Antigravity</Button>}
+        {antigravity && <OpenUpdates />}
       </div>
-      {install && <p role="status" className="text-xs text-muted-foreground">{install.state === "installing" ? "Installing Antigravity…" : install.error ?? `Installed Antigravity ${install.version}`}</p>}
       {message && <p role="status" className="text-xs text-muted-foreground">{message}</p>}
     </form>
   </details>

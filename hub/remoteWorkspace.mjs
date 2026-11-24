@@ -133,8 +133,8 @@ async function main() {
     return {patch:patch.slice(0,131072),preview:null,truncated:patch.length>131072}
   }
   if(input.command==='project_changes') {
-    const prefix=input.restrictRoot ? (await git(['rev-parse','--show-prefix'])).replace(/\n$/, '') : ''
-    const status=await git(['status','--porcelain=v1','-z','--untracked-files=all',...(input.restrictRoot?['--','.']:[])])
+    const prefix = (await git(['rev-parse','--show-prefix'])).replace(/\n$/, '')
+    const status=await git(['status','--porcelain=v1','-z','--untracked-files=all','--','.'])
     const records=status.split('\0').filter(Boolean),entries=[]
     for(let i=0;i<records.length;i++){
       const r=records[i],index=r[0],worktree=r[1],file=r.slice(3)
@@ -143,8 +143,21 @@ async function main() {
       const path=file.slice(prefix.length),previous_path=previous?.startsWith(prefix)?previous.slice(prefix.length):null
       entries.push({path,previous_path,index,worktree,deleted:index==='D'||worktree==='D',staged_counts:null,unstaged_counts:null})
     }
-    const branch=await git(['symbolic-ref','--quiet','--short','HEAD']).catch(()=>null)
-    return {repository:true,branch:branch?.trim()??(await git(['rev-parse','--short','HEAD'])).trim(),detached:!branch,has_staged:entries.some(e=>![' ','?'].includes(e.index)),entries:entries.slice(0,2000),total_files:entries.length,truncated:entries.length>2000,totals:null}
+    const visibleEntries = entries.slice(0, 2000)
+    for (const entry of visibleEntries) {
+      if (entry.index !== '?') continue
+      const preview = await text(entry.path).catch(() => undefined)
+      if (preview?.text != null && !preview.truncated) {
+        const lines = preview.text.match(/\n/g)?.length ?? 0
+        entry.unstaged_counts = { additions: lines + Number(!!preview.text && !preview.text.endsWith('\n')), deletions: 0 }
+      }
+    }
+    const head = await git(['rev-parse', '--verify', 'HEAD']).catch(() => git(['hash-object', '-t', 'tree', '/dev/null']))
+    const summary = await git(['diff', '--shortstat', '--no-ext-diff', '--no-textconv', head.trim(), '--', '.'])
+    const totals = { additions: Number(/(\d+) insertions?/.exec(summary)?.[1] ?? 0), deletions: Number(/(\d+) deletions?/.exec(summary)?.[1] ?? 0) }
+    const branch = await git(['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null)
+    return {repository:true, branch:branch?.trim() ?? (await git(['rev-parse','--short','HEAD'])).trim(), detached:!branch,
+      has_staged:entries.some(e => ![' ','?'].includes(e.index)), entries:visibleEntries, total_files:entries.length, truncated:entries.length>2000, totals}
   }
   if (input.command === 'project_branch_prs') {
     const fields = 'headRefName,state,isDraft,isCrossRepository,url'

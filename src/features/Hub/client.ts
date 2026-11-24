@@ -66,6 +66,12 @@ export class HubClient implements WorkspaceRunner {
     if (!this.identities.has(projectId)) throw new Error("Save this project in the hub before adding a device.")
     return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory }, AbortSignal.timeout(190_000))
   }
+  lastCheckout = (threadId: string, computerId: string, folders: readonly string[]) => {
+    const run = this.runtime.runs.slice().reverse().find(run => run.threadId === threadId && !run.assignmentId &&
+      (run.runtimeHostId ?? run.hostId ?? "local") === computerId && Boolean(run.nativeTurnId || activeRun(run.state) || run.state === "completed") &&
+      folders.includes(run.executionDirectory ?? run.projectDirectory ?? ""))
+    return run?.executionDirectory ?? run?.projectDirectory
+  }
   lastChatRun = (id: string) => {
     const run = this.runtime.runs.filter(run => run.threadId === id && (run.modelId || run.nativeTurnId || run.state === "completed")).at(-1)
     if (!run) return
@@ -104,11 +110,13 @@ export class HubClient implements WorkspaceRunner {
       run.nativeThreadId === latest.nativeThreadId && run.turn.commands !== undefined)?.turn.commands
   }
   computerFor: NonNullable<WorkspaceRunner["computerFor"]> = async (directory, threadId, participantId, modelId) => {
-    const runs = this.runtime.runs.filter(run => run.threadId === threadId && (!participantId || run.participantId === participantId))
-    const current = runs.find(run => activeRun(run.state) && !run.assignmentId)
-    const last = runs.at(-1)
-    const recorded = current ?? (participantId || !modelId ? last : runs.filter(run => run.accountId === modelId.split("/")[0]).at(-1))
+    const runs = this.runtime.runs.filter(run => run.threadId === threadId && !run.assignmentId)
+    const current = runs.find(run => activeRun(run.state))
+    const last = runs.filter(run => !participantId || run.participantId === participantId).at(-1)
     const account = modelId?.split("/")[0] ?? last?.accountId
+    const recorded = current ?? runs.slice().reverse().find(run => run.accountId === account &&
+      (!participantId || run.participantId === participantId || (run.turn.providerKind ?? "codex") === "codex") &&
+      (run.nativeTurnId || run.state === "completed")) ?? last
     const hostId = current ? current.hostId ?? current.runtimeHostId : accountDevice(account ?? recorded?.accountId ?? "")?.hostId
     const project = this.identities.get(this.threadProjects.get(threadId) ?? "")
     const child = this.delegations.views().find(task => task.child.id === threadId)
@@ -119,7 +127,7 @@ export class HubClient implements WorkspaceRunner {
     if (!target) throw new Error("The parent agent’s computer is unavailable.")
     if (child) return { ...target, directory: child.directory, projectFolder: child.directory }
     const previous = recorded?.runtimeHostId === (target.id === "local" ? undefined : target.id) ? recorded : undefined
-    const folder = previous?.executionDirectory ?? (source?.sourceHost === target.id ? source?.sourceDirectory : undefined) ?? target.directory
+    const folder = previous?.executionDirectory ?? previous?.projectDirectory ?? (source?.sourceHost === target.id ? source?.sourceDirectory : undefined) ?? target.directory
     return { ...target, directory: folder, projectDirectory: directory,
       projectFolder: folder || undefined,
       available: target.available && !!folder && (target.folders?.includes(folder) ?? false) }
@@ -213,12 +221,7 @@ export class HubClient implements WorkspaceRunner {
   async refreshHosts() { this.hosts = await this.api<HostCatalog>("/hosts"); this.workspace = this.workspaceAccess(); return this.hosts }
   delegations: import("@/shared/delegation").DelegationAccess = {
     views: () => this.runtime.delegations ?? [],
-    start: async input => {
-      await this.queue
-      const result = await this.api<import("@/shared/delegation").DelegationView>("/delegations", input)
-      await this.refreshRuntime()
-      return result
-    },
+    run: task => this.runtime.runs.find(run => run.id === task.id && run.threadId === task.child.id),
     action: async (id, action) => {
       const result = await this.api("/delegations/action", { id, action })
       await this.refreshRuntime()
@@ -263,6 +266,8 @@ export class HubClient implements WorkspaceRunner {
     if (!response.ok) throw new Error("Attachment is unavailable.")
     return response.blob()
   }
+  readTurnPatch = (runId: string, hash: string) =>
+    this.api<string>(`/runs/diff?${new URLSearchParams({ runId, hash })}`)
   readSource: import("@/shared/imports").ReadSourceChat = async (id, signal) => {
     const result = await this.api<import("@/shared/imports").SourceChat>(`/imports/read?id=${encodeURIComponent(id)}`, undefined, signal ?? null)
     return {...result, readImage: (path: string) => this.api<string>("/imports/remote/image",{id,path})}
