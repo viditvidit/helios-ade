@@ -1,0 +1,15 @@
+.terminalHost [class~=xterm] {
+  height: 100%;
+  padding: 8px 10px;
+}
+
+.terminalHost :is([class~=xterm],[class~=xterm-viewport],[class~=composition-view]) {
+  background-color: var(--terminal-surface);
+}
+.terminalHost [class~=xterm-scrollable-element] {
+  background-color: var(--terminal-surface) !important;
+}
+
+.terminalHost [class~=composition-view] {
+  color: var(--foreground);
+}

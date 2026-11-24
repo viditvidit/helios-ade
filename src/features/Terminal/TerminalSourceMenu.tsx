@@ -1,11 +1,12 @@
+import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { Add01Icon } from "@hugeicons/core-free-icons"
 import { DropdownMenu } from "radix-ui"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
 import { projectName } from "@/features/Sessions"
-import type { FileRoot } from "@/features/Sessions/workspaceState"
-import { fileRootKey } from "@/features/Workbench/projectRoots"
+import type { FileRoot } from "@/features/Sessions"
+import { fileRootKey } from "@/features/Workbench"
 import type { WorkspaceAccess } from "@/shared/hosts"
 
 export type TerminalSource = { root: FileRoot; computer: string; directory: string; access: WorkspaceAccess }
@@ -24,7 +25,7 @@ export function TerminalSourceMenu({ options, disabled, open }: {
   return <DropdownMenu.Root modal={false}>
     <DropdownMenu.Trigger asChild>{button}</DropdownMenu.Trigger>
     <DropdownMenu.Portal>
-      <DropdownMenu.Content className="workspace-menu computer-menu" data-slot="workspace-menu" align="start" sideOffset={5}>
+      <WorkspaceMenu variant="computer" align="start" sideOffset={5}>
         {options.map(({ root, computer, source }) => <DropdownMenu.Item key={fileRootKey(root)} disabled={!source}
           textValue={`${projectName(root.directory)} on ${computer}`} onSelect={() => { if (source) open(source) }} title={root.directory}>
           <DeviceIcon kind={root.computerId === "local" ? "computer" : "server"} />
@@ -33,7 +34,7 @@ export function TerminalSourceMenu({ options, disabled, open }: {
             <span className="block truncate text-xs text-muted-foreground">{source ? root.directory : `${root.directory} · Unavailable`}</span>
           </span>
         </DropdownMenu.Item>)}
-      </DropdownMenu.Content>
+      </WorkspaceMenu>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>
 }
