@@ -4,7 +4,6 @@ import { IconButton } from "@/components/IconButton"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Textarea } from "@/components/ui/textarea"
-import { useToast } from "@/components/ui/toast"
 import type { QueuedRun, QueuedRunAction } from "@/shared/runtime"
 
 export function QueuedFollowUps({ items, change, resumeLabel = "Resume" }: {
@@ -12,7 +11,6 @@ export function QueuedFollowUps({ items, change, resumeLabel = "Resume" }: {
   change: (input: QueuedRunAction) => Promise<void>
   resumeLabel?: string
 }) {
-  const toast = useToast()
   const [editing, setEditing] = useState<{ id: string; prompt: string }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -24,13 +22,11 @@ export function QueuedFollowUps({ items, change, resumeLabel = "Resume" }: {
       await change(input)
       if (editing?.id === input.id) setEditing(undefined)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      if (input.action === "edit") setError(message)
-      else toast(message, true)
+      setError(error instanceof Error ? error.message : String(error))
     } finally { setBusy(false) }
   }
 
-  if (!items.length && !editing) return null
+  if (!items.length && !editing && !error) return null
   const canSave = Boolean(editing?.prompt.trim() && items.some(item => item.id === editing.id))
   return <section className="composer-queue" aria-label="Queued follow-ups">
     <ul className="max-h-28 overflow-auto overscroll-contain">
@@ -40,7 +36,7 @@ export function QueuedFollowUps({ items, change, resumeLabel = "Resume" }: {
           {item.state === "held" && <p className="truncate text-xs text-muted-foreground" title={item.reason}>Held{item.reason ? ` · ${item.reason}` : ""}</p>}
         </div>
         {item.state === "held" && <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void update({ id: item.id, action: "resume" })}>{resumeLabel}</Button>}
-        <IconButton label="Edit queued message" title="Edit queued message" size="icon-xs" className="composer-queue-action" disabled={busy || Boolean(editing)} onClick={() => setEditing({ id: item.id, prompt: item.prompt })}>
+        <IconButton label="Edit queued message" title="Edit queued message" size="icon-xs" className="composer-queue-action" disabled={busy || Boolean(editing)} onClick={() => { setError(""); setEditing({ id: item.id, prompt: item.prompt }) }}>
           <Icon icon={Edit03Icon} />
         </IconButton>
         <IconButton label="Delete queued message" title="Delete queued message" size="icon-xs" className="composer-queue-action" disabled={busy} onClick={() => void update({ id: item.id, action: "discard" })}>
@@ -48,6 +44,7 @@ export function QueuedFollowUps({ items, change, resumeLabel = "Resume" }: {
         </IconButton>
       </li>)}
     </ul>
+    {error && !editing && <p role="alert" className="px-2 py-1 text-xs text-destructive">{error}</p>}
     {editing && <form className="grid gap-2 border-t p-2" onSubmit={event => {
       event.preventDefault()
       if (canSave && !busy) void update({ id: editing.id, action: "edit", prompt: editing.prompt })
