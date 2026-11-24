@@ -243,6 +243,9 @@ export function acpItem(message: AcpMessage, previous: NativeItem | undefined, c
   }
   if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string") {
     const editedPaths = records(update.content).flatMap(part => part.type === "diff" && typeof part.path === "string" ? [part.path] : [])
+    if (!editedPaths.length && update.kind === "edit") {
+      for (const location of records(update.locations)) if (typeof location.path === "string") editedPaths.push(location.path)
+    }
     return {
       id: update.toolCallId, type: "mcpToolCall",
       ...(!cursor && update.kind === "execute" ? { backgroundWork: record(update.rawInput).IsDaemon !== true } : {}),

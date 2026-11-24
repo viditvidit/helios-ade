@@ -30,6 +30,7 @@ import { codexTurnFiles } from "./codexTurnDiff.ts"
 import type { AcpMessage } from "./acp.ts"
 import type { AcpApproval } from "./acp.ts"
 import { acpAttachments } from "./acpAttachments.ts"
+import { captureAcpTurnFiles, captureAcpTurnStart } from "./acpTurnFiles.ts"
 import { attachmentInputs, readChatAttachment } from "./chatAttachments.ts"
 import { validateChatAttachments } from "../src/shared/chatAttachments.ts"
 import { codexPermissions } from "../src/shared/runner.ts"
@@ -961,6 +962,9 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       run.context!.nativeId = sessionId
       run.turn.commands = agent.commands
       this.persist(run)
+    let before: Awaited<ReturnType<typeof captureAcpTurnStart>>
+    const overlapping = () => [...this.runs.values()].some(other => other !== run && other.hostId === run.hostId &&
+      runOverlaps(other, cwd) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
       run.agentMode = await agent.configure(run.request.modelId.slice(run.accountId.length + 1), run.request.reasoningEffort, run.request.agentMode)
       run.turn.commands = agent.commands
       const commandName = /^\/([\w-]+)(?:\s|$)/.exec(run.request.prompt)?.[1]
@@ -985,6 +989,7 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       includedContext = !nativeCommand
       stopReason = string(result.stopReason)
       if (!stopReason) throw new Error("ACP returned no turn outcome")
+      if (!overlapping()) before = await captureAcpTurnStart(cwd)
       if (stopReason !== "cancelled" && stopReason !== "refusal") await this.waitForAcpChildren(run, agent)
       if (this.stoppingAcp.has(run.id)) stopReason = "cancelled"
     } finally {
@@ -993,6 +998,10 @@ Delegated result (quoted evidence): ${JSON.stringify(evidence)}`
       await agent.close()
       this.acpRuns.delete(run.id)
       if (run.dispatched) this.stoppingAcp.delete(run.id)
+      if (before && stopReason !== "cancelled" && stopReason !== "refusal" && !run.stopRequested && run.state === "running" && !overlapping()) {
+        const changes = await captureAcpTurnFiles(cwd, before, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
+        if (!run.stopRequested && run.state === "running" && !overlapping()) run.turn.fileChanges = changes
+      }
     }
     if (run.state !== "running") return
     if (includedContext) { run.context!.delivery = "acknowledged"; run.contextStatus = "delivered" }
