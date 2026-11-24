@@ -1,38 +1,38 @@
+import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { antigravityPlanCommand } from "@/shared/runtime"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, GitPullRequestIcon, HelpCircleIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
-import { useChatScroll } from "./useChatScroll"
+import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
-import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
-import { PendingApprovals } from "@/features/Hub/pendingApprovals"
-import { MentionComputerName, MessageFiles } from "./MessageText"
-import { SourceImageContext } from "./ChatImage"
-import { PromptMentions } from "./PromptMentions"
-import { nativeCommandPrompt } from "./promptTokens"
-import { useComposerCommands } from "./useComposerCommands"
-import { DelegationResults } from "./DelegationControls"
-import { TeamPanel } from "./TeamPanel"
+import { useWorkspaceAccess } from "@/features/Hub"
+import { PendingApprovals } from "@/features/Hub"
+import { MentionComputerName, MessageFiles } from "./Transcript/MessageText"
+import { SourceImageContext } from "./Attachments/ChatImage"
+import { PromptMentions } from "./Composer/PromptMentions"
+import { nativeCommandPrompt } from "./Composer/promptTokens"
+import { useComposerCommands } from "./Composer/useComposerCommands"
+import { DelegationResults } from "./Transcript/DelegationControls"
 import type { ReactNode } from "react"
-import { HeliosMark } from "@/components/HeliosMark"
+import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { ActivityRow } from "@/components/ui/activity-row"
+import { ActivityRow } from "./Transcript/TranscriptActivity"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Message, MessageContent } from "@/components/ui/message"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { ModelPicker } from "@/components/ModelPicker"
+import { ModelPicker } from "@/components/Models/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import type { CodexPermission, Mode, SendPrompt, WorkspaceRunner } from "@/shared/runner"
-import { PlanDecision } from "./PlanView"
-import { ConversationTimeline } from "./ConversationTimeline"
+import { PlanDecision } from "./Plans/PlanView"
+import { ConversationTimeline } from "./Transcript/ConversationTimeline"
 import { projectName, sessionStatus } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
-import { ChatAttachments } from "./ChatAttachments"
-import { QueuedFollowUps } from "./QueuedFollowUps"
-import { attachmentAccept, useComposerAttachments } from "./useComposerAttachments"
+import { ChatAttachments } from "./Attachments/ChatAttachments"
+import { QueuedFollowUps } from "./Composer/QueuedFollowUps"
+import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
 
 const unavailableSourceImage = async (): Promise<string> => { throw new Error("Source image unavailable") }
 
@@ -187,20 +187,27 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     }
   }
 
-  const identity = <header className="thread-heading">
-    <HeliosMark cubesOnly size={88} loading={loading || (running && !waitingForApproval)} monochrome={sideChat} />
-    <h1>{sideChat ? "Side chat" : <>{session.temporary ? "Start a temporary chat in" : "What do you want to build in"} {projectSelector ?? projectName(directory)}{session.temporary ? "" : "?"}</>}</h1>
-    <div className="session-metadata">
+  const composerSelectClass = "min-w-0 rounded-full border-transparent bg-transparent px-1.5 font-normal hover:enabled:bg-secondary data-[state=open]:enabled:bg-secondary disabled:bg-transparent disabled:text-muted-foreground"
+  const composerPosition = empty ? "mx-auto w-full shrink-0" : [
+    "mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] shrink-0 px-(--thread-gutter) pt-1.5 pb-5 *:pointer-events-auto",
+    "has-[>[data-floating-agent-requests]]:flex has-[>[data-floating-agent-requests]]:min-h-0 has-[>[data-floating-agent-requests]]:flex-[0_1_auto] has-[>[data-floating-agent-requests]]:flex-col",
+    "[&:has(>[data-floating-agent-requests])>:not([data-floating-agent-requests])]:shrink-0",
+  ].join(" ")
+
+  const identity = <header className="border-0 pb-[18px] text-center">
+    <HeliosMark className="mx-auto" cubesOnly size={88} loading={loading || (running && !waitingForApproval)} monochrome={sideChat} />
+    <h1 className="text-[length:clamp(25px,5.5cqw,36px)] leading-tight font-semibold tracking-[-.025em] wrap-anywhere">{sideChat ? "Side chat" : <>{session.temporary ? "Start a temporary chat in" : "What do you want to build in"} {projectSelector ?? projectName(directory)}{session.temporary ? "" : "?"}</>}</h1>
+    <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[length:12px] text-muted-foreground">
       {branch && <WorkspaceBranch branch={branch} />}
-      <span><Icon icon={ComputerTerminal01Icon} size={14} />{workspaceAccess.label(directory)}</span>
+      <span className="inline-flex min-w-0 items-center gap-[5px]"><Icon icon={ComputerTerminal01Icon} size={14} className="shrink-0" />{workspaceAccess.label(directory)}</span>
     </div>
   </header>
 
   const localQueueHeld = Boolean(queued && (queued.held || (!running &&
     (runner?.queueFollowUp || !sameTarget || lastTurn?.id !== queued.afterTurn || lastTurn.runState !== "completed"))))
-  const composer = historyOnlyAcp ? <div className="composer-position">
+  const composer = historyOnlyAcp ? <div className={composerPosition} data-composer-position>
     <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
-  </div> : <div className="composer-position">
+  </div> : <div className={composerPosition} data-composer-position>
     {runtimeRequests}
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
     <QueuedFollowUps items={queued ? [{ id: queued.afterTurn, prompt: queued.prompt, state: localQueueHeld ? "held" : "waiting" }] : []}
@@ -212,11 +219,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         } else if (input.action === "edit") edit({ queued: { ...queued, prompt: nativeCommandPrompt(input.prompt).trim() } })
         else edit({ queued: undefined })
       }} />
-    {(routeControls || runner?.team) && <div className="composer-shelf">
-      {routeControls && <div className="composer-route-dock" onPointerDownCapture={() => setSelector(undefined)} role="group" aria-label="Execution computer and branch">{routeControls}</div>}
-      {runner?.team && <TeamPanel access={runner.team} threadId={session.id} />}
+    {routeControls && <div className="mx-2.5 -mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] empty:hidden">
+      {routeControls && <div className="flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} role="group" aria-label="Execution computer and branch">{routeControls}</div>}
     </div>}
-    <div className="chat-composer">
+    <div className="relative flex flex-col rounded-[18px] border border-border/30 bg-card shadow-[0_8px_24px_rgb(0_0_0/.15)]">
       <form ref={form} aria-label="Prompt composer" onDragEnter={event => {
         if (!event.dataTransfer.types.includes("Files")) return
         event.preventDefault()
@@ -272,23 +278,23 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             event.preventDefault()
             form.current?.requestSubmit()
           }} />
-        <InputGroupAddon align="block-end" className="composer-toolbar" role="group" aria-label="Prompt controls">
-          <InputGroupButton type="button" className="composer-attach" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
+        <InputGroupAddon align="block-end" className="flex min-w-0 items-center gap-1.5 px-[7px] pt-0.5 pb-1.5" role="group" aria-label="Prompt controls">
+          <InputGroupButton type="button" className="shrink-0 rounded-full text-muted-foreground" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
             aria-label="Attach files" onClick={() => picker.current?.click()}><Icon icon={PlusSignIcon} /></InputGroupButton>
           {native ? nativeModes.length > 0 && <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={agentMode} disabled={running}
             onValueChange={value => edit({ mode: "build", agentMode: value })}>
-            <SelectTrigger size="sm" className="composer-select" aria-label="Native mode and permissions"><SelectValue /></SelectTrigger>
+            <SelectTrigger size="sm" className={composerSelectClass} aria-label="Native mode and permissions"><SelectValue /></SelectTrigger>
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup>
               {nativeModes.map(mode => <SelectItem key={mode.id} value={mode.id}>{mode.name}</SelectItem>)}
             </SelectGroup>
             </SelectContent>
           </Select> : <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={commandModel ? session.mode : ""} disabled={running || !commandModel} onValueChange={mode => edit({ mode: mode as Mode, agentMode: undefined })}>
-            <SelectTrigger size="sm" className="composer-select" aria-label="Agent mode"><SelectValue placeholder="Mode" /></SelectTrigger>
+            <SelectTrigger size="sm" className={composerSelectClass} aria-label="Agent mode"><SelectValue placeholder="Mode" /></SelectTrigger>
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>}
           {!native && <Select open={selector === "permission"} onOpenChange={toggleSelector("permission")} value={commandModel ? session.mode === "plan" ? "ask" : session.permission ?? "ask" : ""} disabled={running || session.mode === "plan" || !commandModel}
             onValueChange={permission => edit({ permission: permission as CodexPermission })}>
-            <SelectTrigger size="sm" className="composer-select" aria-label="Codex permissions" aria-description={commandModel && session.mode === "plan" ? "Read-only Plan uses Ask permissions" : undefined}>
+            <SelectTrigger size="sm" className={composerSelectClass} aria-label="Codex permissions" aria-description={commandModel && session.mode === "plan" ? "Read-only Plan uses Ask permissions" : undefined}>
               <SelectValue placeholder="Permissions" />
             </SelectTrigger>
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup>
@@ -303,18 +309,18 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           <ModelPicker expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel} disabled={running}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
-          {(!running || canSubmit) && <InputGroupButton className="composer-action" size="icon-sm" variant={running ? "secondary" : "default"} type="submit" disabled={!canSubmit}
+          {(!running || canSubmit) && <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant={running ? "secondary" : "default"} type="submit" disabled={!canSubmit}
             aria-label={canQueue && !submitSide && !commands.submit ? "Send follow-up" : "Send prompt"}
             aria-description={!runner ? "Runner disconnected" : undefined}><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
           {!running && lastTurn?.stopped && canRun && <Button type="button" size="xs" variant="ghost" onClick={() => void send("Continue the interrupted response from where you left off.", undefined, undefined, true)}>Resume</Button>}
-          {running && <InputGroupButton className="composer-action" size="icon-sm" variant="default" aria-label="Pause response" title="Interrupt the current turn" onClick={stop}><Icon icon={PauseIcon} /></InputGroupButton>}
+          {running && <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" aria-label="Pause response" title="Interrupt the current turn" onClick={stop}><Icon icon={PauseIcon} /></InputGroupButton>}
         </InputGroupAddon>
       </form>
     </div>
   </div>
 
-  if (empty) return <div className="session-start">
-    <div className="session-start-content">
+  if (empty) return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none px-(--thread-gutter) py-[clamp(20px,4vh,36px)]" data-slot="session-start">
+    <div className="m-auto w-full max-w-(--start-width) shrink-0">
       {identity}
       {composer}
     </div>
@@ -322,10 +328,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
 
   const canDecide = runner && commandModel?.capabilities?.readOnlyPlan && participantReady && !running && lastTurn && !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
   const ready = sessionStatus(session, running).tone === "success"
-  return <div className="assistant-thread">
-    <div className="conversation-viewport" data-fade-top={!atTop || undefined}>
-    <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
-      <div className="conversation-content" ref={transcript}>
+  return <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
+    <div className="relative flex min-h-0 flex-1 data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:bg-linear-to-b data-fade-top:before:from-background data-fade-top:before:to-transparent" data-fade-top={!atTop || undefined}>
+    <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-none scroll-pt-6 scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
+      <div className="mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] px-(--thread-gutter) pt-6 pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
         <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline models={runner?.models} turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
           readPatch={runner?.readTurnPatch} delegations={childTasks} delegationsFor={id => {
@@ -352,21 +358,26 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             <Button size="xs" variant="outline" onClick={retrySource}><Icon icon={ReloadIcon} data-icon="inline-start" />Retry</Button>
             <Collapsible className="min-w-0 flex-1">
               <CollapsibleTrigger asChild><ActivityRow label="Technical details" /></CollapsibleTrigger>
-              <CollapsibleContent><pre className="tool-output" tabIndex={0} aria-label="Error details">{sourceError}</pre></CollapsibleContent>
+              <CollapsibleContent><ToolOutput label="Error details">{sourceError}</ToolOutput></CollapsibleContent>
             </Collapsible>
           </div>
         </MessageContent></Message>}
-        {ready && changeCount > 0 && !(childTask && isSideChat) && <div className="review-summary">
+        {ready && changeCount > 0 && !(childTask && isSideChat) && <div className="mt-5 flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2.5">
           <Icon icon={GitPullRequestIcon} />
-          <div><strong>Changes ready to review</strong><p>{changeCount} {changeCount === 1 ? "file" : "files"} changed</p></div>
+          <div className="min-w-0 flex-[1_1_110px]"><strong className="font-medium">Changes ready to review</strong><p className="text-[length:12px] text-muted-foreground">{changeCount} {changeCount === 1 ? "file" : "files"} changed</p></div>
           <Button size="sm" variant="outline" onClick={reviewChanges}>View changes</Button>
         </div>}
       </div>
     </div>
     </div>
-    <div className="conversation-footer" ref={footer}>
-    <div className="latest-action" data-at-latest={atLatest || undefined}>
-      <Button type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
+    <div ref={footer} className={[
+      "pointer-events-none absolute inset-x-0 bottom-0 isolate z-2",
+      "before:absolute before:inset-x-0 before:bottom-0 before:top-[calc(-1*var(--conversation-bottom-fade))] before:-z-1 before:bg-background",
+      "before:[mask-image:linear-gradient(transparent,rgb(0_0_0/.16)_24%,rgb(0_0_0/.48)_52%,rgb(0_0_0/.84)_78%,#000)]",
+      "has-[>[data-composer-position]>[data-floating-agent-requests]]:flex has-[>[data-composer-position]>[data-floating-agent-requests]]:max-h-full has-[>[data-composer-position]>[data-floating-agent-requests]]:flex-col",
+    ].join(" ")}>
+    <div className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 data-at-latest:pointer-events-none data-at-latest:opacity-0 data-at-latest:has-focus-visible:pointer-events-auto data-at-latest:has-focus-visible:opacity-100" data-at-latest={atLatest || undefined}>
+      <Button className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] hover:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
         aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
         <Icon icon={ArrowDown02Icon} />{unread && <span>New message</span>}
         {running && !atLatest && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark cubesOnly size={30} decorative loading monochrome={sideChat} />)}

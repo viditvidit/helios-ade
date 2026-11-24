@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Textarea } from "@/components/ui/textarea"
 import { OpenPlan, OpenedPlans } from "./planContext"
-import { MessageText } from "./MessageText"
+import { MessageText } from "../Transcript/MessageText"
 
 export const planTitle = (markdown: string) => markdown.match(/^#\s+(.+)$/m)?.[1] || "Plan"
 const planTag = /<proposed_plan>([\s\S]*?)<\/proposed_plan>/g
@@ -29,7 +29,7 @@ export function PlanMessage({ text, decision }: { text: string; decision?: (mark
           <Button type="button" variant="ghost" size="xs" className="after:absolute after:inset-0 after:rounded-xl"
             aria-label={`Open plan: ${heading}`} disabled={!open} onClick={() => open?.(markdown)}>{compact ? "Open" : "Open plan"}</Button>
         </div>
-        <div className="plan-card-preview" data-compact={compact || undefined} aria-hidden={compact || undefined}>
+        <div className="grid grid-rows-[1fr] data-compact:grid-rows-[0fr] data-compact:opacity-0 motion-safe:[transition:grid-template-rows_180ms_ease-out,opacity_140ms_ease-out]" data-compact={compact || undefined} aria-hidden={compact || undefined}>
           <div className="min-h-0 overflow-hidden">
             <div className="px-4 pb-3">
               <h3 className="wrap-anywhere font-semibold">{heading}</h3>

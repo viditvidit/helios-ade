@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react"
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
-import { FileTypeIcon, fileName } from "@/features/Workbench/FileTypeIcon"
-import { FileDiff } from "@/features/Workbench/FileDiff"
-import { ActivityRow } from "@/components/ui/activity-row"
+import { FileTypeIcon, fileName } from "@/features/Workbench"
+import { FileDiff } from "@/features/Workbench"
+import { ActivityRow } from "./TranscriptActivity"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Button } from "@/components/ui/button"
 import type { SavedTurn } from "@/shared/hub"
@@ -34,10 +34,10 @@ function RecordedDiff({ file, readPatch }: { file: FileChanges; readPatch?: Patc
       err => { if (current) setError(String(err)) })
     return () => { current = false }
   }, [runId, hash, readPatch, attempt])
-  if (error) return <p className="inspector-note" role="alert">{error} <Button size="xs" variant="ghost" onClick={() => setAttempt(a => a + 1)}>Retry</Button></p>
-  if (hash && readPatch && patch === undefined) return <p className="inspector-note" role="status">Loading diff…</p>
+  if (error) return <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="alert">{error} <Button size="xs" variant="ghost" onClick={() => setAttempt(a => a + 1)}>Retry</Button></p>
+  if (hash && readPatch && patch === undefined) return <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Loading diff…</p>
   const patches = patch === undefined ? file.patches : [patch]
-  if (!patches?.length) return <p className="inspector-note">No text diff was recorded for this file.</p>
+  if (!patches?.length) return <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">No text diff was recorded for this file.</p>
   return <div className="max-h-80 overflow-auto bg-background">
     {patches.map((text, i) => <div key={i}>
       {patches.length > 1 && <p className="px-3 py-1 text-xs text-muted-foreground">Edit {i + 1} of {patches.length}</p>}

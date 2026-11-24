@@ -1,5 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core"
-import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { useWorkspaceAccess } from "@/features/Hub"
 import { createContext, useContext, useEffect, useState } from "react"
 import { isRasterImageData } from "@/shared/chatImages"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"

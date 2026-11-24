@@ -3,8 +3,8 @@ import { useContext, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { MessageText } from "./MessageText"
-import { OpenPlan } from "./planContext"
-import { proposedPlans } from "./PlanView"
+import { OpenPlan } from "../Plans/planContext"
+import { proposedPlans } from "../Plans/PlanView"
 import type { TranscriptPart } from "@/shared/runner"
 
 type QuestionReply = { question: string; answer: string }
@@ -49,5 +49,5 @@ export function SourcePrompt({ text, previousParts }: { text: string; previousPa
         : <details><summary className="cursor-pointer focus-visible:bg-accent">View plan</summary><MessageText text={plan} /></details>)}
     </div>
   }
-  return <MessageText text={text} />
+  return <MessageText text={text} inBubble />
 }

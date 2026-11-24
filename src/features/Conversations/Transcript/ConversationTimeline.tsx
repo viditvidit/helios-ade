@@ -1,18 +1,19 @@
+import { ToolOutput } from "./ToolOutput"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
-import { effortLabel } from "@/components/ReasoningEffortSlider"
+import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
 import { participantLabel } from "@/shared/runtime"
 import { delegationContinuationId, type DelegationView } from "@/shared/delegation"
 import { Fragment, memo, useContext, useMemo, useState } from "react"
 import { AlertCircleIcon, Edit03Icon, CommandLineIcon, HelpCircleIcon } from "@hugeicons/core-free-icons"
 import type { ComponentProps, ReactNode } from "react"
-import { PlanMessage, proposedPlans } from "./PlanView"
+import { PlanMessage, proposedPlans } from "../Plans/PlanView"
 import { MessageFiles, MessageText, messageAttachments } from "./MessageText"
 import { SourcePrompt } from "./SourcePrompt"
-import { ChatImage } from "./ChatImage"
-import { ChatAttachments } from "./ChatAttachments"
+import { ChatImage } from "../Attachments/ChatImage"
+import { ChatAttachments } from "../Attachments/ChatAttachments"
 import { TurnFiles } from "./TurnFiles"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { ActivityRow } from "@/components/ui/activity-row"
+import { ActivityRow, ActivityStatus } from "./TranscriptActivity"
 import { Button } from "@/components/ui/button"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -20,11 +21,14 @@ import { CopyButton } from "./CopyButton"
 import { Icon } from "@/components/ui/icon"
 import { Message, MessageContent } from "@/components/ui/message"
 import { AgentIcon } from "@/components/AgentIcon"
-import { HeliosMark } from "@/components/HeliosMark"
+import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { SessionTime } from "@/features/Sessions"
 import type { TranscriptPart, WorkspaceRunner } from "@/shared/runner"
 import type { Turn } from "@/features/Sessions"
-import type { ApprovalActivity } from "@/features/Hub/pendingApprovals"
+import type { ApprovalActivity } from "@/features/Hub"
+
+const messageActions = "flex items-center gap-0.5 [@media(hover:hover)]:opacity-0 group-hover/turn:opacity-100 [@media(hover:hover)]:group-focus-within/turn:opacity-100 [@media(hover:hover)]:has-[[data-copy-state]]:opacity-100"
+const promptBubbleWidth = "data-[align=end]:max-w-[90%]"
 
 function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "tool" }>) {
   const trailing = status && <span className="text-xs">{status === "inProgress" ? "Running" : status}</span>
@@ -32,13 +36,13 @@ function ToolCall({ name, status, output }: Extract<TranscriptPart, { type: "too
   return output ? <Collapsible>
     <CollapsibleTrigger asChild><ActivityRow label={name} trailing={trailing} /></CollapsibleTrigger>
     <CollapsibleContent>
-      <pre className="tool-output" tabIndex={0} aria-label={`${name} output`}>{output}</pre>
+      <ToolOutput label={`${name} output`}>{output}</ToolOutput>
     </CollapsibleContent>
-  </Collapsible> : <div className="activity-row">
+  </Collapsible> : <ActivityStatus>
     <Icon icon={CommandLineIcon} className="shrink-0" />
     <span className="flex-1 truncate">{name}</span>
     {trailing}
-  </div>
+  </ActivityStatus>
 }
 
 function turnActivity({ contextStatus, parts, runState }: Turn) {
@@ -82,16 +86,16 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   const [revision, setRevision] = useState<string>()
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState("")
-  return <Message align="end" className="message-with-actions">
-    <MessageContent>
+  return <Message align="end" className="group/turn">
+    <MessageContent className="gap-1">
       {turn.attachments && <ChatAttachments files={turn.attachments} read={readAttachment} />}
       {images.length > 0 && <ul aria-label="Image attachments" className="flex flex-wrap justify-end gap-2">
         {images.map(({ source, alt }, index) => <li key={index} className="grid h-18 w-24 max-w-full place-items-center overflow-hidden rounded-lg border bg-card">
           <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail expandable />
         </li>)}
       </ul>}
-      {(!(edit || saving) || revision === undefined) && body.trim() && <Bubble align="end" variant="muted"><BubbleContent>
-        {sourceChat || body.startsWith("PLEASE IMPLEMENT THIS PLAN:") ? <SourcePrompt text={body} previousParts={previousParts} /> : <MessageText text={body} />}
+      {(!(edit || saving) || revision === undefined) && body.trim() && <Bubble align="end" variant="secondary" className={promptBubbleWidth}><BubbleContent className="select-text">
+        {sourceChat || body.startsWith("PLEASE IMPLEMENT THIS PLAN:") ? <SourcePrompt text={body} previousParts={previousParts} /> : <MessageText text={body} inBubble />}
       </BubbleContent></Bubble>}
       {(edit || saving) && revision !== undefined ? <form className="flex flex-col gap-1" onSubmit={async event => {
         event.preventDefault()
@@ -104,9 +108,9 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
       }} onKeyDown={event => {
         if (event.key === "Escape" && !saving) { event.stopPropagation(); setRevision(undefined) }
       }}>
-        <Bubble align="end" variant="muted"><BubbleContent className="message-editor">
-          <span aria-hidden="true">{revision + "\u200b"}</span>
-          <textarea aria-label="Edit message" rows={1} autoFocus value={revision} onChange={event => setRevision(event.target.value)} />
+        <Bubble align="end" variant="secondary" className={promptBubbleWidth}><BubbleContent className="grid grid-cols-1 select-text">
+          <span className="invisible col-start-1 row-start-1 min-h-0 min-w-0 [font:inherit] whitespace-pre-wrap wrap-anywhere" aria-hidden="true">{revision + "\u200b"}</span>
+          <textarea className="col-start-1 row-start-1 min-h-0 min-w-0 w-full resize-none overflow-hidden border-0 bg-transparent p-0 [contain:inline-size] [font:inherit] whitespace-pre-wrap wrap-anywhere outline-none shadow-none" aria-label="Edit message" rows={1} autoFocus value={revision} onChange={event => setRevision(event.target.value)} />
         </BubbleContent></Bubble>
         {editError && <p role="alert" className="text-end text-xs text-destructive">{editError}</p>}
         <div className="flex justify-end gap-1">
@@ -114,7 +118,7 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
           <Button type="submit" size="xs" disabled={saving || !revision.trim() || revision.trim() === turn.prompt.trim()}
             title="Replace this message and regenerate from here">Save and resend</Button>
         </div>
-      </form> : <div className="message-actions justify-end">
+      </form> : <div className={`${messageActions} justify-end`}>
         <SessionTime timestamp={turn.startedAt} absolute />
         {body.trim() && <CopyButton text={body} content="message" />}
         {edit && <Button type="button" size="icon-xs" variant="ghost" aria-label="Edit message" onClick={() => { setEditError(""); setRevision(turn.prompt) }} title="Edit message"><Icon icon={Edit03Icon} /></Button>}
@@ -144,7 +148,7 @@ export function ConversationTimeline({ turns, models, running, approvalActivity,
   turns = visibleConversationTurns(turns.filter(turn => !turn.replacesTurnId || !turn.pendingAdmission))
   const groups = conversationTurns(turns, delegations)
   return (
-    <section aria-label="Conversation" className="thread-messages">
+    <section aria-label="Conversation" className="flex flex-col gap-5 in-data-[density=compact]:gap-4">
       {groups.map((segments, index) => {
         const turn = segments[0]
         const response = segments.at(-1)!
@@ -168,9 +172,9 @@ export function ConversationTimeline({ turns, models, running, approvalActivity,
           {!turn.continuationOf && turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {index > 0 && <AgentIcon agent={groups[index - 1][0].providerKind ?? "codex"} size={12} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
           {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
           {!turn.continuationOf && <PromptMessage turn={turn} previousParts={groups[index - 1]?.at(-1)?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} readAttachment={readAttachment} edit={editFrom && !turn.senderName && turn.prompt.trim() ? prompt => editFrom(turn.id, prompt) : undefined} />}
-          {hasResponse && <Message className="response-with-actions">
+          {hasResponse && <Message className="group/turn">
             <MessageContent>
-              <div className="agent-identity">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantLabel(turn.participantName, turn.providerKind)}</span>
+              <div className="flex items-center gap-[7px] font-medium">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantLabel(turn.participantName, turn.providerKind)}</span>
                 {model && <span className="truncate text-xs">{model}{turn.reasoningEffort && ` · ${effortLabel(turn.reasoningEffort)}`}</span>}
               </span></div>
               {cards}
@@ -192,7 +196,7 @@ export function ConversationTimeline({ turns, models, running, approvalActivity,
                 <AlertTitle>Turn failed</AlertTitle>
                 <AlertDescription>{response.error}</AlertDescription>
               </Alert>}
-              {responseText && <div className="message-actions">
+              {responseText && <div className={messageActions}>
                 <CopyButton text={responseText} content="message" />
                 <SessionTime timestamp={response.finishedAt ?? response.startedAt} absolute />
               </div>}

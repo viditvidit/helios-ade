@@ -28,7 +28,7 @@ export function QueuedFollowUps({ items, change, resumeLabel = "Resume" }: {
 
   if (!items.length && !editing && !error) return null
   const canSave = Boolean(editing?.prompt.trim() && items.some(item => item.id === editing.id))
-  return <section className="composer-queue" aria-label="Queued follow-ups">
+  return <section className="mb-1 rounded-lg border border-border/30 bg-sidebar" aria-label="Queued follow-ups">
     <ul className="max-h-28 overflow-auto overscroll-contain">
       {items.map(item => <li key={item.id} className="flex min-w-0 items-center gap-2 px-2 py-0.5">
         <div className="min-w-0 flex-1">
@@ -36,10 +36,10 @@ export function QueuedFollowUps({ items, change, resumeLabel = "Resume" }: {
           {item.state === "held" && <p className="truncate text-xs text-muted-foreground" title={item.reason}>Held{item.reason ? ` · ${item.reason}` : ""}</p>}
         </div>
         {item.state === "held" && <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void update({ id: item.id, action: "resume" })}>{resumeLabel}</Button>}
-        <IconButton label="Edit queued message" title="Edit queued message" size="icon-xs" className="composer-queue-action" disabled={busy || Boolean(editing)} onClick={() => { setError(""); setEditing({ id: item.id, prompt: item.prompt }) }}>
+        <IconButton label="Edit queued message" title="Edit queued message" size="icon-xs" className="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" disabled={busy || Boolean(editing)} onClick={() => { setError(""); setEditing({ id: item.id, prompt: item.prompt }) }}>
           <Icon icon={Edit03Icon} />
         </IconButton>
-        <IconButton label="Delete queued message" title="Delete queued message" size="icon-xs" className="composer-queue-action" disabled={busy} onClick={() => void update({ id: item.id, action: "discard" })}>
+        <IconButton label="Delete queued message" title="Delete queued message" size="icon-xs" className="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" disabled={busy} onClick={() => void update({ id: item.id, action: "discard" })}>
           <Icon icon={Delete02Icon} />
         </IconButton>
       </li>)}
