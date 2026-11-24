@@ -15,5 +15,5 @@ export function FadingText({ children, className, ...props }: ComponentPropsWith
     observer.observe(text)
     return () => observer.disconnect()
   }, [children])
-  return <span {...props} ref={clipRef} className={cn("fading-text", className)}><span ref={textRef}>{children}</span></span>
+  return <span {...props} ref={clipRef} className={cn("min-w-0 overflow-hidden whitespace-nowrap data-overflow:[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] rtl:data-overflow:[mask-image:linear-gradient(to_left,black_calc(100%-24px),transparent)]", className)}><span ref={textRef} className="block w-max">{children}</span></span>
 }

@@ -1,0 +1,105 @@
+.markdown {
+  user-select: text;
+  overflow-wrap: anywhere;
+  line-height: 1.62;
+}
+
+.markdown> :first-child {
+  margin-top: 0;
+}
+
+.markdown> :last-child {
+  margin-bottom: 0;
+}
+
+.markdown :is(p, ul, ol, table, blockquote, pre):not([data-message-code] *) {
+  margin-block: 8px;
+}
+
+.markdown ul {
+  list-style: disc;
+}
+
+.markdown ol {
+  list-style: decimal;
+}
+
+.markdown :is(ul, ol) {
+  padding-inline-start: 22px;
+}
+
+.markdown :is(h1, h2, h3, h4) {
+  margin-block: 10px 6px;
+  font-size: 1.1em;
+  font-weight: 500;
+}
+
+.markdown code:not([data-message-code] *) {
+  border-radius: 3px;
+  background: var(--muted);
+  padding: 1px 3px;
+  font-size: .88em;
+}
+
+.markdown pre:not([data-message-code] *) {
+  max-height: 300px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  padding: 8px;
+  font-size: 12px;
+}
+
+.markdown pre code:not([data-message-code] *) {
+  background: transparent;
+  padding: 0;
+}
+
+.markdown table {
+  display: block;
+  overflow: auto;
+  border-collapse: collapse;
+}
+
+.markdown :is(td, th) {
+  border: 1px solid var(--border);
+  padding: 4px 6px;
+}
+
+.markdown :is(th, td) {
+  min-width: 100px;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.markdown[data-document] :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 1.25em .4em;
+  font-weight: 600;
+}
+
+.markdown[data-document] h1 {
+  font-size: 22px;
+}
+
+.markdown[data-document] h2 {
+  font-size: 17px;
+}
+
+.markdown[data-document] a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.markdown[data-document] :is(th, td) {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+}
+
+.markdown[data-document] pre {
+  overflow: auto;
+}
+
+.markdown[data-document] pre>code {
+  padding: 0;
+  background: transparent;
+}

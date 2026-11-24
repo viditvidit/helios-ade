@@ -11,7 +11,7 @@ const blocks = [
   { x: 77, y: 71, height: 23, order: 2 },
 ]
 
-export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trigger = 0, decorative = false, monochrome = false }: { size?: number; cubesOnly?: boolean; loading?: boolean; trigger?: number; decorative?: boolean; monochrome?: boolean }) {
+export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trigger = 0, decorative = false, monochrome = false, className }: { size?: number; cubesOnly?: boolean; loading?: boolean; trigger?: number; decorative?: boolean; monochrome?: boolean; className?: string }) {
   const id = useId()
   const reduceMotion = useReducedMotion()
   const [press, setPress] = useState(0)
@@ -74,7 +74,7 @@ export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trig
     </svg>
 
   if (decorative) return artwork
-  return <button type="button" className="helios-mark" style={{ width: size, height: size }} aria-label="Animate Helios logo" aria-busy={loading || undefined}
+  return <button type="button" className={`block shrink-0 rounded-sm border-0 bg-transparent p-0 [&>svg]:pointer-events-none [&>svg]:block ${className ?? ""}`} style={{ width: size, height: size }} aria-label="Animate Helios logo" aria-busy={loading || undefined}
     onMouseDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onClick={() => { if (!reduceMotion) setPress(value => value + 1) }}>
     {artwork}
@@ -84,9 +84,9 @@ export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trig
 export function TitlebarBrand({ nativeOverlay, loading = false }: { nativeOverlay: boolean; loading?: boolean }) {
   const [press, setPress] = useState(0)
   const development = import.meta.env.DEV && import.meta.env.MODE === "tauri" && import.meta.env.VITE_SHOW_DEVELOPMENT === "true"
-  return <div className="titlebar-brand" data-tauri-drag-region={nativeOverlay || undefined}>
-    <HeliosMark cubesOnly size={34} loading={loading} trigger={press} />
-    <button type="button" className="titlebar-brand-name" aria-label="Animate Helios logo" onClick={() => setPress(value => value + 1)}>Helios</button>
+  return <div className="flex items-center gap-1.5 text-[length:14px] font-medium" data-tauri-drag-region={nativeOverlay || undefined}>
+    <HeliosMark className="-mx-2" cubesOnly size={34} loading={loading} trigger={press} />
+    <button type="button" className="cursor-pointer border-0 bg-transparent p-0 [font:inherit] text-inherit focus-visible:underline" aria-label="Animate Helios logo" onClick={() => setPress(value => value + 1)}>Helios</button>
     {development ? <span className="text-[10px] tracking-wide text-amber-700 dark:text-amber-500" data-tauri-drag-region={nativeOverlay || undefined}>DEVELOPMENT</span>
       : <span className="text-[10px] tracking-wide text-muted-foreground" data-tauri-drag-region={nativeOverlay || undefined}>ALPHA</span>}
   </div>

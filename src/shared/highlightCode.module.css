@@ -1,0 +1,35 @@
+.syntax :is([class~=hljs-comment],[class~=hljs-quote]) {
+  color: var(--muted-foreground);
+}
+
+.syntax :is([class~=hljs-keyword],[class~=hljs-selector-tag],[class~=hljs-name],[class~=hljs-meta],[class~=hljs-section]) {
+  color: var(--syntax-keyword);
+}
+
+.syntax :is([class~=hljs-string],[class~=hljs-regexp]) {
+  color: var(--syntax-string);
+}
+
+.syntax :is([class~=hljs-number],[class~=hljs-literal],[class~=hljs-symbol],[class~=hljs-bullet]) {
+  color: var(--syntax-literal);
+}
+
+.syntax :is([class~=hljs-title],[class~=hljs-attr],[class~=hljs-attribute],[class~=hljs-type],[class~=hljs-built_in],[class~=hljs-property],[class~=hljs-variable]) {
+  color: var(--syntax-name);
+}
+
+.syntax [class~=hljs-addition] {
+  color: var(--success);
+}
+
+.syntax [class~=hljs-deletion] {
+  color: var(--destructive);
+}
+
+.syntax :is([class~=hljs-strong],[class~=hljs-section]) {
+  font-weight: 600;
+}
+
+.syntax [class~=hljs-emphasis] {
+  font-style: italic;
+}
