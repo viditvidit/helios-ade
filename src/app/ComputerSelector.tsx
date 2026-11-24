@@ -61,7 +61,7 @@ export function ComputerSelector({ projectId, label, unavailable, selected, list
         <Icon icon={unavailable ? AlertCircleIcon : ComputerIcon} /><span className="truncate">{selectedLabel}</span><Icon icon={ArrowDown01Icon} size={14} />
       </Button>
     </DropdownMenu.Trigger>
-    <DropdownMenu.Portal><DropdownMenu.Content className="workspace-menu computer-menu" data-slot="workspace-menu" align="end" sideOffset={5}>
+    <DropdownMenu.Portal><DropdownMenu.Content className="workspace-menu computer-menu" data-slot="workspace-menu" side="top" align="start" sideOffset={5}>
       <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Computers</DropdownMenu.Label>
       <DropdownMenu.RadioGroup value={selected?.id ?? "follow"} onValueChange={id => onSelect(computers.find(c => c.id === id))}>
         <DropdownMenu.RadioItem value="follow" disabled={!canFollow}><span>Follow active agent</span><DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator></DropdownMenu.RadioItem>

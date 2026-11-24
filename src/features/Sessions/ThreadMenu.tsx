@@ -1,7 +1,7 @@
-import { useRef } from "react"
+import { useRef, useState } from "react"
 import type { ReactElement } from "react"
-import { ContextMenu } from "radix-ui"
-import { Cancel01Icon, Delete02Icon, Edit03Icon, PinIcon } from "@hugeicons/core-free-icons"
+import { DropdownMenu } from "radix-ui"
+import { Archive02Icon, ArchiveRestoreIcon, Cancel01Icon, Delete02Icon, Edit03Icon, PinIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 
 export type ThreadAction = "rename" | "delete" | "close" | "archive"
@@ -13,29 +13,34 @@ export function ThreadMenu({ children, closeable, pin, archived, onAction }: {
   pin?: { pinned: boolean; toggle: () => void }
   onAction: (action: ThreadAction, trigger: HTMLElement) => void
 }) {
-  const trigger = useRef<HTMLSpanElement>(null)
+  const row = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
 
   function choose(action: ThreadAction) {
-    const element = trigger.current
+    const element = row.current?.querySelector("button")
     if (element) requestAnimationFrame(() => onAction(action, element))
   }
 
-  return <ContextMenu.Root>
-    <ContextMenu.Trigger asChild ref={trigger} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" onKeyDown={(event) => {
-      if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return
-      event.preventDefault()
-      const target = event.currentTarget
-      const bounds = target.getBoundingClientRect()
-      target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: bounds.right, clientY: bounds.top }))
-    }}>{children}</ContextMenu.Trigger>
-    <ContextMenu.Portal>
-      <ContextMenu.Content data-slot="thread-menu" className="thread-menu">
-        {pin && <ContextMenu.Item onSelect={pin.toggle}><Icon icon={PinIcon} className={pin.pinned ? "fill-current text-muted-foreground" : undefined} />{pin.pinned ? "Unpin chat" : "Pin chat"}</ContextMenu.Item>}
-        <ContextMenu.Item onSelect={() => choose("rename")}><Icon icon={Edit03Icon} />Rename</ContextMenu.Item>
-        {pin && <ContextMenu.Item onSelect={() => choose("archive")}>{archived ? "Unarchive chat" : "Archive chat"}</ContextMenu.Item>}
-        {closeable && <ContextMenu.Item onSelect={() => choose("close")}><Icon icon={Cancel01Icon} />Close session</ContextMenu.Item>}
-        <ContextMenu.Item onSelect={() => choose("delete")} className="text-destructive"><Icon icon={Delete02Icon} />Delete session…</ContextMenu.Item>
-      </ContextMenu.Content>
-    </ContextMenu.Portal>
-  </ContextMenu.Root>
+  return <DropdownMenu.Root open={open} onOpenChange={setOpen} modal={false}>
+    <div ref={row} className="relative flex min-w-0 flex-1" data-thread-menu-open={open || undefined}
+      onContextMenu={event => { event.preventDefault(); setOpen(true) }}
+      onKeyDown={event => {
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return
+        event.preventDefault()
+        setOpen(true)
+      }}>
+      {children}
+      <DropdownMenu.Trigger aria-hidden tabIndex={-1} className="pointer-events-none absolute inset-0" />
+    </div>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content data-slot="thread-menu" className="thread-menu" side="right" align="start" sideOffset={5}
+        onCloseAutoFocus={event => { event.preventDefault(); row.current?.querySelector("button")?.focus({ preventScroll: true }) }}>
+        {pin && <DropdownMenu.Item onSelect={pin.toggle}><Icon icon={PinIcon} className={pin.pinned ? "fill-current text-muted-foreground" : undefined} />{pin.pinned ? "Unpin chat" : "Pin chat"}</DropdownMenu.Item>}
+        <DropdownMenu.Item onSelect={() => choose("rename")}><Icon icon={Edit03Icon} />Rename</DropdownMenu.Item>
+        {pin && <DropdownMenu.Item onSelect={() => choose("archive")}><Icon icon={archived ? ArchiveRestoreIcon : Archive02Icon} />{archived ? "Unarchive chat" : "Archive chat"}</DropdownMenu.Item>}
+        {closeable && <DropdownMenu.Item onSelect={() => choose("close")}><Icon icon={Cancel01Icon} />Close session</DropdownMenu.Item>}
+        <DropdownMenu.Item onSelect={() => choose("delete")} className="text-destructive"><Icon icon={Delete02Icon} />Delete session…</DropdownMenu.Item>
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>
 }
