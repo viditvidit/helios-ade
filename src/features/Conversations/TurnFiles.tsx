@@ -38,7 +38,7 @@ function RecordedDiff({ file, readPatch }: { file: FileChanges; readPatch?: Patc
   if (hash && readPatch && patch === undefined) return <p className="inspector-note" role="status">Loading diff…</p>
   const patches = patch === undefined ? file.patches : [patch]
   if (!patches?.length) return <p className="inspector-note">No text diff was recorded for this file.</p>
-  return <div className="max-h-80 overflow-auto border-t bg-background">
+  return <div className="max-h-80 overflow-auto bg-background">
     {patches.map((text, i) => <div key={i}>
       {patches.length > 1 && <p className="px-3 py-1 text-xs text-muted-foreground">Edit {i + 1} of {patches.length}</p>}
       <FileDiff directory="" path={file.path} revision={{ stage: "unstaged", reportedPatch: text }} />
@@ -46,14 +46,19 @@ function RecordedDiff({ file, readPatch }: { file: FileChanges; readPatch?: Patc
   </div>
 }
 
-function TotalCounts({ files }: { files: FileChanges[] }) {
-  let additions = 0, deletions = 0
+function TotalCounts({ files, showUnavailable }: { files: FileChanges[]; showUnavailable?: boolean }) {
+  let additions = 0, deletions = 0, recorded = 0
   for (const file of files) {
-    if (file.additions === undefined || file.deletions === undefined) return null
+    if (file.additions === undefined || file.deletions === undefined) continue
     additions += file.additions
     deletions += file.deletions
+    recorded++
   }
-  return files.length > 0 && <Counts additions={additions} deletions={deletions} />
+  if (!recorded) return showUnavailable ? <span className="text-xs text-muted-foreground">Line totals unavailable</span> : null
+  return <span className="flex items-center gap-2">
+    <Counts additions={additions} deletions={deletions} />
+    {recorded < files.length && <span className="text-xs text-muted-foreground" title={`Line counts recorded for ${recorded} of ${files.length} files`}>partial</span>}
+  </span>
 }
 
 export function TurnChangeCounts({ turn, checkout }: { turn: SavedTurn; checkout?: string }) {
@@ -61,12 +66,12 @@ export function TurnChangeCounts({ turn, checkout }: { turn: SavedTurn; checkout
   return <TotalCounts files={files} />
 }
 
-export function TurnFiles({ turn, readPatch, checkout, embedded }: { turn: SavedTurn; checkout?: string; embedded?: boolean; readPatch?: PatchReader }) {
-  const files = useMemo(() => turnFileChanges(turn, checkout), [turn, checkout])
+export function TurnFiles({ turn, readPatch }: { turn: SavedTurn; readPatch?: PatchReader }) {
+  const files = useMemo(() => turnFileChanges(turn), [turn])
   if (!files.length) return null
-  return <Collapsible className={embedded ? "min-w-0 border-t px-2 py-1" : "min-w-0 overflow-hidden rounded-lg border bg-card px-2 py-1"}>
-    <CollapsibleTrigger asChild><ActivityRow label={`${files.length} ${files.length === 1 ? "file" : "files"} changed`} trailing={<TotalCounts files={files} />} /></CollapsibleTrigger>
-    <CollapsibleContent><ul className="divide-y border-t">
+  return <Collapsible className="min-w-0 overflow-hidden rounded-lg border bg-card px-2 py-1">
+    <CollapsibleTrigger asChild><ActivityRow label={`${files.length} ${files.length === 1 ? "file" : "files"} changed`} trailing={<TotalCounts files={files} showUnavailable />} /></CollapsibleTrigger>
+    <CollapsibleContent><ul>
       {files.map(file => {
         const name = fileName(file.path)
         const directory = file.path.slice(0, file.path.length - name.length)
