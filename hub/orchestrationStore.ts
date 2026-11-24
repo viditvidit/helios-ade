@@ -239,10 +239,16 @@ export class OrchestrationStore {
     for (const row of previous) if (!ids.has(String(row.id))) this.request(json<Approval>(row.data), "closed")
   }
 
+  recordDecision(run: StoredRun, id: string, decision: string) {
+    const changed = this.db.prepare("UPDATE orchestration_requests SET status='answered',data=json_set(data,'$.decision',?) WHERE id=? AND run_id=? AND status<>'answered'")
+      .run(decision, id, run.id)
+    if (changed.changes) this.append(run.threadId, run.id, "request.answered", { id, decision })
+  }
+
   request(approval: Approval, status = "pending") {
-    this.db.prepare("INSERT INTO orchestration_requests VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status")
+    const changed = this.db.prepare("INSERT INTO orchestration_requests VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status WHERE orchestration_requests.status<>'answered'")
       .run(approval.id, approval.threadId, approval.runId, status, JSON.stringify(approval))
-    this.append(approval.threadId, approval.runId, "request." + status, status === "pending" ? approval : { id: approval.id })
+    if (changed.changes) this.append(approval.threadId, approval.runId, "request." + status, status === "pending" ? approval : { id: approval.id })
   }
 
   child(id: string, parentRunId: string, threadId: string, kind: string, status: string, data: object) {
