@@ -15,7 +15,7 @@ export function DeviceAgentSettings({ client, hostId, computerName, changed, cat
   async function retry() {
     setBusy(true); setError('')
     try {
-      await client.api('/devices/connect', { hostId }, AbortSignal.timeout(190_000))
+      await client.api('/devices/connect', { hostId, detectOnly: true }, AbortSignal.timeout(190_000))
       onCatalogChange(await client.api<DeviceCatalog>('/devices')); await client.refreshHosts(); changed()
     }
     catch (error) { setError(error instanceof Error ? error.message : String(error)) }
@@ -33,7 +33,6 @@ export function DeviceAgentSettings({ client, hostId, computerName, changed, cat
       {device.accounts.map(account => <div key={account.id} className="flex min-w-0 items-center gap-3 rounded-md border p-3"><AgentIcon agent={account.providerKind ?? "codex"} /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{account.name}</p><p className="wrap-anywhere text-xs text-muted-foreground">{account.identity ?? 'Sign in from Agents settings'}</p>{account.plan && <p className="text-xs text-muted-foreground">Plan: <span className="capitalize">{account.plan}</span></p>}{account.error && <p className="wrap-anywhere text-xs text-destructive">{account.error}</p>}</div><Badge variant={account.error ? 'error' : 'neutral'}>{device.status !== 'connected' ? 'Unavailable' : account.identity && !account.error ? 'Connected' : 'Needs attention'}</Badge></div>)}
       {!checking && !device.accounts.length && device.status === 'connected' && <p className="text-xs text-muted-foreground">No accounts found. Add an account for {computerName} in Agents settings.</p>}
     </>}
-    {!checking && discoveryError && <p role="alert" className="wrap-anywhere text-xs text-destructive">{discoveryError}</p>}
-    {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p>}
+    {!checking && (error || discoveryError) && <p role="alert" className="wrap-anywhere text-xs text-destructive">{error || discoveryError}</p>}
   </section>
 }

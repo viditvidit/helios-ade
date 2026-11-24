@@ -7,7 +7,7 @@ import { createInterface } from "node:readline"
 import { Acp, record, string } from "./acp.ts"
 import { acpBinary, acpEnvironment, verifyAcp } from "./acpAgent.ts"
 import type { AcpAccount } from "./acpAgent.ts"
-import { installAntigravity } from "./antigravityInstall.ts"
+import { antigravityRelease, installAntigravity } from "./antigravityInstall.ts"
 import { SshPasswords } from "./sshPasswords.ts"
 import type { Store } from "./store.ts"
 
@@ -101,26 +101,32 @@ export class AgentSetup {
     if (/^[a-f0-9]{128}$/.test(active)) return join(this.releases, active)
   }
 
+  async manageAntigravity(action: "status" | "install", hasAccount: boolean, checkUpdate: boolean) {
+    if (action === "status") {
+      const active = await this.activeRelease()
+      const installedVersion = active ? await readFile(join(active, "version"), "utf8") : undefined
+      const managed = Boolean(installedVersion || this.installation || hasAccount)
+      let latestVersion: string | undefined
+      let checkError: string | undefined
+      if (checkUpdate && managed) {
+        try { latestVersion = (await antigravityRelease(AbortSignal.timeout(15_000))).version }
+        catch (error) { checkError = error instanceof Error ? error.message : "Could not check the Antigravity release." }
+      }
+      return { managed, checkError, installation: this.installation ?? (installedVersion ? { state: "installed", version: installedVersion } : undefined), installedVersion, latestVersion }
+    }
+    if (this.installation?.state === "installing") return { installation: this.installation }
+    const controller = new AbortController()
+    this.installAbort = controller
+    this.installation = { state: "installing" }
+    void installAntigravity(this.releases, AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60_000)]))
+      .then(version => { this.installation = { state: "installed", version } },
+        () => { this.installation = { state: "failed", error: "Antigravity installation failed. Check network access and disk space, then retry." } })
+    return { installation: this.installation }
+  }
+
   async configure(account: AcpAccount, input: unknown) {
     const settings = record(input)
-    if (settings.action === "status") {
-      if (this.installation) return { installation: this.installation }
-      const active = await this.activeRelease()
-      if (!active) return {}
-      const version = await readFile(join(active, "version"), "utf8")
-      return { installation: { state: "installed", version } }
-    }
     if (this.logins.has(account.id) || this.enterprise.has(account.id)) throw new Error("Finish the current agent sign-in before changing setup")
-    if (settings.action === "install" && account.providerKind === "antigravity") {
-      if (this.installation?.state === "installing") return { installation: this.installation }
-      const controller = new AbortController()
-      this.installAbort = controller
-      this.installation = { state: "installing" }
-      void installAntigravity(this.releases, AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60_000)]))
-        .then(version => { this.installation = { state: "installed", version } },
-          () => { this.installation = { state: "failed", error: "Antigravity installation failed. Check network access and disk space, then retry." } })
-      return { installation: this.installation }
-    }
     const binary = string(settings.binary)?.trim()
     if (settings.binary !== undefined && (binary === undefined || (binary && (!isAbsolute(binary) || binary.length > 4096)))) throw new Error("Enter an absolute executable path")
     const previous = this.settings(account)

@@ -331,7 +331,7 @@ export class Runtime {
     }
     if (hostId && hostId !== "local") {
       if (!this.devices) throw new Error("Device-owned agents are unavailable")
-      if (kind !== "codex" && this.devices.connection(hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its agent runtime")
+      if (kind !== "codex") this.devices.requireCurrentCatalog(hostId)
       const created = await this.devices.call<{ id?: string }>(hostId, "/accounts", { name, kind, key })
       return { id: created.id ? deviceAccount(hostId, created.id) : undefined }
     }
@@ -376,6 +376,15 @@ export class Runtime {
       return {}
     } finally { this.changingCodexHomes.delete(id) }
   }
+  async manageAntigravity(action: unknown, checkUpdate: boolean) {
+    if (action !== "status" && action !== "install") throw new Error("Select a supported Antigravity update action.")
+    const accounts = this.accounts().filter(account => account.providerKind === "antigravity" && account.source === "managed")
+    if (action === "install" && accounts.some(account => this.agentSetup.signingIn(account.id) ||
+      [...this.runs.values()].some(run => run.accountId === account.id && activeRun(run.state)))) {
+      throw new Error("Finish Antigravity work and sign-in on this computer before updating.")
+    }
+    return this.agentSetup.manageAntigravity(action, accounts.length > 0, checkUpdate)
+  }
   async configureAgent(id: string, settings: unknown) {
     const owner = accountDevice(id)
     const values = record(settings)
@@ -386,7 +395,10 @@ export class Runtime {
     const account = this.accounts().find(account => account.id === id)
     if (values.action === "codexHome" && account?.providerKind === "codex") return this.changeCodexHome(account, values.home)
     if (!isAcp(account)) throw new Error("Select a Cursor or Antigravity account")
-    if (record(settings).action !== "status" && [...this.runs.values()].some(run => run.accountId === id && activeRun(run.state))) throw new Error("Stop or reconcile active work before changing agent setup")
+    if (values.action === "status" || (account.providerKind === "antigravity" && values.action === "install")) {
+      return this.manageAntigravity(values.action, values.checkUpdate === true)
+    }
+    if ([...this.runs.values()].some(run => run.accountId === id && activeRun(run.state))) throw new Error("Stop or reconcile active work before changing agent setup")
     const changesIdentity = values.apiKey !== undefined || (values.method !== undefined && values.method !== account.authMethod) ||
       (values.project !== undefined && values.project !== (account.cloudProject ?? "")) || (values.location !== undefined && values.location !== (account.cloudLocation ?? ""))
     if (changesIdentity && [...this.runs.values()].some(run => run.accountId === id && run.nativeThreadId)) throw new Error("Add a separate account to change credentials for future chats")
@@ -701,7 +713,7 @@ export class Runtime {
     const device = accountDevice(account)
     if (device) {
       if (input.computerId && input.computerId !== device.hostId) throw new Error("Select the computer that owns this account")
-      if (this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
+      this.devices!.requireCurrentCatalog(device.hostId)
       return this.devices!.call<import("../src/shared/runner.ts").Skill[]>(device.hostId, "/device/skills", { accountId: device.accountId, directory: projectFolder(device.hostId) })
     }
     if (input.computerId ? input.computerId !== "local" : this.executionHosts?.location(input.threadId)) throw new Error("Skill discovery is unavailable for remote execution using a local account")
@@ -765,7 +777,7 @@ export class Runtime {
       : [physicalDirectory]
     if (this.executionHosts?.pending().some(p => p.hostId ? p.hostId === execution?.hostId && workspaceRoots.some(root => overlappingDirectories(root, p.directory))
       : thread.host_id === "local" && p.directory === input.directory)) throw new Error("Reconcile the remote workspace operation before starting another turn")
-    if (device && (codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length) && this.devices!.connection(device.hostId).catalog?.version !== CATALOG_VERSION) throw new Error("Reconnect this device in Settings → Devices to update its Helios service")
+    if (device && (codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
     const preparations = workspaceRoots.map(root => this.delegationPreparation(root, hostId))
     if (preparations.includes("uncertain")) throw new Error("Reconcile the worktree preparation before starting another turn")
     if (preparations.includes("preparing")) throw new AdmissionBusyError("A worktree is being prepared for this checkout")

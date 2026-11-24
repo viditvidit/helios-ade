@@ -58,6 +58,8 @@ Select a linked folder by itself in **Open project** to work on it as a standalo
 
 Ask the current agent to inspect or edit both folders in one turn. Codex Build uses native tools for reads, edits, and Git across registered folders on its computer. For another computer, Codex can inspect or edit through the project bridge. Run Git mutations in a native turn on that computer. To involve another agent, ask explicitly, for example “Ask Codex to review the frontend and backend changes.” [Delegation](docs/user/collaboration.md)
 
+Open **Settings → Updates** to check each computer for a device runtime update, a compatible device Codex build, or a managed Antigravity release. When terminal jobs or agent runs block an update, save your work and choose **Stop processes and update…** on the device. Review the computer name and confirm. Helios checks again before installing. Uncertain workspace operations require reconciliation. The desktop and bundled hub update through the local build.
+
 Expand a device in **Settings → Devices** to see its active GitHub CLI account. **Sign in to GitHub** shows a one-time code and opens the verification page in your computer’s browser. After authorization, Helios configures GitHub HTTPS credentials on the device.
 
 | To run with | Choose | Where the work happens |

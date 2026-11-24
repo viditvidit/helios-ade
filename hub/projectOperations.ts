@@ -8,7 +8,6 @@ import type { StoredRun } from "./orchestrationStore.ts"
 import type { Store } from "./store.ts"
 import type { Devices } from "./devices.ts"
 import type { Hosts } from "./hosts.ts"
-import { CATALOG_VERSION } from "../src/shared/runtime.ts"
 
 type Operation = ProjectCommand & {
   runId: string
@@ -134,9 +133,7 @@ export class ProjectOperations {
         (hostId === "local" && (this.runtime.workspaceLocked(directory) || this.runtime.workspaceActive(directory))) ||
         this.hosts.pending().some(p => (p.hostId ?? "local") === hostId && overlappingDirectories(p.directory, directory))
       if (conflicts) throw new Error("Resolve active or uncertain work in the target checkout")
-      if (hostId !== "local" && this.devices.connection(hostId).catalog?.version !== CATALOG_VERSION) {
-        throw new Error("Reconnect the target computer in Settings → Devices to update its Helios service")
-      }
+      if (hostId !== "local") this.devices.requireCurrentCatalog(hostId)
       const cmd = { id, directory, cwd, command }
       operation.state = "running"
       this.save(operation)

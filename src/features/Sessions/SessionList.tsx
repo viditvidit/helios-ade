@@ -26,7 +26,7 @@ export function SessionStatus({ session, running, dotOnly = false }: { session: 
 }
 
 const settingsIcons = { general: Settings01Icon, agent: ArtificialIntelligence04Icon, devices: ComputerIcon,
-  connections: Link01Icon, imports: Download04Icon, browser: GlobalIcon, project: Folder01Icon, usage: Analytics01Icon }
+  connections: Link01Icon, imports: Download04Icon, browser: GlobalIcon, project: Folder01Icon, usage: Analytics01Icon, updates: Download04Icon }
 const themeIcons = { light: Sun01Icon, dark: Moon02Icon, system: ComputerIcon }
 
 // cmdk ranks groups by their best match, so reserve the upper half for commands.
