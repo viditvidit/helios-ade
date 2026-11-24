@@ -14,7 +14,7 @@ Use folders from the same repository to share changes through Git. You can also 
 
 ## Create a project from local or SSH folders
 
-1. For SSH folders, establish SSH access from the hub computer, including accepting the machine’s host key. Connect the host or alias in **Settings → Devices**. Helios installs its device service. Reconnect an older device to update the service for folder browsing.
+1. For SSH folders, establish SSH access from the hub computer, including accepting the machine’s host key. Connect the host or alias in **Settings → Devices**. Helios installs its device service. Choose **Settings → Updates** if an older device service needs an update for folder browsing.
 2. Choose **Open project** or **Settings → Projects → Add project**. Add local folders with the native picker. For a connected device, browse from its SSH user’s home directory or enter an absolute path or a path starting with `~/` and choose **Browse**. The folder currently shown is selected.
 3. Review the folders. Selecting the same set of folders reopens its project in any order.
 4. To link more folders later, choose **Add folders** from the project’s sidebar menu or **Add computer or folder** in the project’s **Computers** tab. The dialog closes after saving the folders. Choose **Set up a checkout from a local folder** to copy a registered local folder or clone its repository to a device without a linked folder.
@@ -32,20 +32,17 @@ For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to se
 
 ## Use the titlebar computer selector
 
-The computer selector appears immediately before the branch control. Open it to see the Git branch on each computer and the added or deleted line counts for uncommitted changes on this computer. If a computer has several project folders, each folder has its own branch row. By default, a saved chat follows its participant. A new chat uses the configured model’s computer if it has a project folder, then a local checkout or a connected device. An offline computer remains visible with its folder marked unavailable.
+The closed selector shows **This computer** or the device name. Open it to see a branch and added/deleted line counts for each registered folder under its computer. Each computer is one choice, even when two folders have the same branch. An offline computer is marked unavailable.
 
-- **Follow active agent**: inspect the selected participant's execution workspace, including its worker worktree when present.
-- **This computer**: choose a registered local folder.
-- **A named computer**: choose a registered folder on that computer.
-  Sending a follow-up from another folder on the same computer uses a participant for that checkout. Returning to the original folder resumes its saved native session when compatible.
+Select a computer to use the chat’s last valid checkout there, or the project’s default checkout for a new chat. **Follow active agent** uses the recorded working checkout, including an isolated worktree. Changes shows files from every registered folder on the selected computer. Search or refresh all folders together. Each diff and stage action uses the file’s own checkout. The Git menu asks which repository to use when several are available.
 
-The selection sets the checkout for diffs, branch operations, previews, and the first shell in the chat’s terminal dock. Use **New terminal tab** to choose any available project folder. Local and SSH tabs share the dock and stay attached to their own checkouts when the titlebar selection changes. A named computer also sets the execution target for the next turn, using an account configured for that device. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist. The Files tree shows all registered roots and the active worktree.
+The working checkout supplies previews and the first shell. Use **New terminal tab** to choose any available project folder. Local and SSH tabs share the dock. Each chat remembers its tabs, selected shell and dock visibility across desktop restarts. Hiding the dock or quitting Helios leaves shell jobs running. Closing a terminal tab ends its shell and jobs. If the computer or runtime restarted and the shell ended, choose **Restart** to open a new one. A named computer also sets the execution target for the next turn, using an account configured for that device. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist. The Files tree shows all registered roots and the active worktree.
 
-Side chats follow their parent chat's selected computer for new turns and can run alongside the parent on the same checkout. A running side chat keeps the computer and folder recorded when it started. Reconnect a device in **Settings → Devices** when Helios asks to update its service.
+Side chats follow their parent chat's selected computer for new turns and can run alongside the parent on the same checkout. A running side chat keeps the computer and folder recorded when it started. When Helios reports an incompatible device service, open **Settings → Updates** and choose **Update runtime** under that computer.
 
 ## Work in both folders from the same chat
 
-Ask the selected agent to inspect or edit the related folders. Agents prefer native reads on their own computer and use the project bridge to reach other computers. Bridge edits run in a sandbox on the target computer and require Codex CLI 0.171.0 or later there. The runner uses no model session there. Approvals show the chosen computer and working directory. For branch creation, staging, commits, and pushes, select the target checkout and use a separate turn for each repository. To use a different agent, ask in the same prompt, for example “Ask Codex to review both sets of changes.” [Command permissions and recovery](../hub/README.md#direct-project-access)
+Ask the selected agent to inspect or edit the related folders. Normal Codex Build turns use native commands, edits, and Git across all registered project folders on their computer. The same account continues its native chat when the working folder changes. Codex uses the project bridge to reach other computers. Bridge edits run in a sandbox on the target computer and require Codex CLI 0.171.0 or later there. The runner uses no model session there. Approvals show the chosen computer and working directory. For branch creation, staging, commits, and pushes on another computer, use a native turn there. To use a different agent, ask in the same prompt, for example “Ask Codex to review both sets of changes.” [Command permissions and recovery](../hub/README.md#direct-project-access)
 
 ## Example · Continue a local diagnosis on Linux
 
@@ -80,8 +77,12 @@ Before checking execution, create a project from a single SSH folder and a separ
 
 These checks exercise the devices, tools, and logins in your setup.
 
-### Agent sign-in and Codex updates
+### Agent sign-in and updates
 
 Choose the device in **Settings → Agents**, then choose **Sign in**. Helios opens the provider page on this Mac. Remote Codex and Antigravity Enterprise can receive browser callbacks through a temporary SSH forward. Paste a code only when the provider page returns one. Use **Copy link** to choose a different browser profile. The selected device stores its own login and native history.
 
-Expand the device in **Settings → Devices** to see its detected Codex version and install a Helios-managed update when offered. A compatible older CLI can continue running supported operations. Agent setup and account errors are displayed separately from SSH connectivity.
+**Settings → Updates** checks the device runtime against your local hub build. If an update is blocked, finish the listed activity or choose **Stop processes and update…**. Confirming interrupts active Helios agent runs and ends Helios terminal jobs on that device, including foreground programs. Older devices may report only that work is active. Helios identifies terminals owned by the paired service and checks device health again before replacement. Resolve pending sign-ins, installations and uncertain operations if the update remains blocked. A reachable SSH computer can serve files while its agent runtime needs an update.
+
+For a paired device whose Helios service is down, choose **Recover runtime**. Helios uses SSH to check whether it can start the bundled runtime with the device’s existing state. If the machine itself is suspended, resume it with its hosting provider first.
+
+The same page offers Helios-managed Codex builds on devices and managed Antigravity releases on computers with a managed Antigravity installation or account. Select the install or update action under the computer that owns the agent. Rebuild the desktop and bundled hub locally.

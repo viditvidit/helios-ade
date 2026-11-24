@@ -13,7 +13,9 @@ import {
 import { FileTypeIcon, fileType } from "./FileTypeIcon"
 import { FileFind } from "./FileFind"
 import { DiffSource, useFileDiff } from "./FileDiff"
-import type { FileRevision } from "./FileDiff"
+import { workingTreeFileRevision } from "./Changes"
+import type { GitChanges } from "./projectGit"
+import type { Change } from "@/shared/runner"
 import { useProjectRead } from "./useProjectRead"
 import type { TextPreview } from "./useProjectRead"
 import type { SourceMatch } from "./CodeLines"
@@ -30,9 +32,13 @@ const FileMarkdown = lazy(() => import("./FileSource").then(({ FileMarkdown }) =
 
 type FileList = { entries: { name: string; directory: boolean; ignored?: boolean }[]; truncated: boolean }
 
-export function ProjectFile({ tabId, active, directory, path, revision, staged, refreshKey, fragment, openFile }: {
-  tabId: string; active: boolean; directory: string; path: string; revision?: FileRevision; staged?: true; refreshKey: number; fragment?: string; openFile: (path: string, fragment?: string) => void
+export function ProjectFile({ tabId, active, directory, path, status, readStatus, report, staged, refreshKey, fragment, openFile }: {
+  tabId: string; active: boolean; directory: string; path: string; status?: GitChanges; readStatus?: boolean; report?: Change; staged?: true; refreshKey: number; fragment?: string; openFile: (path: string, fragment?: string) => void
 }) {
+  const original = useProjectRead<GitChanges>("project_changes", readStatus && active ? directory : undefined)
+  const tree = status ?? original.data
+  const revision = tree?.repository ? (staged ? workingTreeFileRevision(tree, path, "staged") : undefined) ?? workingTreeFileRevision(tree, path, "unstaged")
+    : report ? { stage: "unstaged" as const, reportedPatch: report.patch } : undefined
   const image = isImagePath(path) && !staged
   const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image ? undefined : directory, path, { staged: staged && revision?.stage === "staged" }, refreshKey)
   const [diff, setDiff] = useWorkbenchViewState(tabId + ":diff", false)

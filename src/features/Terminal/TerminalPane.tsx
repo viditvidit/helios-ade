@@ -1,4 +1,4 @@
-import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { localWorkspaceAccess, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { Channel } from "@tauri-apps/api/core"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
@@ -15,6 +15,8 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { projectName, uid } from "@/features/Sessions"
 import type { FileRoot } from "@/features/Sessions/workspaceState"
 import { ProjectRoots, sameFileRoot } from "@/features/Workbench/projectRoots"
+import { closeShell, type ShellTab, type TerminalTabs } from "./terminalTabs"
+import type { WorkspaceAccess } from "@/shared/hosts"
 import { terminalKey } from "./terminalKey"
 import { TerminalSourceMenu, type TerminalSource, type TerminalSourceOption } from "./TerminalSourceMenu"
 
@@ -42,75 +44,77 @@ const ansi = {
 
 let previousOwner = 0
 
-function nextOwner() {
+function nextOwner(saved = 0) {
   const clock = Math.floor((performance.timeOrigin + performance.now()) * 1_000)
-  previousOwner = Math.max(clock, previousOwner + 1)
+  previousOwner = Math.max(clock, previousOwner + 1, saved + 1)
   return previousOwner
 }
 
-type Shell = { id: string; source: TerminalSource; cwd?: string; close?: () => Promise<void> }
-type TerminalGroup = { shells: Shell[]; active: string }
-export type TerminalTabs = { nextId: string; group?: TerminalGroup }
-
-export default function TerminalPane({ directory, activeRoot, activeAvailable, hide, tabs }: {
-  directory: string; activeRoot?: FileRoot; activeAvailable: boolean; hide: () => void; tabs: TerminalTabs
+export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, edit, closeAccess }: {
+  closeAccess: (root: FileRoot) => WorkspaceAccess | undefined
+  activeRoot?: FileRoot; activeAvailable: boolean; hide: () => void; tabs: TerminalTabs
+  edit: (update: (current: TerminalTabs) => TerminalTabs) => void
 }) {
   const workspace = useWorkspaceAccess()
   const project = useContext(ProjectRoots)
   const options = (project?.roots ?? []).map((root): TerminalSourceOption => {
     const current = sameFileRoot(root, activeRoot)
     const computer = project?.nameFor(root) ?? root.computerId
-    const access = current ? workspace : project?.accessFor(root)
+    const access = root.computerId === "local" ? localWorkspaceAccess : project?.accessFor(root) ?? (current ? workspace : undefined)
     const available = access && (!current || activeAvailable) && !project?.offline(root)
-    return { root, computer, source: available ? { root, computer, access, directory: current ? directory : root.directory } : undefined }
+    return { root, computer, source: available ? { root, computer, access, directory: root.directory } : undefined }
   })
   const initialSource = options.find(option => sameFileRoot(option.root, activeRoot))?.source
-  const [group, setGroup] = useState(() => tabs.group)
   const [closing, setClosing] = useState(false)
   const [error, setError] = useState("")
-  const active = group?.shells.find(shell => shell.id === group.active)
+  const shells = tabs.shells ?? []
+  const active = shells.find(shell => shell.id === tabs.active)
+  const accessFor = (tab: ShellTab) => options.find(option => sameFileRoot(tab.root, option.root))?.source?.access
+  const attachments = useRef(new Map<string, Promise<number>>())
+  const closingTab = useRef<string>(undefined)
+  const activeAccess = active && accessFor(active)
   useEffect(() => {
-    if (tabs.group || !initialSource) return
-    tabs.group = { shells: [{ id: tabs.nextId, source: initialSource }], active: tabs.nextId }
-    setGroup(tabs.group)
-  }, [initialSource, tabs])
+    if (tabs.shells?.length || !initialSource) return
+    const tab = { id: uid(), root: initialSource.root, computer: initialSource.computer }
+    edit(current => current.shells?.length || !current.visible ? current : { ...current, shells: [tab], active: tab.id })
+  }, [edit, initialSource, tabs.shells])
 
-  function update(next: TerminalGroup | undefined) {
-    tabs.group = next
-    setGroup(next)
-  }
   function open(source: TerminalSource) {
-    const shell = { id: group ? uid() : tabs.nextId, source }
-    update({ shells: [...group?.shells ?? [], shell], active: shell.id })
+    const tab = { id: uid(), root: source.root, computer: source.computer }
+    edit(current => ({ ...current, shells: [...current.shells ?? [], tab], active: tab.id }))
   }
-  async function close(shell: Shell) {
-    if (!group) return
+  function changeTab(id: string, patch: Partial<ShellTab>) {
+    edit(current => current.shells?.some(tab => tab.id === id) ? { ...current,
+      shells: current.shells.map(tab => tab.id === id && (patch.owner === undefined || patch.owner >= (tab.owner ?? 0)) ? { ...tab, ...patch } : tab),
+    } : current)
+  }
+  async function close(tab: ShellTab) {
+    closingTab.current = tab.id
     setClosing(true)
     setError("")
     try {
-      await shell.close?.()
-      shell.close = undefined
-      const index = group.shells.indexOf(shell)
-      const shells = group.shells.filter(item => item !== shell)
-      if (shells.length) update({ ...group, shells, active: shell === active ? shells[Math.min(index, shells.length - 1)].id : group.active })
-      else {
-        tabs.nextId = uid()
-        update(undefined)
-        hide()
-      }
+      const owner = await attachments.current.get(tab.id) ?? tab.owner
+      await closeShell({ ...tab, owner }, closeAccess(tab.root))
+      attachments.current.delete(tab.id)
+      edit(current => {
+        const previous = current.shells ?? []
+        const remaining = previous.filter(shell => shell.id !== tab.id)
+        const next = remaining[Math.min(previous.findIndex(shell => shell.id === tab.id), remaining.length - 1)]
+        return { ...current, shells: remaining, active: current.active === tab.id ? next?.id : current.active, visible: Boolean(remaining.length) }
+      })
     } catch (error) { setError(String(error)) }
-    finally { setClosing(false) }
+    finally { setClosing(false); closingTab.current = undefined }
   }
 
   return <Tabs className="terminal-pane gap-0" data-slot="session-bottom-pane" aria-label="Terminal pane" value={active?.id ?? ""}
-    onValueChange={id => { if (group && !closing) update({ ...group, active: id }) }}>
+    onValueChange={id => { if (!closing) edit(current => ({ ...current, active: id })) }}>
     <header className="pane-heading terminal-heading">
       <div className="flex min-w-0 items-center gap-1">
         <TabsList aria-label="Terminal tabs" className="min-w-0 overflow-x-auto">
-          {group?.shells.map((shell, index) => {
-            const cwd = shell.cwd ?? shell.source.root.directory
+          {shells.map((shell, index) => {
+            const cwd = shell.cwd ?? shell.root.directory
             const name = projectName(cwd)
-            const computer = shell.source.computer
+            const computer = shell.computer
             return <div key={shell.id} className="terminal-tab" data-active={shell === active || undefined}>
               <TabsTrigger value={shell.id} aria-label={`${name} on ${computer}`} title={`${cwd} · ${computer}`} disabled={closing}>
                 <span className="truncate">{name}</span>
@@ -123,27 +127,27 @@ export default function TerminalPane({ directory, activeRoot, activeAvailable, h
         <TerminalSourceMenu options={options} disabled={closing} open={open} />
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {active && <span className="terminal-device" role="img" aria-label={active.source.computer} title={active.source.computer} tabIndex={0}><DeviceIcon kind={active.source.root.computerId === "local" ? "computer" : "server"} /></span>}
+        {active && <span className="terminal-device" role="img" aria-label={active.computer} title={active.computer} tabIndex={0}><DeviceIcon kind={active.root.computerId === "local" ? "computer" : "server"} /></span>}
         <Button size="xs" variant="ghost" disabled={closing} onClick={hide}>Hide</Button>
       </div>
     </header>
     {error && <p role="alert" className="px-3 text-destructive">{error}</p>}
     {active ? <TabsContent key={active.id} value={active.id} className="relative flex min-h-0 flex-col">
-      <TerminalShell shell={active} onDirectoryChange={cwd => {
-        if (active.cwd === cwd) return
-        active.cwd = cwd
-        setGroup(current => current && { ...current })
-      }} />
+      {activeAccess ? <TerminalShell tab={active} access={activeAccess} update={patch => changeTab(active.id, patch)}
+        canAttach={() => closingTab.current !== active.id} onAttach={ready => { attachments.current.set(active.id, ready) }} /> : <p role="status">Reconnect {active.computer} to use this terminal.</p>}
+
     </TabsContent> : <p className="px-3 py-2 text-sm text-muted-foreground" role="status">
       {initialSource ? "Opening terminal…" : options.some(option => option.source) ? "Choose a folder for the terminal." : "No terminal folders are available."}
     </p>}
   </Tabs>
 }
 
-function TerminalShell({ shell, onDirectoryChange }: { shell: Shell; onDirectoryChange: (cwd?: string) => void }) {
-  const sessionId = shell.id
-  const { directory, access: { invoke } } = shell.source
-  const control = (sessionId: string, owner: number, action: TerminalAction) => invoke<void>("terminal_control", {sessionId, owner, action})
+function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }: {
+  tab: ShellTab; access: WorkspaceAccess; update: (patch: Partial<ShellTab>) => void; onAttach: (ready: Promise<number>) => void; canAttach: () => boolean
+}) {
+  const sessionId = tab.id
+  const directory = tab.root.directory
+  const control = (sessionId: string, owner: number, action: TerminalAction) => invoke<void>("terminal_control", {sessionId, pinned: true, owner, action})
   const { preferences, dark } = usePreferences()
   const { terminalFont, terminalScrollback, terminalCursor, terminalBlink } = preferences
   const options = useRef<Pick<Terminal["options"], "theme" | "fontSize" | "scrollback" | "cursorStyle" | "cursorBlink">>({})
@@ -155,7 +159,11 @@ function TerminalShell({ shell, onDirectoryChange }: { shell: Shell; onDirectory
   const [error, setError] = useState("")
   const [ended, setEnded] = useState(false)
   const [restarting, setRestarting] = useState(false)
-  const reportDirectory = useEffectEvent(onDirectoryChange)
+  const reportDirectory = useEffectEvent((cwd: string) => { if (cwd !== tab.cwd) update({ cwd }) })
+  const attachmentState = useEffectEvent(() => ({ resumeOnly: Boolean(tab.attached), previousOwner: tab.owner }))
+  const mayAttach = useEffectEvent(canAttach)
+  const record = useEffectEvent(update)
+  const connecting = useEffectEvent(onAttach)
 
   useEffect(() => {
     const style = getComputedStyle(document.documentElement)
@@ -180,7 +188,7 @@ function TerminalShell({ shell, onDirectoryChange }: { shell: Shell; onDirectory
     const element = host.current
     if (!element) return
 
-    const id = nextOwner()
+    const id = nextOwner(attachmentState().previousOwner)
     owner.current = id
 
     const terminal = new Terminal({ ...options.current, fontFamily: '"Geist Mono Variable", monospace', minimumContrastRatio: 4.5 })
@@ -197,10 +205,9 @@ function TerminalShell({ shell, onDirectoryChange }: { shell: Shell; onDirectory
     })
 
     let disposed = false
-    let attached = false
     let ready = false
     let exited = false
-    let replaying = false
+    let replaying = 0
     let frame = 0
     let attachment: Promise<void> | undefined
     let writes = Promise.resolve()
@@ -209,8 +216,8 @@ function TerminalShell({ shell, onDirectoryChange }: { shell: Shell; onDirectory
     const output = new Channel<TerminalEvent>((event) => {
       if (disposed) return
       if (event.type === "data") {
-        if (event.replay) replaying = true
-        terminal.write(Uint8Array.from(event.bytes), event.replay ? () => { replaying = false } : undefined)
+        if (event.replay) replaying++
+        terminal.write(Uint8Array.from(event.bytes), event.replay ? () => { replaying-- } : undefined)
         return
       }
       exited = true
@@ -241,10 +248,12 @@ function TerminalShell({ shell, onDirectoryChange }: { shell: Shell; onDirectory
         const size = fit.proposeDimensions()
         if (!size || !Number.isFinite(size.cols) || !Number.isFinite(size.rows)) return
         fit.fit()
-        if (attachment) return
-        attachment = invoke<void>("terminal_attach", { sessionId, directory, owner: id, size, output })
+        if (attachment || !mayAttach()) return
+        const { resumeOnly, previousOwner } = attachmentState()
+        if (!previousOwner) record({ owner: id })
+        attachment = invoke<void>("terminal_attach", { sessionId, pinned: true, previousOwner, resumeOnly, directory, owner: id, size, output })
           .then(() => {
-            attached = true
+            record({ owner: id, attached: true })
             if (disposed) return
             ready = true
             if (!exited) {
@@ -253,10 +262,11 @@ function TerminalShell({ shell, onDirectoryChange }: { shell: Shell; onDirectory
             }
           })
           .catch((error: unknown) => {
+            owner.current = previousOwner ?? id
             report(error)
             if (!disposed) setStatus("")
           })
-        shell.close = () => attachment!.then(() => attached ? control(sessionId, id, { kind: "close" }) : undefined)
+        connecting(attachment.then(() => owner.current))
       })
     }
 
@@ -277,13 +287,13 @@ function TerminalShell({ shell, onDirectoryChange }: { shell: Shell; onDirectory
       terminal.dispose()
       if (attachment) void attachment.then(() => control(sessionId, id, { kind: "detach" })).catch(() => {})
     }
-  }, [shell, sessionId, directory, revision, invoke])
+  }, [sessionId, directory, revision, invoke])
 
   async function restart() {
     setRestarting(true)
     try {
       await control(sessionId, owner.current, { kind: "close" })
-      onDirectoryChange(undefined)
+      update({ cwd: undefined, attached: false })
       setStatus("Opening terminal…")
       setEnded(false)
       setError("")

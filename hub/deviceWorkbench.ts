@@ -55,15 +55,24 @@ export class DeviceWorkbench {
     return this.hosts.at(location, input, local)
   }
   preview(input: Scope & { url: string }) { return this.hosts.preview(this.target(input).hostId, input.url) }
-  async attach(input: Scope & { sessionId: string; owner: number; size: { cols: number; rows: number } }) {
+  async attach(input: Scope & { sessionId: string; owner: number; previousOwner?: number; resumeOnly?: boolean; size: { cols: number; rows: number } }) {
     const location = this.target(input)
     const old = this.store.db.prepare('SELECT host_id,directory FROM device_terminals WHERE id=?').get(input.sessionId)
+    if (!old && input.resumeOnly) throw new Error("This terminal was closed. Choose Restart to open a new shell.")
     if (old && (old.host_id !== location.hostId || old.directory !== location.directory)) throw new Error('Terminal is pinned to another workspace. Open a new terminal for this participant.')
+    // Earlier device services create a new PTY on a missing attach. Confirm the
+    // saved session exists before asking an older service to take ownership.
+    if (input.resumeOnly && this.devices.connection(location.hostId).runtimeUpdate !== "current") {
+      await this.devices.call(location.hostId, '/device/terminal/read', {
+        sessionId: input.sessionId, owner: input.previousOwner, after: Number.MAX_SAFE_INTEGER,
+      })
+    }
     this.store.db.prepare('INSERT OR IGNORE INTO device_terminals VALUES (?,?,?)').run(input.sessionId, location.hostId, location.directory)
     return this.devices.call(location.hostId, '/device/terminal/attach', { ...input, directory: location.directory })
   }
   async terminal(path: string, input: { sessionId: string; [key: string]: unknown }) {
     const row = this.store.db.prepare('SELECT host_id FROM device_terminals WHERE id=?').get(input.sessionId)
+    if (!row && path === 'control' && (input.action as {kind?: string})?.kind === 'close') return {}
     if (!row) throw new Error('Device terminal unavailable; attach its original workspace first')
     const result = await this.devices.call(String(row.host_id), `/device/terminal/${path}`, input)
     if (path === 'control' && (input.action as {kind?: string})?.kind === 'close') this.store.db.prepare('DELETE FROM device_terminals WHERE id=? AND host_id=?').run(input.sessionId, row.host_id)

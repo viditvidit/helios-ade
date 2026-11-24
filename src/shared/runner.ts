@@ -1,7 +1,7 @@
 import type { ChatAttachment } from "./chatAttachments.js"
 
 export type Mode = "plan" | "build"
-export const codexPermissions = ["ask", "auto", "full"] as const
+export const codexPermissions = ["ask", "auto-review", "auto", "full"] as const
 export type CodexPermission = typeof codexPermissions[number]
 
 export type Model = { id: string; name: string; provider?: string; providerKind?: import("./runtime.js").ProviderKind; capabilities?: import("./runtime.js").ProviderCapabilities; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }
@@ -21,14 +21,17 @@ export type Change = {
   deletions: number
 }
 
+export type TurnFileChange = { path: string; additions?: number; deletions?: number; patch?: { runId: string; hash: string } }
+
 export type TranscriptPart =
   | { type: "text"; text: string; phase?: "commentary" | "reasoning" }
-  | { type: "tool"; name: string; status: string; output: string; activity?: string }
+  | { type: "tool"; name: string; status: string; output: string; activity?: string; editedPaths?: string[] }
 
 export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }
 
 export interface WorkspaceRunner {
   usage?: import("./usage.js").UsageSource
+  lastCheckout?: (threadId: string, computerId: string, folders: readonly string[]) => string | undefined
   lastChatRun?: (id: string) => { access?: import("./hosts.js").WorkspaceAccess; device: string; directory?: string; branch?: string; model?: string; provider?: import("./runtime.js").ProviderKind } | undefined
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computerName?: (id: string) => string | undefined
@@ -46,6 +49,7 @@ export interface WorkspaceRunner {
   skills?: (threadId: string, modelId: string, computerId?: string, projectFolder?: string, projectId?: string) => Promise<Skill[]>
   uploadAttachment?: (file: Blob, name: string, mimeType: ChatAttachment["mimeType"]) => Promise<ChatAttachment>
   readAttachment?: (hash: string) => Promise<Blob>
+  readTurnPatch?: (runId: string, hash: string) => Promise<string>
   modelCatalogReady?: boolean
   models?: readonly Model[]
   run(

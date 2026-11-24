@@ -7,13 +7,13 @@ A shared Helios record that groups chats and one or more folders. Its folders ca
 A directory registered to a project on a particular computer. Each folder keeps its own files and, when it contains a Git checkout, its current branch and uncommitted changes.
 
 **Execution checkout**
-The working directory used for a turn. The computer selector also uses this checkout for Git, terminals, and previews.
+The working directory recorded for a turn. A normal Codex Build turn can also use native tools in the other registered folders on its computer. Each file in Changes keeps its originating checkout, and the Git menu selects a repository for its own actions.
 
 **Chat**
 The shared conversation in a Helios project. It can contain turns from several participants and linked history.
 
 **Participant**
-An internal binding between a chat, account, native session, and working folder. Following the active agent opens that folder, which can be a worker’s isolated worktree.
+An agent’s binding to a native session in a shared chat. Codex reuses the same binding across folders, models, and reasoning levels on the same account and computer. Each run records where it worked. Following the active agent opens that checkout, including an isolated worker worktree.
 
 **Native session**
 The provider-owned conversation bound to a participant. Its identity belongs to the original provider account.
@@ -22,10 +22,10 @@ The provider-owned conversation bound to a participant. Its identity belongs to 
 One managed execution of an agent turn. It has a specific participant, account, computer, and working folder.
 
 **Handoff**
-The attributed context a participant receives from work already recorded in the shared chat.
+The transition to another account or computer and the attributed shared context supplied to its participant. Returning to a compatible Codex session supplies intervening messages and workspace changes.
 
 **Delegated chat**
-A linked chat with its own run and checkout that returns a result to its parent.
+A linked chat with its own run and checkout that returns a result to its parent. Opening it shows its transcript in the parent’s right-hand workbench.
 
 **Linked history**
 A source conversation Helios associates with a project. The source retains its original account and session identity.

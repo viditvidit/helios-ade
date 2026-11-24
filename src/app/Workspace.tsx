@@ -4,9 +4,9 @@ import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { AssistantWorkspace } from "@/features/Conversations"
-import { localWorkspaceAccess, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
-import { Workbench, workingTreeChangeCount } from "@/features/Workbench"
-import type { WorkingTree } from "@/features/Workbench"
+import { checkoutAccess, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { Workbench } from "@/features/Workbench"
+import { workingTreeChangeCount, type WorkingTree } from "@/features/Workbench/projectGit"
 import type { SendPrompt, WorkspaceRunner } from "@/shared/runner"
 import { SessionRouteFrame } from "@/components/SessionFrame"
 import { uid } from "@/features/Sessions"
@@ -18,7 +18,7 @@ import { fileRootKey, ProjectRoots, sameFileRoot } from "@/features/Workbench/pr
 import { OpenPlan, OpenedPlans } from "@/features/Conversations/planContext"
 import { MessageFiles } from "@/features/Conversations/MessageText"
 
-import type { TerminalTabs } from "@/features/Terminal/TerminalPane"
+import type { TerminalTabs } from "@/features/Terminal/terminalTabs"
 
 const TerminalPane = lazy(() => import("@/features/Terminal/TerminalPane"))
 
@@ -50,8 +50,9 @@ type WorkspaceProps = {
   renderSideChat: (chat: Session) => ReactNode
   showWorkbench: () => void
   terminal: boolean
+  editTerminalTabs: (edit: (current: TerminalTabs) => TerminalTabs) => void
   terminalTabs: TerminalTabs
-  workingTree: WorkingTree
+  trees: WorkingTree[]
   reviewFiles?: Session["files"]
   edit: (update: SessionEdit) => void
   send: SendPrompt
@@ -61,7 +62,7 @@ type WorkspaceProps = {
   showChanges: () => void
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalTabs, workingTree, reviewFiles, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalTabs, editTerminalTabs, trees, reviewFiles, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
@@ -77,17 +78,20 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     return {
       roots: activeRoot && !rootMap.has(fileRootKey(activeRoot)) ? [activeRoot, ...rootMap.values()] : [...rootMap.values()],
       accessFor(root: FileRoot) {
-        if (!rootMap.has(fileRootKey(root))) return sameFileRoot(root, activeRoot) ? workspaceAccess : undefined
-        if (root.computerId === "local") return localWorkspaceAccess
-        return runner?.workspaceFor?.("", undefined, undefined, { id: root.computerId, name: root.computerId,
-          directory: root.directory, projectDirectory: directory, projectId, projectFolder: root.directory, kind: "device", available: true })
+        if (!rootMap.has(fileRootKey(root))) {
+          if (sameFileRoot(root, activeRoot)) return workspaceAccess
+          const child = runner?.delegations?.views().find(task => task.computerId === root.computerId && task.directory === root.directory && sideChats.some(chat => chat.id === task.child.id))
+          return child && runner?.workspaceFor?.(child.child.id, undefined, child.child.modelId)
+        }
+        return checkoutAccess(runner, root, directory, projectId)
       },
     }
-  }, [activeRoot, directory, projectComputers, projectFolders, projectId, runner, workspaceAccess])
+  }, [activeRoot, directory, projectComputers, projectFolders, projectId, runner, sideChats, workspaceAccess])
   const [revealedFolder, setRevealedFolder] = useState<{ root: FileRoot; path: string }>()
   useEffect(() => { if (!sidePane) setRevealedFolder(undefined) }, [sidePane])
   const nameFor = (root: FileRoot) => delegationComputerName?.(root.computerId) ?? root.computerId
-  const changeCount = workingTreeChangeCount(workingTree.data, session.files)
+  const workingTree = trees[0]
+  const changeCount = trees.reduce((sum, tree, index) => sum + workingTreeChangeCount(tree.data, index === 0 ? session.files : []), 0)
   function openPlan(markdown: string) {
     const id = uid()
     edit(current => openWorkbenchTab(current, { id, kind: "plan", markdown }, changeCount > 0))
@@ -134,7 +138,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
               <AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
                 openAgentSettings={openAgentSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
-                running={running} updatingFiles={workingTree.updatingFiles} changeCount={changeCount}
+                running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
                 runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} />
             </div>
           </ResizablePanel>
@@ -142,7 +146,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
             <ResizeHandle aria-label="Resize workbench" />
             <ResizablePanel id="context" panelRef={contextPanel} defaultSize={width ?? 494} minSize="168px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
               <aside className="side-pane" aria-label="Workbench">
-                <Workbench directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={reviewFiles ? { ...session, files: reviewFiles } : session} edit={edit} workingTree={workingTree} sideChats={sideChats} renderSideChat={renderSideChat} />
+                <Workbench directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={reviewFiles ? { ...session, files: reviewFiles } : session} edit={edit} trees={trees} sideChats={sideChats} renderSideChat={renderSideChat} />
               </aside>
             </ResizablePanel>
           </>}
@@ -152,7 +156,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         <ResizeHandle aria-label="Resize terminal" />
         <ResizablePanel id="terminal" defaultSize="190px" minSize="105px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
           <Suspense fallback={<section className="terminal-pane" aria-label="Terminal pane"><div className="pane-heading terminal-heading" /><div className="terminal-host terminal-loading" role="status"><Spinner />Opening terminal…</div></section>}>
-            <TerminalPane directory={directory} activeRoot={activeRoot} activeAvailable={viewed?.available !== false} hide={closeTerminal} tabs={terminalTabs} />
+            <TerminalPane key={session.id} edit={editTerminalTabs} closeAccess={root => checkoutAccess(runner, root, directory, projectId)} activeRoot={activeRoot} activeAvailable={viewed?.available !== false} hide={closeTerminal} tabs={terminalTabs} />
           </Suspense>
         </ResizablePanel>
       </>}

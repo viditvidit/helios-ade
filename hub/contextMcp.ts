@@ -20,21 +20,23 @@ createInterface({ input: process.stdin }).on("line", line => {
       const { name, arguments: args } = request.params ?? {}
       if (request.method !== "tools/call" || !tools.some(tool => tool.name === name)) { send({ error: { code: -32601, message: "Tool unavailable in this chat" } }); return }
       const reader = name === contextTool.name
+      const delegated = name === delegateTool.name
       const call = () => fetch(reader ? endpoint : endpoint.replace("/context/read", "/context/team"), { method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify(reader ? args ?? {} : { tool: name, args: args ?? {} }), signal: AbortSignal.timeout(30_000) })
-      const deadline = Date.now() + 180_000
+      const deadline = Date.now() + (delegated ? 195_000 : 180_000)
       while (true) {
         const response = await call()
         const result = await response.json()
-        if (name !== projectExecTool.name || !response.ok ||
-          !["approval", "running"].includes(result?.state) || Date.now() >= deadline) {
+        const waiting = delegated ? result?.waitForResult === true :
+          name === projectExecTool.name && ["approval", "running"].includes(result?.state)
+        if (!waiting || !response.ok || Date.now() >= deadline) {
           const commandFailed = name === projectExecTool.name && (result?.state === "cancelled" ||
             (result?.state === "completed" && result.exitCode !== 0))
           send({ result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: !response.ok || commandFailed || ["failed", "uncertain"].includes(result?.state) } })
           break
         }
-        await new Promise(resolve => setTimeout(resolve, 1200))
+        await new Promise(resolve => setTimeout(resolve, delegated ? 2000 : 1200))
       }
     } catch { send({ result: { content: [{ type: "text", text: request.params?.name === projectExecTool.name ?
       "The command status is unavailable. Use the same operation ID and inputs to check the receipt. Do not launch a replacement command." :

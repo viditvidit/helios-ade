@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process"
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, chmodSync } from "node:fs"
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, chmodSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { remoteFiles } from "../hub/remotePackage.ts"
+import { hubServiceFiles } from "../hub/remotePackage.ts"
 
 if (process.platform === "darwin") {
   if (process.versions.node.split(".")[0] !== "24") throw new Error("Build the macOS bundle with Node.js 24")
@@ -12,9 +12,7 @@ if (process.platform === "darwin") {
   const root = fileURLToPath(new URL("../", import.meta.url))
   const stage = join(root, "src-tauri", "target", "helios-hub")
   const license = readFileSync(join(dirname(runtime), "..", "LICENSE"))
-  const paths = ["hub", "src/shared"].flatMap(folder => readdirSync(join(root, folder)).sort()
-    .filter(name => /\.(ts|js|mjs|py)$/.test(name)).map(name => `${folder}/${name}`))
-  const files = { "package.json": '{"type":"module"}', ...remoteFiles(paths) }
+  const files = hubServiceFiles()
   rmSync(stage, { recursive: true, force: true })
   mkdirSync(join(stage, "service"), { recursive: true })
   const node = join(stage, "helios-node")

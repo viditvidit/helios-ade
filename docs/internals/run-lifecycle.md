@@ -14,12 +14,12 @@ Before launching a provider, the hub checks these boundaries.
 | --- | --- |
 | Submission identity | The same run ID and request digest return the existing runtime view. A changed request with the same ID is rejected. |
 | Account and route | The account must be available on the selected route. Device-owned accounts use their owning device. New remote work uses an account on the destination computer. |
-| Workspace | The chat must belong to the saved project. The runtime checks for active work in the execution folder and locks from direct project commands, remote workspace operations, and Team work. |
+| Workspace | The chat must belong to the saved project. The runtime records the workspace roots and checks them for conflicting runs, direct project commands, remote workspace operations, and Team work. Ordinary Codex turns use the registered roots on the execution computer. Delegated turns reserve their assigned checkout. |
 | Concurrency | Up to three active or uncertain runs per hub. The same participant and ordinary chat turn cannot overlap. Runs in separate worktrees can proceed independently when slots are available. |
 
 A side chat and its direct parent can run together on the same checkout with their selected permissions. Device-owned runs use the coordinator’s chat identities to recognize that relationship. The scheduler also permits overlapping, enforceably read-only Plan turns in specific cases. Cursor and Antigravity native modes reserve the folder as writers because the provider owns their tool permissions. An uncertain run can continue occupying both a slot and its workspace reservation.
 
-For example, two independent chats with different agents still compete for the same checkout when both want to edit locally. A delegated chat uses the same admission checks. Work on distinct checkouts can overlap when slots are available. [Admission and adapters](../../hub/runtime.ts) · [Delegation scheduler](../../hub/delegations.ts)
+For example, two independent chats with different agents still compete for the same checkout when both want to edit locally. A delegated chat uses the same admission checks. Runs whose reserved roots do not overlap can proceed when slots are available. [Admission and adapters](../../hub/runtime.ts) · [Delegation scheduler](../../hub/delegations.ts)
 
 ## First dispatch and continuation
 
@@ -47,7 +47,7 @@ This diagram shows local dispatch. On a device-owned route, the coordinating hub
 
 | Runtime | Continuation and update handling |
 | --- | --- |
-| Codex | A supervised app-server for the account starts or resumes the native thread. Each prompt uses the chosen model and sandbox. Turn and tool notifications update the run. |
+| Codex | A supervised app-server for the account starts or resumes the native thread. Each prompt sets the working directory, model, reasoning effort, and sandbox. A folder or model change on the same account and computer reuses the native thread. Turn and tool notifications update the run. |
 | Cursor | An ACP process opens a new session or loads a known session through `session/load`. Replay from loading is kept out of the active turn. |
 | Antigravity | An ACP process opens a new session or resumes it through `session/resume`. Runtime capability checks determine which modes, commands, attachments, and live follow-ups are available. |
 
@@ -55,7 +55,7 @@ The hub saves the native identity before sending the first prompt. If the provid
 
 ## Approval routing
 
-The hub associates each approval or question with its original run. For provider requests, it checks the response against the offered options and sends it to the owning process. On a device-owned route, the coordinator prefixes the approval identity with the host and forwards the answer to `/device/control` with the original device request ID. For direct project commands, the coordinator owns the approval and shows the target computer and directory before dispatch.
+The hub associates each approval or question with its original run. For provider requests, it checks the response against the offered options and sends it to the owning process. On a device-owned route, the coordinator prefixes the approval identity with the host and forwards the answer to `/device/control` with the original device request ID. Codex Build defaults to Ask. Routine commands inside the workspace use native tools. Native escalations can offer a session grant or a specific command rule. Supported runtimes also offer Auto-review. For direct project commands, the coordinator owns the approval and shows the target computer and directory before dispatch.
 
 For example, if a Cursor turn on **Dev Linux** asks for permission, changing the viewed computer to your Mac keeps the pending approval tied to the Linux run. If the original process has ended, the request expires. The hub will not send an answer to a replacement session. [Runtime answer handler](../../hub/runtime.ts) · [Device controls](../../hub/deviceService.ts)
 

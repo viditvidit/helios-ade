@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashSet, VecDeque},
     env,
     io::{Read, Write},
     path::Path,
@@ -7,11 +7,20 @@ use std::{
     thread,
 };
 
+#[cfg(not(unix))]
+use std::collections::HashMap;
+
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use tauri::{ipc::Channel, AppHandle, Manager};
 
 use crate::session_key;
+
+#[cfg(unix)]
+#[path = "terminal_worker.rs"]
+pub(crate) mod worker;
+
+type Sink = Box<dyn Fn(&TerminalEvent) -> bool + Send>;
 
 const REPLAY_BYTES: usize = 256 * 1024;
 
@@ -20,6 +29,7 @@ pub struct Terminals(Mutex<TerminalRegistry>);
 
 #[derive(Default)]
 struct TerminalRegistry {
+    #[cfg(not(unix))]
     sessions: HashMap<String, Arc<Terminal>>,
     deleted: HashSet<String>,
 }
@@ -28,6 +38,8 @@ struct Terminal {
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     output: Arc<Mutex<Output>>,
+    #[cfg(unix)]
+    shell_pid: Arc<Mutex<Option<i32>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -36,18 +48,18 @@ struct Output {
     history: VecDeque<u8>,
     delivered: usize,
     owner: u64,
-    channel: Option<Channel<TerminalEvent>>,
+    channel: Option<Sink>,
     exit: Option<TerminalEvent>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum TerminalEvent {
     Data { bytes: Vec<u8>, replay: bool },
     Exit { code: Option<u32> },
 }
 
-#[derive(Deserialize, Copy, Clone)]
+#[derive(Deserialize, Serialize, Copy, Clone)]
 pub struct Size {
     cols: u16,
     rows: u16,
@@ -106,6 +118,10 @@ impl Terminal {
             .spawn_command(command)
             .map_err(|error| error.to_string())?;
         let mut killer = child.clone_killer();
+        #[cfg(unix)]
+        let shell_pid = Arc::new(Mutex::new(child.process_id().map(|pid| pid as i32)));
+        #[cfg(unix)]
+        let exit_pid = Arc::clone(&shell_pid);
         drop(pair.slave);
 
         let output = Arc::new(Mutex::new(Output::default()));
@@ -134,9 +150,31 @@ impl Terminal {
                     }
                 }
 
-                let result = TerminalEvent::Exit {
-                    code: child.wait().ok().map(|status| status.exit_code()),
+                #[cfg(unix)]
+                if let Some(pid) = *exit_pid.lock().unwrap() {
+                    // Jobs with redirected output can outlive the shell's tty.
+                    // Clean them up while its session leader is still unreaped.
+                    let _ = worker::end_session(pid);
+                }
+                #[cfg(unix)]
+                let code = loop {
+                    // Release the PID lock between polls so an explicit close can
+                    // still terminate a shell that closed its own tty and kept running.
+                    let mut pid = exit_pid.lock().unwrap();
+                    match child.try_wait() {
+                        Ok(None) => {
+                            drop(pid);
+                            thread::sleep(std::time::Duration::from_millis(100));
+                        }
+                        status => {
+                            *pid = None;
+                            break status.ok().flatten().map(|s| s.exit_code());
+                        }
+                    }
                 };
+                #[cfg(not(unix))]
+                let code = child.wait().ok().map(|status| status.exit_code());
+                let result = TerminalEvent::Exit { code };
                 if let Ok(mut output) = stream.lock() {
                     output.exit = Some(result.clone());
                     output.send(result);
@@ -151,19 +189,16 @@ impl Terminal {
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
             output,
+            #[cfg(unix)]
+            shell_pid,
             killer,
         })
     }
 
-    fn attach(
-        &self,
-        owner: u64,
-        size: PtySize,
-        channel: Channel<TerminalEvent>,
-    ) -> Result<(), String> {
+    fn attach(&self, owner: u64, size: PtySize, channel: Sink) -> Result<(), String> {
         let mut output = self.output.lock().map_err(|error| error.to_string())?;
         if owner <= output.owner {
-            return Ok(());
+            return Err("Terminal ownership changed.".into());
         }
 
         if output.exit.is_none() {
@@ -222,10 +257,7 @@ impl Drop for Terminal {
 
 impl Output {
     fn send(&mut self, event: TerminalEvent) -> bool {
-        let sent = self
-            .channel
-            .as_ref()
-            .is_some_and(|channel| channel.send(event).is_ok());
+        let sent = self.channel.as_ref().is_some_and(|channel| channel(&event));
         if !sent {
             self.channel = None;
         }
@@ -235,6 +267,7 @@ impl Output {
 
 impl Terminals {
     pub fn shutdown(&self) {
+        #[cfg(not(unix))]
         if let Ok(mut terminals) = self.0.lock() {
             terminals.sessions.clear();
         }
@@ -249,22 +282,45 @@ pub async fn terminal_attach(
     owner: u64,
     size: Size,
     output: Channel<TerminalEvent>,
+    resume_only: Option<bool>,
 ) -> Result<(), String> {
     session_key(&session_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Terminals>();
-        let mut terminals = state.0.lock().map_err(|error| error.to_string())?;
-        let size = size.pty()?;
+        let terminals = state.0.lock().map_err(|error| error.to_string())?;
         if terminals.deleted.contains(&session_id) {
-            return Ok(());
+            return Err("Terminal was closed.".into());
         }
-        let terminal = match terminals.sessions.entry(session_id) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Arc::new(Terminal::start(Path::new(&directory), size)?))
-            }
-        };
-        terminal.attach(owner, size, output)
+        #[cfg(unix)]
+        {
+            worker::attach(
+                &session_id,
+                directory,
+                owner,
+                size,
+                output,
+                resume_only.unwrap_or(false),
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            let mut terminals = terminals;
+            let size = size.pty()?;
+            let terminal = match terminals.sessions.entry(session_id) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    if resume_only == Some(true) {
+                        return Err("Shell ended. Choose Restart to open a new shell.".into());
+                    }
+                    entry.insert(Arc::new(Terminal::start(Path::new(&directory), size)?))
+                }
+            };
+            terminal.attach(
+                owner,
+                size,
+                Box::new(move |event| output.send(event.clone()).is_ok()),
+            )
+        }
     })
     .await
     .map_err(|error| error.to_string())?
@@ -276,18 +332,19 @@ pub async fn terminal_discard(app: AppHandle, session_id: String) -> Result<(), 
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Terminals>();
         let mut terminals = state.0.lock().map_err(|error| error.to_string())?;
-        let terminal = terminals.sessions.remove(&session_id);
+        #[cfg(unix)]
+        worker::control(&session_id, None, TerminalAction::Close)?;
+        #[cfg(not(unix))]
+        terminals.sessions.remove(&session_id);
         // A pending attach for this deleted chat must not create a new shell.
         terminals.deleted.insert(session_id);
-        drop(terminals);
-        drop(terminal);
         Ok(())
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TerminalAction {
     Write { bytes: Vec<u8> },
@@ -305,48 +362,55 @@ pub async fn terminal_control(
 ) -> Result<(), String> {
     session_key(&session_id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Terminals>();
-        let mut terminals = state.0.lock().map_err(|error| error.to_string())?;
-        let Some(terminal) = terminals.sessions.get(&session_id).cloned() else {
-            return Ok(());
-        };
-        let mut output = terminal.output.lock().map_err(|error| error.to_string())?;
-        if output.owner != owner {
-            return Ok(());
+        #[cfg(unix)]
+        {
+            let _ = app;
+            worker::control(&session_id, Some(owner), action)
         }
-
-        match action {
-            TerminalAction::Detach => {
-                output.channel = None;
-            }
-            TerminalAction::Close => {
-                drop(output);
+        #[cfg(not(unix))]
+        {
+            let state = app.state::<Terminals>();
+            let mut terminals = state.0.lock().map_err(|error| error.to_string())?;
+            let Some(terminal) = terminals.sessions.get(&session_id).cloned() else {
+                return Ok(());
+            };
+            if terminal.control(Some(owner), action)? {
                 terminals.sessions.remove(&session_id);
             }
-            TerminalAction::Write { bytes } => {
-                if output.exit.is_some() {
-                    return Ok(());
-                }
+            Ok(())
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+impl Terminal {
+    fn control(&self, owner: Option<u64>, action: TerminalAction) -> Result<bool, String> {
+        let mut output = self.output.lock().map_err(|e| e.to_string())?;
+        if owner.is_some_and(|owner| owner != output.owner) {
+            return if matches!(action, TerminalAction::Detach) {
+                Ok(false)
+            } else {
+                Err("Terminal ownership changed.".into())
+            };
+        }
+        match action {
+            TerminalAction::Detach => output.channel = None,
+            TerminalAction::Close => return Ok(true),
+            TerminalAction::Write { bytes } if output.exit.is_none() => {
                 if bytes.len() > 1024 * 1024 {
                     return Err("Terminal paste exceeds 1 MB.".into());
                 }
                 drop(output);
-                drop(terminals);
-                terminal
-                    .writer
+                self.writer
                     .lock()
-                    .map_err(|error| error.to_string())?
+                    .map_err(|e| e.to_string())?
                     .write_all(&bytes)
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|e| e.to_string())?;
             }
-            TerminalAction::Resize { size } => {
-                if output.exit.is_none() {
-                    terminal.resize(size.pty()?)?;
-                }
-            }
+            TerminalAction::Resize { size } if output.exit.is_none() => self.resize(size.pty()?)?,
+            _ => {}
         }
-        Ok(())
-    })
-    .await
-    .map_err(|error| error.to_string())?
+        Ok(false)
+    }
 }

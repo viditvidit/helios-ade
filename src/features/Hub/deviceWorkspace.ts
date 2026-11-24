@@ -13,7 +13,7 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
     label: () => client.hosts.hosts.find(h => h.id === hostId)?.name ?? 'Device unavailable',
     preview: url => client.api('/devices/preview', { ...scope, url }),
     async invoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
-      const sessionId = command.startsWith("terminal_") ? await terminalId(args.sessionId) : ""
+      const sessionId = command.startsWith("terminal_") ? (args.pinned ? String(args.sessionId) : await terminalId(args.sessionId)) : ""
       if (command === 'terminal_attach') {
         const old = polls.get(sessionId); if (old) clearInterval(old.timer)
         const owner = Number(args.owner), output = args.output as { onmessage: (event: unknown) => void }
@@ -24,6 +24,7 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
         } finally {
           if (attaching.get(sessionId) === owner) attaching.delete(sessionId)
         }
+        let replay = args.resumeOnly === true
         let after = 0, busy = false, disconnected = false
         const refresh = async () => {
           if (busy) return
@@ -33,7 +34,8 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
             if (polls.get(sessionId)?.owner !== owner) return
             if (result.gap || disconnected) output.onmessage({ type: 'data', replay: true, bytes: [...new TextEncoder().encode(disconnected ? '\r\n[Device reconnected]\r\n' : '\r\n[Earlier output unavailable]\r\n')] })
             disconnected = false
-            for (const event of result.events) { output.onmessage(event); after = event.sequence }
+            for (const event of result.events) { output.onmessage(replay && event.type === "data" ? { ...event, replay: true } : event); after = event.sequence }
+            replay = false
           } catch {
             if (!disconnected && polls.get(sessionId)?.owner === owner) output.onmessage({ type: 'data', replay: true, bytes: [...new TextEncoder().encode('\r\n[Device disconnected; reconnecting. Input is not replayed.]\r\n')] })
             disconnected = true
