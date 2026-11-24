@@ -193,13 +193,6 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     </div>
   </header>
 
-  const controls = (runner?.team || (childTask && openDelegation)) && <div className="chat-controls composer-shelf" role="group" aria-label="Chat controls">
-    <div className="chat-control-actions">
-      {childTask && openDelegation && <Button type="button" size="xs" variant="ghost" onClick={() => openDelegation(childTask.parentThreadId)}>Open parent chat</Button>}
-      {runner?.team && <TeamPanel access={runner.team} threadId={session.id} />}
-    </div>
-  </div>
-
   const localQueueHeld = Boolean(queued && (queued.held || (!running &&
     (runner?.queueFollowUp || !sameTarget || lastTurn?.id !== queued.afterTurn || lastTurn.runState !== "completed"))))
   const composer = historyOnlyAcp ? <div className="composer-position">
@@ -207,7 +200,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   </div> : <div className="composer-position">
     {runtimeRequests}
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
-    {controls}
+    {runner?.team && <TeamPanel access={runner.team} threadId={session.id} />}
     <QueuedFollowUps items={queued ? [{ id: queued.afterTurn, prompt: queued.prompt, state: localQueueHeld ? "held" : "waiting" }] : []}
       resumeLabel="Restore" change={async input => {
         if (!queued || input.id !== queued.afterTurn) throw new Error("This follow-up is no longer queued")
