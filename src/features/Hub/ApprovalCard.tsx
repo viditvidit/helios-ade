@@ -1,18 +1,13 @@
 import { AcpApprovalCard, CommandPreview } from "./AcpApprovalCard"
 import { QuestionCard } from "./QuestionCard"
 import { useState } from "react"
+import { cn } from "cn"
 import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { approvalFields } from "@/shared/approvalDetails"
 import { codexPermissionRequest, type Approval, type ApprovalAnswer } from "@/shared/runtime"
-
-function requestFields(details: string): Record<string, unknown> {
-  try {
-    const value: unknown = JSON.parse(details)
-    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
-  } catch { return {} }
-}
 
 export function ApprovalCard({ approval, answer }: { approval: Approval; answer: (body: ApprovalAnswer) => Promise<void> }) {
   if (approval.questions) return <QuestionCard approval={approval} questions={approval.questions} answer={answer} />
@@ -23,7 +18,7 @@ export function ApprovalCard({ approval, answer }: { approval: Approval; answer:
 function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (body: ApprovalAnswer) => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const fields = requestFields(approval.details)
+  const fields = approvalFields(approval.details)
   const command = typeof fields.command === "string" ? fields.command : undefined
   const reason = typeof fields.reason === "string" ? fields.reason : undefined
   const location = typeof fields.cwd === "string" ? fields.cwd : typeof fields.grantRoot === "string" ? fields.grantRoot : undefined
@@ -37,13 +32,13 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
     try { await answer({ id: approval.id, decision }) }
     catch (error) { setError(error instanceof Error ? error.message : String(error)); setBusy(false) }
   }
-  return <section aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className="cursor-approval-card flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-border/30 bg-card p-4 text-sm [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-ring">
+  return <section aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className="agent-approval-card flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-border/30 bg-card p-4 text-sm [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-ring">
     <div className="flex shrink-0 flex-wrap items-center gap-2">
       <AgentIcon agent={approval.providerKind ?? "codex"} compact />
       <span className="min-w-0 flex-1 wrap-anywhere font-medium">{approval.participantName ?? "Codex"}</span>
       <Badge variant="waiting">Approval needed</Badge>
     </div>
-    <div className="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain">
+    <div className={cn("flex min-h-0 min-w-0 flex-col gap-3", !command && "overflow-y-auto overscroll-contain")}>
     <div className="flex min-w-0 flex-col gap-1">
       <h3 id={`approval-${approval.id}`} className="font-medium"><span role="status">{title}</span></h3>
       {reason && <p className="max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere text-xs text-muted-foreground">{reason}</p>}
@@ -58,7 +53,7 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
       <summary className="w-fit cursor-pointer rounded-sm focus-visible:bg-accent focus-visible:text-foreground">Request details</summary>
       <div className="mt-2 space-y-2">
         <p className="wrap-anywhere">Session {approval.threadId} · Run {approval.runId}</p>
-        <pre tabIndex={0} aria-label="Full request details" className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere select-text">{approval.details}</pre>
+        <pre tabIndex={0} aria-label="Full request details" className="max-h-[min(18dvh,8rem)] overflow-auto overscroll-contain whitespace-pre-wrap wrap-anywhere select-text">{approval.details}</pre>
       </div>
     </details>
     </div>
