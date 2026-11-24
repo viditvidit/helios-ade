@@ -265,6 +265,8 @@ export class HubClient implements WorkspaceRunner {
     if (!response.ok) throw new Error("Attachment is unavailable.")
     return response.blob()
   }
+  readTurnPatch = (runId: string, hash: string) =>
+    this.api<string>(`/runs/diff?${new URLSearchParams({ runId, hash })}`)
   readSource: import("@/shared/imports").ReadSourceChat = async (id, signal) => {
     const result = await this.api<import("@/shared/imports").SourceChat>(`/imports/read?id=${encodeURIComponent(id)}`, undefined, signal ?? null)
     return {...result, readImage: (path: string) => this.api<string>("/imports/remote/image",{id,path})}

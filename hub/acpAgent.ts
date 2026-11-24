@@ -241,11 +241,15 @@ export function acpItem(message: AcpMessage, previous: NativeItem | undefined, c
   if (text !== undefined && update.sessionUpdate === "agent_thought_chunk") {
     return { id: previous?.type === "reasoning" ? previous.id : "", type: "reasoning", summary: [(previous?.type === "reasoning" ? previous.summary?.[0] ?? "" : "") + text] }
   }
-  if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string") return {
-    id: string(update.toolCallId) ?? "", type: "mcpToolCall",
-    ...(!cursor && update.kind === "execute" ? { backgroundWork: record(update.rawInput).IsDaemon !== true } : {}),
-    tool: cursor ? string(update.title) : antigravityToolTitle(update), status: string(update.status),
-    ...(update.content !== undefined || update.rawOutput !== undefined ? { aggregatedOutput: JSON.stringify(update.content ?? update.rawOutput).slice(0, 32_000) } : {}),
+  if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string") {
+    const editedPaths = records(update.content).flatMap(part => part.type === "diff" && typeof part.path === "string" ? [part.path] : [])
+    return {
+      id: update.toolCallId, type: "mcpToolCall",
+      ...(!cursor && update.kind === "execute" ? { backgroundWork: record(update.rawInput).IsDaemon !== true } : {}),
+      ...(editedPaths.length ? { editedPaths } : {}),
+      tool: cursor ? string(update.title) : antigravityToolTitle(update), status: string(update.status),
+      ...(update.content !== undefined || update.rawOutput !== undefined ? { aggregatedOutput: JSON.stringify(update.content ?? update.rawOutput).slice(0, 32_000) } : {}),
+    }
   }
   if (update.sessionUpdate === "plan") return {
     id: "acp-progress", type: "mcpToolCall", tool: "Plan progress",

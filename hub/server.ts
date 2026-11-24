@@ -170,6 +170,20 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname === "/usage/limits") result = url.searchParams.get("accounts") === "1"
       ? runtime.usageAccounts() : await runtime.usage(true, url.searchParams.get("accountId") ?? undefined)
     else if (request.method === "GET" && url.pathname === "/device/usage/limits") result = await runtime.usage(false, url.searchParams.get("accountId") ?? undefined)
+    else if (request.method === "GET" && url.pathname === "/runs/diff") {
+      const run = runtime.recordedRun(url.searchParams.get("runId") ?? "")
+      const hash = url.searchParams.get("hash") ?? ""
+      if (!run || !run.turn.fileChanges?.some(file => file.patch?.hash === hash)) throw new Error("Diff unavailable for this turn.")
+      try { result = store.artifact(hash).toString("utf8") }
+      catch (error) {
+        if (!run.runtimeHostId || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+        const patch = await devices.call<string>(run.runtimeHostId, url.pathname + url.search)
+        const bytes = Buffer.from(patch)
+        if (createHash("sha256").update(bytes).digest("hex") !== hash) throw new Error("Device returned a different turn diff.")
+        store.putArtifact(bytes)
+        result = patch
+      }
+    }
     else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
     else if (request.method === "GET" && url.pathname === "/events") {

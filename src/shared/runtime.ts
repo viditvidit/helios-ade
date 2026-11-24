@@ -37,7 +37,7 @@ export function delegationHoldsChat(task: Pick<import("./delegation.js").Delegat
   return task.state === "queued" || task.state === "preparing" || activeRun(task.state) || task.continuation === "ready" || task.continuation === "held"
 }
 
-export type NativeItem = { childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; exitCode?: number | null; aggregatedOutput?: string | null; error?: { message: string } | null; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; query?: string | null }[] }
+export type NativeItem = { editedPaths?: string[]; childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; exitCode?: number | null; aggregatedOutput?: string | null; error?: { message: string } | null; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; query?: string | null }[] }
 export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
 
 function activityTitle(item: NativeItem): string {
@@ -77,6 +77,7 @@ function itemPart(item: NativeItem): TranscriptPart | undefined {
   if (["approval", "commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"].includes(item.type)) return {
     type: "tool", name: item.command ?? item.tool ?? item.type, status: item.status ?? "completed",
     output: item.aggregatedOutput ?? item.error?.message ?? (item.result != null ? JSON.stringify(item.result) : item.changes !== undefined ? JSON.stringify(item.changes) : ""),
+    ...(item.editedPaths?.length ? { editedPaths: item.editedPaths } : {}),
     ...(item.status === "inProgress" ? { activity: activityTitle(item) } : {}),
   }
 }

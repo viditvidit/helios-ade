@@ -21,9 +21,11 @@ export type Change = {
   deletions: number
 }
 
+export type TurnFileChange = { path: string; additions?: number; deletions?: number; patch?: { runId: string; hash: string } }
+
 export type TranscriptPart =
   | { type: "text"; text: string; phase?: "commentary" | "reasoning" }
-  | { type: "tool"; name: string; status: string; output: string; activity?: string }
+  | { type: "tool"; name: string; status: string; output: string; activity?: string; editedPaths?: string[] }
 
 export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }
 
@@ -47,6 +49,7 @@ export interface WorkspaceRunner {
   skills?: (threadId: string, modelId: string, computerId?: string, projectFolder?: string, projectId?: string) => Promise<Skill[]>
   uploadAttachment?: (file: Blob, name: string, mimeType: ChatAttachment["mimeType"]) => Promise<ChatAttachment>
   readAttachment?: (hash: string) => Promise<Blob>
+  readTurnPatch?: (runId: string, hash: string) => Promise<string>
   modelCatalogReady?: boolean
   models?: readonly Model[]
   run(

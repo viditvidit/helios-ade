@@ -81,6 +81,8 @@ Handoff labels use the previous dispatched turn’s recorded provider and partic
 
 A chat reuses the most recent compatible Codex native thread for its account and computer. Each turn sets its working directory, model, and reasoning effort. A resumed thread receives unseen shared messages and changed workspace context. Managed replies retain the model and effort recorded in their run request. A handoff carries up to 24,000 characters of attributed context from the same project, including recent turns and a summary of Git changes. The scoped [context bridge](contextMcp.ts) can read original messages and tool output while a run is active. It also exposes delegated task launch and status. Received context is recorded as evidence alongside the current request. Existing managed sessions retain their native identity when the hub creates their default participant.
 
+Completed Codex turns retain their reported file counts and per-file diff artifacts. The renderer requests a patch when a file opens. For a device-owned turn, the hub can retrieve the patch from its owning device and cache it by content hash. Older replies use the provider’s saved edit records when available.
+
 **Previous Team work** is available in chats with saved assignments. Use it to inspect or recover earlier runs and review their captured patches, including untracked and binary files. Copy a held task into a new delegation. **Integrate reviewed changes** applies a legacy patch to the index of a clean destination at its captured base revision. If the destination diverged, the retained worktree is available for manual integration.
 
 ## Direct project access
