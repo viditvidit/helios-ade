@@ -93,7 +93,7 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
   if (input.tool === "helios_project_exec") return projectOperations.start(caller, input.args)
   if (input.tool === "helios_delegate_task") {
     if (!projectWritesAllowed(caller) && (input.args?.mode !== "plan" || input.args.worktree)) throw new Error("This mode can only delegate a read-only task")
-    return delegations.start({ ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.start>[0], caller.id)
+    return delegations.tool({ ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.tool>[0], caller.id)
   }
   if (input.tool === "helios_delegation_status") {
     const project = store.db.prepare("SELECT p.id,p.agent_defaults FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(caller.threadId)

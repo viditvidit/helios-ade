@@ -3,8 +3,9 @@ import { realpathSync } from "node:fs"
 import { join } from "node:path"
 import { accountDevice, modelRunsOn } from "../src/shared/devices.ts"
 import { activeRun, delegationHoldsChat, type RunRequest } from "../src/shared/runtime.ts"
-import type { DelegationAction, DelegationInput, DelegationView } from "../src/shared/delegation.ts"
+import { delegationContinuationId, type DelegationAction, type DelegationInput, type DelegationView } from "../src/shared/delegation.ts"
 import { AdmissionBusyError } from "./queuedRuns.ts"
+import { overlappingDirectories } from "./projectCommandRunner.ts"
 import { prepareWorkspace } from "./teamWorkspace.ts"
 import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
@@ -16,10 +17,11 @@ type Delegation = DelegationView & {
   target: RunRequest
   checkout: string
   projectFolder?: string
+  inlineResult?: true
   resumeApproved?: boolean
 }
 
-const continuationId = (id: string) => `${id}-result`
+const continuationPrompt = "Finish the original request using the delegated result. Provide one concise answer to that request. Stay within the user’s original scope. If the request was to check whether checkouts agree, report what matches and what differs without making changes."
 
 export class Delegations {
   private ticking = false
@@ -79,13 +81,30 @@ export class Delegations {
   }
 
   private view(task: Delegation): DelegationView {
-    const { digest: _digest, parent: _parent, parentDirectory: _parentDirectory, target, checkout: _checkout, resumeApproved: _resumeApproved, ...view } = task
+    const { digest: _digest, parent: _parent, parentDirectory: _parentDirectory, target, checkout: _checkout, inlineResult: _inlineResult, resumeApproved: _resumeApproved, ...view } = task
     return { ...view, prompt: target.prompt }
   }
 
   list(threadId?: string) {
     return this.rows(threadId).filter(task => this.store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(task.parentThreadId))
       .map(task => this.view(task))
+  }
+
+  tool(input: DelegationInput, callerId: string) {
+    const view = this.start(input, callerId)
+    const task = this.child(view.child.id)!
+    const parent = this.runtime.recordedRun(callerId)!
+    if (task.result !== undefined) {
+      if (task.continuation === "ready" && !task.inlineResult) {
+        task.inlineResult = true
+        this.save(task)
+      }
+      return this.view(task)
+    }
+    const sameComputer = task.computerId === (parent.hostId ?? "local")
+    const roots = parent.workspaceRoots ?? [task.parentDirectory]
+    const canWait = !sameComputer || roots.every(root => !overlappingDirectories(root, task.checkout))
+    return { ...view, waitForResult: canWait }
   }
 
   start(input: DelegationInput, callerId?: string) {
@@ -127,7 +146,7 @@ export class Delegations {
     const child = { id: childId, title: input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode, turns: [], files: [], updatedAt: Date.now() }
     const task: Delegation = {
       id: childId, digest, parentThreadId: input.threadId, parentRunId: parent.id,
-      parent: { ...parent.request, id: continuationId(childId), participantId: parent.participantId, computerId: parent.runtimeHostId ?? "local", operation: undefined },
+      parent: { ...parent.request, id: delegationContinuationId(childId), participantId: parent.participantId, computerId: parent.runtimeHostId ?? "local", operation: undefined },
       parentDirectory: parent.executionDirectory ?? realpathSync(parent.request.directory),
       child, projectDirectory, computerId, checkout, projectFolder: input.projectFolder, directory: checkout, worktree: Boolean(input.worktree), state: "queued",
       target: { id: childId, threadId: childId, computerId, projectFolder: input.projectFolder, directory: projectDirectory, modelId, prompt: input.prompt.trim(), mode },
@@ -192,6 +211,11 @@ export class Delegations {
   private continueParent(task: Delegation) {
     const parent = this.runtime.recordedRun(task.parentRunId)
     if (parent && ["running", "starting"].includes(parent.state)) return
+    if (task.inlineResult && parent?.state === "completed" && !parent.stopRequested && !task.resumeApproved) {
+      task.continuation = "sent"
+      this.save(task)
+      return
+    }
     const view = this.runtime.view()
     if (view.runs.some(run => run.threadId === task.parentThreadId && ["starting", "running"].includes(run.state)) ||
       view.queued?.some(run => run.threadId === task.parentThreadId && run.state !== "held")) return
@@ -200,7 +224,7 @@ export class Delegations {
       if ((!parent || parent.stopRequested || parent.state !== "completed") && !task.resumeApproved) throw new Error("The originating turn did not complete")
       const { computerId } = task.parent
       if (this.checkout(task.parentThreadId, computerId!, task.parent.projectFolder) !== task.parentDirectory) throw new Error("The parent checkout changed")
-      this.runtime.start({ ...task.parent, prompt: "The delegated task has settled. Review its result and continue the original request if appropriate." })
+      this.runtime.start({ ...task.parent, prompt: continuationPrompt, attachments: undefined }, { continuationOf: task.parentRunId })
       task.continuation = "sent"
       task.continuationError = undefined
       this.save(task)

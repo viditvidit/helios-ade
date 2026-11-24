@@ -99,7 +99,7 @@ For branch creation, staging, commits, and pushes, use native tools on the targe
 
 ## Delegated chats
 
-Ask the current agent to involve another agent. A computer mention in the message supplies the target ID. [Delegations](delegations.ts) saves a linked child chat and its launch receipt before normal run admission. The agent can specify the destination folder and use read-only Plan on a compatible review account. Build tasks can use the selected checkout or a requested worktree. The receipt identifies the originating parent turn and the message passed to the child. The hub saves the settlement time and result and queues a continuation on the parent’s saved account and checkout. It waits behind user follow-ups and stays held when its saved route needs attention. [Delegation guide](../docs/user/collaboration.md)
+Ask the current agent to involve another agent. A computer mention in the message supplies the target ID. [Delegations](delegations.ts) saves a linked child chat and its launch receipt before normal run admission. The agent can specify the destination folder and use read-only Plan on a compatible review account. Build tasks can use the selected checkout or a requested worktree. The hub saves the settlement time and result. The delegation tool can return the result in the originating provider turn for an independent checkout. If the result arrives after the tool returns, the hub queues an internal continuation on the parent’s saved account and checkout. It waits behind user follow-ups and stays held when its saved route needs attention. [Delegation guide](../docs/user/collaboration.md)
 
 ## Connected computers
 
