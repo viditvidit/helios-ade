@@ -10,6 +10,7 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import type { DeviceCatalog } from "@/shared/devices"
 import { AgentSetupFields } from "./AgentSetupFields"
+import { useToast } from "@/components/ui/toast"
 import { ApprovalCard } from "./ApprovalCard"
 import { QueuedFollowUps } from "@/features/Conversations/QueuedFollowUps"
 import { ConnectionCard } from "./ConnectionCard"
@@ -304,8 +305,8 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
 
 export function RuntimeRequests({ client, controls, threadId }: { client: HubClient; controls: Controls; threadId: string }) {
   const { view } = controls
+  const toast = useToast()
   const [busy, setBusy] = useState(false)
-  const [reconcileError, setReconcileError] = useState<{ id: string; text: string }>()
   const focusOnApproval = useRef<string>(undefined)
   const uncertain = view.runs.filter(r => r.threadId === threadId && r.state === "uncertain")
   const approvals = view.approvals.filter(approval => approval.threadId === threadId)
@@ -330,12 +331,8 @@ export function RuntimeRequests({ client, controls, threadId }: { client: HubCli
       <span className="min-w-0 flex-1 wrap-anywhere">{run.participantName ?? "Codex"}: {run.turn.error}</span>
       <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
         setBusy(true)
-        setReconcileError(undefined)
-        try { await client.api("/reconcile", { id: run.id }) }
-        catch (error) { setReconcileError({ id: run.id, text: error instanceof Error ? error.message : String(error) }) }
-        finally { setBusy(false) }
+        try { await client.api("/reconcile", { id: run.id }) } catch (error) { toast(String(error), true) } finally { setBusy(false) }
       }}>Reconcile</Button>
-      {reconcileError?.id === run.id && <p role="alert" className="basis-full wrap-anywhere text-xs text-destructive">{reconcileError.text}</p>}
     </div>)}
     {approvals.map(approval => <div key={approval.id} hidden={approval.id !== currentApproval} tabIndex={-1}
       ref={node => {

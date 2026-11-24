@@ -2,7 +2,7 @@
 
 The project sidebar expands projects independently of the active chat. Select a chat to open it, or use the project menu to delete a project and its saved Helios chats after confirmation. New session uses Command+N on macOS and Control+N elsewhere. The new-session heading shows the current project and lets you select another project for the draft.
 
-[`index.ts`](index.ts) exposes session list and menu controls, types, and helpers. [`workspaceState.ts`](workspaceState.ts) defines how projects, drafts, chat tabs, and workbench tabs are updated and restored. The workbench restores existing tabs after a close and persists the empty state after the last tab closes, which hides the right sidebar. [Workbench parent selection](workbenchParent.ts) opens delegated chats beside their parent using the saved delegation receipt.
+[`index.ts`](index.ts) exposes session list and menu controls, types, and helpers. [`workspaceState.ts`](workspaceState.ts) defines how projects, drafts, chat tabs, and workbench tabs are updated and restored. [Workbench parent selection](workbenchParent.ts) opens delegated chats beside their parent using the saved delegation receipt.
 
 Archived chats are grouped at the bottom of the sidebar. Temporary chat expiry is tracked on the creating desktop and checked again on reopen. Running, queued, or unresolved delegated work keeps the parent chat available. Its expiry is cleared after the workspace saves the deletion.
 

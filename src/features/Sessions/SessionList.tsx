@@ -8,16 +8,12 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { projectName, recentSessions, sessionStatus } from "./workspaceState"
 import type { Project, Session } from "./workspaceState"
 
-const clockTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", hour12: true })
-
-export function SessionTime({ timestamp, trailing = false, absolute = false }: { timestamp?: number; trailing?: boolean; absolute?: boolean }) {
+export function SessionTime({ timestamp, trailing = false }: { timestamp?: number; trailing?: boolean }) {
   if (timestamp == null || !Number.isFinite(timestamp)) return null
-  const date = new Date(timestamp)
-  if (Number.isNaN(date.getTime())) return null
-  if (absolute) return <time className="session-time" dateTime={date.toISOString()} title={date.toLocaleString()}>{clockTime.format(date)}</time>
-
   const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000))
   const age = minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return null
   return <time className="session-time" dateTime={date.toISOString()}>{age}{trailing && age !== "Now" ? " ago" : ""}</time>
 }
 
