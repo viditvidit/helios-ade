@@ -1,3 +1,5 @@
+import { WorkspaceMenu } from "@/components/WorkspaceMenu"
+import { TitleBar } from "@/components/TitleBar"
 import {
   ArrowRight01Icon, MessageMultiple01Icon, SidebarLeftIcon, SidebarRightIcon,
 } from "@hugeicons/core-free-icons"
@@ -5,7 +7,7 @@ import type { Ref } from "react"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
 import type { WorkingTree } from "@/features/Workbench"
-import { TitlebarBrand } from "@/components/HeliosMark"
+import { TitlebarBrand } from "@/components/Brand/HeliosMark"
 import { IconButton } from "@/components/IconButton"
 import { FadingText } from "@/components/FadingText"
 import { projectName } from "@/features/Sessions"
@@ -32,37 +34,36 @@ export function Titlebar({ newSession, project, session, trees, processing, load
   const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
   const title = chat?.title ?? (session ? "New session" : project ? "Sessions" : "Workspace")
 
-  return <header className="titlebar app-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
-    <div className="titlebar-start" data-tauri-drag-region={nativeOverlay || undefined}>
-      <IconButton label={sidebar ? "Hide project sidebar" : "Show project sidebar"} onClick={toggleSidebar}>
+  return <TitleBar nativeOverlay={nativeOverlay} start={<>
+      <IconButton className="shrink-0 rounded-md" label={sidebar ? "Hide project sidebar" : "Show project sidebar"} onClick={toggleSidebar}>
         <Icon icon={SidebarLeftIcon} />
       </IconButton>
-      <div className="workspace-location" data-tauri-drag-region={nativeOverlay || undefined}>
+      <div className="flex min-w-0 items-center gap-1.5" data-tauri-drag-region={nativeOverlay || undefined}>
         {project && <>
-          <button type="button" className="titlebar-project-name" onClick={newSession} title={`New session in ${projectName(project)}`}>{projectName(project)}</button>
-          <Icon icon={ArrowRight01Icon} size={14} />
+          <button type="button" className="max-w-[calc(100%-26px)] shrink-0 cursor-pointer wrap-anywhere font-medium hover:underline focus-visible:underline" onClick={newSession} title={`New session in ${projectName(project)}`}>{projectName(project)}</button>
+          <Icon icon={ArrowRight01Icon} size={14} className="shrink-0 text-muted-foreground" />
         </>}
-        <FadingText className="titlebar-chat-title" aria-current={chat ? "page" : undefined}>{title}</FadingText>
+        <FadingText className="max-w-[36ch] text-muted-foreground" aria-current={chat ? "page" : undefined}>{title}</FadingText>
       </div>
-    </div>
+    </>}>
     <TitlebarBrand nativeOverlay={nativeOverlay} loading={loading || processing || trees.some(tree => tree.busy)} />
-    <div className="titlebar-actions">
+    <div className="flex min-w-0 items-center justify-end gap-1">
       {sideChats.length > 0 && <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild>
-          <IconButton label="Side chats" title="Side chats"><Icon icon={MessageMultiple01Icon} /></IconButton>
+          <IconButton className="shrink-0 rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" label="Side chats" title="Side chats"><Icon icon={MessageMultiple01Icon} /></IconButton>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
-          <DropdownMenu.Content className="workspace-menu" data-slot="workspace-menu" align="end" sideOffset={5}>
+          <WorkspaceMenu align="end" sideOffset={5}>
             <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Side chats</DropdownMenu.Label>
             {sideChats.map(chat => <DropdownMenu.Item key={chat.id} onSelect={() => openSideChat(chat.id)}>
               <span className="truncate" title={chat.title}>{chat.title}</span>
             </DropdownMenu.Item>)}
-          </DropdownMenu.Content>
+          </WorkspaceMenu>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>}
       {session &&
-        <IconButton ref={sidePaneToggleRef} label="Toggle right sidebar" aria-pressed={sidePane} onClick={toggleSidePane}><Icon icon={SidebarRightIcon} /></IconButton>
+        <IconButton className="shrink-0 rounded-md aria-[pressed=false]:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" ref={sidePaneToggleRef} label="Toggle right sidebar" aria-pressed={sidePane} onClick={toggleSidePane}><Icon icon={SidebarRightIcon} /></IconButton>
       }
     </div>
-  </header>
+  </TitleBar>
 }

@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, type PointerEvent
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { SessionTime, sideChatParent, type Project, type Session } from "@/features/Sessions"
-import { localWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { localWorkspaceAccess } from "@/features/Hub"
 import type { GitQuery } from "./useChatGitStatus"
 import { ChatGitRows } from "./ChatGitRows"
 import { participantLabel } from "@/shared/runtime"
@@ -110,19 +110,19 @@ export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenCh
         if (!containsTarget(event.relatedTarget) && !row.current?.matches(":hover") && !card.current?.matches(":hover")) onOpenChange(false)
       }}>{children}</HoverCard.Trigger>
     <HoverCard.Portal><HoverCard.Content ref={card} onPointerEnter={enter} onPointerLeave={leave}
-      side="right" align="start" sideOffset={8} className="chat-hover-card z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
+      side="right" align="start" sideOffset={8} className="before:pointer-events-auto before:absolute before:inset-y-0 before:w-2.5 before:content-[''] data-[side=right]:before:right-full data-[side=left]:before:left-full in-[body:has([data-slot=thread-menu][data-state=open])]:invisible z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
       <div className="grid max-h-[min(24rem,var(--radix-hover-card-content-available-height))] min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="chat-hover-title min-w-0 flex-1 overflow-hidden whitespace-nowrap">{session.title}</span>
+          <span className="[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] min-w-0 flex-1 overflow-hidden whitespace-nowrap">{session.title}</span>
           {device && <span title={device} aria-label={device} role="img"><DeviceIcon kind={device === "This computer" ? "laptop" : "computer"} /></span>}
           <SessionTime timestamp={session.updatedAt ?? lastTurn?.startedAt} />
         </div>
-        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 [&_a]:truncate text-muted-foreground [&>div:not(.chat-git-rows)]:flex [&>div]:items-center [&>div]:gap-2 [&_svg]:shrink-0">
-          {(provider || device) && <div>
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-muted-foreground">
+          {(provider || device) && <div className="flex min-w-0 items-center gap-2">
             {provider && <AgentIcon agent={provider} size={16} />}
             <span className="truncate">{[run?.model ?? (provider && participantLabel(undefined, provider)), device].filter(Boolean).join(" · ")}</span>
           </div>}
-          <div className="chat-git-rows">{gitRows}</div>
+          <div className="grid min-w-0 gap-1 empty:hidden">{gitRows}</div>
         </div>
       </div>
     </HoverCard.Content></HoverCard.Portal>
