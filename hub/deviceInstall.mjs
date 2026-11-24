@@ -86,6 +86,7 @@ try {
     child.unref(); await log.close()
     for (let n = 0; n < 450; n++) {
       await new Promise(r => setTimeout(r, 100))
+      if (child.exitCode !== null || child.signalCode !== null) break
       config = JSON.parse(await readFile(join(root, 'connection.json'), 'utf8'))
       if (!config.port) continue
       try { health = await request('/device/health'); break } catch {}

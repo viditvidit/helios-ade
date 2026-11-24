@@ -30,4 +30,6 @@ Local Git mutations use the hub when connected so they share checkout locks with
 
 The model catalog loads independently of saved chats. The composer checks model availability after the hub returns its first compatible catalog.
 
+[UpdateSettings](UpdateSettings.tsx) offers **Recover runtime** for paired devices with an unavailable service. Recovery uses the regular runtime installer, which checks the device over SSH before replacing a release.
+
 [HubUsage](usage.ts) prefetches quota data after the first catalog request and keeps it in memory for the connection. Catalog updates reconcile connected accounts while preserving unchanged quotas and checking newly available accounts. The runtime client queues a check for the responding account when a run completes. Results update the cache in the background, and Settings reads the same snapshot across tab switches.

@@ -56,9 +56,10 @@ export function UpdateSettings({ client, controls }: { client: HubClient; contro
       const detection = device?.detection
       const deviceCheck = devices.checks?.find(check => check.hostId === id)
       const pending = deviceCheck?.state === "checking"
-      const blockers = device?.updateBlockers?.join(" ")
+      const recover = Boolean(devices.expectedCatalogVersion && device && !online && runtime !== "newer")
+      const blockers = online ? device?.updateBlockers?.join(" ") : undefined
       const canStop = Boolean(blockers && device?.canStopForUpdate !== false)
-      const disabled = Boolean(busy || pending || !online || (blockers && !canStop))
+      const disabled = Boolean(busy || pending || (blockers && !canStop))
       function update(kind: Update["kind"]) {
         const target = { id, name, kind }
         if (canStop) setConfirmation(target)
@@ -75,7 +76,7 @@ export function UpdateSettings({ client, controls }: { client: HubClient; contro
         <div className="settings-card divide-y divide-border">
           {local ? <SettingRow title="Helios desktop and hub" description="Updated together through your local build.">{null}</SettingRow> :
             <SettingRow title="Helios device runtime" description={runtimeStatus}>
-              {online && runtime === "available" && <Button size="sm" disabled={disabled} onClick={() => update("runtime")}>{busy === id + "/runtime" ? "Updating…" : canStop ? "Stop processes and update…" : "Update runtime"}</Button>}
+              {(recover || (online && runtime === "available")) && <Button size="sm" disabled={disabled} onClick={() => update("runtime")}>{busy === id + "/runtime" ? "Updating…" : recover ? "Recover runtime" : canStop ? "Stop processes and update…" : "Update runtime"}</Button>}
             </SettingRow>}
           {!local && detection && <SettingRow title="Codex" description={online ? [detection.codexVersion && `Installed ${detection.codexVersion}`, detection.codexUpdate && `Available ${detection.codexUpdate}`].filter(Boolean).join(" · ") || detection.error || "Version unavailable" : "Device unavailable"}>
             {online && detection.codexUpdate && <Button size="sm" variant="outline" disabled={disabled || runtime !== "current"} onClick={() => update("codex")}>{busy === id + "/codex" ? "Updating…" : canStop ? "Stop processes and update…" : "Install " + detection.codexUpdate}</Button>}
