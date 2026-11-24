@@ -14,6 +14,10 @@ const lock = join(root, 'install.lock')
 await mkdir(lock).catch(() => { throw new Error('Device setup is already running. If interrupted, inspect the retained install.lock before removing it.') })
 try {
   if (createHash('sha256').update(JSON.stringify(input.files)).digest('hex') !== input.release) throw new Error('Device package hash mismatch')
+  const validPath = /^(?:package\.json|(?:hub|src\/shared)\/[\w.-]+|node_modules\/diff\/(?:package\.json|LICENSE|libesm\/(?:[\w-]+\/)*[\w-]+\.js))$/
+  for (const path of Object.keys(input.files)) {
+    if (!validPath.test(path) || path.endsWith('/.') || path.endsWith('/..')) throw new Error('Invalid package path')
+  }
   let config
   try { config = JSON.parse(await readFile(join(root, 'connection.json'), 'utf8')) } catch (e) { if (e.code !== 'ENOENT') throw e }
   const request = async (path, body) => {
@@ -67,7 +71,6 @@ try {
   if (!health) {
     const release = join(root, 'releases', input.release)
     for (const [path, content] of Object.entries(input.files)) {
-      if (!/^(hub|src\/shared)\/[\w.-]+$/.test(path) && path !== 'package.json') throw new Error('Invalid package path')
       const file = join(release, path)
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
       await writeFile(file, content, { mode: 0o600 })
