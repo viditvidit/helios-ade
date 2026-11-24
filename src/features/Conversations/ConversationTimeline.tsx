@@ -1,3 +1,4 @@
+import { effortLabel } from "@/components/ReasoningEffortSlider"
 import { participantLabel } from "@/shared/runtime"
 import { Fragment, memo, useContext, useMemo } from "react"
 import { AlertCircleIcon, CommandLineIcon, HelpCircleIcon } from "@hugeicons/core-free-icons"
@@ -89,13 +90,14 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   </Message>
 })
 
-export function ConversationTimeline({ turns, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, agent = "codex", monochrome = false }: { turns: Turn[]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string) => void; readAttachment?: WorkspaceRunner["readAttachment"]; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
+export function ConversationTimeline({ turns, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, agent = "codex", monochrome = false }: { turns: Turn[]; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string) => void; readAttachment?: WorkspaceRunner["readAttachment"]; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
   return (
     <section aria-label="Conversation" className="thread-messages">
       {turns.map((turn, index) => {
         const active = turn.runState ? ["starting", "running"].includes(turn.runState) : running && index === turns.length - 1
         const request = approvalActivity?.approval.runId === turn.id ? approvalActivity : undefined
         const waiting = request && !request.sending
+        const model = models?.find(entry => entry.id === turn.modelId)?.name ?? turn.modelId?.replace(/^[^/]+\//, "")
         const hasResponse = turn.parts.length > 0 || active || request || turn.stopped || turn.error
         return <Fragment key={turn.id}>
           {turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {index > 0 && <AgentIcon agent={turns[index - 1].providerKind ?? "codex"} size={12} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
@@ -104,7 +106,9 @@ export function ConversationTimeline({ turns, running, approvalActivity, sourceC
           {editFrom && <div className="flex justify-end"><Button size="xs" variant="ghost" onClick={() => editFrom(turn.id)}>Edit from here</Button></div>}
           {hasResponse && <Message>
             <MessageContent>
-              <div className="agent-identity">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span>{participantLabel(turn.participantName, turn.providerKind)}</span><SessionTime timestamp={turn.startedAt} trailing /></div>
+              <div className="agent-identity">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantLabel(turn.participantName, turn.providerKind)}</span>
+                {model && <span className="truncate text-xs">{model}{turn.reasoningEffort && ` · ${effortLabel(turn.reasoningEffort)}`}</span>}
+              </span><SessionTime timestamp={turn.startedAt} trailing /></div>
               {!!turn.steers?.length && <ul className="space-y-1 rounded-md border p-2 text-xs">
                 {turn.steers.map(steer => <li key={steer.id}><span className="font-medium">{steer.state === "accepted" ? "Live follow-up" : steer.state === "sending" ? "Sending follow-up" : "Follow-up delivery uncertain"}</span><p className="whitespace-pre-wrap wrap-anywhere">{steer.prompt}</p></li>)}
               </ul>}

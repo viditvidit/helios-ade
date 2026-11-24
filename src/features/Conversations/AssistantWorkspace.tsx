@@ -324,7 +324,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
-        <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
+        <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline models={runner?.models} turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
           planDecision={canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}

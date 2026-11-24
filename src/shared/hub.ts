@@ -1,7 +1,7 @@
 import { codexPermissions, type Change, type CodexPermission, type Mode, type TranscriptPart } from "./runner.ts"
 import { validateChatAttachments, type ChatAttachment } from "./chatAttachments.ts"
 
-export type SavedTurn = { steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; startedAt?: number; error?: string; stopped?: true }
+export type SavedTurn = { modelId?: string; reasoningEffort?: string; steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; startedAt?: number; error?: string; stopped?: true }
 export type SavedThread = { agentMode?: string; permission?: CodexPermission; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type ProjectFolder = { hostId: string; directory: string }
 export type ProjectFolderListing = { directory: string; folders: string[]; truncated: boolean }
@@ -82,7 +82,7 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
       for (const input of array(t.turns)) {
         const turn = object(input); id(turn.id); string(turn.prompt); timestamp(turn.startedAt)
         if (turn.attachments !== undefined) validateChatAttachments(turn.attachments)
-        for (const key of ["participantId", "participantName", "handoffFrom"]) if (turn[key] !== undefined) string(turn[key])
+        for (const key of ["participantId", "participantName", "handoffFrom", "modelId", "reasoningEffort"]) if (turn[key] !== undefined) string(turn[key])
         if (turn.contextStatus !== undefined && !["preparing", "ready", "delivered"].includes(String(turn.contextStatus))) throw new Error("Invalid context status")
         if (turn.error !== undefined) string(turn.error)
         if (turn.stopped !== undefined && turn.stopped !== true) throw new Error("Invalid stopped state")
