@@ -57,7 +57,7 @@ export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boo
   }, [prs.data])
   const branch = data?.branch
   const detached = data?.detached
-  const label = detached ? `Detached HEAD${branch ? " · " + branch : ""}` : branch ?? trees[0]?.data?.branch ?? "Git"
+  const label = detached ? `Detached HEAD${branch ? " · " + branch : ""}` : branch ?? "Git"
   const branchGroups = [
     { title: "Local", names: branches.data?.local ?? [], remote: false },
     { title: "Remote", names: branches.data?.remote ?? [], remote: true },
@@ -110,11 +110,11 @@ export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boo
   async function createBranch() {
     if (!offerCreate || busy || running) return
     setNotice("")
-    if (await selected?.act({ kind: "createBranch", name })) setQuery("")
+    if (await selected?.act({ kind: "createBranch", name })) setOpen(false)
   }
 
   async function switchBranch(name: string, remote: boolean) {
-    if (await selected?.act({ kind: "switchBranch", name, remote })) setQuery("")
+    if (await selected?.act({ kind: "switchBranch", name, remote })) setOpen(false)
   }
 
   return <Popover.Root open={open} onOpenChange={(next) => {
@@ -133,7 +133,7 @@ export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boo
       </Button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content side="top" align="start" sideOffset={5} className="git-menu" data-slot="git-menu" aria-label="Git"
+      <Popover.Content align="end" sideOffset={5} className="git-menu" data-slot="git-menu" aria-label="Git"
         onEscapeKeyDown={(event) => {
           if (!form) return
           event.preventDefault()
@@ -199,11 +199,11 @@ export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boo
         </Command>
         {running && <p className="git-menu-note">Branch changes are paused while a session runs.</p>}
         <div className="git-menu-footer" role="group" aria-label="Git actions">
-          {data?.has_staged && <Button type="button" variant="ghost" size="xs" data-action="commit" disabled={busy}
+          <Button type="button" variant="ghost" size="xs" data-action="commit" disabled={busy || !data?.has_staged}
             aria-label="Commit staged changes" aria-expanded={commitOpen} aria-controls={commitOpen ? formId : undefined}
             onClick={() => commitOpen ? closeForm() : openForm({ kind: "commit" })}>
             <Icon icon={GitCommitHorizontalIcon} size={15} />Commit
-          </Button>}
+          </Button>
           {remoteActions.map(({ kind, label, icon, success }) => <Button key={kind} type="button" variant="ghost" size="xs" data-action={kind}
             disabled={busy || !branches.data?.has_remote || (kind !== "fetch" && (detached || !branch)) || (kind === "pull" && running)}
             onClick={async () => {
@@ -211,7 +211,7 @@ export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boo
               if (await selected?.act({ kind })) setNotice(success)
             }}><Icon icon={icon} size={15} />{label}</Button>)}
         </div>
-        {form && (!commitOpen || data?.has_staged) && <form key={form.kind === "commit" ? form.kind : `${form.kind}:${form.name}`} id={formId} className="git-menu-form" onSubmit={(event) => {
+        {form && <form key={form.kind === "commit" ? form.kind : `${form.kind}:${form.name}`} id={formId} className="git-menu-form" onSubmit={(event) => {
           event.preventDefault()
           void submitForm()
         }}>
@@ -227,7 +227,6 @@ export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boo
             <Button size="xs" type="submit" disabled={formDisabled}>{commitOpen ? "Commit staged" : "Rename branch"}</Button>
           </>}
         </form>}
-        {selected.actionError && <p className="git-menu-note whitespace-pre-line" role="alert">{selected.actionError}</p>}
         {(busy || notice) && <p className="git-menu-note" role="status">{busy ? "Running Git…" : notice}</p>}
         </>}
       </Popover.Content>

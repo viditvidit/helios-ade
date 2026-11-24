@@ -5,6 +5,7 @@ import { FadingText } from "@/components/FadingText"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
+import { useToast } from "@/components/ui/toast"
 import type { DelegationAccess, DelegationAction, DelegationView } from "@/shared/delegation"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { participantLabel } from "@/shared/runtime"
@@ -32,13 +33,12 @@ export function DelegationResults({ access, tasks, open, models, computerName }:
   models: WorkspaceRunner["models"]
   computerName?: (id: string) => string | undefined
 }) {
+  const toast = useToast()
   const [busy, setBusy] = useState<string>()
-  const [actionError, setActionError] = useState<{ id: string; text: string }>()
   async function act(id: string, action: DelegationAction) {
     setBusy(id)
-    setActionError(undefined)
     try { await access.action(id, action) }
-    catch (error) { setActionError({ id, text: error instanceof Error ? error.message : String(error) }) }
+    catch (error) { toast(error instanceof Error ? error.message : String(error), true) }
     finally { setBusy(undefined) }
   }
   return tasks.map(task => {
@@ -72,7 +72,6 @@ export function DelegationResults({ access, tasks, open, models, computerName }:
         </span>}
       </div>
       {task.error && <p className="px-3 pb-2 text-xs text-destructive">{task.error}</p>}
-      {actionError?.id === task.id && <p role="alert" className="px-3 pb-2 text-xs text-destructive">{actionError.text}</p>}
       {task.continuation === "held" && <p className="px-3 pb-2 text-xs text-muted-foreground">{task.continuationError ?? "Parent follow-up is held."}</p>}
       {(task.state === "uncertain" || task.continuation === "held") && <div className="flex flex-wrap gap-2 px-2 pb-1">
         {task.state === "uncertain" && <Button size="xs" variant="outline" disabled={!!busy} onClick={() => void act(task.id, "reconcile")}>Reconcile</Button>}
