@@ -53,7 +53,7 @@ export interface WorkspaceRunner {
   modelCatalogReady?: boolean
   models?: readonly Model[]
   run(
-    request: { computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; replacesTurnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
+    request: { computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }

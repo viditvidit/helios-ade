@@ -45,9 +45,9 @@ For the login example, a good first Codex message is “Apply Cursor's fix to to
 | Codex **Build · Auto (sandboxed)** | Allows workspace edits. Actions requiring escalation are denied without an approval prompt. |
 | Codex **Build · Full access** | Runs with the agent account's file and network access without the workspace sandbox. |
 | Cursor and Antigravity native modes | Use the modes and permissions advertised by the connected CLI. They hold the workspace write lock even when the label describes planning or questions. |
-| **Reasoning effort** and **Fast** | Appear when supported by the selected model. |
+| **Reasoning effort** and **Fast** | Appear when supported by the selected model. An unsupported composer command gives feedback in a toast. |
 
-Cursor and Antigravity show provider-supplied labels such as **Plan · Native** when those modes are advertised. Read the in-chat approval or question to see what the agent needs. For example, Cursor can pause for a plan decision and continue on the original run when you respond. Composer command feedback appears inline. Pending requests remain in the conversation.
+Cursor and Antigravity show provider-supplied labels such as **Plan · Native** when those modes are advertised. Read the in-chat approval or question to see what the agent needs. For example, Cursor can pause for a plan decision and continue on the original run when you respond. A toast reports brief feedback such as an unsupported `/fast` command. Pending requests remain in the conversation.
 
 Type `@` to find project files, folders, and other computers. Type `/` at the start of the prompt for commands and enabled Codex skills. Type `/` inside a prompt to toggle Codex Fast or Plan when available, add a Codex skill, or choose an advertised Cursor or Antigravity shortcut. Enter `/side` to start a side chat. Commands and file attachments depend on the agent and route. [Composer reference](../../src/features/Conversations/README.md)
 
@@ -59,9 +59,9 @@ Send a message while a turn is running to queue it for that turn’s participant
 
 For example, while an agent repairs login, queue “Summarize the files you changed and any remaining edge cases.” If you choose **Stop**, the follow-up becomes **Held**. Use **Resume** when you are ready to send it to its saved target, or use the delete icon to remove it. Failed and uncertain turns can also leave a follow-up held. A model selected later in the composer does not change a queued message's target. [Run recovery](../operations/hub-and-recovery.md#recover-a-run)
 
-## Edit a sent message
+## Edit from here
 
-In an idle managed chat, click the pencil on a user message. Edit it in the bubble and choose **Save and resend**. Helios keeps the earlier messages and replaces the conversation from the edited prompt onward. The selected agent starts a fresh native session with the earlier messages as context. Files and Git state stay as they are.
+In an idle managed Cursor or Antigravity chat, use **Edit from here** on an earlier user message. Helios opens a new chat, copies the turns before that message, and puts the chosen prompt in the new composer for editing. Its first send opens a fresh native session. The original chat stays available.
 
 For example, you can try a new prompt after a design discussion while keeping the original implementation chat. The two chats still use the same project checkout when you run both there. Any edits already on disk are visible to the new chat. Inspect **Changes** first if the original turn modified files.
 

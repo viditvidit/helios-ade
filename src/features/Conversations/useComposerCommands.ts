@@ -1,3 +1,4 @@
+import { useToast } from "@/components/ui/toast"
 import type { Model, SendPrompt } from "@/shared/runner"
 import type { Session } from "@/features/Sessions"
 
@@ -11,7 +12,7 @@ const commands = [
 
 type CommandName = typeof commands[number]["name"]
 
-export function useComposerCommands({ session, model, canRun, nativeCommands, running, edit, send, setNotice }: {
+export function useComposerCommands({ session, model, canRun, nativeCommands, running, edit, send }: {
   session: Session
   model?: Model
   canRun: boolean
@@ -19,8 +20,9 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
   running: boolean
   edit: (update: Partial<Session>) => void
   send: SendPrompt
-  setNotice: (notice?: { text: string; error?: boolean }) => void
 }) {
+  const toast = useToast()
+  const setNotice = ({ text, error }: { text: string; error?: boolean }) => toast(text, error)
   const match = /^\s*\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(session.draft)
   const available = model ? commands.filter(({ name }) => {
     if (name === "fast") return model.supportsFast
@@ -40,7 +42,6 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
   }
 
   function execute(name: CommandName, args = "", draft = "") {
-    setNotice(undefined)
     const reason = unavailable(name)
     if (reason) { setNotice({ text: reason, error: true }); return }
     if (name === "compact" && args) {
@@ -56,6 +57,7 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
         }
         const fast = setting ? setting === "on" : !(session.fast ?? model?.defaultFast)
         edit({ draft, fast })
+        setNotice({ text: fast ? "Fast mode on" : "Fast mode off" })
         break
       }
       case "plan":
@@ -66,6 +68,7 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
         } else {
           const mode = session.mode === "plan" ? "build" : "plan"
           edit({ draft, mode })
+          setNotice({ text: mode === "plan" ? "Plan mode on" : "Build mode on" })
         }
         break
       case "goal":

@@ -1,4 +1,3 @@
-import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
 import { codexPermissionRequest, participantLabel } from "../src/shared/runtime.ts"
 import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivity.ts"
 import { deviceKind } from "./deviceKind.ts"
@@ -197,10 +196,7 @@ export class Runtime {
     }
     run.turn.contextStatus = run.contextStatus
     run.turn.runState = run.state
-    if (!activeRun(run.state)) {
-      this.turnDiffs.delete(run)
-      if (run.dispatched && !this.recovering) run.turn.finishedAt ??= Date.now()
-    }
+    if (!activeRun(run.state)) this.turnDiffs.delete(run)
     this.store.db.exec("BEGIN IMMEDIATE")
     try {
       if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId)
@@ -762,17 +758,6 @@ export class Runtime {
     const sideChat = deviceChat?.sideChat ?? Boolean(parentThreadId)
     const sideChatRootId = deviceChat?.rootId ?? parentThreadId ?? input.threadId
     const source = this.store.db.prepare("SELECT archive,native_id,host,home,source_directory FROM imports WHERE thread_id=?").get(input.threadId)
-    const chatRuns = [...this.runs.values()].filter(run => run.threadId === input.threadId)
-    if (input.replacesTurnId !== undefined) {
-      if (!allowFolderSwitch || assignment || operation || source || typeof input.replacesTurnId !== "string") throw new Error("Only managed chat messages can be replaced")
-      if (this.store.threadBusy(input.threadId) || this.followUps.view().some(queued => queued.threadId === input.threadId) ||
-        [...this.runs.values()].some(run => activeRun(run.state) && (run.sideChatRootId ?? run.threadId) === sideChatRootId)) {
-        throw new AdmissionBusyError("Finish active and queued work before editing a message")
-      }
-      const history = visibleConversationTurns([...this.store.orchestration.history(input.threadId), ...chatRuns.map(run => run.turn)])
-      const original = history.find(turn => turn.id === input.replacesTurnId)
-      if (!original || original.continuationOf || original.senderName || !original.prompt) throw new Error("This message is no longer editable")
-    }
     const accountId = input.modelId.split("/")[0]
     if (this.changingCodexHomes.has(accountId)) throw new AdmissionBusyError("Wait for the Codex home update to finish")
     const device = accountDevice(accountId)
@@ -830,24 +815,17 @@ export class Runtime {
     if (input.agentMode !== undefined && (!isAcp(account) || typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
     if ((operation || input.serviceTier) && !this.adapter(account.providerKind).capabilities.nativeChatOperations) throw new Error("This command is unavailable for the selected agent")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
-    // Native bindings from before an edit may contain the superseded messages.
-    const revisionStart = chatRuns.findLastIndex(run => run.turn.replacesTurnId)
-    const currentRuns = chatRuns.slice(Math.max(0, revisionStart))
-    const previousRuns = currentRuns.filter(run => run.dispatched).reverse()
-    const supersededParticipant = revisionStart >= 0 && chatRuns.some(run => run.participantId === input.participantId) &&
-      !currentRuns.some(run => run.participantId === input.participantId)
-    const participantId = input.replacesTurnId || supersededParticipant ? undefined : input.participantId
+    const previousRuns = [...this.runs.values()].filter(run => run.dispatched && run.threadId === input.threadId).reverse()
     const checkout = (run: StoredRun) => run.runtimeHostId || !run.hostId
       ? run.executionDirectory ?? realpathSync(run.request.directory) : realpathSync(run.request.directory)
-    const selectedRun = !codex && allowFolderSwitch && !operation && !delegated && participantId && input.computerId !== undefined &&
-      !this.participantWorkspace(participantId)
-      ? previousRuns.find(run => run.participantId === participantId) : undefined
+    const selectedRun = !codex && allowFolderSwitch && !operation && !delegated && input.participantId && input.computerId !== undefined &&
+      !this.participantWorkspace(input.participantId)
+      ? previousRuns.find(run => run.participantId === input.participantId) : undefined
     const switchedFolder = selectedRun && selectedRun.accountId === accountId &&
       selectedRun.hostId === execution?.hostId && selectedRun.runtimeHostId === device?.hostId && checkout(selectedRun) !== physicalDirectory
     const automaticBinding = codex && allowFolderSwitch && !assignment && !delegated &&
-      (!participantId || previousRuns.some(run => run.participantId === participantId))
-    const member = this.participants.resolve(input.threadId, automaticBinding || switchedFolder ? undefined : participantId, input.modelId, candidate => {
-      if (input.replacesTurnId || (revisionStart >= 0 && candidate.nativeId && !currentRuns.some(run => run.participantId === candidate.id))) return false
+      (!input.participantId || previousRuns.some(run => run.participantId === input.participantId))
+    const member = this.participants.resolve(input.threadId, automaticBinding || switchedFolder ? undefined : input.participantId, input.modelId, candidate => {
       if (assignment) return candidate.id === input.participantId
       if (this.participantWorkspace(candidate.id)) return false
       const previous = previousRuns.find(run => run.participantId === candidate.id)
@@ -867,10 +845,10 @@ export class Runtime {
       (source?.source_directory && source.source_directory !== physicalDirectory))) throw new Error("Select the original session’s computer, folder, and account")
     if (!assignment && this.participantWorkspace(member.id)) throw new Error("This worker has an isolated workspace. Send it an assignment from Team.")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
-    const previousMember = previousRuns[0]
+    const previousMember = [...this.runs.values()].filter(run => run.threadId === input.threadId && run.dispatched).at(-1)
     const run: StoredRun = { workspaceRoots, parentRunId: assignment?.parentRunId ?? parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, assignmentId: assignment?.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
-      turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, senderName: assignment?.senderName, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
-        ...(!input.replacesTurnId && previousMember && (previousMember.accountId !== accountId || previousMember.hostId !== execution?.hostId || !codex && previousMember.participantId !== member.id) ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
+      turn: { id: input.id, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, senderName: assignment?.senderName, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
+        ...(previousMember && (previousMember.accountId !== accountId || previousMember.hostId !== execution?.hostId || !codex && previousMember.participantId !== member.id) ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
     void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
     return this.view()
@@ -897,7 +875,7 @@ export class Runtime {
       const input: DeviceRun = { workspaceRoots: run.workspaceRoots, parentRunId: run.parentRunId, continuationOf: run.turn.continuationOf, coordinatorId: this.store.hubId, projectHostId: run.runtimeHostId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
         parentThreadId: run.sideChat ? run.sideChatRootId : undefined,
         attachmentData: run.request.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")),
-        request: { ...run.request, replacesTurnId: undefined, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
+        request: { ...run.request, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)
       const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/runs", input)
       this.acceptDevice(run.runtimeHostId, result)
@@ -1389,7 +1367,7 @@ export class Runtime {
       run.agentMode = incoming.agentMode
       if (incoming.branch && run.context) run.context.branch = incoming.branch
       run.deviceSequence = incoming.sequence; run.state = incoming.state; run.contextStatus = run.request.operation ? undefined : incoming.contextStatus
-      run.turn = { ...incoming.turn, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      run.turn = { ...incoming.turn, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
       this.persist(run)
       affected.delete(run.id)

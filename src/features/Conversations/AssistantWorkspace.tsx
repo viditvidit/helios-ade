@@ -1,8 +1,9 @@
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { antigravityPlanCommand } from "@/shared/runtime"
-import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, GitPullRequestIcon, HelpCircleIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, GitPullRequestIcon, HelpCircleIcon, PlusSignIcon, ReloadIcon, StopIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
+import { useToast } from "@/components/ui/toast"
 import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { PendingApprovals } from "@/features/Hub/pendingApprovals"
 import { MentionComputerName, MessageFiles } from "./MessageText"
@@ -43,7 +44,6 @@ type Props = {
   delegationComputerName?: (id: string) => string
   directory: string
   projectSelector?: ReactNode
-  routeControls?: ReactNode
   branch?: string
   session: Session
   runner?: WorkspaceRunner
@@ -61,22 +61,20 @@ type Props = {
   runtimeRequests?: ReactNode
   edit: (update: SessionEdit) => void
   send: SendPrompt
-  editFrom?: (turnId: string, prompt: string) => Promise<void>
+  editFrom?: (turnId: string) => void
   stop: () => void
   reviewChanges: () => void
   createSideChat?: (modelId?: string) => void
   isSideChat?: boolean
 }
 
-export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
+export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
   const approvalActivity = useContext(PendingApprovals).get(session.id)
   const waitingForApproval = approvalActivity && !approvalActivity.sending
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
-  const [selector, setSelector] = useState<"mode" | "permission" | "model">()
-  const toggleSelector = (id: NonNullable<typeof selector>) => (open: boolean) => setSelector(current => open ? id : current === id ? undefined : current)
   const sourceOnly = session.importInfo?.continuation === "history-only"
   const remoteSource = Boolean(session.importInfo?.sourceHost && session.importInfo.sourceHost !== "local")
   const lastTurn = session.turns.at(-1)
@@ -85,7 +83,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
   const { scroller, transcript, footer, atLatest, atTop, unread, latest, events } = useChatScroll(session.id, empty, reply)
   const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
-  const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
+  const toast = useToast()
   const accountOf = (modelId?: string) => modelId?.split("/")[0]
   const account = accountOf(session.modelId)
   const historyOnlyAcp = sourceOnly && session.importInfo?.providerKind !== undefined && session.importInfo.providerKind !== "codex"
@@ -114,7 +112,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const canAttach = Boolean(runner?.uploadAttachment && !historyOnlyAcp)
   const imagesAllowed = !commandModel || commandModel.providerKind === "codex" || commandModel.capabilities?.images === true
   const attachments = useComposerAttachments(files, runner?.uploadAttachment, edit, imagesAllowed)
-  const commands = useComposerCommands({ session, model: commandModel, canRun: canRun && !files.length && !attachments.busy, running, edit, send, setNotice: setComposerNotice,
+  const commands = useComposerCommands({ session, model: commandModel, canRun: canRun && !files.length && !attachments.busy, running, edit, send,
     nativeCommands: Boolean(commandModel?.capabilities?.nativeChatOperations) })
   const [steering, setSteering] = useState(false)
   const form = useRef<HTMLFormElement>(null)
@@ -165,11 +163,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   function sendLive() {
     const draft = session.draft
     if (!maySteer || steering || !draft.trim() || !lastTurn || !runner?.steer) return
-    setComposerNotice(undefined)
     setSteering(true)
     void runner.steer({ id: crypto.randomUUID(), runId: lastTurn.id, prompt: draft.trim() }).then(() => {
       edit(current => current.draft === draft ? { draft: "" } : {})
-    }, error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })).finally(() => setSteering(false))
+    }, error => toast(String(error), true)).finally(() => setSteering(false))
   }
 
   function submit() {
@@ -183,7 +180,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       const draft = session.draft
       setSteering(true)
       void runner.queueFollowUp(crypto.randomUUID(), lastTurn.id, prompt.trim()).then(() => edit(current => current.draft === draft ? { draft: "" } : {}),
-        error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })).finally(() => setSteering(false))
+        error => toast(String(error), true)).finally(() => setSteering(false))
     }
   }
 
@@ -203,6 +200,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   </div> : <div className="composer-position">
     {runtimeRequests}
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
+    {runner?.team && <TeamPanel access={runner.team} threadId={session.id} />}
     <QueuedFollowUps items={queued ? [{ id: queued.afterTurn, prompt: queued.prompt, state: localQueueHeld ? "held" : "waiting" }] : []}
       resumeLabel="Restore" change={async input => {
         if (!queued || input.id !== queued.afterTurn) throw new Error("This follow-up is no longer queued")
@@ -212,10 +210,6 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         } else if (input.action === "edit") edit({ queued: { ...queued, prompt: nativeCommandPrompt(input.prompt).trim() } })
         else edit({ queued: undefined })
       }} />
-    {(routeControls || runner?.team) && <div className="composer-shelf">
-      {routeControls && <div className="composer-route-dock" onPointerDownCapture={() => setSelector(undefined)} role="group" aria-label="Execution computer and branch">{routeControls}</div>}
-      {runner?.team && <TeamPanel access={runner.team} threadId={session.id} />}
-    </div>}
     <div className="chat-composer">
       <form ref={form} aria-label="Prompt composer" onDragEnter={event => {
         if (!event.dataTransfer.types.includes("Files")) return
@@ -239,7 +233,6 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       }} onSubmit={(event) => {
         event.preventDefault()
         if (steering || attachments.busy || attachmentBlock) return
-        setComposerNotice(undefined)
         if (submitSide) sideCommand?.select()
         else if (commands.submit) commands.submit()
         else submit()
@@ -250,8 +243,6 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         }} />
         <ChatAttachments files={files} read={runner?.readAttachment} remove={attachments.remove} />
         {attachments.error && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{attachments.error}</p>}
-        {composerNotice && <p role={composerNotice.error ? "alert" : "status"} className={composerNotice.error
-          ? "px-3 pt-2 text-xs text-destructive" : "px-3 pt-2 text-xs text-muted-foreground"}>{composerNotice.text}</p>}
         {(attachments.busy || attachmentBlock) && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">
           {attachments.busy ? "Preparing attachments…" : attachmentBlock}
         </p>}
@@ -262,7 +253,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" : "Send a follow-up…"}
           value={session.draft} readOnly={steering}
           onPasteFiles={canAttach ? incoming => { void attachments.add(incoming, true) } : undefined}
-          change={draft => { setComposerNotice(undefined); edit({ draft }) }}
+          change={draft => edit({ draft })}
           onKeyDown={(event) => {
             const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
             if (event.key !== "Enter" || event.shiftKey || event.altKey || composing) return
@@ -275,23 +266,23 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         <InputGroupAddon align="block-end" className="composer-toolbar" role="group" aria-label="Prompt controls">
           <InputGroupButton type="button" className="composer-attach" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
             aria-label="Attach files" onClick={() => picker.current?.click()}><Icon icon={PlusSignIcon} /></InputGroupButton>
-          {native ? nativeModes.length > 0 && <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={agentMode} disabled={running}
+          {native ? nativeModes.length > 0 && <Select value={agentMode} disabled={running}
             onValueChange={value => edit({ mode: "build", agentMode: value })}>
             <SelectTrigger size="sm" className="composer-select" aria-label="Native mode and permissions"><SelectValue /></SelectTrigger>
-            <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup>
+            <SelectContent position="popper" className="[&_[data-slot=select-item]]:rounded-full"><SelectGroup>
               {nativeModes.map(mode => <SelectItem key={mode.id} value={mode.id}>{mode.name}</SelectItem>)}
             </SelectGroup>
             </SelectContent>
-          </Select> : <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={commandModel ? session.mode : ""} disabled={running || !commandModel} onValueChange={mode => edit({ mode: mode as Mode, agentMode: undefined })}>
+          </Select> : <Select value={commandModel ? session.mode : ""} disabled={running || !commandModel} onValueChange={mode => edit({ mode: mode as Mode, agentMode: undefined })}>
             <SelectTrigger size="sm" className="composer-select" aria-label="Agent mode"><SelectValue placeholder="Mode" /></SelectTrigger>
-            <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
+            <SelectContent position="popper" className="[&_[data-slot=select-item]]:rounded-full"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>}
-          {!native && <Select open={selector === "permission"} onOpenChange={toggleSelector("permission")} value={commandModel ? session.mode === "plan" ? "ask" : session.permission ?? "ask" : ""} disabled={running || session.mode === "plan" || !commandModel}
+          {!native && <Select value={commandModel ? session.mode === "plan" ? "ask" : session.permission ?? "ask" : ""} disabled={running || session.mode === "plan" || !commandModel}
             onValueChange={permission => edit({ permission: permission as CodexPermission })}>
             <SelectTrigger size="sm" className="composer-select" aria-label="Codex permissions" aria-description={commandModel && session.mode === "plan" ? "Read-only Plan uses Ask permissions" : undefined}>
               <SelectValue placeholder="Permissions" />
             </SelectTrigger>
-            <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup>
+            <SelectContent position="popper" className="[&_[data-slot=select-item]]:rounded-full"><SelectGroup>
               <SelectItem value="ask" aria-description="Use workspace access and ask before going outside it">Ask</SelectItem>
               {commandModel?.capabilities?.autoReview && <SelectItem value="auto-review" aria-description="Let Codex review escalation requests">Auto-review</SelectItem>}
               <SelectItem value="auto" aria-description="Use workspace access without prompting for escalation">Auto (sandboxed)</SelectItem>
@@ -300,14 +291,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
           {maySteer && !submitSide && session.draft.trim() && <Button size="xs" type="button" variant="ghost" disabled={steering} onClick={sendLive}>Send live</Button>}
-          <ModelPicker expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel} disabled={running}
+          <ModelPicker usage={runner?.usage} inline models={models} model={memberModel} disabled={running}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
           {(!running || canSubmit) && <InputGroupButton className="composer-action" size="icon-sm" variant={running ? "secondary" : "default"} type="submit" disabled={!canSubmit}
             aria-label={canQueue && !submitSide && !commands.submit ? "Send follow-up" : "Send prompt"}
             aria-description={!runner ? "Runner disconnected" : undefined}><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
-          {!running && lastTurn?.stopped && canRun && <Button type="button" size="xs" variant="ghost" onClick={() => void send("Continue the interrupted response from where you left off.", undefined, undefined, true)}>Resume</Button>}
-          {running && <InputGroupButton className="composer-action" size="icon-sm" variant="default" aria-label="Pause response" title="Interrupt the current turn" onClick={stop}><Icon icon={PauseIcon} /></InputGroupButton>}
+          {running && <InputGroupButton className="composer-action" size="icon-sm" variant="default" aria-label="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>}
         </InputGroupAddon>
       </form>
     </div>
@@ -327,7 +317,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <div className="conversation-scroll" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="conversation-content" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
-        <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline models={runner?.models} turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
+        <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline models={runner?.models} turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
           readPatch={runner?.readTurnPatch} delegations={childTasks} delegationsFor={id => {
             const tasks = childTasks.filter(task => task.parentRunId === id)
             return tasks.length && openDelegation && runner?.delegations ? <DelegationResults tasks={tasks} access={runner.delegations}

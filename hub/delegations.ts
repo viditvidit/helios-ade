@@ -146,7 +146,7 @@ export class Delegations {
     const child = { id: childId, title: input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode, turns: [], files: [], updatedAt: Date.now() }
     const task: Delegation = {
       id: childId, digest, parentThreadId: input.threadId, parentRunId: parent.id,
-      parent: { ...parent.request, replacesTurnId: undefined, id: delegationContinuationId(childId), participantId: parent.participantId, computerId: parent.runtimeHostId ?? "local", operation: undefined },
+      parent: { ...parent.request, id: delegationContinuationId(childId), participantId: parent.participantId, computerId: parent.runtimeHostId ?? "local", operation: undefined },
       parentDirectory: parent.executionDirectory ?? realpathSync(parent.request.directory),
       child, projectDirectory, computerId, checkout, projectFolder: input.projectFolder, directory: checkout, worktree: Boolean(input.worktree), state: "queued",
       target: { id: childId, threadId: childId, computerId, projectFolder: input.projectFolder, directory: projectDirectory, modelId, prompt: input.prompt.trim(), mode },
