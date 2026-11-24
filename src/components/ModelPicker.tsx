@@ -29,17 +29,13 @@ type Props = {
   choose: (model?: string) => void
   label?: string
   inline?: boolean
-  expanded?: boolean
-  onExpandedChange?: (open: boolean) => void
   effort?: { preferred?: string; choose: (effort?: string) => void }
   fast?: boolean
   onAgentSettings?: () => void
 }
 
-export function ModelPicker({ usage, models, model, disabled, choose, label = "Model", inline = false, effort, fast, onAgentSettings, expanded, onExpandedChange }: Props) {
-  const [localOpen, setLocalOpen] = useState(false)
-  const open = expanded ?? localOpen
-  const setOpen = onExpandedChange ?? setLocalOpen
+export function ModelPicker({ usage, models, model, disabled, choose, label = "Model", inline = false, effort, fast, onAgentSettings }: Props) {
+  const [open, setOpen] = useState(false)
   const [accountTab, setAccountTab] = useState<string>()
   const usageAccounts = useSyncExternalStore(usage?.subscribe ?? noSubscription, usage?.getSnapshot ?? noSnapshot)?.accounts
   const identities = new Map(usageAccounts?.map(account => [account.id, account.accountKey]))
@@ -97,8 +93,8 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content side="top" align={inline ? "end" : "start"} sideOffset={8} collisionPadding={12} aria-label="Choose a model"
-        className="z-50 grid w-[23rem] max-w-[calc(100vw-1.5rem)] grid-cols-[3.5rem_minmax(0,1fr)] max-h-(--radix-popover-content-available-height) overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none">
-        <nav aria-label="Agent accounts" className="flex min-h-0 flex-col items-center justify-center-safe gap-1 overflow-y-auto overscroll-contain border-r bg-muted/45 p-1">
+        className="z-50 grid w-[23rem] max-w-[calc(100vw-1.5rem)] grid-cols-[5.5rem_minmax(0,1fr)] max-h-(--radix-popover-content-available-height) overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none">
+        <nav aria-label="Agent accounts" className="flex min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain border-r bg-muted/45 p-1">
           {tabs.map(tab => {
             const name = tab.multiple ? `${tab.name} (${agents[tab.agent]})` : tab.name
             return <button type="button" key={tab.key} aria-pressed={tab.key === activeTab.key} aria-label={name} title={name}

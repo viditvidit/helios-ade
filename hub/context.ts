@@ -1,4 +1,3 @@
-import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
 import { createHash } from "node:crypto"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
@@ -39,16 +38,9 @@ export class SharedContext {
     for (const turn of history) this.record(threadId, { ...turn, participantName: turn.participantName ?? participant.name }, turn.participantId ?? participant.id)
   }
   private items(threadId: string): Item[] {
-    const recorded = this.store.db.prepare("SELECT * FROM context_items WHERE thread_id=? ORDER BY sequence").all(threadId).map(row => ({
+    return this.store.db.prepare("SELECT * FROM context_items WHERE thread_id=? ORDER BY sequence").all(threadId).map(row => ({
       sequence: Number(row.sequence), id: String(row.item_id), participantId: row.participant_id ? String(row.participant_id) : undefined, turn: JSON.parse(String(row.data)),
     }))
-    // An admitted edit also limits context reads while its reply is still running.
-    const pending = this.store.db.prepare(`SELECT r.id, json_extract(r.data,'$.request.replacesTurnId') AS replacesTurnId
-      FROM runs r LEFT JOIN context_items c ON c.thread_id=r.thread_id AND c.item_id=r.id
-      WHERE r.thread_id=? AND c.item_id IS NULL AND replacesTurnId IS NOT NULL ORDER BY r.ordinal`).all(threadId)
-    const markers = pending.map(row => ({ id: String(row.id), replacesTurnId: String(row.replacesTurnId) }))
-    return visibleConversationTurns([...recorded.map(item => ({ ...item, replacesTurnId: item.turn.replacesTurnId })), ...markers])
-      .flatMap(item => "turn" in item ? [item] : [])
   }
   private text(item: Item) {
     return JSON.stringify({ itemId: item.id, position: item.sequence, user: item.turn.prompt, followUps: item.turn.steers, images: item.turn.images,
@@ -66,7 +58,7 @@ export class SharedContext {
     const source = linked ? await this.readSource?.(id).catch(() => undefined) : undefined
     const runs = this.store.runtimeTurns().filter(run => run.threadId === id).map(run => run.turn)
     const turns = new Map([...this.store.orchestration.history(id), ...(source?.turns ?? []), ...this.items(id).map(item => item.turn), ...runs].map(turn => [turn.id, turn]))
-    return { turns: visibleConversationTurns([...turns.values()].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))), gaps: source?.gaps ?? (linked && !source ? ["The original Codex transcript is unavailable."] : []) }
+    return { turns: [...turns.values()], gaps: source?.gaps ?? (linked && !source ? ["The original Codex transcript is unavailable."] : []) }
   }
   async prepare(threadId: string, participant: Participant, cursor: number, directory: string, remoteSnapshot?: { branch?: string }, previous?: ContextPacket, project = ""): Promise<ContextPacket> {
     const items = this.items(threadId)

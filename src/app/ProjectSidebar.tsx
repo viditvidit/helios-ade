@@ -73,7 +73,7 @@ export function ProjectSidebar({ lastChatRun, projects, project, drafting, openi
   const currentHost = project && current && remoteHost(project, current)
   const expanded = new Set(expandedProjects)
   const archived = new Set(archivedChats)
-  const archivedRows = projects.flatMap(item => item.sessions.filter(chat => archived.has(chat.id) && !sideChatParent(item, chat)).map(session => ({ item, session })))
+  const archivedRows = projects.flatMap(item => item.sessions.filter(chat => archived.has(chat.id)).map(session => ({ item, session })))
   const pins = new Set(pinnedChats)
 
   const runningSideChatParents = new Set<string>()
@@ -109,7 +109,7 @@ export function ProjectSidebar({ lastChatRun, projects, project, drafting, openi
       }}><li id={`${id}-chat-${session.id}`} className="sidebar-chat-row" data-current={isCurrent || undefined} data-pinned={pinned || undefined}>
       <ThreadMenu archived={archived.has(session.id)} closeable={item.tabs.includes(session.id)} pin={{ pinned, toggle: togglePin }}
         onAction={(action, trigger) => onChatAction(session.id, action, trigger, item)}>
-        <Button variant="ghost" className="sidebar-chat" type="button" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts="Shift+F10"
+        <Button variant="ghost" className="sidebar-chat" type="button" aria-current={isCurrent ? "page" : undefined}
           onClick={() => selectSession(session.id, item)}>
           {!chatRunning && status.tone !== "neutral" && <SessionStatus session={session} running={false} dotOnly />}
           {expiresAt[session.id] && <span role="img" aria-label="Temporary chat" title="Temporary chat"><Icon icon={Clock01Icon} size={14} /></span>}

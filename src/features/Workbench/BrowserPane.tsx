@@ -2,13 +2,14 @@ import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { resolveBrowserAddress } from "./browserAddress"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { invoke } from "@tauri-apps/api/core"
-import { Alert02Icon, Globe02Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, ArrowUpRight01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { useEffect, useRef, useState } from "react"
-import type { ReactNode, Ref } from "react"
+import type { FormEvent } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
+import { IconButton } from "@/components/IconButton"
 
 type Bounds = { left: number; top: number; width: number; height: number }
 type BrowserAction =
@@ -59,43 +60,23 @@ function paneBounds(element: HTMLElement): Bounds | null {
   return width > 0 && height > 0 ? { left, top, width, height } : null
 }
 
-type BrowserProps = { tabId: string; url?: string; directory: string; onUrl: (url: string) => void; launcher?: ReactNode }
-
-function scopedBrowserTab(id: string, scope: string) {
-  let scopes = computerTabs.get(id)
-  if (!scopes) { scopes = new Map(); computerTabs.set(id, scopes) }
-  if (!scopes.has(scope)) scopes.set(scope, crypto.randomUUID())
-  return scopes.get(scope)!
-}
-
-function BrowserAddress({ address, setAddress, navigate, input }: {
-  address: string; setAddress: (value: string) => void; navigate: () => void; input?: Ref<HTMLInputElement>
-}) {
-  return <form className="browser-toolbar" aria-label="Browser address" onSubmit={event => {
-    event.preventDefault()
-    if (address.trim()) navigate()
-  }}>
-    <InputGroup>
-      <InputGroupAddon><Icon icon={Globe02Icon} /></InputGroupAddon>
-      <InputGroupInput ref={input} aria-label="Browser address" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-        placeholder="Enter a URL" value={address} onChange={event => setAddress(event.currentTarget.value)} />
-    </InputGroup>
-    <Button type="submit" tabIndex={-1} className="sr-only">Open URL</Button>
-  </form>
-}
-
+type BrowserProps = { tabId: string; url?: string; directory: string; onUrl: (url: string) => void }
 export function BrowserPane(props: BrowserProps) {
   const workspace = useWorkspaceAccess()
-  const tabId = scopedBrowserTab(props.tabId, workspace.id ?? workspace.label(props.directory))
-  return <BrowserView key={tabId} {...props} tabId={tabId} />
+  const scope = workspace.id ?? workspace.label(props.directory)
+  let scopes = computerTabs.get(props.tabId)
+  if (!scopes) { scopes = new Map(); computerTabs.set(props.tabId, scopes) }
+  if (!scopes.has(scope)) scopes.set(scope, crypto.randomUUID())
+  const tabId = scopes.get(scope)!
+  return <BrowserView key={tabId} {...props} tabId={tabId} url={workspace.id ? undefined : props.url} />
 }
 
-function BrowserView({ tabId, url, directory, onUrl, launcher }: BrowserProps) {
+function BrowserView({ tabId, url, directory, onUrl }: BrowserProps) {
   const workspace = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const host = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const initial = useRef(liveAddresses.get(tabId) || (workspace.remote(directory) ? "" : (preferences.browserRemember && url) || preferences.browserHome))
+  const initial = useRef(workspace.remote(directory) ? "" : liveAddresses.get(tabId) || (preferences.browserRemember && url) || preferences.browserHome)
   const [address, setAddress] = useState(initial.current)
   const [error, setError] = useState("")
   const [ready, setReady] = useState(false)
@@ -216,33 +197,44 @@ function BrowserView({ tabId, url, directory, onUrl, launcher }: BrowserProps) {
     }
   }, [tabId])
 
-  async function navigate() {
+  async function navigate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
     setError("")
     try {
       const resolved = resolveBrowserAddress(address, preferences.browserSearch)
       const url = await workspace.preview(resolved, directory)
-      if (!openUrl.current) return
-      if (workspace.remote(directory)) saveUrl.current(resolved)
       setAddress(url)
       setRequested(true)
       input.current?.blur()
-      openUrl.current(url)
+      openUrl.current?.(url)
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error))
     }
   }
 
-  const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={navigate} />
-  const browserError = error && <Alert variant="destructive" className="pane-alert"><Icon icon={Alert02Icon} /><AlertTitle>Browser error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
+  function command(kind: "back" | "forward" | "reload" | "openExternal") {
+    setError("")
+    void browser(tabId, { kind }).catch((error: unknown) => setError(String(error)))
+  }
 
   return (
-    <div className="browser-pane" data-start={!requested || undefined}>
-      {requested ? <>{addressBar}{browserError}</> : <div className="workbench-start">
-        {addressBar}
-        {browserError}
-        {launcher}
-      </div>}
-      <div className="browser-host" ref={host} hidden={!requested}>
+    <div className="browser-pane">
+      <form className="browser-toolbar" aria-label="Browser navigation" onSubmit={navigate}>
+        <div className="browser-history">
+          <IconButton label="Back" disabled={!ready} onClick={() => command("back")}><Icon icon={ArrowLeft01Icon} /></IconButton>
+          <IconButton label="Forward" disabled={!ready} onClick={() => command("forward")}><Icon icon={ArrowRight01Icon} /></IconButton>
+          <IconButton label="Reload" disabled={!ready} onClick={() => command("reload")}><Icon icon={ReloadIcon} /></IconButton>
+        </div>
+        <InputGroup>
+          <InputGroupInput ref={input} aria-label="Browser address" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            placeholder={preferences.browserSearch === "off" ? "Enter a URL" : "Enter a URL or search"} value={address}
+            onChange={(event) => setAddress(event.currentTarget.value)} />
+        </InputGroup>
+        <IconButton label="Open in system browser" disabled={!ready} onClick={() => command("openExternal")}><Icon icon={ArrowUpRight01Icon} /></IconButton>
+        <Button type="submit" tabIndex={-1} className="sr-only">Go</Button>
+      </form>
+      {error && <Alert variant="destructive" className="pane-alert"><Icon icon={Alert02Icon} /><AlertTitle>Browser error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+      <div className="browser-host" ref={host}>
         {!ready && requested && !error && <p className="inspector-note" role="status">Opening page…</p>}
       </div>
     </div>
