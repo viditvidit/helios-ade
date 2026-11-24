@@ -2,8 +2,10 @@ import { useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { resolveBrowserAddress } from "./browserAddress"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { invoke } from "@tauri-apps/api/core"
-import { Alert02Icon, Globe02Icon } from "@hugeicons/core-free-icons"
+import { listen } from "@tauri-apps/api/event"
+import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Globe02Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
+import { IconButton } from "@/components/IconButton"
 import { useEffect, useRef, useState } from "react"
 import type { ReactNode, Ref } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -11,11 +13,12 @@ import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 
 type Bounds = { left: number; top: number; width: number; height: number }
+type HistoryAction = "back" | "forward" | "reload"
 type BrowserAction =
   | { kind: "attach"; url: string; bounds: Bounds; navigate: boolean }
   | { kind: "navigate"; url: string }
   | { kind: "layout"; bounds: Bounds | null }
-  | { kind: "back" | "forward" | "reload" | "openExternal" | "location" | "close" }
+  | { kind: HistoryAction | "openExternal" | "location" | "close" }
 
 let browserQueue = Promise.resolve()
 const closedTabs = new Set<string>()
@@ -53,13 +56,14 @@ function paneBounds(element: HTMLElement): Bounds | null {
   const header = element.closest(".side-pane")?.querySelector(".workbench-heading")?.getBoundingClientRect()
   const toolbar = element.closest(".browser-pane")?.querySelector(".browser-toolbar")?.getBoundingClientRect()
   const left = Math.ceil(Math.max(0, area.left, page?.left ?? 0))
-  const top = Math.ceil(Math.max(0, area.top, page?.top ?? 0, header?.bottom ?? 0, toolbar?.bottom ?? 0))
+  const top = Math.ceil(Math.max(0, area.top + element.clientTop, page?.top ?? 0, header?.bottom ?? 0, toolbar?.bottom ?? 0))
   const width = Math.floor(Math.min(window.innerWidth, area.right, page?.right ?? window.innerWidth)) - left
   const height = Math.floor(Math.min(window.innerHeight, area.bottom, page?.bottom ?? window.innerHeight)) - top
   return width > 0 && height > 0 ? { left, top, width, height } : null
 }
 
-type BrowserProps = { tabId: string; url?: string; directory: string; onUrl: (url: string) => void; launcher?: ReactNode }
+export type BrowserPage = { url: string; title: string; favicon: string | null }
+type BrowserProps = { tabId: string; url?: string; directory: string; onUrl: (url: string) => void; onPage: (page: BrowserPage) => void; launcher?: ReactNode }
 
 function scopedBrowserTab(id: string, scope: string) {
   let scopes = computerTabs.get(id)
@@ -68,13 +72,18 @@ function scopedBrowserTab(id: string, scope: string) {
   return scopes.get(scope)!
 }
 
-function BrowserAddress({ address, setAddress, navigate, input }: {
-  address: string; setAddress: (value: string) => void; navigate: () => void; input?: Ref<HTMLInputElement>
+function BrowserAddress({ address, setAddress, navigate, onHistory, input }: {
+  address: string; setAddress: (value: string) => void; navigate: () => void; onHistory?: (action: HistoryAction) => void; input?: Ref<HTMLInputElement>
 }) {
   return <form className="browser-toolbar" aria-label="Browser address" onSubmit={event => {
     event.preventDefault()
     if (address.trim()) navigate()
   }}>
+    {onHistory && <div className="browser-history" role="group" aria-label="Page navigation">
+      <IconButton label="Back" title="Back" size="icon-xs" onClick={() => onHistory("back")}><Icon icon={ArrowLeft01Icon} /></IconButton>
+      <IconButton label="Forward" title="Forward" size="icon-xs" onClick={() => onHistory("forward")}><Icon icon={ArrowRight01Icon} /></IconButton>
+      <IconButton label="Refresh" title="Refresh" size="icon-xs" onClick={() => onHistory("reload")}><Icon icon={ReloadIcon} /></IconButton>
+    </div>}
     <InputGroup>
       <InputGroupAddon><Icon icon={Globe02Icon} /></InputGroupAddon>
       <InputGroupInput ref={input} aria-label="Browser address" autoCapitalize="none" autoCorrect="off" spellCheck={false}
@@ -90,7 +99,7 @@ export function BrowserPane(props: BrowserProps) {
   return <BrowserView key={tabId} {...props} tabId={tabId} />
 }
 
-function BrowserView({ tabId, url, directory, onUrl, launcher }: BrowserProps) {
+function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: BrowserProps) {
   const workspace = useWorkspaceAccess()
   const { preferences } = usePreferences()
   const host = useRef<HTMLDivElement>(null)
@@ -102,9 +111,11 @@ function BrowserView({ tabId, url, directory, onUrl, launcher }: BrowserProps) {
   const [requested, setRequested] = useState(Boolean(initial.current))
   const openUrl = useRef<(url: string) => void>(undefined)
   const saveUrl = useRef(onUrl)
+  const savePage = useRef(onPage)
   useEffect(() => {
     saveUrl.current = onUrl
-  }, [onUrl])
+    savePage.current = onPage
+  }, [onUrl, onPage])
 
   useEffect(() => {
     const element = host.current
@@ -121,6 +132,13 @@ function BrowserView({ tabId, url, directory, onUrl, launcher }: BrowserProps) {
     let failed = ""
     let geometry = ""
     let modal = Boolean(document.querySelector(overlaySelector))
+    let unlistenPage: (() => void) | undefined
+    void listen<[string, BrowserPage]>("browser-page", ({ payload: [id, page] }) => {
+      if (!stopped && id === tabId) savePage.current(page)
+    }).then(unlisten => {
+      if (stopped) unlisten()
+      else unlistenPage = unlisten
+    }).catch(() => {})
 
     function remember(current: string) {
       if (current === loaded) return
@@ -204,6 +222,7 @@ function BrowserView({ tabId, url, directory, onUrl, launcher }: BrowserProps) {
 
     return () => {
       stopped = true
+      unlistenPage?.()
       openUrl.current = undefined
       cancelAnimationFrame(frame)
       window.clearInterval(watch)
@@ -232,7 +251,13 @@ function BrowserView({ tabId, url, directory, onUrl, launcher }: BrowserProps) {
     }
   }
 
-  const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={navigate} />
+  function navigateHistory(kind: HistoryAction) {
+    setError("")
+    input.current?.blur()
+    void browser(tabId, { kind }).catch(error => setError(error instanceof Error ? error.message : String(error)))
+  }
+
+  const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={navigate} onHistory={ready ? navigateHistory : undefined} />
   const browserError = error && <Alert variant="destructive" className="pane-alert"><Icon icon={Alert02Icon} /><AlertTitle>Browser error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
 
   return (
@@ -242,7 +267,7 @@ function BrowserView({ tabId, url, directory, onUrl, launcher }: BrowserProps) {
         {browserError}
         {launcher}
       </div>}
-      <div className="browser-host" ref={host} hidden={!requested}>
+      <div className="browser-host" ref={host} hidden={!requested} data-open={ready || undefined}>
         {!ready && requested && !error && <p className="inspector-note" role="status">Opening page…</p>}
       </div>
     </div>

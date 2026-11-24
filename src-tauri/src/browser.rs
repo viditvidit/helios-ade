@@ -1,7 +1,7 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{
     webview::{DownloadEvent, NewWindowResponse, PermissionResponse, WebviewBuilder},
-    AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl,
 };
 
 use crate::session_key;
@@ -52,6 +52,39 @@ pub enum Action {
     OpenExternal,
     Location,
     Close,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct PageDetails {
+    url: String,
+    title: String,
+    favicon: Option<String>,
+}
+
+fn report_page(app: AppHandle, view: &Webview, session_id: String, url: String) {
+    let _ = view.eval_with_callback(include_str!("browser_page.js"), move |result| {
+        if result.len() > 32_768 {
+            return;
+        }
+        let Ok(mut page) = serde_json::from_str::<PageDetails>(&result) else {
+            return;
+        };
+        if page.url != url {
+            return;
+        }
+        page.title = page.title.trim().chars().take(300).collect();
+        page.favicon = page.favicon.filter(|icon| {
+            icon.strip_prefix("data:image/png;base64,")
+                .is_some_and(|data| {
+                    !data.is_empty()
+                        && data.len() <= 8192
+                        && data.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=')
+                        })
+                })
+        });
+        let _ = app.emit_to("main", "browser-page", (&session_id, page));
+    });
 }
 
 fn allowed(url: &Url, dev: Option<&Url>) -> bool {
@@ -169,7 +202,12 @@ pub async fn browser_control(
         Action::Close => view.close(),
         Action::Location => {
             let url = view.url().map_err(|error| error.to_string())?;
-            return Ok(allowed(&url, app.config().build.dev_url.as_ref()).then(|| url.to_string()));
+            if !allowed(&url, app.config().build.dev_url.as_ref()) {
+                return Ok(None);
+            }
+            let url = url.to_string();
+            report_page(app, &view, session_id, url.clone());
+            return Ok(Some(url));
         }
         Action::OpenExternal => {
             let url = view.url().map_err(|error| error.to_string())?;

@@ -2,6 +2,8 @@ mod browser;
 mod managed_hub;
 mod project;
 mod terminal;
+#[cfg(target_os = "macos")]
+mod workspace_menu;
 
 use tauri::Manager;
 
@@ -33,7 +35,12 @@ pub fn run() {
         terminal::worker::serve();
         return;
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(workspace_menu::menu)
+        .on_menu_event(workspace_menu::on_event);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(terminal::Terminals::default())
         .manage(managed_hub::ManagedHub::default())

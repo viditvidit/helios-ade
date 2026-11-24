@@ -129,14 +129,16 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   } }}><MessageFiles.Provider value={{ directory: computer?.directory || commandComputer?.directory || directory, open: openFile }}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={terminalLayout.onLayoutChanged}>
       <ResizablePanel id="workspace" minSize={terminal ? "38%" : 0}>
-        <ResizableGroup orientation="horizontal" onLayoutChanged={(_, { isUserInteraction }) => {
-          if (!isUserInteraction || !contextPanel.current) return
-          const pixels = contextPanel.current.getSize().inPixels
+        <ResizableGroup orientation="horizontal" onLayoutChanged={(layout, { isUserInteraction }) => {
+          const panel = contextPanel.current
+          if (!isUserInteraction || !panel) return
+          if (Math.abs(layout.context - 50) < 2.5) panel.resize("50%")
+          const pixels = panel.getSize().inPixels
           if (pixels <= 0) return
           setWidth(pixels)
           try { localStorage.setItem(widthKey, String(pixels)) } catch { /* Keep the in-memory width. */ }
         }} className="workspace-page">
-          <ResizablePanel id="chat" minSize={sidePane ? "38%" : 0}>
+          <ResizablePanel id="chat" minSize={sidePane ? "25%" : 0}>
             <div className="chat-pane">
               <AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
                 openAgentSettings={openAgentSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
@@ -151,7 +153,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
               setWidth(undefined)
               try { localStorage.removeItem(widthKey) } catch { /* Keep the default in this view. */ }
             }} />
-            <ResizablePanel id="context" panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
+            <ResizablePanel id="context" panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize="75%" groupResizeBehavior="preserve-pixel-size">
               <aside className="side-pane" aria-label="Right sidebar">
                 <Workbench directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={reviewFiles ? { ...session, files: reviewFiles } : session} edit={edit} trees={trees} sideChats={sideChats} renderSideChat={renderSideChat} createSideChat={createSideChat} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} />
               </aside>

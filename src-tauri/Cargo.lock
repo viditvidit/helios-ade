@@ -1224,6 +1224,7 @@ name = "helios"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "objc2-app-kit",
  "open",
  "portable-pty",
  "serde",
