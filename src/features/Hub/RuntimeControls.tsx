@@ -11,6 +11,7 @@ import type { DeviceCatalog } from "@/shared/devices"
 import { AgentSetupFields } from "./AgentSetupFields"
 import { useToast } from "@/components/ui/toast"
 import { ApprovalCard } from "./ApprovalCard"
+import { QueuedFollowUps } from "@/features/Conversations/QueuedFollowUps"
 import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
@@ -297,27 +298,12 @@ export function RuntimeRequests({ client, controls, threadId }: { client: HubCli
   const uncertain = view.runs.filter(r => r.threadId === threadId && r.state === "uncertain")
   const approvals = view.approvals.filter(approval => approval.threadId === threadId)
   const queued = view.queued?.filter(item => item.threadId === threadId) ?? []
-  async function updateQueue(id: string, action: "resume" | "discard") {
-    setBusy(true)
-    try { await client.api("/runs/queue/action", { id, action }) }
-    catch (error) { toast(String(error), true) }
-    finally { setBusy(false) }
-  }
-  if (!approvals.length && !uncertain.length && !queued.length && !client.connectionError) return null
   const hasFloatingRequest = approvals.length > 0
-  const singleFloatingRequest = hasFloatingRequest && approvals.length === 1 && !uncertain.length && !queued.length && !client.connectionError
-  return <aside aria-label="Agent requests" data-floating-agent-requests={hasFloatingRequest || undefined} className={cn("mb-3 flex min-h-0 min-w-0 flex-col gap-2",
+  const singleFloatingRequest = hasFloatingRequest && approvals.length === 1 && !uncertain.length && !client.connectionError
+  const requests = (hasFloatingRequest || uncertain.length > 0 || client.connectionError) && <aside aria-label="Agent requests" data-floating-agent-requests={hasFloatingRequest || undefined} className={cn("mb-3 flex min-h-0 min-w-0 flex-col gap-2",
     !singleFloatingRequest && "overflow-auto overscroll-contain [&>*]:shrink-0",
     !singleFloatingRequest && (hasFloatingRequest ? "-mx-3 -mt-5 -mb-2 max-h-[min(60dvh,30rem)] px-3 py-5" : "max-h-[min(42dvh,420px)]"))}>
     {client.connectionError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{client.connectionError}</p>}
-    {queued.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs">
-      <div className="min-w-0 flex-1">
-        <p className="truncate">{item.state === "held" ? "Held" : "Queued"} · {item.prompt}</p>
-        {item.reason && <p className="wrap-anywhere text-muted-foreground">{item.reason}</p>}
-      </div>
-      {item.state === "held" && <Button size="xs" variant="outline" disabled={busy} onClick={() => void updateQueue(item.id, "resume")}>Resume</Button>}
-      <Button size="xs" variant="ghost" disabled={busy} onClick={() => void updateQueue(item.id, "discard")}>Discard</Button>
-    </div>)}
     {uncertain.map(run => <div key={run.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
       <span className="min-w-0 flex-1 wrap-anywhere">{run.participantName ?? "Codex"}: {run.turn.error}</span>
       <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
@@ -327,4 +313,8 @@ export function RuntimeRequests({ client, controls, threadId }: { client: HubCli
     </div>)}
     {approvals.map(approval => <ApprovalCard key={approval.id} approval={approval} answer={async body => { await client.api("/answer", body) }} />)}
   </aside>
+  return <>
+    {requests}
+    <QueuedFollowUps items={queued} change={input => client.changeQueuedFollowUp(input)} />
+  </>
 }

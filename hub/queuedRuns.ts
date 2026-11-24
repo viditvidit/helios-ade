@@ -1,10 +1,11 @@
 import { realpathSync } from "node:fs"
-import type { QueuedRun, RunRequest } from "../src/shared/runtime.ts"
+import type { QueuedRun, QueuedRunAction, RunRequest } from "../src/shared/runtime.ts"
 import { activeRun } from "../src/shared/runtime.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
 import type { Store } from "./store.ts"
 
-type Queued = QueuedRun & { afterRunId: string; request: RunRequest; checkout: string }
+type QueueTarget = { request: RunRequest; checkout: string; originRunId?: string; originalPrompt?: string }
+type Queued = QueuedRun & QueueTarget & { afterRunId: string }
 
 export class AdmissionBusyError extends Error {}
 
@@ -14,14 +15,14 @@ export class QueuedRuns {
 
   private rows(): Queued[] {
     return this.store.db.prepare("SELECT * FROM orchestration_queue WHERE state IN ('waiting','ready','held') ORDER BY sequence").all().map(row => {
-      const { request, checkout } = JSON.parse(String(row.request)) as Pick<Queued, "request" | "checkout">
-      return { id: String(row.id), threadId: String(row.thread_id), afterRunId: String(row.after_run_id), prompt: request.prompt,
-        request, checkout, state: row.state as Queued["state"], reason: row.reason ? String(row.reason) : undefined }
+      const target = JSON.parse(String(row.request)) as QueueTarget
+      return { ...target, id: String(row.id), threadId: String(row.thread_id), afterRunId: String(row.after_run_id), prompt: target.request.prompt,
+        state: row.state as Queued["state"], reason: row.reason ? String(row.reason) : undefined }
     })
   }
 
   view(): QueuedRun[] {
-    return this.rows().map(({ request: _request, checkout: _checkout, afterRunId: _after, ...view }) => view)
+    return this.rows().map(({ id, threadId, prompt, state, reason }) => ({ id, threadId, prompt, state, reason }))
   }
 
   add(id: string, prompt: string, previous: StoredRun) {
@@ -34,7 +35,9 @@ export class QueuedRuns {
     try {
       const existing = db.prepare("SELECT request FROM orchestration_queue WHERE id=?").get(id)
       if (existing) {
-        if (existing.request !== encoded) throw new Error("Queued follow-up identity reused")
+        const { originalPrompt, ...saved } = JSON.parse(String(existing.request)) as QueueTarget
+        if (originalPrompt !== undefined) saved.request.prompt = originalPrompt
+        if (JSON.stringify(saved) !== encoded) throw new Error("Queued follow-up identity reused")
       } else {
         if (db.prepare("SELECT 1 FROM runs WHERE id=?").get(id)) throw new Error("Run identity already exists")
         const count = db.prepare("SELECT count(*) AS count FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held')").get(previous.threadId)
@@ -56,11 +59,25 @@ export class QueuedRuns {
     this.store.orchestration.append(row.threadId, row.afterRunId, "queue." + state, { id: row.id, reason })
   }
 
-  change(id: string, action: "resume" | "discard") {
-    const row = this.rows().find(row => row.id === id)
-    if (!row) throw new Error("This follow-up is no longer queued")
-    if (action === "resume" && row.state !== "held") throw new Error("Only a held follow-up can be resumed")
-    this.transaction(() => this.set(row, action === "resume" ? "ready" : "discarded"))
+  change(input: QueuedRunAction) {
+    const { id, action } = input
+    this.transaction(() => {
+      const row = this.rows().find(row => row.id === id)
+      if (!row) throw new Error("This follow-up is no longer queued")
+      if (action === "resume") {
+        if (row.state !== "held") throw new Error("Only a held follow-up can be resumed")
+        this.set(row, "ready")
+      } else if (action === "edit") {
+        const target: QueueTarget = { request: { ...row.request, prompt: input.prompt.trim() },
+          checkout: row.checkout, originRunId: row.originRunId, originalPrompt: row.originalPrompt ?? row.prompt }
+        this.store.db.prepare("UPDATE orchestration_queue SET request=? WHERE id=?").run(JSON.stringify(target), id)
+        this.store.orchestration.append(row.threadId, row.afterRunId, "queue.edited", { id })
+      } else {
+        this.set(row, "discarded")
+        this.store.db.prepare("UPDATE orchestration_queue SET after_run_id=? WHERE after_run_id=? AND thread_id=? AND state IN ('waiting','ready','held')")
+          .run(row.afterRunId, id, row.threadId)
+      }
+    })
   }
 
   hold(threadId: string, reason: string) {

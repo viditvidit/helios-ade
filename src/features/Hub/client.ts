@@ -5,7 +5,7 @@ import { deviceWorkspace } from "./deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
 import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
-import type { Catalog, RunView, RuntimeView } from "@/shared/runtime"
+import type { Catalog, QueuedRunAction, RunView, RuntimeView } from "@/shared/runtime"
 import { activeRun, CATALOG_VERSION } from "@/shared/runtime"
 import { resolveReasoningEffort, type Model, type WorkspaceRunner } from "@/shared/runner"
 import { projectKey, type DesktopState } from "../Sessions/workspaceState"
@@ -327,6 +327,10 @@ export class HubClient implements WorkspaceRunner {
   }
   queueFollowUp: NonNullable<WorkspaceRunner["queueFollowUp"]> = async (id, runId, prompt) => {
     await this.api("/runs/queue", { id, runId, prompt })
+    await this.refreshRuntime()
+  }
+  async changeQueuedFollowUp(input: QueuedRunAction) {
+    await this.api("/runs/queue/action", input)
     await this.refreshRuntime()
   }
   steer: NonNullable<WorkspaceRunner["steer"]> = async input => { await this.api("/steer", input); await this.refreshRuntime() }

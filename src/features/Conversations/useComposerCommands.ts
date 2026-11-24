@@ -41,7 +41,7 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
     }
   }
 
-  function execute(name: CommandName, args = "") {
+  function execute(name: CommandName, args = "", draft = "") {
     const reason = unavailable(name)
     if (reason) { setNotice({ text: reason, error: true }); return }
     if (name === "compact" && args) {
@@ -56,7 +56,7 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
           return
         }
         const fast = setting ? setting === "on" : !(session.fast ?? model?.defaultFast)
-        edit({ draft: "", fast })
+        edit({ draft, fast })
         setNotice({ text: fast ? "Fast mode on" : "Fast mode off" })
         break
       }
@@ -67,7 +67,7 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
           void send(args, "plan")
         } else {
           const mode = session.mode === "plan" ? "build" : "plan"
-          edit({ draft: "", mode })
+          edit({ draft, mode })
           setNotice({ text: mode === "plan" ? "Plan mode on" : "Build mode on" })
         }
         break
@@ -88,10 +88,14 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
         } else void send(args ? `Review changes against ${args}` : "Review uncommitted changes", "plan", { kind: "review", baseBranch: args || undefined })
         break
     }
+    return true
   }
 
   return {
-    items: available.map(({ name, description }) => ({ name, description: unavailable(name) ?? description, select: () => execute(name) })),
+    items: available.map(({ name, description }) => ({
+      name, description: unavailable(name) ?? description, select: () => execute(name),
+      selectInline: name === "fast" || name === "plan" ? (draft: string) => execute(name, "", draft) === true : undefined,
+    })),
     submit: command ? () => execute(command.name, match?.[2]?.trim()) : undefined,
   }
 }

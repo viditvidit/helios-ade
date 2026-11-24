@@ -32,6 +32,7 @@ import { ConversationTimeline } from "./ConversationTimeline"
 import { projectName, sessionStatus } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
 import { ChatAttachments } from "./ChatAttachments"
+import { QueuedFollowUps } from "./QueuedFollowUps"
 import { attachmentAccept, useComposerAttachments } from "./useComposerAttachments"
 
 const unavailableSourceImage = async (): Promise<string> => { throw new Error("Source image unavailable") }
@@ -79,14 +80,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? index : last, -1) ?? -1
   const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
   const { scroller, transcript, footer, atLatest, atTop, unread, latest, events } = useChatScroll(session.id, empty, reply)
-  const accountModels = (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
+  const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const toast = useToast()
   const accountOf = (modelId?: string) => modelId?.split("/")[0]
   const account = accountOf(session.modelId)
   const historyOnlyAcp = sourceOnly && session.importInfo?.providerKind !== undefined && session.importInfo.providerKind !== "codex"
   const originalSelected = sourceOnly && !historyOnlyAcp && !session.participantId && (!account || account === sourceAccountId)
   const selectedId = session.participantId ?? session.turns.filter(turn => turn.participantId).at(-1)?.participantId
-  const models = accountModels
   const selectedModel = models.find(model => model.id === session.modelId)
   const memberModel = selectedModel?.id
   const originalAvailable = Boolean(sourceAccountId && models.some(model => accountOf(model.id) === sourceAccountId) && runner?.resumeSource)
@@ -154,6 +154,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const availableCommands = native ? providerCommands.map(command => ({ ...command, native: true })) : providerCommands
   const menuCommands = sideCommand ? [sideCommand, ...availableCommands.filter(command => command.name.toLowerCase() !== "side")] : availableCommands
   const queued = session.queued
+  const canQueue = Boolean(mayQueue && !steering && prompt.trim() && (runner?.queueFollowUp || !queued))
+  const canSubmit = canSend || canQueue
   const sameTarget = queued?.modelId === memberModel && queued?.computerId === computer?.id &&
     queued?.participantId === selectedId && queued?.agentMode === agentMode
   useEffect(() => {
@@ -161,6 +163,15 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     edit({ queued: undefined })
     void send(queued.prompt, undefined, undefined, true)
   }, [queued, sameTarget, participantReady, updatingFiles, running, lastTurn, edit, send, runner])
+  function sendLive() {
+    const draft = session.draft
+    if (!maySteer || steering || !draft.trim() || !lastTurn || !runner?.steer) return
+    setSteering(true)
+    void runner.steer({ id: crypto.randomUUID(), runId: lastTurn.id, prompt: draft.trim() }).then(() => {
+      edit(current => current.draft === draft ? { draft: "" } : {})
+    }, error => toast(String(error), true)).finally(() => setSteering(false))
+  }
+
   function submit() {
     if (attachments.busy || attachmentBlock) return
     if (deviceMention) {
@@ -173,19 +184,14 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       if (!task) { toast("Describe the task to delegate.", true); return }
       setDelegation({ draft: session.draft, task: nativeCommandPrompt(task), computerId, open: true })
     } else if (canSend) void send(prompt, undefined, undefined, false, files.length ? files : undefined)
-    else if (maySteer && !steering && session.draft.trim() && lastTurn && runner?.steer) {
-      const draft = session.draft
-      setSteering(true)
-      void runner.steer({ id: crypto.randomUUID(), runId: lastTurn.id, prompt: draft.trim() }).then(() => {
-        edit({ draft: "" })
-      }, error => toast(String(error), true)).finally(() => setSteering(false))
-    } else if (mayQueue && !steering && session.draft.trim() && !queued && lastTurn) {
+    else if (canQueue && lastTurn) {
       if (!runner?.queueFollowUp) {
         edit({ draft: "", queued: { prompt: prompt.trim(), afterTurn: lastTurn.id, modelId: memberModel!, computerId: computer?.id, participantId: selectedId, agentMode } })
         return
       }
+      const draft = session.draft
       setSteering(true)
-      void runner.queueFollowUp(crypto.randomUUID(), lastTurn.id, prompt.trim()).then(() => edit({ draft: "" }),
+      void runner.queueFollowUp(crypto.randomUUID(), lastTurn.id, prompt.trim()).then(() => edit(current => current.draft === draft ? { draft: "" } : {}),
         error => toast(String(error), true)).finally(() => setSteering(false))
     }
   }
@@ -206,10 +212,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     </div>
   </div>
 
-  const blocked = runner?.modelCatalogReady !== false && !sourceLoading && !loading && (originalSelected && !originalAvailable
-    ? "The original session is unavailable. Select another agent to reply."
-    : !historyOnlyAcp && runner?.models && !memberModel && session.modelId
-      ? "The selected model is unavailable on this computer. Choose a model." : undefined)
+  const localQueueHeld = Boolean(queued && (queued.held || (!running &&
+    (runner?.queueFollowUp || !sameTarget || lastTurn?.id !== queued.afterTurn || lastTurn.runState !== "completed"))))
   const draftStatus = mentionsCurrentComputer ? "Choose a different computer to delegate." : deviceMention && !allowDelegation ? "Send a turn in a supported parent chat before delegating." : undefined
   const reviewDelegation = Boolean(deviceMention && allowDelegation)
   const composer = historyOnlyAcp ? <div className="composer-position">
@@ -217,7 +221,6 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   </div> : <div className="composer-position">
     {runtimeRequests}
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
-    {blocked && <p role="status" className="mb-2 text-xs text-muted-foreground">{blocked}</p>}
     {draftStatus && <p role="status" className="mb-2 text-xs text-muted-foreground">{draftStatus}</p>}
     {controls}
     {delegation && runner && <DelegationDialog key={delegation.draft} runner={runner} projectId={commandComputer?.projectId ?? ""} threadId={session.id}
@@ -229,12 +232,16 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         setDelegation(undefined)
       }}
       restoreFocus={() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus()} />}
+    <QueuedFollowUps items={queued ? [{ id: queued.afterTurn, prompt: queued.prompt, state: localQueueHeld ? "held" : "waiting" }] : []}
+      resumeLabel="Restore" change={async input => {
+        if (!queued || input.id !== queued.afterTurn) throw new Error("This follow-up is no longer queued")
+        if (input.action === "resume") {
+          if (running || session.draft.trim() || files.length) throw new Error("Wait for the turn to finish and clear the composer before restoring this message.")
+          edit({ draft: queued.prompt, queued: undefined })
+        } else if (input.action === "edit") edit({ queued: { ...queued, prompt: nativeCommandPrompt(input.prompt).trim() } })
+        else edit({ queued: undefined })
+      }} />
     <div className="chat-composer">
-      {queued && <div className="flex items-center gap-2 px-3 pt-2 text-xs">
-        <span className="flex-1 truncate">Queued · {queued.prompt}</span>
-        {!running && <Button type="button" size="xs" variant="ghost" onClick={() => edit({ draft: queued.prompt, queued: undefined })}>Restore to composer</Button>}
-        <Button type="button" size="xs" variant="ghost" onClick={() => edit({ queued: undefined })}>Remove</Button>
-      </div>}
       <form ref={form} aria-label="Prompt composer" onDragEnter={event => {
         if (!event.dataTransfer.types.includes("Files")) return
         event.preventDefault()
@@ -283,7 +290,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             if (event.key !== "Enter" || event.shiftKey || event.altKey || composing) return
             const modified = event.metaKey || event.ctrlKey
             if (preferences.sendOn === "ctrlEnter" ? !modified : modified) return
-            if (!canSend && !(mayQueue && !queued && session.draft.trim())) return
+            if (!canSubmit) return
             event.preventDefault()
             form.current?.requestSubmit()
           }} />
@@ -297,14 +304,14 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
               {nativeModes.map(mode => <SelectItem key={mode.id} value={mode.id}>{mode.name}</SelectItem>)}
             </SelectGroup>
             </SelectContent>
-          </Select> : <Select value={session.mode} disabled={running} onValueChange={mode => edit({ mode: mode as Mode, agentMode: undefined })}>
-            <SelectTrigger size="sm" className="composer-select" aria-label="Agent mode"><SelectValue /></SelectTrigger>
+          </Select> : <Select value={commandModel ? session.mode : ""} disabled={running || !commandModel} onValueChange={mode => edit({ mode: mode as Mode, agentMode: undefined })}>
+            <SelectTrigger size="sm" className="composer-select" aria-label="Agent mode"><SelectValue placeholder="Mode" /></SelectTrigger>
             <SelectContent position="popper" className="[&_[data-slot=select-item]]:rounded-full"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>}
-          {!native && <Select value={session.mode === "plan" ? "ask" : session.permission ?? "ask"} disabled={running || session.mode === "plan" || !commandModel}
+          {!native && <Select value={commandModel ? session.mode === "plan" ? "ask" : session.permission ?? "ask" : ""} disabled={running || session.mode === "plan" || !commandModel}
             onValueChange={permission => edit({ permission: permission as CodexPermission })}>
-            <SelectTrigger size="sm" className="composer-select" aria-label="Codex permissions" aria-description={session.mode === "plan" ? "Read-only Plan uses Ask permissions" : undefined}>
-              <SelectValue />
+            <SelectTrigger size="sm" className="composer-select" aria-label="Codex permissions" aria-description={commandModel && session.mode === "plan" ? "Read-only Plan uses Ask permissions" : undefined}>
+              <SelectValue placeholder="Permissions" />
             </SelectTrigger>
             <SelectContent position="popper" className="[&_[data-slot=select-item]]:rounded-full"><SelectGroup>
               <SelectItem value="ask" aria-description="Use workspace access and ask before going outside it">Ask</SelectItem>
@@ -313,15 +320,14 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             </SelectGroup></SelectContent>
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
-          {running && (reviewDelegation || submitSide) && <Button size="xs" type="submit" variant="ghost" disabled={!canSend}>{reviewDelegation ? "Review delegation" : "Send"}</Button>}
-          {mayQueue && !submitSide && (maySteer || !queued) && <Button size="xs" type="submit" variant="ghost" disabled={steering || !session.draft.trim()}>{maySteer ? "Send live" : "Queue"}</Button>}
+          {maySteer && !submitSide && session.draft.trim() && <Button size="xs" type="button" variant="ghost" disabled={steering} onClick={sendLive}>Send live</Button>}
           <ModelPicker usage={runner?.usage} inline models={models} model={memberModel} disabled={running}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
-          {running
-            ? <InputGroupButton className="composer-action" size="icon-sm" variant="default" aria-label="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>
-            : <InputGroupButton className="composer-action" size="icon-sm" variant="default" type="submit" disabled={!canSend}
-                aria-label={deviceMention ? "Review delegation" : "Send prompt"} aria-description={!runner ? "Runner disconnected" : undefined}><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
+          {(!running || canSubmit) && <InputGroupButton className="composer-action" size="icon-sm" variant={running ? "secondary" : "default"} type="submit" disabled={!canSubmit}
+            aria-label={reviewDelegation ? "Review delegation" : canQueue && !submitSide && !commands.submit ? "Send follow-up" : "Send prompt"}
+            aria-description={!runner ? "Runner disconnected" : undefined}><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
+          {running && <InputGroupButton className="composer-action" size="icon-sm" variant="default" aria-label="Stop turn" onClick={stop}><Icon icon={StopIcon} /></InputGroupButton>}
         </InputGroupAddon>
       </form>
     </div>

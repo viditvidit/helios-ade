@@ -166,9 +166,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const checkoutComputer = useMemo<WorkspaceComputer | undefined>(() => {
     if (!selectedHostId || !directory) return
     const row = rows?.find(computer => computer.id === selectedHostId) ?? chosen
-    const folders = row?.folders ?? projectFolders.filter(folder => folder.hostId === selectedHostId).map(folder => folder.directory)
-    const folder = selectedFolder ?? folders[0]
     const local = selectedHostId === "local"
+    const registered = projectFolders.filter(folder => folder.hostId === selectedHostId).map(folder => folder.directory)
+    const folders = local ? registered : [...new Set([...registered, ...row?.folders ?? []])]
+    const folder = selectedFolder ?? folders[0]
     return { id: selectedHostId, kind: local ? "local" : "device", name: row?.name ?? (local ? "This computer" : runner?.computerName?.(selectedHostId) ?? selectedHostId),
       directory: folder ?? "", projectFolder: folder, projectDirectory: directory, projectId, folders,
       available: (row?.available ?? local) && !!folder && folders.includes(folder) }
@@ -241,7 +242,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const reviewWorkspace = reviewChat && workspace
   const reviewTree = useWorkingTree(reviewChat ? directory : undefined, reviewWorkspace ?? workspace)
   const hasChanges = workingTreeChangeCount(workingTree.data, session?.files ?? []) > 0
-  const gitError = workingTree.actionError ?? (isTauri() ? workingTree.error : undefined)
   const { refresh: refreshWorkingTree } = workingTree
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "helios:projects", panelIds: sidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
@@ -728,13 +728,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       <Icon icon={Alert02Icon} /><AlertTitle>Couldn’t close a deleted chat’s pane</AlertTitle>
       <AlertDescription>Restart Helios to close any remaining preview or terminal.</AlertDescription>
       <Button variant="ghost" size="xs" className="w-fit" onClick={() => setCleanupError(false)}>Dismiss</Button>
-    </Alert>}
-    {gitError && <Alert variant="destructive" className="desktop-alert">
-      <Icon icon={Alert02Icon} /><AlertTitle>{workingTree.actionError ? "Git action failed" : "Couldn’t read Git status"}</AlertTitle>
-      <AlertDescription className="whitespace-pre-line wrap-anywhere">{gitError}</AlertDescription>
-      <Button variant="ghost" size="xs" className="w-fit" onClick={workingTree.actionError ? workingTree.dismissError : refreshWorkingTree}>
-        {workingTree.actionError ? "Dismiss" : "Retry"}
-      </Button>
     </Alert>}
   </>
 
