@@ -6,7 +6,7 @@ import { activeRun, delegationHoldsChat, type RunRequest } from "../src/shared/r
 import { delegationContinuationId, type DelegationAction, type DelegationInput, type DelegationView } from "../src/shared/delegation.ts"
 import { AdmissionBusyError } from "./queuedRuns.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
-import { prepareWorkspace } from "./teamWorkspace.ts"
+import { prepareWorkspace } from "./gitWorktree.ts"
 import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
 

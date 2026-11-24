@@ -6,7 +6,7 @@ import type { Store } from './store.ts'
 import type { SteerRequest } from '../src/shared/runtime.ts'
 import type { Runtime } from './runtime.ts'
 import type { DeviceRun, DevicePoll } from '../src/shared/devices.ts'
-import { captureWorkspace, clean, git, integrateWorkspace, prepareWorkspace } from './teamWorkspace.ts'
+import { clean, git, prepareWorkspace } from './gitWorktree.ts'
 import { importChatAttachments } from './chatAttachments.ts'
 
 export class DeviceService {
@@ -107,7 +107,7 @@ export class DeviceService {
         await new Promise(resolve => setTimeout(resolve, 200))
       }
       // Expired commands are not picked up later.
-      throw new Error('Shared hub unavailable. This device can continue its current task; shared context and team actions need reconnection.')
+      throw new Error('Shared hub unavailable. This device can continue its current task; shared context and delegation need reconnection.')
     } finally {
       this.store.db.prepare('DELETE FROM device_context WHERE id=?').run(id)
     }
@@ -131,7 +131,7 @@ export class DeviceService {
     if (input.action === 'answer' && input.approval && this.runtime.view().approvals.some(a => a.id === input.approval!.id && a.runId === run.id)) return this.runtime.answer(input.approval)
     throw new Error('Invalid device action')
   }
-  async workspace(input: { id?: string; command: string; directory: string; workerId?: string; workspace?: string; base?: string; patch?: string; worktreeBranch?: boolean }) {
+  async workspace(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean }) {
     const readFolder = input.command === 'verify' || input.command === 'listFolders'
     const path = readFolder && typeof input.directory === 'string' && input.directory.startsWith('~/') ? join(homedir(), input.directory.slice(2)) : input.directory
     if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) throw new Error('Use an absolute device workspace path')
@@ -154,18 +154,14 @@ export class DeviceService {
     this.locks.add(directory)
     try { return await this.operate(input, directory) } finally { this.locks.delete(directory) }
   }
-  private async operate(input: { id?: string; command: string; directory: string; workerId?: string; workspace?: string; base?: string; patch?: string; worktreeBranch?: boolean }, directory: string): Promise<unknown> {
+  private async operate(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean }, directory: string): Promise<unknown> {
     if (input.command === 'reconcile' && typeof input.id === 'string') {
       if (this.runtime.workspaceActive(directory)) throw new Error('Resolve active device work first')
       this.store.db.prepare("UPDATE device_operations SET result=? WHERE id=? AND directory=? AND result IS NULL").run(JSON.stringify({ inspected: true }), input.id, directory)
       return { inspected: true }
     }
     if (input.command === 'context') return { directory, head: (await git(directory, ['rev-parse', 'HEAD'])).trim(), status: await git(directory, ['status', '--short']) }
-    if (input.command === 'capture' && /^[a-f0-9]{40,64}$/.test(input.base ?? '')) {
-      if (this.runtime.workspaceActive(directory)) throw new Error('Device workspace is still active')
-      return captureWorkspace(directory, input.base!)
-    }
-    if (!['prepare', 'integrate'].includes(input.command) || !/^[\w-]{1,120}$/.test(input.id ?? '')) throw new Error('Invalid device workspace command')
+    if (input.command !== 'prepare' || !/^[\w-]{1,120}$/.test(input.id ?? '')) throw new Error('Invalid device workspace command')
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')
     const old = this.store.db.prepare('SELECT digest,result FROM device_operations WHERE id=?').get(input.id!)
     if (old) {
@@ -175,18 +171,9 @@ export class DeviceService {
     }
     if (this.runtime.workspaceActive(directory) || this.store.db.prepare('SELECT 1 FROM device_operations WHERE directory=? AND result IS NULL').get(directory)) throw new Error('Resolve active or uncertain device workspace work before continuing')
     await clean(directory)
-    const base = (await git(directory, ['rev-parse', 'HEAD'])).trim()
-    if (input.command === 'prepare' && !/^[\w-]{1,120}$/.test(input.workerId ?? '')) throw new Error('Invalid worker')
-    if (input.command === 'integrate' && (base !== input.base || typeof input.patch !== 'string')) throw new Error('Device project revision changed; review the retained result manually')
+    if (!/^[\w-]{1,120}$/.test(input.workerId ?? '')) throw new Error('Invalid worker')
     this.store.db.prepare('INSERT INTO device_operations VALUES (?,?,?,NULL)').run(input.id!, directory, digest)
-    let result: unknown
-    if (input.command === 'prepare') {
-      const workspace = join(this.directory, 'contributors', input.workerId!)
-      if (input.workspace) {
-        if (input.workspace !== workspace) throw new Error('Worker workspace identity changed')
-        await clean(workspace); await git(workspace, ['merge', '--ff-only', base]); result = { workspace, base }
-      } else result = await prepareWorkspace(directory, join(this.directory, 'contributors'), input.workerId!, input.worktreeBranch === true)
-    } else { await integrateWorkspace(directory, input.patch!); result = { integrated: true } }
+    const result = await prepareWorkspace(directory, join(this.directory, 'contributors'), input.workerId!, input.worktreeBranch === true)
     this.store.db.prepare('UPDATE device_operations SET result=? WHERE id=?').run(JSON.stringify(result), input.id!)
     return result
   }

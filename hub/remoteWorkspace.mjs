@@ -80,11 +80,6 @@ async function main() {
     await run('git', ['--version'])
     return {}
   }
-  if(input.command==='probe') {
-    if(process.platform!=='linux') throw Error('This workspace adapter supports Linux devices')
-    const version=(await run(input.codex,['--version'])).trim()
-    return {version, token:input.tokenFile?(await readFile(input.tokenFile,'utf8')).trim():undefined}
-  }
   const root=await realpath(input.directory)
   if(input.restrictRoot && root!==input.directory) throw Error('The registered folder has moved')
   // Keep Git discovery inside a copied project even if its parent is a repository.

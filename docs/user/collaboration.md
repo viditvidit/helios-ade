@@ -18,8 +18,4 @@ To check whether two checkouts agree, ask the agent to compare them. It can insp
 
 A delegated chat uses the selected checkout by default. Helios serializes conflicting writes. Ask the agent to use a separate Git worktree to isolate independent edits. The target checkout must be clean. Helios creates a branch from the target’s current commit and retains the worktree so you can inspect changes and integrate them with Git.
 
-## Recover earlier Team work
-
-**Previous Team work** appears in chats with saved assignments. Copy a held task into a new delegation. Earlier runs keep their original workspace, receipt, captured patch, and review or reconciliation controls. For older patches, **Integrate reviewed changes** still requires the destination to be clean and at the original base.
-
-[Switch agents in the same chat](agents-and-chats.md#switch-agents-in-the-same-chat) · [Work across computers](../device-workspaces.md)
+For older Team assignments, see [how to upgrade a legacy workspace](../operations/hub-and-recovery.md#upgrade-a-legacy-workspace).

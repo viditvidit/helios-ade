@@ -12,6 +12,7 @@ import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { Store, Conflict, ChatDeletionBusy, DuplicateProjectFolders } from "./store.ts"
+import { LegacyWorkspaceBlocked } from "./legacyWorkspaceUpgrade.ts"
 import { RemoteImports } from "./remoteImports.ts"
 import { ProviderHistory } from "./providerHistory.ts"
 import { Imports } from "./imports.ts"
@@ -19,7 +20,6 @@ import { HostTerminals } from "./hostTerminals.ts"
 import { PreviewShares } from "./previewShares.ts"
 import { DeviceGithub } from "./deviceGithub.ts"
 import { Hosts } from "./hosts.ts"
-import { Team } from "./team.ts"
 import { Delegations } from "./delegations.ts"
 import { modelRunsOn } from "../src/shared/devices.ts"
 import { Runtime } from "./runtime.ts"
@@ -37,17 +37,23 @@ const port = Number(process.env.HELIOS_HUB_PORT ?? 1421)
 if (!Number.isInteger(port) || port < (process.env.HELIOS_DEVICE === "1" ? 0 : 1) || port > 65535) throw new Error("Invalid hub port")
 const hash = (value: string) => createHash("sha256").update(value).digest()
 const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
-const store = new Store(directory)
+const store = (() => {
+  try { return new Store(directory) }
+  catch (error) {
+    if (process.env.HELIOS_DESKTOP_MANAGED === "1" && error instanceof LegacyWorkspaceBlocked) {
+      process.stdout.write(`HELIOS_HUB_UPGRADE_BLOCKED ${error.message.replace(/[\r\n]/g, " ")}\n`)
+    }
+    throw error
+  }
+})()
 const hosts = new Hosts(store)
 const github = new DeviceGithub(hosts)
 const previews = new PreviewShares(hosts, store)
 const devices = new Devices(store, hosts)
 hosts.connected = id => devices.discover(id)
 const runtime = new Runtime(store, directory, hosts, devices)
-const terminals = new HostTerminals(store, hosts)
-const deviceTerminals = new HostTerminals(store, hosts, true)
+const deviceTerminals = new HostTerminals(store)
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
-const team = new Team(store, runtime)
 const deviceService = new DeviceService(store, runtime, directory)
 const projectAccess = new ProjectAccess(store, hosts, devices)
 const projectCommandRunner = new ProjectCommandRunner(store, runtime, directory)
@@ -84,8 +90,7 @@ function deviceUpdateBlockers() {
 }
 const hostCatalog = () => {
   const catalog = hosts.catalog()
-  const legacyExecutors = new Set(runtime.view().runs.filter(run => run.hostId && !run.runtimeHostId && activeRun(run.state)).map(run => run.hostId))
-  return { ...catalog, hosts: catalog.hosts.map(host => ({ ...host, executorRestartRequired: host.executorRestartRequired && legacyExecutors.has(host.id) })), pending: [...catalog.pending, ...projectOperations.uncertain()] }
+  return { ...catalog, pending: [...catalog.pending, ...projectOperations.uncertain()] }
 }
 async function coordinationTool(caller: StoredRun, input: { tool: string; args?: Record<string, unknown> }) {
   if (caller.state !== "running" || caller.stopRequested) throw new Error("The requesting turn is no longer active")
@@ -161,11 +166,9 @@ const server = createServer(async (request, response) => {
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
       result = { ...runtime.view(after), delegations: delegations.list() }
     }
-    else if (request.method === "GET" && url.pathname === "/hosts/terminal/read") result = terminals.read(url.searchParams.get("id") ?? "", Number(url.searchParams.get("owner")), Number(url.searchParams.get("after")))
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")
     else if (request.method === "GET" && url.pathname === "/hosts") result = hostCatalog()
-    else if (request.method === "GET" && url.pathname === "/team") result = team.list(url.searchParams.get("threadId") ?? "")
     else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
     else if (request.method === "GET" && url.pathname === "/usage/limits") result = url.searchParams.get("accounts") === "1"
       ? runtime.usageAccounts() : await runtime.usage(true, url.searchParams.get("accountId") ?? undefined)
@@ -193,7 +196,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/terminal/attach", "/hosts/terminal/control", "/hosts/save", "/hosts/probe", "/hosts/bind", "/hosts/remove", "/hosts/workspace", "/hosts/preview", "/context/team", "/team/action", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -232,11 +235,9 @@ const server = createServer(async (request, response) => {
           case "/devices/update": result = await devices.updateRuntime(input.hostId, input.stopProcesses === true); break
           case "/devices/setup-project":
             result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory, input.sourceDirectory)
-            hosts.accountSource(input.hostId, "device")
             break
           case "/devices/bind":
             result = await devices.bind(input.projectId, input.hostId, input.directory)
-            hosts.accountSource(input.hostId, "device")
             break
           case "/devices/workspace": result = await deviceWorkbench.operation(input); break
           case "/devices/preview": result = await deviceWorkbench.preview(input); break
@@ -279,8 +280,6 @@ const server = createServer(async (request, response) => {
           case "/imports/remote/image": result = await remoteImports.image(input.id, input.path); break
           case "/imports/remote/discover": result = await remoteImports.discover(input); break
           case "/imports/remote/link": result = await remoteImports.link(input); break
-          case "/hosts/terminal/attach": result = await terminals.attach(input); break
-          case "/hosts/terminal/control": await terminals.control(input); result = {}; break
           case "/hosts/reconcile":
             if (input.reviewed !== true) throw new Error("Inspect workspace changes before reconciling")
             if (projectCommandId(input.id)) await projectOperations.reconcile(input.id)
@@ -298,25 +297,11 @@ const server = createServer(async (request, response) => {
             if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before editing it")
             result = hosts.save(input); break
           case "/hosts/probe": result = await hosts.probe(input.id); break
-          case "/hosts/bind": result = await hosts.bind(input.projectId, input.hostId, input.directory); break
           case "/hosts/remove":
             if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before removing it")
             result = hosts.remove(input.id); github.remove(input.id); break
-          case "/hosts/workspace": {
-            const location = hosts.workspace(input.directory, input.hostId)
-            if (!location) throw new Error("Remote workspace mapping unavailable")
-            if (input.command === "project_git_action" && (runtime.workspaceActive(input.directory) || runtime.workspaceLocked(input.directory) ||
-              runtime.workspaceActive(location.directory, false, location.hostId))) throw new Error("Stop or reconcile active workspace work first")
-            result = await hosts.operation(input); break
-          }
-          case "/hosts/preview": {
-            const location = hosts.workspace(input.directory, input.hostId)
-            if (!location) throw new Error("Remote preview host unavailable")
-            result = await hosts.preview(location.hostId, input.url); break
-          }
           case "/delegations": result = delegations.start(input); break
           case "/delegations/action": result = await delegations.action(input.id, input.action); break
-          case "/team/action": result = await team.action(input.id, input.action); break
           case "/context/team": {
             const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
             result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "team", input) : await coordinationTool(caller, input)
@@ -391,8 +376,6 @@ async function shutdown() {
   deviceRuns.close()
   await projectOperations.close()
   await projectCommandRunner.close()
-  team.close()
-  terminals.close()
   deviceTerminals.close()
   previews.close()
   github.close()
