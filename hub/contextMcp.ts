@@ -29,7 +29,9 @@ createInterface({ input: process.stdin }).on("line", line => {
         const result = await response.json()
         if (name !== projectExecTool.name || !response.ok ||
           !["approval", "running"].includes(result?.state) || Date.now() >= deadline) {
-          send({ result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: !response.ok || ["failed", "uncertain"].includes(result?.state) } })
+          const commandFailed = name === projectExecTool.name && (result?.state === "cancelled" ||
+            (result?.state === "completed" && result.exitCode !== 0))
+          send({ result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: !response.ok || commandFailed || ["failed", "uncertain"].includes(result?.state) } })
           break
         }
         await new Promise(resolve => setTimeout(resolve, 1200))
