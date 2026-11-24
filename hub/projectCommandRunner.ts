@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path"
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import { Codex, CodexRequestError, CODEX_VERSION, codexAtLeast } from "./codex.ts"
 import { codexBinary } from "./detection.ts"
 import { projectRelativePath } from "../src/shared/projectReference.ts"
@@ -102,12 +102,16 @@ export class ProjectCommandRunner {
       // Bubblewrap re-enters the native Codex executable inside the sandbox.
       const executable = linuxDevice ? linuxCodexExecutable(binary) : undefined
       home = mkdtempSync(join(this.stateDirectory, "project-sandbox-"))
+      // Git status can run the LFS clean filter even when it skips refreshing the index.
+      const lfsStorage = linuxDevice && basename(command[0]) === "git" && command[1] === "status" ? join(home, "lfs") : undefined
+      if (lfsStorage) mkdirSync(lfsStorage, { mode: 0o700 })
       writeFileSync(join(home, "config.toml"), [
         'default_permissions = "helios-project"',
         '[permissions.helios-project.filesystem]',
         '":minimal" = "read"',
         '":workspace_roots" = "write"',
         ...(executable ? [`${JSON.stringify(executable)} = "read"`] : []),
+        ...(lfsStorage ? [`${JSON.stringify(lfsStorage)} = "write"`] : []),
         '[permissions.helios-project.workspace_roots]',
         `${JSON.stringify(directory)} = true`,
         '[permissions.helios-project.network]',
@@ -123,8 +127,9 @@ export class ProjectCommandRunner {
         await rpc.request("config/read", { cwd })
         if (running.stop) return this.save(id, { state: "cancelled", error: "Stopped before dispatch." })
         submitted = true
+        const args = lfsStorage ? [command[0], "--no-optional-locks", "-c", `lfs.storage=${lfsStorage}`, ...command.slice(1)] : command
         const response = await rpc.request<{ exitCode: number; stdout: string; stderr: string }>("command/exec", {
-          processId: id, cwd, command, permissionProfile: "helios-project", timeoutMs: 40_000, outputBytesCap: 32_768,
+          processId: id, cwd, command: args, permissionProfile: "helios-project", timeoutMs: 40_000, outputBytesCap: 32_768,
         })
         result = running.stop ? { state: "cancelled", error: "Stopped. Inspect any changes made before cancellation." } :
           { ...response, state: "completed" }
