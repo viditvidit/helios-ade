@@ -86,7 +86,7 @@ export class DeviceService {
     // Device threads are per participant. Side chat relationships follow the coordinator's chats.
     const rootId = JSON.stringify([input.coordinatorId, input.parentThreadId ?? input.request.threadId])
     return this.runtime.start({ ...input.request, directory: String(existing?.directory ?? directory), threadId }, {
-      injectedContext: input.context, deviceChat: { rootId, directory, workspaceRoots: roots, sideChat: input.sideChat === true, projectHostId: input.projectHostId }, parentRunId: input.parentRunId,
+      injectedContext: input.context, deviceChat: { rootId, directory, workspaceRoots: roots, sideChat: input.sideChat === true, projectHostId: input.projectHostId }, parentRunId: input.parentRunId, continuationOf: input.continuationOf,
     })
   }
   poll(after: number): DevicePoll {

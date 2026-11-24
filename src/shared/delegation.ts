@@ -1,6 +1,8 @@
 import type { SavedThread } from "./hub.js"
 import type { RunState } from "./runtime.js"
 
+export const delegationContinuationId = (id: string) => `${id}-result`
+
 export type DelegationInput = {
   id: string
   threadId: string

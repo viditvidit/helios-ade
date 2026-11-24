@@ -20,7 +20,7 @@ The device workbench pins a remote terminal session ID to its original host and 
 
 The parent stays in its own session and records the linked chat and target route before dispatch. The child can use the requested mapped folder, run a read-only review when its provider supports Plan, or use an isolated Git worktree for Build. Runtime admission protects the recorded physical folder. Following the child opens its working checkout and pins the first terminal there. Changes also includes the registered folders on that computer.
 
-Results settle independently of the parent. The delegation record stores the bounded result and parent continuation together. The parent continuation ID derives from the child ID. Restart reads the existing run receipt before deciding whether the continuation still needs dispatch. [Delegation scheduler](../../hub/delegations.ts)
+Results settle independently of the parent. The delegation record stores the bounded result and parent continuation together. For independent checkouts, the context tool can wait for settlement and return the result in the current provider turn. If the tool returns only a receipt, the hub can resume later on the saved route. The continuation ID derives from the child ID, and its saved reply refers to the original parent run. Restart reads the existing run receipt before deciding whether the continuation still needs dispatch. [Delegation scheduler](../../hub/delegations.ts)
 
 ## Capture and integrate a result
 

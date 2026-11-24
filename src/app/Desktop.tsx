@@ -34,7 +34,7 @@ import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
 import { Workspace } from "./Workspace"
 import { FindReferencedThread } from "@/features/Conversations/MessageText"
 import {
-  addSession, closeSession, deleteSession, editProject, editSession, loadDesktop,
+  addSession, closeSession, copyTurns, deleteSession, editProject, editSession, loadDesktop,
   openSession, projectKey, saveDesktop, SessionSearch, sideChatParent, uid, workbenchTabs,
 } from "@/features/Sessions"
 import { projectName, type Project, type Session, type ThreadAction, type Turn } from "@/features/Sessions"
@@ -622,7 +622,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const index = session.turns.findIndex(turn => turn.id === turnId)
     if (index < 0) return
     const id = uid()
-    const turns = session.turns.slice(0, index).map(turn => ({ ...turn, id: uid(), participantId: undefined }))
+    const turns = copyTurns(session.turns.slice(0, index))
     setDesktop(state => editProject(state, projectId, project => editSession(addSession(project, id, { mode: session.mode, modelId: session.modelId }), id,
       draft => ({ ...draft, title: session.title, agentMode: session.agentMode, reasoningEffort: session.reasoningEffort, turns,
         draft: session.turns[index].prompt, draftAttachments: session.turns[index].attachments }))))
@@ -828,7 +828,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       openAgentSettings={() => { setSettingsSection("agent"); setSettingsOpen(true) }}
                       continueSource={session.importInfo?.providerKind && session.importInfo.providerKind !== "codex" ? () => {
                         const id = uid()
-                        const turns = session.turns.map(turn => ({ ...turn, id: uid(), participantId: undefined }))
+                        const turns = copyTurns(session.turns)
                         setDesktop(state => editProject(state, projectId, current => editSession(addSession(current, id, { mode: current.defaultMode ?? defaultMode, modelId: current.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault }), id,
                           draft => ({ ...draft, title: session.title, turns }))))
                       } : undefined}
