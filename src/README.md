@@ -12,4 +12,4 @@ The React renderer composes the desktop shell and owns the workspace UI. [`main.
 | [Usage](features/Usage/README.md) | Comparison of remaining subscription limits and reset times across agents. |
 | [Workbench](features/Workbench/README.md) | Files, Git changes, search, and browser preview. |
 
-`components/ui` contains the UI primitives. Reusable Helios controls live in `components`. `shared` holds the runner contract, cross-feature types, and preferences. `styles` owns the theme and global styles. Use the owning feature's existing `index.ts` when it exposes the needed symbol.
+`components/ui` contains the UI primitives. Reusable Helios controls live in `components`. [FadingText](components/FadingText.tsx) keeps titlebar and delegation previews on one line and fades them when the text overflows. `shared` holds the runner contract, cross-feature types, and preferences. `styles` owns the theme and global styles. Use the owning feature's existing `index.ts` when it exposes the needed symbol.

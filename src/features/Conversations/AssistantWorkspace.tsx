@@ -325,10 +325,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       <div className="conversation-content" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
         <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline models={runner?.models} turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={native && !running && !session.importInfo ? editFrom : undefined}
-          readPatch={runner?.readTurnPatch} delegationsFor={id => {
+          readPatch={runner?.readTurnPatch} delegations={childTasks} delegationsFor={id => {
             const tasks = childTasks.filter(task => task.parentRunId === id)
             return tasks.length && openDelegation && runner?.delegations ? <DelegationResults tasks={tasks} access={runner.delegations}
-              open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} readPatch={runner.readTurnPatch} /> : null
+              open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} /> : null
           }}
           planDecision={canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}

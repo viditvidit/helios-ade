@@ -6,10 +6,13 @@ Switch agents in the composer when you want to continue the same chat. Ask the c
 
 1. Choose the agent that will handle the overall request in the composer.
 2. Describe what each agent should do. For example, “Update the frontend here and ask Codex on @Linux to review the backend changes.” Use a computer mention to identify the target and name a model or folder if needed. Send delivers the full message to the current agent, which can start the requested review in a linked chat.
-3. Select the delegated message beneath the parent’s model details to open the linked chat in the right pane and follow progress or answer an approval. The byline shows the agent, computer, and recorded branch, alongside the task status and elapsed time. Use **Stop** to interrupt the child. If it disconnects and its state becomes uncertain, inspect the original run and checkout before choosing **Reconcile**.
-4. When the child settles, expand **Delegation details** for the result. Expand **files changed** and select a file to see its diff inside the delegation card. The parent’s own file changes appear in a separate card below its reply. Helios queues one follow-up on the parent’s original route, behind user follow-ups. If that route is unavailable or the parent was stopped, resume or discard the held follow-up from the card.
+3. Select the delegated message beneath the parent’s model details to open the linked chat in the right pane and follow progress or answer an approval. The byline shows the agent, computer, and recorded branch, alongside the task status and elapsed time. Use **Stop** at the right of the agent and computer row to interrupt the child. If it disconnects and its state becomes uncertain, inspect the original run and checkout before choosing **Reconcile**.
+4. When the child settles, its additions and deletions appear on the card when available. Open the child chat to read the full request, result, and individual file diffs. The parent’s own file changes appear below its reply. Its collapsed header shows recorded line totals and labels them **partial** if some files lack counts.
+5. The parent can use the result in its active turn if both runs can proceed and the result arrives in time. Otherwise Helios resumes on the original route behind user follow-ups and places the answer under the original request. If that route is unavailable or the parent was stopped, resume or discard the held follow-up from the card.
 
 Each checkout has its own working tree on its registered computer. A reviewer can inspect changes where they were made, including folders on the other computer. For validation that requires the edits to exist in another checkout, transfer the exact changes with Git and verify the revision on that computer.
+
+To check whether two checkouts agree, ask the agent to compare them. It can inspect both and report differences in the same reply.
 
 ## Run independent work
 
