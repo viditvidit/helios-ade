@@ -1,10 +1,10 @@
 import { Add01Icon, ComputerTerminal01Icon, Cancel01Icon, Folder01Icon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
-import { useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { BrowserPane, discardBrowser } from "./BrowserPane"
+import { BrowserPane, discardBrowser, type BrowserPage } from "./BrowserPane"
 import { Changes } from "./Changes"
 import type { FileRevision } from "./FileDiff"
 import { sameFileRoot } from "./projectRoots"
@@ -58,10 +58,13 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
   const workingTree = trees[0]
   const active = activeWorkbenchTab(session, tabs)
   const activeTab = tabs.find(tab => tab.id === active)
+  const inWorkbench = useRef(false)
   const heading = useRef<HTMLElement>(null)
   const previous = useRef<string>(undefined)
   const focusTab = useRef(false)
   const [browserAddresses, setBrowserAddresses] = useState<Record<string, string>>({})
+  const [browserPages, setBrowserPages] = useState<Record<string, BrowserPage | undefined>>({})
+  const browserScope = inherited.id ?? inherited.label(directory)
 
   useLayoutEffect(() => {
     if (previous.current === active && !focusTab.current) return
@@ -97,6 +100,11 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     edit(current => closeWorkbenchTab(current, tab.id, sideChats))
     if (tabs.length === 1) onLastTabClose()
     if (tab.kind === "browser") {
+      setBrowserPages(pages => {
+        const remaining = { ...pages }
+        delete remaining[tab.id]
+        return remaining
+      })
       setBrowserAddresses((addresses) => {
         const remainingAddresses = { ...addresses }
         delete remainingAddresses[tab.id]
@@ -106,6 +114,30 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     }
   }
 
+  const closeFromShortcut = useEffectEvent((event: Event) => {
+    const previewFocused = (event as CustomEvent<boolean>).detail
+    if (!activeTab || !(inWorkbench.current || previewFocused && activeTab.kind === "browser")) return
+    event.preventDefault()
+    close(activeTab, true)
+  })
+
+  const markWorkbenchFocus = () => { inWorkbench.current = true }
+
+  useEffect(() => {
+    const track = (event: Event) => {
+      inWorkbench.current = event.target instanceof Element && Boolean(event.target.closest(".workbench"))
+    }
+    inWorkbench.current = Boolean(document.activeElement?.closest(".workbench"))
+    document.addEventListener("pointerdown", track, true)
+    document.addEventListener("focusin", track, true)
+    window.addEventListener("helios-close-workbench", closeFromShortcut)
+    return () => {
+      document.removeEventListener("pointerdown", track, true)
+      document.removeEventListener("focusin", track, true)
+      window.removeEventListener("helios-close-workbench", closeFromShortcut)
+    }
+  }, [])
+
   function saveUrl(id: string, url: string) {
     setBrowserAddresses((addresses) => addresses[id] === url ? addresses : { ...addresses, [id]: url })
     if (!preferences.browserRemember || inherited.remote(directory)) return
@@ -113,6 +145,16 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
       workbenchTabs: workbenchTabs(current).map((tab) => tab.kind === "browser" && tab.id === id ? { ...tab, url } : tab),
     }))
   }
+
+  function savePage(id: string, page: BrowserPage) {
+    setBrowserPages(pages => {
+      const current = pages[id]
+      return current?.url === page.url && current.title === page.title && current.favicon === page.favicon
+        ? pages : { ...pages, [id]: page }
+    })
+  }
+
+  useLayoutEffect(() => { setBrowserPages({}) }, [browserScope])
 
   const launcher = <>
     <div className="workbench-launcher" role="group" aria-label="Workspace shortcuts">
@@ -135,22 +177,27 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
   </>
 
   return <Tabs value={active} onValueChange={select} activationMode="manual" className="workbench"
+    onFocusCapture={markWorkbenchFocus} onPointerDownCapture={markWorkbenchFocus}
     data-side-chat={activeTab?.kind === "side-chat" || undefined} data-browser={activeTab?.kind === "browser" || undefined}>
     <header ref={heading} className="workbench-heading">
       {tabs.length > 0 && <TabsList aria-label="Workspace tabs" className="workbench-tabs">
         {tabs.map((tab) => {
           const url = tab.kind === "browser" ? browserAddresses[tab.id] ?? (preferences.browserRemember ? tab.url : undefined) : undefined
-          const title = tab.kind === "browser" && tab.id === session.id ? "Preview" : tabTitle(tab.kind === "browser" ? { ...tab, url } : tab, sideChats)
+          const page = tab.kind === "browser" ? browserPages[tab.id] : undefined
+          const title = page?.title || (tab.kind === "browser" && tab.id === session.id && !url ? "Preview"
+            : tabTitle(tab.kind === "browser" ? { ...tab, url: url ?? page?.url } : tab, sideChats))
           const icon = tab.kind === "panel" ? tab.id === "changes" ? GitPullRequestIcon : Folder01Icon
-            : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" ? Note01Icon : url ? Globe02Icon : Add01Icon
+            : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" ? Note01Icon : url || page?.url ? Globe02Icon : Add01Icon
           return <div className="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
-            <TabsTrigger value={tab.id} aria-description={tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : url} aria-keyshortcuts="Delete"
+            <TabsTrigger value={tab.id} title={title} aria-description={tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
-              {tab.kind === "file" ? <FileTypeIcon path={tab.path} /> : <Icon icon={icon} size={14} />}
+              {tab.kind === "file" ? <FileTypeIcon path={tab.path} />
+                : page?.favicon ? <img className="browser-favicon" width={14} height={14} src={page.favicon} alt="" draggable={false} />
+                : <Icon icon={icon} size={14} />}
               <span className="truncate">{title}{tab.kind === "file" && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
             </TabsTrigger>
-            <IconButton className="workbench-tab-close" label={`Close ${title}`} title={`Close ${title}`} size="icon-xs"
-              onClick={(event) => close(tab, active === tab.id || event.currentTarget === document.activeElement)}><Icon icon={Cancel01Icon} size={13} /></IconButton>
+            {active === tab.id && <IconButton className="workbench-tab-close" label={`Close ${title}`} title={`Close ${title}`} size="icon-xs"
+              onClick={() => close(tab, true)}><Icon icon={Cancel01Icon} size={13} /></IconButton>}
           </div>
         })}
       </TabsList>}
@@ -182,7 +229,8 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
       if (active !== tab.id) return null
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       return <TabsContent key={tab.id} value={tab.id} className="workbench-view">
-        {tab.kind === "browser" && <BrowserPane directory={directory} tabId={tab.id} url={tab.url} launcher={launcher} onUrl={(url) => saveUrl(tab.id, url)} />}
+        {tab.kind === "browser" && <BrowserPane directory={directory} tabId={tab.id} url={tab.url} launcher={launcher}
+          onUrl={url => saveUrl(tab.id, url)} onPage={page => savePage(tab.id, page)} />}
         {tab.kind === "plan" && <PlanPane markdown={tab.markdown} />}
         {tab.kind === "side-chat" && (chat ? renderSideChat(chat) : <p className="p-4 text-muted-foreground">This side chat is no longer available.</p>)}
       </TabsContent>

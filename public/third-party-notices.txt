@@ -1,8 +1,10 @@
-Codex, Cursor, Antigravity, and OpenCode SVGs from https://github.com/pheralb/svgl/tree/main/static/library
+Agent SVGs from https://github.com/pheralb/svgl/tree/main/static/library
+File type icons from https://github.com/ridemountainpig/svgl-react
 
 MIT License
 
 Copyright (c) 2022 Pablo Hdez
+Copyright (c) 2025 Yen Cheng Lin
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

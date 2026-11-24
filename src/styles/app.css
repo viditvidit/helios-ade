@@ -520,6 +520,7 @@ body {
   min-height: 28px;
   padding: 5px 10px;
   border-radius: var(--radius-sm);
+  outline: none;
   cursor: default;
 }
 
@@ -2815,6 +2816,21 @@ div.chat-git-rows {
   padding: 2px 9px;
 }
 
+.browser-history {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.browser-history button:focus-visible {
+  background: var(--accent);
+}
+
+.browser-favicon {
+  flex: none;
+  object-fit: contain;
+}
+
 .titlebar-actions [data-slot="button"]:disabled {
   background: transparent;
   opacity: .45;
@@ -2842,6 +2858,10 @@ div.chat-git-rows {
   min-height: 60px;
   overflow: hidden;
   background: var(--background);
+}
+
+.browser-host[data-open] {
+  @apply border-t border-border/30;
 }
 
 .pane-alert {
