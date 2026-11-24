@@ -1,7 +1,6 @@
 import { createMemoryHistory, createRootRouteWithContext, createRouter, RouterProvider } from "@tanstack/react-router"
 import { createRoot } from "react-dom/client"
 import { HubWorkspace } from "./features/Hub/HubWorkspace"
-import { ToastProvider } from "@/components/ui/toast"
 import { PreferencesProvider } from "./shared/PreferencesProvider"
 import type { WorkspaceRunner } from "./shared/runner"
 import "./styles/app.css"
@@ -20,5 +19,5 @@ export function createDesktopRouter(runner?: WorkspaceRunner) {
 }
 
 createRoot(document.getElementById("root")!).render(
-  <PreferencesProvider><ToastProvider><RouterProvider router={createDesktopRouter()} /></ToastProvider></PreferencesProvider>,
+  <PreferencesProvider><RouterProvider router={createDesktopRouter()} /></PreferencesProvider>,
 )

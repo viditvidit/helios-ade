@@ -175,7 +175,7 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile }: {
   workingTree: WorkingTree; viewKey: string; reported: Change[]; query: string
   openFile: (path: string, revision: FileRevision) => void
 }) {
-  const { data, error, revision, staging } = workingTree
+  const { data, error, actionError, revision, staging } = workingTree
   const directory = workingTree.root.directory
   const [expanded, setExpanded] = useWorkbenchViewState<ReadonlySet<string>>(viewKey + ":expanded", new Set())
   const [collapsed, setCollapsed] = useWorkbenchViewState<ReadonlySet<ChangeStage>>(viewKey + ":collapsed", new Set())
@@ -195,6 +195,7 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile }: {
     ? entry.path.toLowerCase().includes(nameTerm) || entry.revision.previousPath?.toLowerCase().includes(nameTerm)
     : contentMatches.has(entry.path))
   return <>
+      {actionError && <p className="inspector-note whitespace-pre-line" role="alert">{actionError}</p>}
       {error && <div className="inspector-note" role="alert">
         <p className="font-medium">Couldn’t read Git status</p>
         <p className="whitespace-pre-line">{error.replace(/^Error:\s*/, "")}</p>

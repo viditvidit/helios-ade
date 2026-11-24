@@ -1,8 +1,9 @@
+import { visibleConversationTurns } from "@/shared/conversationHistory"
 import { effortLabel } from "@/components/ReasoningEffortSlider"
 import { participantLabel } from "@/shared/runtime"
 import { delegationContinuationId, type DelegationView } from "@/shared/delegation"
-import { Fragment, memo, useContext, useMemo } from "react"
-import { AlertCircleIcon, CommandLineIcon, HelpCircleIcon } from "@hugeicons/core-free-icons"
+import { Fragment, memo, useContext, useMemo, useState } from "react"
+import { AlertCircleIcon, Edit03Icon, CommandLineIcon, HelpCircleIcon } from "@hugeicons/core-free-icons"
 import type { ComponentProps, ReactNode } from "react"
 import { PlanMessage, proposedPlans } from "./PlanView"
 import { MessageFiles, MessageText, messageAttachments } from "./MessageText"
@@ -15,6 +16,7 @@ import { ActivityRow } from "@/components/ui/activity-row"
 import { Button } from "@/components/ui/button"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { CopyButton } from "./CopyButton"
 import { Icon } from "@/components/ui/icon"
 import { Message, MessageContent } from "@/components/ui/message"
 import { AgentIcon } from "@/components/AgentIcon"
@@ -55,7 +57,7 @@ function turnActivity({ contextStatus, parts, runState }: Turn) {
 
 type PlanAction = (markdown: string) => ReactNode
 
-function ResponseParts({ parts, planDecision }: { parts: TranscriptPart[]; planDecision?: PlanAction }) {
+function ResponseParts({ parts, planDecision, activityLabel }: { parts: TranscriptPart[]; activityLabel: string; planDecision?: PlanAction }) {
   const decisionPart = planDecision && [...parts].reverse().find(part =>
     part.type === "text" && !part.phase && proposedPlans(part.text).length > 0)
   const groups: { trace: boolean; parts: TranscriptPart[] }[] = []
@@ -67,17 +69,20 @@ function ResponseParts({ parts, planDecision }: { parts: TranscriptPart[]; planD
     else groups.push({ trace, parts: [part] })
   }
   return groups.map((group, index) => group.trace ? <Collapsible key={index}>
-    <CollapsibleTrigger asChild><ActivityRow label="Work details" /></CollapsibleTrigger>
+    <CollapsibleTrigger asChild><ActivityRow label={index === groups.findIndex(group => group.trace) ? activityLabel : "Activity"} /></CollapsibleTrigger>
     <CollapsibleContent className="flex flex-col gap-3 border-l pl-4">
       {group.parts.map((part, i) => part.type === "tool" ? <ToolCall key={i} {...part} /> : <div key={i} className="text-xs text-muted-foreground"><MessageText text={part.text} /></div>)}
     </CollapsibleContent>
   </Collapsible> : <Fragment key={index}>{group.parts.map((part, i) => part.type === "text" && <PlanMessage key={i} text={part.text} decision={part === decisionPart ? planDecision : undefined} />)}</Fragment>)
 }
 
-const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceChat, readAttachment }: { turn: Turn; previousParts?: TranscriptPart[]; sourceChat: boolean; readAttachment?: WorkspaceRunner["readAttachment"] }) {
+const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceChat, readAttachment, edit }: { edit?: (prompt: string) => Promise<void>; turn: Turn; previousParts?: TranscriptPart[]; sourceChat: boolean; readAttachment?: WorkspaceRunner["readAttachment"] }) {
   const files = useContext(MessageFiles)
   const { body, images } = useMemo(() => messageAttachments(turn.prompt, turn.images, sourceChat), [turn.prompt, turn.images, sourceChat])
-  return <Message align="end">
+  const [revision, setRevision] = useState<string>()
+  const [saving, setSaving] = useState(false)
+  const [editError, setEditError] = useState("")
+  return <Message align="end" className="message-with-actions">
     <MessageContent>
       {turn.attachments && <ChatAttachments files={turn.attachments} read={readAttachment} />}
       {images.length > 0 && <ul aria-label="Image attachments" className="flex flex-wrap justify-end gap-2">
@@ -85,9 +90,35 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
           <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail expandable />
         </li>)}
       </ul>}
-      {body.trim() && <Bubble align="end" variant="muted"><BubbleContent>
+      {(!(edit || saving) || revision === undefined) && body.trim() && <Bubble align="end" variant="muted"><BubbleContent>
         {sourceChat || body.startsWith("PLEASE IMPLEMENT THIS PLAN:") ? <SourcePrompt text={body} previousParts={previousParts} /> : <MessageText text={body} />}
       </BubbleContent></Bubble>}
+      {(edit || saving) && revision !== undefined ? <form className="flex flex-col gap-1" onSubmit={async event => {
+        event.preventDefault()
+        if (!edit || saving || !revision.trim() || revision.trim() === turn.prompt.trim()) return
+        setEditError("")
+        setSaving(true)
+        try { await edit(revision); setRevision(undefined) }
+        catch (error) { setEditError(error instanceof Error ? error.message : String(error)) }
+        finally { setSaving(false) }
+      }} onKeyDown={event => {
+        if (event.key === "Escape" && !saving) { event.stopPropagation(); setRevision(undefined) }
+      }}>
+        <Bubble align="end" variant="muted"><BubbleContent className="message-editor">
+          <span aria-hidden="true">{revision + "\u200b"}</span>
+          <textarea aria-label="Edit message" rows={1} autoFocus value={revision} onChange={event => setRevision(event.target.value)} />
+        </BubbleContent></Bubble>
+        {editError && <p role="alert" className="text-end text-xs text-destructive">{editError}</p>}
+        <div className="flex justify-end gap-1">
+          <Button type="button" size="xs" variant="ghost" disabled={saving} onClick={() => setRevision(undefined)}>Cancel</Button>
+          <Button type="submit" size="xs" disabled={saving || !revision.trim() || revision.trim() === turn.prompt.trim()}
+            title="Replace this message and regenerate from here">Save and resend</Button>
+        </div>
+      </form> : <div className="message-actions justify-end">
+        <SessionTime timestamp={turn.startedAt} absolute />
+        {body.trim() && <CopyButton text={body} content="message" />}
+        {edit && <Button type="button" size="icon-xs" variant="ghost" aria-label="Edit message" onClick={() => { setEditError(""); setRevision(turn.prompt) }} title="Edit message"><Icon icon={Edit03Icon} /></Button>}
+      </div>}
     </MessageContent>
   </Message>
 })
@@ -109,7 +140,8 @@ function conversationTurns(turns: Turn[], delegations: DelegationView[]) {
   })
 }
 
-export function ConversationTimeline({ turns, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, readPatch, delegations = [], delegationsFor, agent = "codex", monochrome = false }: { turns: Turn[]; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string) => void; readAttachment?: WorkspaceRunner["readAttachment"]; readPatch?: WorkspaceRunner["readTurnPatch"]; delegations?: DelegationView[]; delegationsFor?: (id: string) => ReactNode; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
+export function ConversationTimeline({ turns, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, readPatch, delegations = [], delegationsFor, agent = "codex", monochrome = false }: { turns: Turn[]; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string, prompt: string) => Promise<void>; readAttachment?: WorkspaceRunner["readAttachment"]; readPatch?: WorkspaceRunner["readTurnPatch"]; delegations?: DelegationView[]; delegationsFor?: (id: string) => ReactNode; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
+  turns = visibleConversationTurns(turns.filter(turn => !turn.replacesTurnId || !turn.pendingAdmission))
   const groups = conversationTurns(turns, delegations)
   return (
     <section aria-label="Conversation" className="thread-messages">
@@ -122,27 +154,30 @@ export function ConversationTimeline({ turns, models, running, approvalActivity,
           (["queued", "preparing", "starting", "running"].includes(task.state) || task.continuation === "ready"))
         const request = approvalActivity?.approval.runId === response.id ? approvalActivity : undefined
         const waiting = request && !request.sending
-        const model = models?.find(entry => entry.id === turn.modelId)?.name ?? turn.modelId?.replace(/^[^/]+\//, "")
+        const model = (models?.find(entry => entry.id === turn.modelId)?.name ?? turn.modelId?.replace(/^[^/]+\//, ""))?.replace(/(?:\[[\w.-]+=[^\]\n]+\])+$/, "")
+        const duration = segments.reduce((seconds, segment) => seconds + (segment.finishedAt && segment.startedAt ? Math.max(0, segment.finishedAt - segment.startedAt) / 1000 : 0), 0)
+        const elapsed = Math.max(1, Math.round(duration))
+        const activityLabel = active ? "Working" : duration ? `Worked for ${elapsed >= 60 ? Math.floor(elapsed / 60) + "m " : ""}${elapsed % 60}s` : "Activity"
         const cards = segments.map(segment => <Fragment key={segment.id}>{delegationsFor?.(segment.id)}</Fragment>)
         const parts = segments.flatMap(segment => segment === response && !waitingForChild ? segment.parts
           : segment.parts.map(part => part.type === "text" ? { ...part, phase: "reasoning" as const } : part))
+        const responseText = parts.flatMap(part => part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? [part.text] : []).join("\n\n")
         const hasResponse = delegations.some(task => segments.some(segment => task.parentRunId === segment.id)) ||
           parts.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || request || response.stopped || response.error
         return <Fragment key={turn.id}>
           {!turn.continuationOf && turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {index > 0 && <AgentIcon agent={groups[index - 1][0].providerKind ?? "codex"} size={12} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
           {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
-          {!turn.continuationOf && <PromptMessage turn={turn} previousParts={groups[index - 1]?.at(-1)?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} readAttachment={readAttachment} />}
-          {editFrom && !turn.continuationOf && <div className="flex justify-end"><Button size="xs" variant="ghost" onClick={() => editFrom(turn.id)}>Edit from here</Button></div>}
-          {hasResponse && <Message>
+          {!turn.continuationOf && <PromptMessage turn={turn} previousParts={groups[index - 1]?.at(-1)?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} readAttachment={readAttachment} edit={editFrom && !turn.senderName && turn.prompt.trim() ? prompt => editFrom(turn.id, prompt) : undefined} />}
+          {hasResponse && <Message className="response-with-actions">
             <MessageContent>
               <div className="agent-identity">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantLabel(turn.participantName, turn.providerKind)}</span>
                 {model && <span className="truncate text-xs">{model}{turn.reasoningEffort && ` · ${effortLabel(turn.reasoningEffort)}`}</span>}
-              </span><SessionTime timestamp={turn.startedAt} trailing /></div>
+              </span></div>
               {cards}
               {segments.some(segment => segment.steers?.length) && <ul className="space-y-1 rounded-md border p-2 text-xs">
                 {segments.flatMap(segment => segment.steers ?? []).map(steer => <li key={steer.id}><span className="font-medium">{steer.state === "accepted" ? "Live follow-up" : steer.state === "sending" ? "Sending follow-up" : "Follow-up delivery uncertain"}</span><p className="whitespace-pre-wrap wrap-anywhere">{steer.prompt}</p></li>)}
               </ul>}
-              <ResponseParts parts={parts} planDecision={latest && !waitingForChild ? planDecision : undefined} />
+              <ResponseParts parts={parts} activityLabel={activityLabel} planDecision={latest && !waitingForChild ? planDecision : undefined} />
               {segments.map(segment => !segment.error && !segment.stopped && (segment.runState === "completed" || (!segment.runState && !active)) &&
                 <TurnFiles key={segment.id} turn={segment} readPatch={readPatch} />)}
               {(active || request || waitingForChild) && <div className="flex min-w-0 items-start gap-1 text-sm text-muted-foreground" role="status">
@@ -157,6 +192,10 @@ export function ConversationTimeline({ turns, models, running, approvalActivity,
                 <AlertTitle>Turn failed</AlertTitle>
                 <AlertDescription>{response.error}</AlertDescription>
               </Alert>}
+              {responseText && <div className="message-actions">
+                <CopyButton text={responseText} content="message" />
+                <SessionTime timestamp={response.finishedAt ?? response.startedAt} absolute />
+              </div>}
             </MessageContent>
           </Message>}
         </Fragment>

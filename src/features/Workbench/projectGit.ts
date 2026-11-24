@@ -1,7 +1,6 @@
 import type { WorkspaceAccess } from "@/shared/hosts"
 import type { FileRoot } from "@/features/Sessions/workspaceState"
 import { fileRootKey } from "./projectRoots"
-import { useToast } from "@/components/ui/toast"
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import type { Change } from "@/shared/runner"
 
@@ -35,22 +34,21 @@ export function workingTreeChangeCount(data: GitChanges | undefined, reported: C
 export class WorkingTree {
   readonly root: FileRoot
   readonly access: WorkspaceAccess
-  private toast: ReturnType<typeof useToast>
   private moves: IndexMove[] = []
   private tail = Promise.resolve()
   private listeners = new Set<() => void>()
   version = 0
   data?: GitChanges
   error?: string
+  actionError?: string
   revision = 0
   filesRevision = 0
   exclusiveBusy = false
   updatingFiles = false
 
-  constructor(checkout: Checkout, toast: ReturnType<typeof useToast>) {
+  constructor(checkout: Checkout) {
     this.root = checkout.root
     this.access = checkout.access
-    this.toast = toast
   }
   get staging() { return this.moves.map(move => move.action) }
   get busy() { return this.exclusiveBusy || this.moves.length > 0 }
@@ -86,12 +84,13 @@ export class WorkingTree {
       await this.access.invoke("project_git_action", { directory: this.root.directory, action })
       return true
     } catch (error) {
-      this.toast(`Git action failed. ${error instanceof Error ? error.message : String(error)}`, true)
+      this.actionError = `Git action failed. ${error instanceof Error ? error.message : String(error)}`
       return false
     }
   }
   act = async (action: GitAction) => {
     if (this.busy || !this.root.directory) return false
+    this.actionError = undefined
     this.exclusiveBusy = true
     this.updatingFiles = ["switchBranch", "createBranch", "pull"].includes(action.kind)
     this.changed()
@@ -108,6 +107,7 @@ export class WorkingTree {
   stage(action: IndexAction) {
     if (!this.root.directory || this.exclusiveBusy || this.staging.some(move =>
       [action.path, action.previousPath].some(path => path && (path === move.path || path === move.previousPath)))) return
+    this.actionError = undefined
     const move: IndexMove = { action }
     this.moves.push(move)
     this.changed()
@@ -120,16 +120,15 @@ export class WorkingTree {
 }
 
 export function useComputerWorkingTrees(checkouts: Checkout[]) {
-  const toast = useToast()
   const cache = useRef(new Map<string, WorkingTree>())
   const trees = useMemo(() => checkouts.map(checkout => {
     const key = fileRootKey(checkout.root)
     const cached = cache.current.get(key)
     if (cached?.access.invoke === checkout.access.invoke) return cached
-    const tree = new WorkingTree(checkout, toast)
+    const tree = new WorkingTree(checkout)
     cache.current.set(key, tree)
     return tree
-  }), [checkouts, toast])
+  }), [checkouts])
   const subscribe = useCallback((listener: () => void) => {
     const remove = trees.map(tree => tree.subscribe(listener))
     return () => remove.forEach(stop => stop())
