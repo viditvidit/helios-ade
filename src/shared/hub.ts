@@ -27,6 +27,8 @@ export type HubCommand = { id: string; expectedRevision: number; projects: Saved
 // Validate imported and network data before it becomes durable state.
 export function validateProjects(value: unknown): asserts value is SavedProject[] {
   const ids = new Set<string>()
+  // Delegated chats use their chat ID for the first run. Turn IDs are unique across turns.
+  const turnIds = new Set<string>()
   function object(v: unknown): Record<string, unknown> {
     if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Expected an object")
     return v as Record<string, unknown>
