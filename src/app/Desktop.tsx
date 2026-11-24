@@ -1,4 +1,4 @@
-import type { TerminalRoutes } from "@/features/Terminal/TerminalPane"
+import type { TerminalTabs } from "@/features/Terminal/TerminalPane"
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
 import { invoke, isTauri } from "@tauri-apps/api/core"
@@ -85,7 +85,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [folderRefresh, setFolderRefresh] = useState(0)
   const projectSave = useRef<{ next: Project; previous?: Project; resolve: () => void; reject: (error: unknown) => void }>(undefined)
   const projectReturnFocus = useRef<HTMLElement>(null)
-  const terminalRoutes = useRef(new Map<string, TerminalRoutes>())
+  const terminalsByChat = useRef(new Map<string, TerminalTabs>())
   const [terminalDocks, setTerminalDocks] = useState<ReadonlySet<string>>(new Set())
   const [opening, setOpening] = useState(false)
   const [folderError, setFolderError] = useState("")
@@ -194,8 +194,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
   const terminal = activeId ? terminalDocks.has(activeId) : false
-  const routes = useMemo(() => activeId ? terminalRoutes.current.get(activeId) ?? new Map() : new Map(), [activeId])
-  useEffect(() => { if (activeId) terminalRoutes.current.set(activeId, routes) }, [activeId, routes])
+  const terminalTabs = useMemo<TerminalTabs>(() => {
+    const saved = activeId ? terminalsByChat.current.get(activeId) : undefined
+    return saved?.nextId ? saved : { nextId: activeId ?? uid() }
+  }, [activeId])
+  useEffect(() => { if (activeId) terminalsByChat.current.set(activeId, terminalTabs) }, [activeId, terminalTabs])
   const inheritedWorkspace = useWorkspaceAccess()
   const localFolder = checkoutComputer?.kind === "local" ? checkoutComputer.projectFolder : undefined
   const offlineWorkspace = useMemo(() => localFolder && directory && localFolder !== directory
@@ -525,8 +528,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   function removeChat(ownerId: string, id: string) {
     inflight.current.get(id)?.abort()
     inflight.current.delete(id)
-    const shells = [...terminalRoutes.current.get(id)?.values() ?? []].flatMap(group => group.shells)
-    terminalRoutes.current.delete(id)
+    const shells = terminalsByChat.current.get(id)?.group?.shells ?? []
+    terminalsByChat.current.delete(id)
     setTerminalDocks((docks) => new Set([...docks].filter((sessionId) => sessionId !== id)))
     setDesktop((state) => editProject(state, ownerId, (current) => deleteSession(current, id)))
 
@@ -802,7 +805,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session.id)}
                       loading={connecting || opening || source.loading}
-                      sidePane={sidePane} terminal={terminal} terminalRoutes={routes} workingTree={workingTree}
+                      sidePane={sidePane} terminal={terminal} terminalTabs={terminalTabs} workingTree={workingTree}
                        workbenchReview={reviewChat && reviewWorkspace ? { files: reviewChat.files, workspace: reviewWorkspace, workingTree: reviewTree } : undefined}
                       sideChats={relatedChats}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}

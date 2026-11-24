@@ -3,9 +3,9 @@ import { Channel } from "@tauri-apps/api/core"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
 import type { ITheme } from "@xterm/xterm"
-import { Add01Icon, Alert02Icon, Cancel01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, Cancel01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
-import { useEffect, useEffectEvent, useRef, useState } from "react"
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/IconButton"
@@ -13,7 +13,10 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { projectName, uid } from "@/features/Sessions"
+import type { FileRoot } from "@/features/Sessions/workspaceState"
+import { ProjectRoots, sameFileRoot } from "@/features/Workbench/projectRoots"
 import { terminalKey } from "./terminalKey"
+import { TerminalSourceMenu, type TerminalSource, type TerminalSourceOption } from "./TerminalSourceMenu"
 
 type TerminalSize = { cols: number; rows: number }
 type TerminalEvent = { type: "data"; bytes: number[]; replay: boolean } | { type: "exit"; code?: number | null }
@@ -45,33 +48,43 @@ function nextOwner() {
   return previousOwner
 }
 
-type Shell = { id: string; cwd?: string; close?: () => Promise<void> }
+type Shell = { id: string; source: TerminalSource; cwd?: string; close?: () => Promise<void> }
 type TerminalGroup = { shells: Shell[]; active: string }
-export type TerminalRoutes = Map<string, TerminalGroup>
+export type TerminalTabs = { nextId: string; group?: TerminalGroup }
 
-export default function TerminalPane({ sessionId, directory, checkout, hide, routes }: {
-  sessionId: string; directory: string; checkout: string; hide: () => void; routes: TerminalRoutes
+export default function TerminalPane({ directory, activeRoot, activeAvailable, hide, tabs }: {
+  directory: string; activeRoot?: FileRoot; activeAvailable: boolean; hide: () => void; tabs: TerminalTabs
 }) {
-  const route = JSON.stringify([useWorkspaceAccess().id, directory])
-  return <TerminalDock key={route} route={route} sessionId={sessionId} directory={directory} checkout={checkout} hide={hide} routes={routes} />
-}
-
-function TerminalDock({ sessionId, directory, checkout, hide, route, routes }: {
-  sessionId: string; directory: string; checkout: string; hide: () => void; route: string; routes: TerminalRoutes
-}) {
-  const { label, remote } = useWorkspaceAccess()
-  const [group, setGroup] = useState<TerminalGroup>(() => routes.get(route) ?? {
-    shells: [{ id: sessionId }], active: sessionId,
+  const workspace = useWorkspaceAccess()
+  const project = useContext(ProjectRoots)
+  const options = (project?.roots ?? []).map((root): TerminalSourceOption => {
+    const current = sameFileRoot(root, activeRoot)
+    const computer = project?.nameFor(root) ?? root.computerId
+    const access = current ? workspace : project?.accessFor(root)
+    const available = access && (!current || activeAvailable) && !project?.offline(root)
+    return { root, computer, source: available ? { root, computer, access, directory: current ? directory : root.directory } : undefined }
   })
+  const initialSource = options.find(option => sameFileRoot(option.root, activeRoot))?.source
+  const [group, setGroup] = useState(() => tabs.group)
   const [closing, setClosing] = useState(false)
   const [error, setError] = useState("")
-  const active = group.shells.find(shell => shell.id === group.active)!
-  useEffect(() => { routes.set(route, group) }, [group, route, routes])
-  function update(next: TerminalGroup) {
-    routes.set(route, next)
+  const active = group?.shells.find(shell => shell.id === group.active)
+  useEffect(() => {
+    if (tabs.group || !initialSource) return
+    tabs.group = { shells: [{ id: tabs.nextId, source: initialSource }], active: tabs.nextId }
+    setGroup(tabs.group)
+  }, [initialSource, tabs])
+
+  function update(next: TerminalGroup | undefined) {
+    tabs.group = next
     setGroup(next)
   }
+  function open(source: TerminalSource) {
+    const shell = { id: group ? uid() : tabs.nextId, source }
+    update({ shells: [...group?.shells ?? [], shell], active: shell.id })
+  }
   async function close(shell: Shell) {
+    if (!group) return
     setClosing(true)
     setError("")
     try {
@@ -81,52 +94,55 @@ function TerminalDock({ sessionId, directory, checkout, hide, route, routes }: {
       const shells = group.shells.filter(item => item !== shell)
       if (shells.length) update({ ...group, shells, active: shell === active ? shells[Math.min(index, shells.length - 1)].id : group.active })
       else {
-        const id = uid()
-        update({ shells: [{ id }], active: id })
+        tabs.nextId = uid()
+        update(undefined)
         hide()
       }
     } catch (error) { setError(String(error)) }
     finally { setClosing(false) }
   }
 
-  return <Tabs className="terminal-pane gap-0" data-slot="session-bottom-pane" aria-label="Terminal pane" value={active.id}
-    onValueChange={id => { if (!closing) update({ ...group, active: id }) }}>
+  return <Tabs className="terminal-pane gap-0" data-slot="session-bottom-pane" aria-label="Terminal pane" value={active?.id ?? ""}
+    onValueChange={id => { if (group && !closing) update({ ...group, active: id }) }}>
     <header className="pane-heading terminal-heading">
       <div className="flex min-w-0 items-center gap-1">
         <TabsList aria-label="Terminal tabs" className="min-w-0 overflow-x-auto">
-          {group.shells.map((shell, index) => {
-            const cwd = shell.cwd ?? checkout
+          {group?.shells.map((shell, index) => {
+            const cwd = shell.cwd ?? shell.source.root.directory
             const name = projectName(cwd)
+            const computer = shell.source.computer
             return <div key={shell.id} className="terminal-tab" data-active={shell === active || undefined}>
-              <TabsTrigger value={shell.id} title={cwd} disabled={closing}><span className="truncate">{name}</span></TabsTrigger>
-              <IconButton label={`Close terminal ${index + 1} in ${name}`} disabled={closing} onClick={() => void close(shell)}><Icon icon={Cancel01Icon} /></IconButton>
+              <TabsTrigger value={shell.id} aria-label={`${name} on ${computer}`} title={`${cwd} · ${computer}`} disabled={closing}>
+                <span className="truncate">{name}</span>
+                <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{computer}</span>
+              </TabsTrigger>
+              <IconButton label={`Close terminal ${index + 1} in ${name} on ${computer}`} disabled={closing} onClick={() => void close(shell)}><Icon icon={Cancel01Icon} /></IconButton>
             </div>
           })}
         </TabsList>
-        <IconButton label="New terminal tab" disabled={closing} onClick={() => {
-          const shell = { id: uid() }
-          update({ shells: [...group.shells, shell], active: shell.id })
-        }}><Icon icon={Add01Icon} /></IconButton>
+        <TerminalSourceMenu options={options} disabled={closing} open={open} />
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <span className="terminal-device" role="img" aria-label={label(directory)} title={label(directory)} tabIndex={0}><DeviceIcon kind={remote(directory) ? "server" : "computer"} /></span>
+        {active && <span className="terminal-device" role="img" aria-label={active.source.computer} title={active.source.computer} tabIndex={0}><DeviceIcon kind={active.source.root.computerId === "local" ? "computer" : "server"} /></span>}
         <Button size="xs" variant="ghost" disabled={closing} onClick={hide}>Hide</Button>
       </div>
     </header>
     {error && <p role="alert" className="px-3 text-destructive">{error}</p>}
-    <TabsContent key={active.id} value={active.id} className="relative flex min-h-0 flex-col">
-      <TerminalShell shell={active} directory={directory} onDirectoryChange={cwd => {
+    {active ? <TabsContent key={active.id} value={active.id} className="relative flex min-h-0 flex-col">
+      <TerminalShell shell={active} onDirectoryChange={cwd => {
         if (active.cwd === cwd) return
         active.cwd = cwd
-        setGroup(current => ({ ...current }))
+        setGroup(current => current && { ...current })
       }} />
-    </TabsContent>
+    </TabsContent> : <p className="px-3 py-2 text-sm text-muted-foreground" role="status">
+      {initialSource ? "Opening terminal…" : options.some(option => option.source) ? "Choose a folder for the terminal." : "No terminal folders are available."}
+    </p>}
   </Tabs>
 }
 
-function TerminalShell({ shell, directory, onDirectoryChange }: { shell: Shell; directory: string; onDirectoryChange: (cwd?: string) => void }) {
+function TerminalShell({ shell, onDirectoryChange }: { shell: Shell; onDirectoryChange: (cwd?: string) => void }) {
   const sessionId = shell.id
-  const { invoke } = useWorkspaceAccess()
+  const { directory, access: { invoke } } = shell.source
   const control = (sessionId: string, owner: number, action: TerminalAction) => invoke<void>("terminal_control", {sessionId, owner, action})
   const { preferences, dark } = usePreferences()
   const { terminalFont, terminalScrollback, terminalCursor, terminalBlink } = preferences

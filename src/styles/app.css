@@ -561,7 +561,7 @@ div.chat-git-rows { display: grid; min-width: 0; gap: 4px; }
 .terminal-pane { height: 100%; overflow: hidden; background: var(--sidebar); }
 .terminal-loading { display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--muted-foreground); }
 .terminal-heading { padding-inline: 8px; }
-.terminal-tab { display: flex; flex: none; align-items: center; max-width: 12rem; border-radius: var(--radius-pill); }
+.terminal-tab { display: flex; flex: none; align-items: center; max-width: 16rem; border-radius: var(--radius-pill); }
 .terminal-tab[data-active] { background: var(--accent); color: var(--accent-foreground); }
 .terminal-tab [data-slot="tabs-trigger"] { flex: 1; min-width: 0; padding-inline-end: 4px; background: transparent; }
 .terminal-tab [data-slot="tabs-trigger"]:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
