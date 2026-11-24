@@ -45,7 +45,7 @@ Side chats follow their parent chat's selected computer for new turns and can ru
 
 ## Work in both folders from the same chat
 
-Ask the selected agent to make the related edits on each computer. Helios runs commands from the target folder in a project sandbox. This requires Codex CLI 0.171.0 or later on the computer executing the command. The sandbox runner uses no model session on that computer. Approvals show the chosen computer and working directory. To use a different agent, ask in the same prompt, for example “Ask Codex to review both sets of changes.” [Command permissions and recovery](../hub/README.md#direct-project-access)
+Ask the selected agent to inspect or edit the related folders. Agents prefer native reads on their own computer and use the project bridge to reach other computers. Bridge edits run in a sandbox on the target computer and require Codex CLI 0.171.0 or later there. The runner uses no model session there. Approvals show the chosen computer and working directory. For branch creation, staging, commits, and pushes, select the target checkout and use a separate turn for each repository. To use a different agent, ask in the same prompt, for example “Ask Codex to review both sets of changes.” [Command permissions and recovery](../hub/README.md#direct-project-access)
 
 ## Example · Continue a local diagnosis on Linux
 

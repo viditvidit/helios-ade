@@ -56,7 +56,7 @@ To attach folders later, choose **Add folders** from the project's sidebar menu 
 
 Select a linked folder by itself in **Open project** to work on it as a standalone project. Selecting the same set of registered folders reopens the existing project. [Standalone folder setup](docs/device-workspaces.md#create-a-project-from-local-or-ssh-folders)
 
-Ask the current agent to work on both folders in one turn. Helios sends each direct command to the folder’s computer. To involve another agent, ask explicitly, for example “Ask Codex to review the frontend and backend changes.” [Delegation](docs/user/collaboration.md)
+Ask the current agent to inspect or edit both folders in one turn. The agent prefers native reads on its own computer and uses the project bridge to reach other computers. For Git branches, commits, and pushes, send a turn on each target checkout. To involve another agent, ask explicitly, for example “Ask Codex to review the frontend and backend changes.” [Delegation](docs/user/collaboration.md)
 
 Expand a device in **Settings → Devices** to see its active GitHub CLI account. **Sign in to GitHub** shows a one-time code and opens the verification page in your computer’s browser. After authorization, Helios configures GitHub HTTPS credentials on the device.
 
