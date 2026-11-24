@@ -61,13 +61,13 @@ export function AcpApprovalCard({ approval, answer }: { approval: Approval; answ
         </div>
       </details>
     </div>
-    <div className={cn("flex shrink-0 flex-wrap items-center gap-2", !permission && "border-t pt-3")}>
-      {busy && <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Sending response…</span>}
+    <div className={cn("flex shrink-0 flex-wrap items-center justify-end gap-2", !permission && "border-t pt-3")}>
+      {busy && <span role="status" className="me-auto flex items-center gap-2 text-xs text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Sending response…</span>}
       <Button type="button" disabled={busy} size="sm" variant="ghost" onClick={() => void submit("cancel")}>Cancel request</Button>
-      <div className="ms-auto flex flex-wrap justify-end gap-2">{approval.options ? approval.options.map(option => <Button key={option.id} type="button" disabled={busy} size="sm" variant={permission ? "secondary" : "outline"} onClick={() => void submit(option.id)}>{option.label}</Button>) : <>
+      {approval.options ? approval.options.map(option => <Button key={option.id} type="button" disabled={busy} size="sm" variant={permission ? "secondary" : "outline"} onClick={() => void submit(option.id)}>{option.label}</Button>) : <>
         <Button type="button" disabled={busy} size="sm" variant="outline" onClick={() => void submit("decline")}>Decline</Button>
         <Button type="button" disabled={busy} size="sm" onClick={() => void submit("accept")}>Allow once</Button>
-      </>}</div>
+      </>}
     </div>
     {error && <p role="alert" className="wrap-anywhere text-xs text-destructive">{error}</p>}
   </section>
