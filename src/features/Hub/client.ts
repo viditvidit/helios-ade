@@ -322,10 +322,11 @@ export class HubClient implements WorkspaceRunner {
     await this.refreshRuntime()
   }
   async changeQueuedFollowUp(input: QueuedRunAction) {
-    await this.api("/runs/queue/action", input)
-    if (input.action === "discard") {
+    const update = await this.api<RuntimeView>("/runs/queue/action", input)
+    if (input.action === "discard" || input.action === "steer") {
       this.queueRemovalRevision++
-      this.runtime = { ...this.runtime, queued: this.runtime.queued?.filter(item => item.id !== input.id) }
+      this.applyRuntime({ runs: input.action === "steer" ? update.runs.filter(run => run.id === input.runId) : [],
+        queued: this.runtime.queued?.filter(item => item.id !== input.id) })
       this.notifyRuntimeListeners()
       void this.refreshRuntime()
       return

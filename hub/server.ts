@@ -328,7 +328,7 @@ const server = createServer(async (request, response) => {
           case "/login/status": result = await runtime.loginStatus(input.id); break
           case "/login/cancel": result = await runtime.cancelLogin(input.id); break
           case "/runs/queue": result = runtime.queueFollowUp(input); break
-          case "/runs/queue/action": result = runtime.changeFollowUp(input); break
+          case "/runs/queue/action": result = await runtime.changeFollowUp(input); break
           case "/runs": result = runtime.startInteractive(input); break
           case "/steer": result = await runtime.steer(input); break
           case "/stop": result = await runtime.stop(input.threadId, input.runId); break

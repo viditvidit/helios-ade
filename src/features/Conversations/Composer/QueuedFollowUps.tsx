@@ -3,7 +3,7 @@ import { useState } from "react"
 import { IconButton } from "@/components/IconButton"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
-import type { QueuedRun } from "@/shared/runtime"
+import type { QueuedRun, QueuedRunAction } from "@/shared/runtime"
 
 const actionClass = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,scale] motion-safe:duration-150 motion-safe:ease-out motion-safe:enabled:active:scale-[0.96]"
 
@@ -11,11 +11,12 @@ type QueueItem = Omit<QueuedRun, "threadId">
 
 export type QueueControls = {
   items: readonly QueueItem[]
-  change: (input: { id: string; action: "resume" | "discard" }) => Promise<void>
+  change: (input: Exclude<QueuedRunAction, { action: "edit" }>) => Promise<void>
 }
 
-export function QueuedFollowUps({ items, change, onEdit, resumeLabel = "Resume" }: QueueControls & {
+export function QueuedFollowUps({ items, change, onEdit, activeSteerRunId, resumeLabel = "Resume" }: QueueControls & {
   onEdit: (item: QueueItem) => Promise<void>
+  activeSteerRunId?: string
   resumeLabel?: string
 }) {
   const [busy, setBusy] = useState(false)
@@ -39,6 +40,8 @@ export function QueuedFollowUps({ items, change, onEdit, resumeLabel = "Resume" 
         <span className="shrink-0 text-xs text-muted-foreground" title={item.reason}>{item.state === "held" ? "Held" : "Queued"}
           {item.reason && <span className="sr-only">. {item.reason}</span>}</span>
         {item.state === "held" && <Button type="button" size="xs" variant="ghost" className={actionClass} disabled={busy} onClick={() => void update(() => change({ id: item.id, action: "resume" }))}>{resumeLabel}</Button>}
+        {activeSteerRunId && item.steerRunId === activeSteerRunId && <Button type="button" size="xs" variant="ghost" className={actionClass} disabled={busy}
+          aria-label="Steer queued message" title="Send to the current turn now" onClick={() => void update(() => change({ id: item.id, action: "steer", runId: activeSteerRunId }))}>Steer</Button>}
         <IconButton label="Edit queued message" title="Edit in composer" size="icon-xs" className={actionClass} disabled={busy} onClick={() => void update(() => onEdit(item))}>
           <Icon icon={Edit03Icon} />
         </IconButton>
