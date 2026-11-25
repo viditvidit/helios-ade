@@ -112,9 +112,57 @@ pub fn open_codex_thread(id: String) -> Result<(), String> {
     open::that(format!("codex://threads/{id}")).map_err(|error| error.to_string())
 }
 
+fn loopback(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.');
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    host.trim_matches(['[', ']'])
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified(),
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6
+                        .to_ipv4_mapped()
+                        .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified())
+            }
+        })
+}
+
+#[tauri::command]
+pub fn browser_external_preference(app: AppHandle, enabled: Option<bool>) -> Result<bool, String> {
+    use std::fs;
+
+    let root = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| error.to_string())?;
+    let path = root.join("allow-localhost-external");
+    if let Some(enabled) = enabled {
+        fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+        let tmp = root.join(format!("browser-{}.tmp", uuid::Uuid::new_v4()));
+        let result = fs::write(&tmp, if enabled { "true" } else { "false" })
+            .and_then(|_| fs::rename(&tmp, &path));
+        if let Err(error) = result {
+            let _ = fs::remove_file(tmp);
+            return Err(error.to_string());
+        }
+        return Ok(enabled);
+    }
+    Ok(fs::read_to_string(path).is_ok_and(|value| value == "true"))
+}
+
 #[tauri::command]
 pub async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
     let url = destination(&app, &url)?;
+    if loopback(&url) && !browser_external_preference(app, None)? {
+        return Err("Allow localhost in external browser in Settings → Browser first.".into());
+    }
     open::that_detached(url.as_str()).map_err(|error| error.to_string())
 }
 

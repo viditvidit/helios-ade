@@ -14,6 +14,7 @@ fn main() {
         "browser_control",
         "open_codex_thread",
         "open_external_url",
+        "browser_external_preference",
         "dev_hub_token",
         "managed_hub_token",
         "project_files",
