@@ -68,12 +68,12 @@ export class Devices {
     const issue = this.compatibilityIssue(hostId)
     if (issue) throw new Error(issue)
   }
-  async call<T>(hostId: string, path: string, input?: unknown): Promise<T> {
+  async call<T>(hostId: string, path: string, input?: unknown, timeout = 65_000): Promise<T> {
     const device = this.connection(hostId)
     let responded = false
     try {
       const port = await this.hosts.tunnel(hostId, device.port)
-      const response = await fetch(`http://127.0.0.1:${port}${path}`, { method: input === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${device.token}`, 'Content-Type': 'application/json' }, ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(65_000) })
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, { method: input === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${device.token}`, 'Content-Type': 'application/json' }, ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(timeout) })
         .catch(cause => { throw new Error('Could not reach the Helios runtime through SSH.', { cause }) })
       if (response.headers.get('X-Helios-Device') !== device.deviceId) throw new Error('Device identity changed; restore its original data before continuing')
       const data = await response.json() as T & { error?: string }
