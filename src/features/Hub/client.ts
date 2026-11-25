@@ -88,6 +88,14 @@ export class HubClient implements WorkspaceRunner {
         return path && projectRelativePath(path) ? [{ hostId, directory, path }] : []
       })
     })
+  resolvePreview: NonNullable<WorkspaceRunner["resolvePreview"]> = (projectId, route) =>
+    this.api("/project/preview-ports/resolve", { projectId, route }, AbortSignal.timeout(25_000))
+  previewRunRoot: NonNullable<WorkspaceRunner["previewRunRoot"]> = (chatId, runId) => {
+    const run = this.runtime.runs.find(run => run.id === runId && run.threadId === chatId)
+    const directory = run?.executionDirectory ?? run?.projectDirectory
+    if (run && directory) return { computerId: run.runtimeHostId ?? run.hostId ?? "local", directory }
+  }
+
   lastChatRun = (id: string) => {
     const run = this.runtime.runs.filter(run => run.threadId === id && (run.modelId || run.nativeTurnId || run.state === "completed")).at(-1)
     if (!run) return

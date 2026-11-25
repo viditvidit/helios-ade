@@ -8,6 +8,7 @@
     "allow-browser-control",
     "allow-open-codex-thread",
     "allow-open-external-url",
+    "allow-browser-external-preference",
     "allow-dev-hub-token",
     "allow-managed-hub-token",
     "allow-project-files",
