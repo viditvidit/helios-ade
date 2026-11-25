@@ -6,6 +6,8 @@ Project-specific views live in [Projects](Projects), with shared settings rows a
 
 **General → Show agent-native threads** defaults to off. Enable it to show linked source-only chats in the sidebar, Spotlight, and side-chat menus. Chats with Helios-run turns stay visible.
 
+**General → Follow-ups during a run** defaults to Queue. Enter and the send button use this preference, with Queue available when the turn cannot accept steering. Command+Enter on macOS or Ctrl+Enter elsewhere selects the opposite action. **Send prompt with** controls the idle composer shortcut.
+
 **Updates** checks managed software when opened. Device and agent settings link here for installations. A blocked device update offers **Stop processes and update…** with the computer name and consequences. Confirming requests termination of Helios terminal jobs and active agent runs on that computer before the installer rechecks its blockers. The desktop and hub use the local build.
 
 **Usage** opens the [agent usage page](../Usage/README.md) with the hub client’s cached quota data. The refresh icon checks all accounts on demand.

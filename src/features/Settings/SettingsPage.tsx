@@ -108,7 +108,9 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
     ["Toggle right sidebar", modifier, modifier === "⌘" ? "⌥" : "Alt", "B"],
     ["Next right-sidebar tab", "Ctrl", "Tab"],
     ["Toggle terminal", ...(modifier === "⌘" ? [modifier, "J"] : ["Ctrl", "`"])],
-    ["Send prompt", ...(prefs.sendOn === "ctrlEnter" ? [modifier, "Enter"] : ["Enter"])],
+    ["Send prompt when idle", ...(prefs.sendOn === "ctrlEnter" ? [modifier, "Enter"] : ["Enter"])],
+    ["Use preferred follow-up action", "Enter"],
+    [prefs.runningMessageAction === "steer" ? "Queue during a run" : "Steer during a run", modifier, "Enter"],
   ]
 
   return (
@@ -139,8 +141,11 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 <SettingRow id="temporary-hours" title="Temporary chat lifetime" description="Starts when you send the first message.">
                   <PreferenceSelect id="temporary-hours" value={prefs.temporaryHours} options={[["1", "1 hour"], ["3", "3 hours"], ["5", "5 hours"]]} onChange={temporaryHours => update({ temporaryHours })} />
                 </SettingRow>
-                <SettingRow id="preference-send" title="Send prompt with" description="Choose how Enter behaves in the composer.">
+                <SettingRow id="preference-send" title="Send prompt with" description="Choose how to send when the chat is idle.">
                   <PreferenceSelect id="preference-send" value={prefs.sendOn} options={[[ "ctrlEnter", `${modifier}+Enter` ], ["enter", "Enter"]]} onChange={(sendOn) => update({ sendOn })} />
+                </SettingRow>
+                <SettingRow id="running-message-action" title="Follow-ups during a run" description={`Enter and the send button use this action. ${modifier}+Enter uses the other action. Steering requires a supported agent.`}>
+                  <PreferenceSelect id="running-message-action" value={prefs.runningMessageAction} options={[["queue", "Queue"], ["steer", "Steer"]]} onChange={runningMessageAction => update({ runningMessageAction })} />
                 </SettingRow>
                 <SettingRow id="preference-native-threads" title="Show agent-native threads" description="Include linked Codex, Cursor, and Antigravity history in chat lists.">
                   <Switch id="preference-native-threads" checked={prefs.showAgentNativeThreads} onCheckedChange={(showAgentNativeThreads) => update({ showAgentNativeThreads })} />

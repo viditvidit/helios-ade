@@ -4,7 +4,7 @@ import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
 import { WorkspaceDivider } from "./WorkspaceDivider"
 import { Spinner } from "@/components/ui/spinner"
-import { AssistantWorkspace } from "@/features/Conversations"
+import { AssistantWorkspace, type RuntimeComposerPanels } from "@/features/Conversations"
 import { checkoutAccess, useWorkspaceAccess } from "@/features/Hub"
 import { Workbench } from "@/features/Workbench"
 import { workingTreeChangeCount, type WorkingTree } from "@/features/Workbench"
@@ -46,7 +46,7 @@ type WorkspaceProps = {
   sourceError?: string
   sourceLoading?: boolean
   retrySource?: () => void
-  runtimeRequests?: ReactNode
+  runtimeRequests?: RuntimeComposerPanels
   sidePane: boolean
   sideChats: Session[]
   createSideChat?: (modelId?: string) => void

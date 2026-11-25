@@ -200,6 +200,7 @@ export class HubClient implements WorkspaceRunner {
   private listeners = new Set<(runs: RunView[]) => void>()
   private poll?: ReturnType<typeof setInterval>
   private polling = false
+  private queueRemovalRevision = 0
   runtime: RuntimeView = { runs: [], approvals: [] }
   connectionError = ""
   async api<T>(path: string, body?: unknown, signal: AbortSignal | null = AbortSignal.timeout(70_000)): Promise<T> {
@@ -269,7 +270,9 @@ export class HubClient implements WorkspaceRunner {
     this.polling = true
     try {
       const cursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
+      const queueRemovalRevision = this.queueRemovalRevision
       const update = await this.api<RuntimeView>(`/runtime?after=${cursor}`)
+      if (queueRemovalRevision !== this.queueRemovalRevision) delete update.queued
       for (const [id, state] of this.approvalResponses) {
         if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
       }
@@ -320,6 +323,13 @@ export class HubClient implements WorkspaceRunner {
   }
   async changeQueuedFollowUp(input: QueuedRunAction) {
     await this.api("/runs/queue/action", input)
+    if (input.action === "discard") {
+      this.queueRemovalRevision++
+      this.runtime = { ...this.runtime, queued: this.runtime.queued?.filter(item => item.id !== input.id) }
+      this.notifyRuntimeListeners()
+      void this.refreshRuntime()
+      return
+    }
     await this.refreshRuntime()
   }
   steer: NonNullable<WorkspaceRunner["steer"]> = async input => { await this.api("/steer", input); await this.refreshRuntime() }

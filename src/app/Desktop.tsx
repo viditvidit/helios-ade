@@ -26,7 +26,7 @@ import { SettingsPage, type SettingsPanels } from "@/features/Settings"
 import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
-import type { Dispatch, ReactNode, SetStateAction } from "react"
+import type { Dispatch, SetStateAction } from "react"
 import { closeBrowser, discardBrowser, fileRootKey, useComputerWorkingTrees } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
@@ -37,7 +37,7 @@ import type { ChatOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/share
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
 import { Workspace } from "./Workspace"
-import { FindReferencedThread } from "@/features/Conversations"
+import { FindReferencedThread, type RuntimeComposerPanels } from "@/features/Conversations"
 import {
   addSession, closeSession, copyTurns, deleteSession, editProject, editSession, loadDesktop,
   openSession, projectKey, saveDesktop, SessionSearch, sideChatParent, uid, workbenchTabs,
@@ -70,7 +70,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
   settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId?: string, initialProjectId?: string) => SettingsPanels
-  runtimeRequests?: (thread: Pick<Session, "id" | "title">, hiddenDelegations: readonly DelegationView[]) => ReactNode
+  runtimeRequests?: (thread: Pick<Session, "id" | "title">, hiddenDelegations: readonly DelegationView[]) => RuntimeComposerPanels
   readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
 }) {
