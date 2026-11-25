@@ -85,6 +85,7 @@ export class Runtime {
   private queueTimer: ReturnType<typeof setInterval>
   private logins = new Map<string, { timer: ReturnType<typeof setTimeout>; loginId?: string; close?: () => void; ended?: boolean }>()
   private processes = new Map<string, Promise<Codex>>()
+  private previewRuns = new WeakSet<StoredRun>()
   private adapter = providerRuns({
     startCodex: ({ run, member, importedNativeId }) => this.launchCodex(run, member, importedNativeId),
     startAcp: (run, account) => this.launchAcp(run, account),
@@ -234,6 +235,15 @@ export class Runtime {
       this.store.db.exec("COMMIT")
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
   }
+  previewProcesses() {
+    const recent = Date.now() - 15_000
+    return [...this.runs.values()].flatMap(run => run.runtimePid && this.previewRuns.has(run) &&
+      (run.state === "starting" || run.state === "running" || (run.turn.finishedAt ?? 0) >= recent)
+      ? (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).map(directory => ({
+        pid: run.runtimePid!, directory, runId: run.id,
+      })) : [])
+  }
+
   view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, resumeInput: _resumeInput, items: _items, workspaceRoots: _roots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
@@ -959,7 +969,9 @@ export class Runtime {
     if (!modern && (run.request.operation || run.request.serviceTier)) throw new Error("This Codex version does not support the selected command or speed setting")
     if (importedNativeId) await this.readResumableThread(rpc, importedNativeId, directory)
     if (run.state !== "starting") return
-    run.runtimePid = rpc.pid; this.persist(run)
+    run.runtimePid = rpc.pid
+    this.previewRuns.add(run)
+    this.persist(run)
     const model = run.request.modelId.slice(run.accountId.length + 1)
     // Loaded native sessions retain their MCP process across turns. Keep its scoped token stable.
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
@@ -1019,6 +1031,7 @@ export class Runtime {
     const agent = new AcpAgent(account, binary, cwd, env, message => this.receiveAcp(run, agent, message))
     this.acpRuns.set(run.id, agent)
     run.runtimePid = agent.rpc.pid
+    this.previewRuns.add(run)
     const token = randomUUID() + randomUUID()
     this.contextTokens.set(token, run.participantId!)
     const mcp = { name: "helios_context", command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
