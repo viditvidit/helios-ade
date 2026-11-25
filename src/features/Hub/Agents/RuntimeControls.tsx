@@ -10,14 +10,11 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import type { DeviceCatalog } from "@/shared/devices"
 import { AgentSetupFields } from "./AgentSetupFields"
-import { ApprovalCard } from "../Approvals/ApprovalCard"
-import { QueuedFollowUps } from "@/features/Conversations"
 import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
 import { activeRun } from "@/shared/runtime"
 import { Badge } from "@/components/ui/badge"
-import { cn } from "cn"
-import type { AccountView, AgentLogin, ApprovalAnswer, Catalog, LoginStatus, ProviderKind, RuntimeView } from "@/shared/runtime"
+import type { AccountView, AgentLogin, Catalog, LoginStatus, ProviderKind, RuntimeView } from "@/shared/runtime"
 import type { ApprovalActivity } from "../Approvals/pendingApprovals"
 import type { HubClient } from "../client"
 
@@ -300,55 +297,4 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
       </TabsContent>
     </Tabs>
   </div>
-}
-
-export function RuntimeRequests({ client, controls, threadId }: { client: HubClient; controls: Controls; threadId: string }) {
-  const { view } = controls
-  const [busy, setBusy] = useState(false)
-  const [reconcileError, setReconcileError] = useState<{ id: string; text: string }>()
-  const focusOnApproval = useRef<string>(undefined)
-  const uncertain = view.runs.filter(r => r.threadId === threadId && r.state === "uncertain")
-  const approvals = view.approvals.filter(approval => approval.threadId === threadId)
-  const queued = view.queued?.filter(item => item.threadId === threadId) ?? []
-  const activity = controls.pendingApprovals.get(threadId)
-  const currentApproval = activity?.sending ? undefined : activity?.approval.id
-  const hasFloatingRequest = Boolean(currentApproval)
-  const showRequests = hasFloatingRequest || uncertain.length > 0 || Boolean(client.connectionError)
-  function answer(body: ApprovalAnswer) {
-    if (document.activeElement?.matches(":focus-visible")) {
-      focusOnApproval.current = approvals.find(approval => approval.id !== body.id && !client.approvalResponse(approval.id))?.id
-    }
-    return client.answerApproval(body)
-  }
-  const singleFloatingRequest = hasFloatingRequest && !uncertain.length && !client.connectionError
-  const requests = (approvals.length > 0 || uncertain.length > 0 || client.connectionError) && <aside aria-label="Agent requests"
-    hidden={!showRequests} data-floating-agent-requests={hasFloatingRequest || undefined} className={cn("mb-3 min-h-0 min-w-0 flex-col gap-2", showRequests && "flex",
-    !singleFloatingRequest && "overflow-auto overscroll-contain [&>*]:shrink-0",
-    !singleFloatingRequest && (hasFloatingRequest ? "-mx-3 -mt-5 -mb-2 max-h-[min(60dvh,30rem)] px-3 py-5" : "max-h-[min(42dvh,420px)]"))}>
-    {client.connectionError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{client.connectionError}</p>}
-    {uncertain.map(run => <div key={run.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-      <span className="min-w-0 flex-1 wrap-anywhere">{run.participantName ?? "Codex"}: {run.turn.error}</span>
-      <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
-        setBusy(true)
-        setReconcileError(undefined)
-        try { await client.api("/reconcile", { id: run.id }) }
-        catch (error) { setReconcileError({ id: run.id, text: error instanceof Error ? error.message : String(error) }) }
-        finally { setBusy(false) }
-      }}>Reconcile</Button>
-      {reconcileError?.id === run.id && <p role="alert" className="basis-full wrap-anywhere text-xs text-destructive">{reconcileError.text}</p>}
-    </div>)}
-    {approvals.map(approval => <div key={approval.id} hidden={approval.id !== currentApproval} tabIndex={-1}
-      ref={node => {
-        if (node && approval.id === currentApproval && approval.id === focusOnApproval.current) {
-          focusOnApproval.current = undefined
-          node.focus({ preventScroll: true })
-        }
-      }} className={approval.id === currentApproval ? "flex min-h-0 flex-col" : undefined}>
-      <ApprovalCard approval={approval} answer={answer} />
-    </div>)}
-  </aside>
-  return <>
-    {requests}
-    <QueuedFollowUps items={queued} change={input => client.changeQueuedFollowUp(input)} />
-  </>
 }

@@ -1,23 +1,31 @@
 import { AcpApprovalCard, CommandPreview } from "./AcpApprovalCard"
 import { QuestionCard } from "./QuestionCard"
-import { useState } from "react"
 import { cn } from "cn"
+import type { ReactNode } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
 import { approvalFields } from "@/shared/approvalDetails"
 import { codexPermissionRequest, type Approval, type ApprovalAnswer } from "@/shared/runtime"
+import type { ApprovalDraft } from "./useApprovalDrafts"
 
-export function ApprovalCard({ approval, answer }: { approval: Approval; answer: (body: ApprovalAnswer) => Promise<void> }) {
-  if (approval.questions) return <QuestionCard approval={approval} questions={approval.questions} answer={answer} />
-  if (approval.providerKind && approval.providerKind !== "codex" && approval.method !== "helios/projectCommand") return <AcpApprovalCard approval={approval} answer={answer} />
-  return <CodexApprovalCard approval={approval} answer={answer} />
+export function ApprovalCard({ approval, answer, draft, origin, updateDraft }: {
+  approval: Approval
+  answer: (body: ApprovalAnswer) => void
+  draft?: ApprovalDraft
+  origin?: { computer: string; thread: string; delegated: boolean }
+  updateDraft: (changes: Partial<ApprovalDraft>) => void
+}) {
+  const sourceDetails = origin && <dl id={`${approval.id}-origin`} className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+    <div className="flex min-w-0 gap-1.5"><dt className="shrink-0 font-medium">Computer</dt><dd className="min-w-0 truncate" title={origin.computer}>{origin.computer}</dd></div>
+    <div className="flex min-w-0 gap-1.5"><dt className="shrink-0 font-medium">{origin.delegated ? "Delegated thread" : "Thread"}</dt><dd className="min-w-0 truncate" title={origin.thread}>{origin.thread}</dd></div>
+  </dl>
+  if (approval.questions) return <QuestionCard approval={approval} questions={approval.questions} answer={answer} draft={draft} sourceDetails={sourceDetails} updateDraft={updateDraft} />
+  if (approval.providerKind && approval.providerKind !== "codex" && approval.method !== "helios/projectCommand") return <AcpApprovalCard approval={approval} answer={answer} error={draft?.error} sourceDetails={sourceDetails} />
+  return <CodexApprovalCard approval={approval} answer={answer} error={draft?.error} sourceDetails={sourceDetails} />
 }
 
-function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (body: ApprovalAnswer) => Promise<void> }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
+function CodexApprovalCard({ approval, answer, error, sourceDetails }: { approval: Approval; answer: (body: ApprovalAnswer) => void; error?: string; sourceDetails: ReactNode }) {
   const fields = approvalFields(approval.details)
   const command = typeof fields.command === "string" ? fields.command : undefined
   const reason = typeof fields.reason === "string" ? fields.reason : undefined
@@ -26,18 +34,15 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
   const scoped = approval.method === codexPermissionRequest
   const access = scoped ? fields.permissions : fields.additionalPermissions
   const title = scoped ? "Grant access for this turn?" : computer ? `Run this command on ${computer}?` : approval.method === "item/commandExecution/requestApproval" ? "Run this command?" : approval.method === "item/fileChange/requestApproval" ? "Allow file changes?" : "Allow this action?"
-  async function submit(decision: string) {
-    if (busy) return
-    setBusy(true); setError("")
-    try { await answer({ id: approval.id, decision }) }
-    catch (error) { setError(error instanceof Error ? error.message : String(error)); setBusy(false) }
-  }
-  return <section aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className="shadow-[0_8px_24px_rgb(0_0_0/.15)] flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-border/30 bg-card p-4 text-sm [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-ring">
-    <div className="flex shrink-0 flex-wrap items-center gap-2">
-      <AgentIcon agent={approval.providerKind ?? "codex"} compact />
-      <span className="min-w-0 flex-1 wrap-anywhere font-medium">{approval.participantName ?? "Codex"}</span>
-      <Badge variant="waiting">Approval needed</Badge>
-    </div>
+  return <section aria-labelledby={`approval-${approval.id}`} className="shadow-[0_8px_24px_rgb(0_0_0/.15)] flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-border/30 bg-card p-4 text-sm [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-ring">
+    <header className="flex shrink-0 flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <AgentIcon agent={approval.providerKind ?? "codex"} compact />
+        <span className="min-w-0 flex-1 wrap-anywhere font-medium">{approval.participantName ?? "Codex"}</span>
+        <Badge variant="waiting">Approval needed</Badge>
+      </div>
+      {sourceDetails}
+    </header>
     <div className={cn("flex min-h-0 min-w-0 flex-col gap-3", !command && "overflow-y-auto overscroll-contain")}>
     <div className="flex min-w-0 flex-col gap-1">
       <h3 id={`approval-${approval.id}`} className="font-medium"><span role="status">{title}</span></h3>
@@ -58,13 +63,12 @@ function CodexApprovalCard({ approval, answer }: { approval: Approval; answer: (
     </details>
     </div>
     <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-      {busy && <span role="status" className="me-auto flex items-center gap-2 text-xs text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Sending response…</span>}
       {(approval.options ?? [{ id: "cancel", label: "Cancel turn" }, { id: "decline", label: "Decline" },
         { id: "accept", label: scoped ? "Allow for this turn" : "Allow once" }]).map(choice => {
         const commandPrefix = choice.label.startsWith("Always allow prefix ")
-        return <Button key={choice.id} type="button" disabled={busy} size="sm" variant={choice.id === "cancel" ? "ghost" : "secondary"}
+        return <Button key={choice.id} type="button" size="sm" variant={choice.id === "cancel" ? "ghost" : "secondary"}
           className="h-auto min-h-8 max-w-full whitespace-normal break-all" aria-description={commandPrefix ? choice.label : undefined}
-          onClick={() => void submit(choice.id)}>{commandPrefix ? "Always allow" : choice.label}</Button>
+          onClick={() => answer({ id: approval.id, decision: choice.id })}>{commandPrefix ? "Always allow" : choice.label}</Button>
       })}
     </div>
     {error && <p role="alert" className="wrap-anywhere text-xs text-destructive">Couldn’t send the response. {error} Try again if the request is still pending.</p>}
