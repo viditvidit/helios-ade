@@ -666,7 +666,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 
   async function editFrom(chat: Session, turnId: string, prompt: string, target: WorkspaceComputer | null | undefined) {
     const turn = visibleConversationTurns(chat.turns).find(turn => turn.id === turnId)
-    if (!turn || chat.importInfo || chat.queued) throw new Error("This message is no longer available for editing.")
+    if (!turn || chat.importInfo || chat.queued) throw new Error("This message can no longer be resent.")
     await run(chat, prompt, undefined, target, undefined, true, turn.attachments, turnId)
   }
 

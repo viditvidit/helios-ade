@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "./database.ts"
 import { openOrchestrationDatabase } from "./orchestrationDatabase.ts"
 import { OrchestrationStore } from "./orchestrationStore.ts"
+import { restoreSteerPositions } from "./steerHistory.ts"
 import type { SavedThread } from "../src/shared/hub.ts"
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs"
 import { join } from "node:path"
@@ -43,6 +44,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       PRAGMA user_version=1;`)
     OrchestrationStore.threadColumns(db)
+    restoreSteerPositions(db, hash => this.artifact(hash))
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "parent_native_id")) this.db.exec("ALTER TABLE imports ADD COLUMN parent_native_id TEXT")
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "source_directory")) this.db.exec("ALTER TABLE imports ADD COLUMN source_directory TEXT")
     const fields = this.db.prepare("PRAGMA table_info(projects)").all()
