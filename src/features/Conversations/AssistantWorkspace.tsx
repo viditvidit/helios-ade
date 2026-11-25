@@ -1,7 +1,7 @@
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { antigravityPlanCommand } from "@/shared/runtime"
-import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import { useWorkspaceAccess } from "@/features/Hub"
@@ -31,10 +31,12 @@ import { ConversationTimeline } from "./Transcript/ConversationTimeline"
 import { projectName, sessionStatus } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
 import { ChatAttachments } from "./Attachments/ChatAttachments"
-import { QueuedFollowUps } from "./Composer/QueuedFollowUps"
+import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
 import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
 
 const unavailableSourceImage = async (): Promise<string> => { throw new Error("Source image unavailable") }
+
+export type RuntimeComposerPanels = { requests: ReactNode; queuedFollowUps: QueueControls }
 
 type Props = {
   computer?: import("@/shared/hosts").WorkspaceComputer
@@ -58,7 +60,7 @@ type Props = {
   retrySource?: () => void
   updatingFiles: boolean
   changeCount: number
-  runtimeRequests?: ReactNode
+  runtimeRequests?: RuntimeComposerPanels
   edit: (update: SessionEdit) => void
   send: SendPrompt
   editFrom?: (turnId: string, prompt: string) => Promise<void>
@@ -111,12 +113,12 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const commandModel = commandComputer?.available === false ? undefined :
     selectedModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId) : undefined)
   const files = session.draftAttachments ?? []
-  const canAttach = Boolean(runner?.uploadAttachment && !historyOnlyAcp)
+  const [sendingFollowUp, setSendingFollowUp] = useState(false)
+  const canAttach = Boolean(runner?.uploadAttachment && !historyOnlyAcp && !sendingFollowUp)
   const imagesAllowed = !commandModel || commandModel.providerKind === "codex" || commandModel.capabilities?.images === true
   const attachments = useComposerAttachments(files, runner?.uploadAttachment, edit, imagesAllowed)
   const commands = useComposerCommands({ session, model: commandModel, canRun: canRun && !files.length && !attachments.busy, running, edit, send, setNotice: setComposerNotice,
     nativeCommands: Boolean(commandModel?.capabilities?.nativeChatOperations) })
-  const [steering, setSteering] = useState(false)
   const form = useRef<HTMLFormElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const dragDepth = useRef(0)
@@ -133,7 +135,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const attachmentBlock = attachments.selectionError || (files.some(file => file.mimeType !== "text/plain") && !imagesAllowed ? "Choose an agent that accepts images or remove the image attachments."
     : files.length && prompt.trimStart().startsWith("/") ? "Send attachments in a regular message."
     : files.length && running ? "Attachments can be sent after this turn finishes." : undefined)
-  const canSend = !steering && !attachments.busy && !attachmentBlock &&
+  const canSend = !sendingFollowUp && !attachments.busy && !attachmentBlock &&
     (submitSide || Boolean(commands.submit) || canRun && Boolean(session.draft.trim() || files.length))
   const discoverSkills = runner?.skills
   const skillModel = commandModel?.id
@@ -141,9 +143,6 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const skillFolder = commandComputer?.projectFolder
   const skillProject = commandComputer?.projectId
   const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer, skillFolder, skillProject), [discoverSkills, session.id, skillModel, skillComputer, skillFolder, skillProject])
-  const maySteer = !files.length && !attachments.busy && !!runner?.steer && selectedModel?.capabilities?.steer && running && lastTurn?.runState === "running" &&
-    !prompt.trimStart().startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
-  const mayQueue = !files.length && !attachments.busy && (native || runner?.queueFollowUp) && running && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") && !!memberModel
   const sessionCommands = native && commandModel
     ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
     : undefined
@@ -153,8 +152,18 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const availableCommands = native ? providerCommands.map(command => ({ ...command, native: true })) : providerCommands
   const menuCommands = sideCommand ? [sideCommand, ...availableCommands.filter(command => command.name.toLowerCase() !== "side")] : availableCommands
   const queued = session.queued
-  const canQueue = Boolean(mayQueue && !steering && prompt.trim() && (runner?.queueFollowUp || !queued))
-  const canSubmit = canSend || canQueue
+  const followUp = prompt.trim()
+  const activeModel = lastTurn?.modelId ? runner?.models?.find(model => model.id === lastTurn.modelId) : selectedModel
+  const canFollowUp = running && !sendingFollowUp && !attachments.busy && !attachmentBlock && !files.length && Boolean(followUp)
+  const canQueue = canFollowUp && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") &&
+    Boolean(runner?.queueFollowUp || (native && memberModel && !queued))
+  const canSteer = canFollowUp && lastTurn?.runState === "running" && !!runner?.steer && !!activeModel?.capabilities?.steer &&
+    !followUp.startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
+  const primaryFollowUp = preferences.runningMessageAction === "steer" && canSteer ? "steer" : "queue"
+  const alternateFollowUp = preferences.runningMessageAction === "steer" ? "queue" : "steer"
+  const canSubmit = canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
+  const sendLabel = !running || canSend ? "Send prompt" : primaryFollowUp === "steer" ? "Steer current turn" : "Queue follow-up"
+  const sendIcon = running && !canSend && primaryFollowUp === "steer" ? FlashIcon : ArrowUp02Icon
   const resumableTurnId = !running && lastTurn?.stopped && !session.draft.trim() && !files.length ? lastTurn.id : undefined
   function resumeResponse(turnId: string) {
     setComposerNotice(undefined)
@@ -169,29 +178,43 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     edit({ queued: undefined })
     void send(queued.prompt, undefined, undefined, true)
   }, [queued, sameTarget, participantReady, updatingFiles, running, lastTurn, edit, send, runner])
-  function sendLive() {
-    const draft = session.draft
-    if (!maySteer || steering || !draft.trim() || !lastTurn || !runner?.steer) return
+  async function submitFollowUp(action: "queue" | "steer") {
+    if (sendingFollowUp || attachments.busy || (!followUp && !files.length)) return
+    if (!lastTurn || !(action === "steer" ? canSteer : canQueue)) {
+      setComposerNotice({ text: attachmentBlock ?? (action === "steer" ? "This turn can’t accept steering right now." : "This turn can’t queue a follow-up right now."), error: true })
+      return
+    }
     setComposerNotice(undefined)
-    setSteering(true)
-    void runner.steer({ id: crypto.randomUUID(), runId: lastTurn.id, prompt: draft.trim() }).then(() => {
+    if (action === "queue" && !runner?.queueFollowUp) {
+      edit({ draft: "", queued: { prompt: followUp, afterTurn: lastTurn.id, modelId: memberModel!, computerId: computer?.id, participantId: selectedId, agentMode } })
+      return
+    }
+    const draft = session.draft
+    const id = crypto.randomUUID()
+    setSendingFollowUp(true)
+    try {
+      if (action === "steer") await runner!.steer!({ id, runId: lastTurn.id, prompt: followUp })
+      else await runner!.queueFollowUp!(id, lastTurn.id, followUp)
       edit(current => current.draft === draft ? { draft: "" } : {})
-    }, error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })).finally(() => setSteering(false))
+    } catch (error) {
+      setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
+    } finally { setSendingFollowUp(false) }
   }
 
-  function submit() {
-    if (attachments.busy || attachmentBlock) return
-    if (canSend) void send(prompt, undefined, undefined, false, files.length ? files : undefined)
-    else if (canQueue && lastTurn) {
-      if (!runner?.queueFollowUp) {
-        edit({ draft: "", queued: { prompt: prompt.trim(), afterTurn: lastTurn.id, modelId: memberModel!, computerId: computer?.id, participantId: selectedId, agentMode } })
-        return
-      }
-      const draft = session.draft
-      setSteering(true)
-      void runner.queueFollowUp(crypto.randomUUID(), lastTurn.id, prompt.trim()).then(() => edit(current => current.draft === draft ? { draft: "" } : {}),
-        error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })).finally(() => setSteering(false))
-    }
+  async function restoreQueuedFollowUp(prompt: string, withdraw?: () => Promise<void>) {
+    if (sendingFollowUp || attachments.busy) throw new Error("Wait for the composer to finish its current action.")
+    if (session.draft.trim() || files.length) throw new Error("Clear or send the current draft before editing a queued message.")
+
+    setSendingFollowUp(true)
+    try {
+      if (withdraw) await withdraw()
+      edit(current => ({
+        draft: current.draft.trim() ? `${current.draft}\n\n${prompt}` : prompt,
+        ...(withdraw ? {} : { queued: undefined }),
+      }))
+      setComposerNotice(undefined)
+      requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true }))
+    } finally { setSendingFollowUp(false) }
   }
 
   const composerSelectClass = "min-w-0 rounded-full border-transparent bg-transparent px-1.5 font-normal hover:enabled:bg-secondary data-[state=open]:enabled:bg-secondary disabled:bg-transparent disabled:text-muted-foreground"
@@ -212,23 +235,26 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
 
   const localQueueHeld = Boolean(queued && (queued.held || (!running &&
     (runner?.queueFollowUp || !sameTarget || lastTurn?.id !== queued.afterTurn || lastTurn.runState !== "completed"))))
+  const hubQueue = runtimeRequests?.queuedFollowUps
   const composer = historyOnlyAcp ? <div className={composerPosition} data-composer-position>
     <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
   </div> : <div className={composerPosition} data-composer-position>
-    {runtimeRequests}
+    {runtimeRequests?.requests}
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
-    <QueuedFollowUps items={queued ? [{ id: queued.afterTurn, prompt: queued.prompt, state: localQueueHeld ? "held" : "waiting" }] : []}
-      resumeLabel="Restore" change={async input => {
-        if (!queued || input.id !== queued.afterTurn) throw new Error("This follow-up is no longer queued")
-        if (input.action === "resume") {
-          if (running || session.draft.trim() || files.length) throw new Error("Wait for the turn to finish and clear the composer before restoring this message.")
-          edit({ draft: queued.prompt, queued: undefined })
-        } else if (input.action === "edit") edit({ queued: { ...queued, prompt: nativeCommandPrompt(input.prompt).trim() } })
-        else edit({ queued: undefined })
-      }} />
-    {routeControls && <div className="mx-2.5 -mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] empty:hidden">
+    <div className="mx-2.5 -mb-2 flex min-w-0 flex-col gap-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] empty:hidden">
       {routeControls && <div className="flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} role="group" aria-label="Execution computer and branch">{routeControls}</div>}
-    </div>}
+      {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue}
+        onEdit={item => restoreQueuedFollowUp(item.prompt, () => hubQueue.change({ id: item.id, action: "discard" }))} />}
+      <QueuedFollowUps items={queued ? [{ id: queued.afterTurn, prompt: queued.prompt, state: localQueueHeld ? "held" : "waiting" }] : []}
+        onEdit={item => restoreQueuedFollowUp(item.prompt)}
+        resumeLabel="Restore" change={async input => {
+          if (!queued || input.id !== queued.afterTurn) throw new Error("This follow-up is no longer queued")
+          if (input.action === "resume") {
+            if (running) throw new Error("Wait for the turn to finish before restoring this message.")
+            await restoreQueuedFollowUp(queued.prompt)
+          } else edit({ queued: undefined })
+        }} />
+    </div>
     <div className="relative flex flex-col rounded-[18px] border border-border/30 bg-card shadow-[0_8px_24px_rgb(0_0_0/.15)]">
       <form ref={form} aria-label="Prompt composer" onDragEnter={event => {
         if (!event.dataTransfer.types.includes("Files")) return
@@ -251,11 +277,12 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         if (canAttach) void attachments.add(incoming)
       }} onSubmit={(event) => {
         event.preventDefault()
-        if (steering || attachments.busy || attachmentBlock) return
+        if (sendingFollowUp || attachments.busy || attachmentBlock) return
         setComposerNotice(undefined)
         if (submitSide) sideCommand?.select()
         else if (commands.submit) commands.submit()
-        else submit()
+        else if (canSend) void send(prompt, undefined, undefined, false, files.length ? files : undefined)
+        else if (running) void submitFollowUp(primaryFollowUp)
       }}>
         <input ref={picker} type="file" hidden multiple accept={attachmentAccept} aria-label="Select attachments" onChange={event => {
           void attachments.add(Array.from(event.currentTarget.files ?? []))
@@ -274,17 +301,25 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           commands={menuCommands} loadSkills={commandModel && commandModel?.capabilities?.skills && discoverSkills && skillModel ? loadSkills : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" : "Send a follow-up…"}
-          value={session.draft} readOnly={steering}
+          value={session.draft} readOnly={sendingFollowUp}
           onPasteFiles={canAttach ? incoming => { void attachments.add(incoming, true) } : undefined}
           change={draft => { setComposerNotice(undefined); edit({ draft }) }}
           onKeyDown={(event) => {
             const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
             if (event.key !== "Enter" || event.shiftKey || event.altKey || composing) return
             const modified = event.metaKey || event.ctrlKey
-            if (preferences.sendOn === "ctrlEnter" ? !modified : modified) return
+            if (running && modified) {
+              const mac = navigator.platform.startsWith("Mac")
+              const alternate = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+              if (!alternate) return
+              event.preventDefault()
+              if (!event.repeat) void submitFollowUp(alternateFollowUp)
+              return
+            }
+            if (!running && (preferences.sendOn === "ctrlEnter" ? !modified : modified)) return
             if (!canSubmit) return
             event.preventDefault()
-            form.current?.requestSubmit()
+            if (!event.repeat) form.current?.requestSubmit()
           }} />
         <InputGroupAddon align="block-end" className="flex min-w-0 items-center gap-1.5 px-[7px] pt-0.5 pb-1.5" role="group" aria-label="Prompt controls">
           <InputGroupButton type="button" className="shrink-0 rounded-full text-muted-foreground" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
@@ -313,16 +348,15 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             </SelectGroup></SelectContent>
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
-          {maySteer && !submitSide && session.draft.trim() && <Button size="xs" type="button" variant="ghost" disabled={steering} onClick={sendLive}>Send live</Button>}
           <ModelPicker expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel} disabled={running}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
           {(!running || canSubmit) && <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant={running ? "secondary" : "default"}
             type={resumableTurnId ? "button" : "submit"} disabled={resumableTurnId ? !canRun || attachments.busy : !canSubmit}
-            aria-label={resumableTurnId ? "Resume response" : canQueue && !submitSide && !commands.submit ? "Send follow-up" : "Send prompt"}
+            aria-label={resumableTurnId ? "Resume response" : sendLabel} title={running ? sendLabel : undefined}
             aria-description={!runner ? "Runner disconnected" : undefined}
             onClick={resumableTurnId ? () => resumeResponse(resumableTurnId) : undefined}>
-            <Icon icon={resumableTurnId ? PlayIcon : ArrowUp02Icon} />
+            <Icon icon={resumableTurnId ? PlayIcon : sendIcon} />
           </InputGroupButton>}
           {running && <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" aria-label="Pause response" title="Interrupt the current turn" onClick={stop}><Icon icon={PauseIcon} /></InputGroupButton>}
         </InputGroupAddon>

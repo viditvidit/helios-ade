@@ -16,6 +16,7 @@ export type Preferences = {
   contextVisible: boolean
   showAgentNativeThreads: boolean
   sendOn: "ctrlEnter" | "enter"
+  runningMessageAction: "queue" | "steer"
   defaultMode: Mode
   defaultModel?: string
   terminalFont: number
@@ -37,6 +38,7 @@ const defaults: Preferences = {
   contextVisible: true,
   showAgentNativeThreads: false,
   sendOn: "ctrlEnter",
+  runningMessageAction: "queue",
   defaultMode: "plan",
   terminalFont: 12,
   terminalScrollback: 3000,

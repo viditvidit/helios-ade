@@ -67,8 +67,14 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
 
   const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
-    runtimeRequests={client ? (thread, hiddenDelegations) => <RuntimeRequests key={thread.id} client={client} view={controls.view}
-      approvalDrafts={approvalDrafts} thread={thread} hiddenDelegations={hiddenDelegations} /> : undefined}
+    runtimeRequests={client ? (thread, hiddenDelegations) => ({
+      requests: <RuntimeRequests key={thread.id} client={client} view={controls.view}
+        approvalDrafts={approvalDrafts} thread={thread} hiddenDelegations={hiddenDelegations} />,
+      queuedFollowUps: {
+        items: controls.view.queued?.filter(item => item.threadId === thread.id) ?? [],
+        change: input => client.changeQueuedFollowUp(input),
+      },
+    }) : undefined}
     settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId) => ({
       project: <ProjectsSettings initialProjectId={initialProjectId} projects={state.projects} computerNames={project => {
         const hosts = new Set([

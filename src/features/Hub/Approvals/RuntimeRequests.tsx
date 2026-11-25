@@ -1,7 +1,6 @@
 import { useRef, useState } from "react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
-import { QueuedFollowUps } from "@/features/Conversations"
 import type { Session } from "@/features/Sessions"
 import type { DelegationView } from "@/shared/delegation"
 import type { ApprovalAnswer, RuntimeView } from "@/shared/runtime"
@@ -21,7 +20,6 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
   const focusOnApproval = useRef<string>(undefined)
   const threadId = thread.id
   const uncertain = view.runs.filter(run => run.threadId === threadId && run.state === "uncertain")
-  const queued = view.queued?.filter(item => item.threadId === threadId) ?? []
   const delegatedChats = new Map(hiddenDelegations.map(task => [task.child.id, task]))
   const pending = view.approvals.filter(approval => !client.approvalResponse(approval.id))
   const [approval, nextApproval] = [
@@ -80,6 +78,5 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
           updateDraft={changes => approvalDrafts.update(approval.id, changes)} />
       </div>}
     </aside>}
-    <QueuedFollowUps items={queued} change={input => client.changeQueuedFollowUp(input)} />
   </>
 }
