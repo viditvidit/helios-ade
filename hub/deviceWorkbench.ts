@@ -23,6 +23,12 @@ export class DeviceWorkbench {
       return { hostId: child.computerId, directory: child.directory }
     }
 
+    const github = this.runtime.githubWorkspace(input.threadId)
+    if (github && github.hostId !== "local" && (!input.projectFolder || input.projectFolder === github.source || input.projectFolder === github.directory)) {
+      if (input.hostId && input.hostId !== github.hostId) throw new Error("This GitHub chat is bound to its original computer")
+      return { hostId: github.hostId, directory: github.directory }
+    }
+
     if (input.hostId) {
       const thread = this.store.db.prepare('SELECT project_id FROM threads WHERE id=?').get(input.threadId)
       if (thread) return this.devices.location(input.threadId, input.hostId, input.projectFolder)

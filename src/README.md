@@ -6,6 +6,7 @@ The React renderer composes the desktop shell and owns the workspace UI. [`main.
 | --- | --- |
 | [Conversations](features/Conversations/README.md) | Composer, transcript, plan decisions, and delegation controls. |
 | [Hub](features/Hub/README.md) | Hub connection, runtime UI, imports, and device access. |
+| [GitHub](features/GitHub/README.md) | Project inboxes, linked chat drafts, PR publication, reviews, and watches. |
 | [Sessions](features/Sessions/README.md) | Project and chat state, tabs, and local persistence. |
 | [Settings](features/Settings/README.md) | Settings navigation and desktop preferences. |
 | [Terminal](features/Terminal/README.md) | Shell dock, input, and output. |

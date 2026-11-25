@@ -70,13 +70,14 @@ function spotlightFilter(value: string, search: string, keywords?: string[]) {
   return score ? score / 2 + (command ? 0.5 : 0) : 0
 }
 
-export function SessionSearch({ project, open, onOpenChange, select, restoreFocus, openSettings }: {
+export function SessionSearch({ project, open, onOpenChange, select, restoreFocus, openSettings, openGitHub }: {
   project?: Project
   open: boolean
   onOpenChange: (open: boolean) => void
   select: (id: string) => void
   restoreFocus: () => void
   openSettings: (section: SettingsSection) => void
+  openGitHub?: (kind: import("@/shared/github").GitHubKind) => void
 }) {
   const { update } = usePreferences()
   const [query, setQuery] = useState("")
@@ -84,6 +85,9 @@ export function SessionSearch({ project, open, onOpenChange, select, restoreFocu
   function close() { setQuery(""); onOpenChange(false) }
 
   const commands = <CommandGroup heading="Commands">
+    {openGitHub && query.trim() && (["issue", "pull"] as const).map(kind => <CommandPrimitive.Item key={kind}
+      value={`command:Open ${kind === "issue" ? "Issues" : "Pull requests"}`} keywords={["GitHub"]} className={spotlightResultClass}
+      onSelect={() => { close(); openGitHub(kind) }}><span>{kind === "issue" ? "Open Issues" : "Open Pull requests"}</span></CommandPrimitive.Item>)}
     {settingsSections.filter(section => query.trim() || section.id === "general" || section.id === "project").map(section =>
       <CommandPrimitive.Item key={section.id} value={section.id === "general" ? "command:Open Settings" : "command:Open " + section.title}
         className={spotlightResultClass} keywords={["settings", section.title]} onSelect={() => { close(); openSettings(section.id) }}>

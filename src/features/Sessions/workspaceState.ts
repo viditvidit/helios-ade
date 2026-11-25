@@ -41,6 +41,8 @@ export type WorkbenchTab =
   | { id: string; kind: "plan"; markdown: string }
 
 export type Session = {
+  githubLinks?: import("@/shared/github").GitHubLink[]
+  githubWorktree?: import("@/shared/github").GitHubWorktree
   temporary?: boolean
   participantId?: string
   parentThreadId?: string

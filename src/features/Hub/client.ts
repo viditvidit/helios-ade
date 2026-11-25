@@ -13,6 +13,7 @@ import type { HubSnapshot, ProjectFolderListing, SavedProject } from "@/shared/h
 import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
 import { HubUsage } from "./usage"
 import { projectRelativePath, type ProjectReference } from "@/shared/projectReference"
+import type { GitHubRequest, GitHubResult } from "@/shared/github"
 
 class ChatDeletionBusy extends Error {}
 class DuplicateProjectFolders extends Error {}
@@ -89,12 +90,13 @@ export class HubClient implements WorkspaceRunner {
       })
     })
   lastChatRun = (id: string) => {
-    const run = this.runtime.runs.filter(run => run.threadId === id && (run.modelId || run.nativeTurnId || run.state === "completed")).at(-1)
+    const run = this.runtime.runs.filter(run => run.threadId === id && (run.modelId || run.nativeTurnId || run.state === "completed" || activeRun(run.state) && run.executionDirectory)).at(-1)
     if (!run) return
     const host = run.hostId ?? run.runtimeHostId
     const model = this.models.find(option => option.id === run.modelId)
     return {
       device: host && host !== "local" ? this.computerName(host) ?? host : "This computer",
+      computerId: host ?? "local",
       directory: run.executionDirectory ?? run.projectDirectory, branch: run.branch,
       access: run.runtimeHostId ? this.workspaceFor(id, run.participantId, run.modelId) :
         host && host !== "local" ? undefined : this.localWorkspace,
@@ -167,7 +169,7 @@ export class HubClient implements WorkspaceRunner {
     const previous = computer ? undefined : this.runtime.runs.filter(r => r.threadId === threadId && (!participantId || r.participantId === participantId)).at(-1)
     const hostId = computer?.id ?? accountDevice(modelId?.split("/")[0] ?? previous?.accountId ?? "")?.hostId ?? previous?.runtimeHostId
     const saved = this.threadProjects.get(threadId)
-    let localFolder = computer?.kind === "local" ? computer.projectFolder : undefined
+    let localFolder = computer?.kind === "local" ? computer.directory || computer.projectFolder : undefined
     if (!computer && !hostId) {
       const recorded = this.runtime.runs.filter(run => run.threadId === threadId &&
         (!participantId || run.participantId === participantId) && (!modelId || run.accountId === modelId.split("/")[0]) &&
@@ -233,6 +235,8 @@ export class HubClient implements WorkspaceRunner {
   }
   readTurnPatch = (runId: string, hash: string) =>
     this.api<string>(`/runs/diff?${new URLSearchParams({ runId, hash })}`)
+  github = <T>(request: GitHubRequest, signal?: AbortSignal) => this.api<GitHubResult<T>>("/github", request, signal)
+  githubWatch: NonNullable<WorkspaceRunner["githubWatch"]> = (request, signal) => this.api("/github/watch", request, signal)
   readSource: import("@/shared/imports").ReadSourceChat = async (id, signal) => {
     const result = await this.api<import("@/shared/imports").SourceChat>(`/imports/read?id=${encodeURIComponent(id)}`, undefined, signal ?? null)
     return {...result, readImage: (path: string) => this.api<string>("/imports/remote/image",{id,path})}
@@ -435,7 +439,7 @@ export class HubClient implements WorkspaceRunner {
       const id = p.id ?? identity?.id ?? crypto.randomUUID()
       const workspaceId = p.workspaceId ?? identity?.workspaceId ?? crypto.randomUUID()
       return { id, workspaceId, hostId, directory: p.directory, registration: p.registration, name: p.name, folders: p.folders, agentDefaults: p.agentDefaults, defaultMode: p.defaultMode, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
+        id: t.id, title: t.title, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt, githubLinks: t.githubLinks, githubWorktree: t.githubWorktree,
       })) }
     })
   }

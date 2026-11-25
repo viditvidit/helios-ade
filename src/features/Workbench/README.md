@@ -14,4 +14,6 @@ Choose **+** or press Command+T on macOS to open a browser tab. Command+T also o
 
 The composer dock’s branch menu opens the repository’s actions directly for a single repository and offers a repository choice for several. The choice applies only to Git actions. Switching branches keeps the menu open. Commit appears when the selected repository has staged changes. With a signed-in GitHub CLI on its computer, branches can show open, draft, merged, and closed states from the latest 500 pull requests on the GitHub origin.
 
+**Create pull request** opens the GitHub workspace for the selected checkout. Commit in the Git menu, then push the displayed commit and publish the PR from that workspace. [GitHub guide](../GitHub/README.md)
+
 Each view owns its styles. The browser uses stable workbench and address landmarks to position the native preview. [Sessions](../Sessions/README.md) owns tab state. The [native shell](../../../src-tauri/README.md) serves local file, Git, and preview operations. The [Hub feature](../Hub/README.md) routes the same requests to a remote workspace when selected.
