@@ -7,6 +7,21 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Keep text entry visually steady. Buttons and links use a keyboard underline. */
+body :focus {
+  outline: none !important;
+  --tw-ring-shadow: 0 0 transparent !important;
+  --tw-ring-offset-shadow: 0 0 transparent !important;
+}
+
+body :is(input, textarea, select, [contenteditable], [role="textbox"], [role="combobox"]):focus {
+  box-shadow: none !important;
+}
+
+body :is(button, a, summary, [role="tab"], [role="menuitem"], [role="switch"]):not([role="combobox"]):focus-visible:not(:disabled) {
+  box-shadow: inset 0 -2px var(--ring) !important;
+}
+
 :root {
   --titlebar-height: 44px;
   --header-height: 38px;
