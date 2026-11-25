@@ -57,7 +57,7 @@ Type `@` to find project files, folders, and other computers. Type `/` at the st
 
 ## Send a follow-up while work runs
 
-Use the pause button to interrupt a response. With an empty composer, select the play icon to continue beneath the original prompt. Type a follow-up to bring back the send arrow.
+Use the pause button to interrupt a response. With an empty composer, select the play icon to continue beneath the original prompt. If the turn stopped before reaching the agent, Play sends the original message and attachments. Type a follow-up to bring back the send arrow.
 
 In **Settings → General → Follow-ups during a run**, choose **Queue** (the default) or **Steer**. While the agent works, Enter and the send button use that choice. Command+Enter on macOS or Ctrl+Enter elsewhere uses the opposite choice. A steer appears as a user message bubble where you sent it. The agent continues beneath it in the same turn. When the turn cannot accept steering, the primary action queues the message. An explicit steering shortcut keeps the draft and shows an explanation if steering is unavailable.
 

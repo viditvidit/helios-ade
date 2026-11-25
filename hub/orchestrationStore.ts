@@ -8,6 +8,7 @@ import type { Approval, NativeItem, RunRequest, RunView } from "../src/shared/ru
 export type StoredRun = RunView & {
   workspaceRoots?: string[]
   request: RunRequest; items: NativeItem[]; injectedContext?: string; deviceSequence?: number
+  resumeInput?: Pick<RunRequest, "prompt" | "attachments">
   context?: ContextPacket; runtimePid?: number; dispatched?: boolean; goalStatus?: string; goalTurnActive?: boolean
   parentRunId?: string; sideChatRootId?: string; stopRequested?: boolean; projectHostId?: string
   projectScope?: readonly [coordinatorId: string, projectId: string]

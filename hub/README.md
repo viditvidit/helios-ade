@@ -25,7 +25,7 @@ For a standalone hub, paste the token into **Settings → Connections** if the a
 
 Editing or retrying a sent message records a replacement turn under the same managed chat ID. A retry can reuse the original attachments, including a message sent with attachments alone. The visible transcript and shared context keep the prefix before the replaced message. The hub opens a fresh native session for that revision and retains earlier run receipts for recovery.
 
-Play requests a continuation of the chat’s latest interrupted turn. The hub sends an internal instruction through normal run admission and keeps the continuation’s visible prompt empty. The renderer groups the new run’s output with the interrupted reply.
+Play requests a continuation of the chat’s latest interrupted turn through normal run admission. If the owning runtime confirms the original message stopped before dispatch, the hub sends its saved prompt and attachments. For a dispatched turn, it sends an internal continuation instruction. The renderer groups the new output beneath the original prompt.
 
 Delegated chats may share an ID with their initial run. The workspace validator checks turn IDs for uniqueness across turns and checks chat IDs separately. Completed Codex turns save per-file line counts from the native turn diff when available. [ACP turn files](acpTurnFiles.ts) use bounded before-and-after text snapshots of the execution checkout to capture edits made through shell tools. Overlapping Helios runs skip the snapshot attribution. ACP edit receipts still supply file paths and available diff details.
 

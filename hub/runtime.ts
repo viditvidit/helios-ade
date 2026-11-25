@@ -51,9 +51,11 @@ function runOverlaps(run: StoredRun, directory: string) {
 const resumePrompt = "Continue the interrupted response from where you left off."
 
 function providerPrompt(run: StoredRun) {
-  if (run.request.resumeOf) return resumePrompt
-  return run.turn.continuationOf ? `Helios delegation continuation:\n${run.request.prompt}`
-    : (run.context?.text ? "Current user message:\n" : "") + agentProjectPrompt(run.request.prompt)
+  const { prompt } = run.resumeInput ?? run.request
+  if (run.turn.continuationOf && !run.resumeInput) {
+    return run.request.resumeOf ? resumePrompt : `Helios delegation continuation:\n${prompt}`
+  }
+  return (run.context?.text ? "Current user message:\n" : "") + agentProjectPrompt(prompt)
 }
 
 type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
@@ -232,7 +234,10 @@ export class Runtime {
       this.store.db.exec("COMMIT")
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
   }
-  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, items: _items, workspaceRoots: _roots, runtimePid: _pid, dispatched: _dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({ ...run, branch: context?.branch, modelId: _dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory })), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
+  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, resumeInput: _resumeInput, items: _items, workspaceRoots: _roots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+    ...run, branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
+    stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
+  })), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
   usageAccounts(): UsageAccount[] {
     const local = this.accounts().map(account => this.usageAccount(account, account.providerKind === "cursor" ? "dashboard" : "checking"))
     const remote = this.devices?.catalog().devices.flatMap(device => device.accounts.map(account => this.usageAccount(account,
@@ -782,11 +787,22 @@ export class Runtime {
     const sideChatRootId = deviceChat?.rootId ?? parentThreadId ?? input.threadId
     const source = this.store.db.prepare("SELECT archive,native_id,host,home,source_directory FROM imports WHERE thread_id=?").get(input.threadId)
     const chatRuns = [...this.runs.values()].filter(run => run.threadId === input.threadId)
+    let resumeInput: StoredRun["resumeInput"]
     if (resumeOf && !deviceChat) {
       const history = visibleConversationTurns([...this.store.orchestration.history(input.threadId), ...chatRuns.map(run => run.turn)])
       const lastTurn = history.at(-1)
       if (lastTurn?.id !== resumeOf || !lastTurn.stopped) throw new Error("Only the latest interrupted response can be resumed")
       continuationOf = resumeOf
+      let stopped = this.runs.get(resumeOf)
+      while (stopped?.threadId === input.threadId && stopped.state === "interrupted" && (!stopped.dispatched || stopped.stoppedBeforeDispatch)) {
+        if (stopped.request.operation) throw new Error("Run the original command again. It was stopped before dispatch.")
+        const { prompt, attachments } = stopped.resumeInput ?? stopped.request
+        if (prompt || attachments?.length) {
+          resumeInput = { prompt, attachments }
+          break
+        }
+        stopped = stopped.request.resumeOf ? this.runs.get(stopped.request.resumeOf) : undefined
+      }
     }
     if (input.replacesTurnId !== undefined) {
       if (!allowFolderSwitch || operation || source || typeof input.replacesTurnId !== "string") throw new Error("Only managed chat messages can be replaced")
@@ -890,7 +906,7 @@ export class Runtime {
       (source?.source_directory && source.source_directory !== physicalDirectory))) throw new Error("Select the original session’s computer, folder, and account")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = previousRuns[0]
-    const run: StoredRun = { workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+    const run: StoredRun = { workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, resumeInput, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(!input.replacesTurnId && previousMember && (previousMember.accountId !== accountId || previousMember.hostId !== execution?.hostId || !codex && previousMember.participantId !== member.id) ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
@@ -916,10 +932,12 @@ export class Runtime {
     run.contextStatus = "ready"; this.persist(run)
     if (run.runtimeHostId) {
       const device = accountDevice(run.accountId)!
-      const input: DeviceRun = { workspaceRoots: run.workspaceRoots, parentRunId: run.parentRunId, continuationOf: run.turn.continuationOf, coordinatorId: this.store.hubId, projectHostId: run.runtimeHostId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
+      // The coordinator groups the reply. The device receives a regular prompt for a verified unsent message.
+      const request = run.resumeInput ? { ...run.request, ...run.resumeInput, resumeOf: undefined } : run.request
+      const input: DeviceRun = { workspaceRoots: run.workspaceRoots, parentRunId: run.parentRunId, continuationOf: run.resumeInput ? undefined : run.turn.continuationOf, coordinatorId: this.store.hubId, projectHostId: run.runtimeHostId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
         parentThreadId: run.sideChat ? run.sideChatRootId : undefined, sharedProjectId: run.projectScope?.[1],
-        attachmentData: run.request.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")),
-        request: { ...run.request, prompt: run.request.resumeOf ? resumePrompt : run.request.prompt, replacesTurnId: undefined, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
+        attachmentData: request.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")),
+        request: { ...request, prompt: request.resumeOf ? resumePrompt : request.prompt, replacesTurnId: undefined, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)
       const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/runs", input)
       this.acceptDevice(run.runtimeHostId, result)
@@ -932,7 +950,8 @@ export class Runtime {
   }
   private async launchCodex(run: StoredRun, member: Participant, importedNativeId?: string) {
     const context = run.context!
-    const attachments = attachmentInputs(this.store, run.request.attachments, "codex")
+    const input = run.resumeInput ?? run.request
+    const attachments = attachmentInputs(this.store, input.attachments, "codex")
     const rpc = await this.process(run.accountId)
     const directory = run.executionDirectory ?? run.request.directory
     if (!codexAtLeast(rpc.version, MIN_CODEX_TURN_VERSION)) throw new Error("This Codex app-server cannot enforce the selected workspace and permissions")
@@ -971,7 +990,7 @@ export class Runtime {
     run.nativeThreadId = result.thread.id
     context.nativeId = run.nativeThreadId
     this.persist(run)
-    const tags = operation || run.hostId ? [] : [...run.request.prompt.matchAll(/(?:^|\s)\$([\w.:-]+)/g)].map(match => match[1])
+    const tags = operation || run.hostId ? [] : [...input.prompt.matchAll(/(?:^|\s)\$([\w.:-]+)/g)].map(match => match[1])
     const skillInputs = tags.length ? [...new Map((await this.skillCatalog(run.accountId, directory)).filter(skill => tags.includes(skill.name)).reverse()
       .map(({ name, path }) => [name, { type: "skill", name, path }])).values()] : []
     if (run.state !== "starting") return
@@ -1018,7 +1037,8 @@ export class Runtime {
       this.persist(run)
       run.agentMode = await agent.configure(run.request.modelId.slice(run.accountId.length + 1), run.request.reasoningEffort, run.request.agentMode)
       run.turn.commands = agent.commands
-      const commandName = /^\/([\w-]+)(?:\s|$)/.exec(run.request.prompt)?.[1]
+      const input = run.resumeInput ?? run.request
+      const commandName = /^\/([\w-]+)(?:\s|$)/.exec(input.prompt)?.[1]
       const advertised = agent.commands ?? (commandName && !run.assignmentId
         ? [...this.runs.values()].findLast(previous => previous !== run &&
             previous.participantId === run.participantId && previous.accountId === run.accountId &&
@@ -1027,10 +1047,10 @@ export class Runtime {
       const nativeCommand = !run.assignmentId && Boolean(commandName &&
         (advertised?.some(command => command.name === commandName) ||
           (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
-      if (nativeCommand && run.request.attachments?.length) throw new Error("Send attachments in a regular message")
-      const attachments = attachmentInputs(this.store, run.request.attachments, "acp", agent.capabilities.images === true)
-      const media = nativeCommand ? [] : await acpAttachments(run.request.prompt, cwd, agent.capabilities, account.providerKind === "antigravity", run.projectHostId ?? "local")
-      const prompt = nativeCommand ? [{ type: "text", text: run.request.prompt }] : [
+      if (nativeCommand && input.attachments?.length) throw new Error("Send attachments in a regular message")
+      const attachments = attachmentInputs(this.store, input.attachments, "acp", agent.capabilities.images === true)
+      const media = nativeCommand ? [] : await acpAttachments(input.prompt, cwd, agent.capabilities, account.providerKind === "antigravity", run.projectHostId ?? "local")
+      const prompt = nativeCommand ? [{ type: "text", text: input.prompt }] : [
         { type: "text", text: run.context!.text }, { type: "text", text: providerPrompt(run) }, ...attachments, ...media,
       ]
       if (!overlapping()) before = await captureAcpTurnStart(cwd)
@@ -1383,7 +1403,7 @@ export class Runtime {
     if (run.runtimeHostId) {
       if (!run.dispatched) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run); return this.view() }
       const result = await this.devices!.call<RuntimeView & { missing?: boolean }>(run.runtimeHostId, "/device/control", { id: run.id, action: "stop" })
-      if (result.missing) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run) }
+      if (result.missing) { run.state = "interrupted"; run.turn.stopped = true; run.stoppedBeforeDispatch = true; this.persist(run) }
       else this.acceptDevice(run.runtimeHostId, result)
       return this.view()
     }
@@ -1462,6 +1482,8 @@ export class Runtime {
       if (run.nativeThreadId && incoming.nativeThreadId && run.nativeThreadId !== incoming.nativeThreadId) throw new Error("Device changed the native session identity")
       run.nativeThreadId = incoming.nativeThreadId; run.nativeTurnId = incoming.nativeTurnId
       run.agentMode = incoming.agentMode
+      // Older device views only include the top-level model after dispatch.
+      run.stoppedBeforeDispatch = incoming.stoppedBeforeDispatch ?? (incoming.state === "interrupted" && incoming.modelId === undefined ? true : undefined)
       if (incoming.branch && run.context) run.context.branch = incoming.branch
       run.deviceSequence = incoming.sequence; run.state = incoming.state; run.contextStatus = run.request.operation ? undefined : incoming.contextStatus
       let steers = incoming.turn.steers?.map(steer => steer.position ? steer : { ...steer,
@@ -1470,7 +1492,7 @@ export class Runtime {
       for (const pending of run.turn.steers ?? []) {
         if (pending.state !== "accepted" && !steers?.some(steer => steer.id === pending.id)) (steers ??= []).push(pending)
       }
-      run.turn = { ...incoming.turn, steers, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      run.turn = { ...incoming.turn, steers, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
       this.persist(run)
       affected.delete(run.id)
