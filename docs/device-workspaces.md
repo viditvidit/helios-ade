@@ -30,6 +30,8 @@ New remote turns use a device-owned account. Earlier **Use local account** runs 
 
 For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to see its active GitHub CLI account. Install GitHub CLI (`gh`) on the device if Helios reports that it is missing. Choose **Sign in to GitHub**, copy the one-time code, and enter it on the GitHub page Helios opens in your local browser. The login and Git credential helper are configured on the remote device. If you signed in outside Helios and Git still needs credentials, run `gh auth setup-git --hostname github.com` as the same SSH user.
 
+In **Issues** or **Pull requests**, choose that device’s checkout and check the displayed GitHub account. Queries and review actions run through the device’s GitHub CLI login. Update the paired runtime in **Settings → Updates** if the GitHub workspace reports an unavailable response. [GitHub guide](../src/features/GitHub/README.md)
+
 ## Use the composer dock computer selector
 
 The closed selector shows **This computer** or the device name. Open it to see a branch and added/deleted line counts for each registered folder under its computer. Each computer is one choice, even when two folders have the same branch. An offline computer is marked unavailable.

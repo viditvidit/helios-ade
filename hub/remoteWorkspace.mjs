@@ -216,10 +216,19 @@ async function main() {
     else if(a.kind==='pull')args=localGit?['pull','--ff-only','--no-rebase','--no-autostash','--no-recurse-submodules']:['pull','--ff-only']
     else if(a.kind==='push'){
       const branch=(await git(['symbolic-ref','--quiet','HEAD'])).trim(),name=branch.replace(/^refs\/heads\//,''),remotes=(await git(['remote'])).trim().split('\n').filter(Boolean)
-      const configured=(await git(['config','--get',`branch.${name}.remote`]).catch(()=>'' )).trim(),remote=remotes.includes(configured)?configured:remotes.includes('origin')?'origin':remotes.length===1?remotes[0]:null
+      const configured=(await git(['config','--get',`branch.${name}.remote`]).catch(()=>'' )).trim(),remote=a.github?.remote??(remotes.includes(configured)?configured:remotes.includes('origin')?'origin':remotes.length===1?remotes[0]:null)
       if(!remote)throw Error('Configure a Git remote before pushing')
-      const merge=(await git(['config','--get',`branch.${name}.merge`]).catch(()=>'' )).trim(),destination=remote===configured&&merge.startsWith('refs/heads/')?merge:branch
-      await git(['check-ref-format',destination]);args=['-c',`remote.${remote}.mirror=false`,'push','--no-force','--no-follow-tags','--no-recurse-submodules','--set-upstream','--',remote,`${branch}:${destination}`]
+      const merge=(await git(['config','--get',`branch.${name}.merge`]).catch(()=>'' )).trim()
+      let destination=remote===configured&&merge.startsWith('refs/heads/')?merge:branch
+      if(a.github){
+        const expected=a.github
+        if(typeof remote!=='string'||remote.startsWith('-')||!remotes.includes(remote)||typeof expected.repo!=='string'||typeof expected.destination!=='string'||!/^[0-9a-f]{40}$/.test(expected.head)||name!==expected.branch||(await git(['rev-parse','HEAD'])).trim()!==expected.head)throw Error('The checkout changed. Refresh before pushing.')
+        const urls=(await git(['remote','get-url','--push','--all','--',remote])).trim().split('\n')
+        const repo=/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+)\/?$/i.exec(urls[0])?.[1].replace(/\.git$/i,'').toLowerCase()
+        if(urls.length!==1||repo!==expected.repo)throw Error('The push remote changed. Review the GitHub repository before pushing.')
+        destination=`refs/heads/${expected.destination}`
+      }
+      await git(['check-ref-format',destination]);args=['-c',`remote.${remote}.mirror=false`,'push','--no-force','--no-follow-tags','--no-recurse-submodules',...(!a.github?['--set-upstream']:[]),'--',remote,`${a.github?.head??branch}:${destination}`]
     }
     else if(['switchBranch','createBranch','renameBranch','deleteBranch'].includes(a.kind)){
       const name=a.name;if(typeof name!=='string'||name.startsWith('-'))throw Error('Enter a valid branch name')

@@ -25,9 +25,9 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { SettingsPage, type SettingsPanels } from "@/features/Settings"
 import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { Dispatch, SetStateAction } from "react"
-import { closeBrowser, discardBrowser, fileRootKey, useComputerWorkingTrees } from "@/features/Workbench"
+import { closeBrowser, discardBrowser, fileRootKey, useComputerWorkingTrees, type WorkingTree } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
 import { ComputerSelector } from "./ComputerSelector"
@@ -50,6 +50,11 @@ import type { DesktopState, SessionEdit } from "@/features/Sessions"
 
 import { workbenchParent } from "@/features/Sessions"
 import type { DelegationView } from "@/shared/delegation"
+import type { GitHubLocation } from "@/features/GitHub"
+import { WebLinkNavigation, type WebLinkCheckout } from "@/components/WebLink"
+import { gitHubItemFromUrl, gitHubItemUrl, quotedGitHubContext, sameGitHubItem, type GitHubDetail, type GitHubDiffLine, type GitHubItem, type GitHubKind, type GitHubLink, type GitHubScope, type GitHubTarget } from "@/shared/github"
+
+const GitHubWorkspace = lazy(() => import("@/features/GitHub/GitHubWorkspace"))
 
 function openChat(project: Project, id: string, delegations: readonly DelegationView[] = []): Project {
   const parent = workbenchParent(project, project.sessions.find(chat => chat.id === id), delegations)
@@ -78,6 +83,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const { preferences, update: updatePreferences } = usePreferences()
   const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel, showAgentNativeThreads } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [githubLocation, setGitHubLocation] = useState<GitHubLocation>()
   const [settingsProjectId, setSettingsProjectId] = useState<string>()
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general")
   const [selection, setSelection] = useState<{ projectId?: string; computer?: WorkspaceComputer }>()
@@ -157,7 +163,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const drafting = Boolean(chatProject && (desktop.draftProjectId === projectId || !chatProject.sessions.length ||
     (project?.active && !visibleSelection)))
   const savedDraft = projectId ? desktop.newDrafts?.[projectId] : undefined
-  const follow = Boolean(visibleSelection && !drafting && runner?.computerFor && (activeSelection ? !chosen :
+  const pinnedWorktree = (drafting ? savedDraft : visibleSelection)?.githubWorktree
+  const draftGitHubCheckout = drafting && !activeSelection ? savedDraft?.githubLinks?.[0] : undefined
+  const worktreeDirectory = pinnedWorktree && !drafting && visibleSelection ? runner?.lastChatRun?.(visibleSelection.id)?.directory : undefined
+  const follow = Boolean(!pinnedWorktree && visibleSelection && !drafting && runner?.computerFor && (activeSelection ? !chosen :
     visibleSelection.participantId || visibleSelection.turns.at(-1)?.participantId || visibleSelection.importInfo))
   const preferredModel = (drafting ? savedDraft?.modelId : visibleSelection?.modelId) ?? defaultModel
   const preferredHost = preferredModel ? accountDevice(preferredModel.split("/")[0])?.hostId ?? "local" : undefined
@@ -168,7 +177,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const defaultFolder = foldersForSelection.find(folder => folder.hostId === preferredHost) ??
     foldersForSelection.find(folder => folder.hostId === "local" || rows?.some(row => row.id === folder.hostId && row.available)) ??
     foldersForSelection[0]
-  const selectedHostId = follow ? undefined : chosen?.id ?? defaultFolder?.hostId
+  const selectedHostId = follow ? undefined : pinnedWorktree?.hostId ?? chosen?.id ?? draftGitHubCheckout?.hostId ?? defaultFolder?.hostId
   useEffect(() => {
     if (settingsOpen || !projectId || !runner?.computers) return
     let cancelled = false
@@ -180,17 +189,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [runner, settingsOpen, projectId, projectFolders, folderRefresh, selectedHostId])
   const checkoutComputer = useMemo<WorkspaceComputer | undefined>(() => {
     if (!selectedHostId || !directory) return
-    const row = rows?.find(computer => computer.id === selectedHostId) ?? chosen
+    const row = rows?.find(computer => computer.id === selectedHostId) ?? (chosen?.id === selectedHostId ? chosen : undefined)
     const local = selectedHostId === "local"
     const registered = projectFolders.filter(folder => folder.hostId === selectedHostId).map(folder => folder.directory)
     const folders = local ? registered : [...new Set([...registered, ...row?.folders ?? []])]
     const recent = visibleSelection && !drafting && runner?.lastCheckout?.(visibleSelection.id, selectedHostId, folders)
     const primary = recordedHost === selectedHostId ? directory : undefined
-    const folder = recent || [primary, row?.directory].find(path => path && folders.includes(path)) || folders[0]
+    const folder = pinnedWorktree?.directory ?? (recent || [chosen?.projectFolder, draftGitHubCheckout?.directory, primary, row?.directory].find(path => path && folders.includes(path)) || folders[0])
     return { id: selectedHostId, kind: local ? "local" : "device", name: row?.name ?? (local ? "This computer" : runner?.computerName?.(selectedHostId) ?? selectedHostId),
-      directory: folder ?? "", projectFolder: folder, projectDirectory: directory, projectId, folders,
+      directory: worktreeDirectory ?? folder ?? "", projectFolder: folder, projectDirectory: directory, projectId, folders,
       available: (row?.available ?? local) && !!folder && folders.includes(folder) }
-  }, [rows, chosen, selectedHostId, directory, projectId, projectFolders, runner, visibleSelection, drafting, recordedHost])
+  }, [rows, chosen, selectedHostId, directory, projectId, projectFolders, runner, visibleSelection, drafting, recordedHost, pinnedWorktree, draftGitHubCheckout, worktreeDirectory])
   const draftId = useMemo(uid, [projectId, project?.active])
   const compatibleDefault = runner?.models?.some(model => model.id === defaultModel &&
     modelRunsOn(model.id, selectedHostId ?? "local")) ? defaultModel : undefined
@@ -460,6 +469,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 
   const newSession = useCallback(() => {
     if (!projectId) return void browse()
+    setGitHubLocation(undefined)
     setDesktop(state => {
       const saved = state.newDrafts?.[projectId]
       return { ...state, draftProjectId: projectId, newDrafts: saved?.temporary
@@ -548,6 +558,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         openInWorkbench ? openChat(current, id, delegations) : openSession(current, id)))
     }
     setSettingsOpen(false)
+    setGitHubLocation(undefined)
   }
 
   function settingsTerminalTabs(): SavedTerminalTab[] {
@@ -850,18 +861,110 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 
   const listComputers = runner?.computers ?? (async () => checkoutComputer ? [checkoutComputer] : [])
   const computerName = (id: string) => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id
+  const githubFolders: Omit<GitHubTarget, "projectId">[] = [...foldersForSelection]
+  if (pinnedWorktree && worktreeDirectory && selectedSession) githubFolders.unshift({ hostId: pinnedWorktree.hostId, directory: worktreeDirectory, threadId: selectedSession.id })
+  if (githubLocation?.target?.projectId === project?.id && githubLocation?.target) githubFolders.push(githubLocation.target)
+  const githubChoices = project?.id ? githubFolders.filter((folder, index, folders) =>
+    folders.findIndex(other => other.hostId === folder.hostId && other.directory === folder.directory) === index)
+    .map(folder => ({ ...folder, projectId: project.id!, label: `${computerName(folder.hostId)} · ${folder.directory}` })) : []
+  const initialGitHubTarget = githubChoices.find(choice => choice.hostId === viewedHost && choice.directory === (pinnedWorktree?.directory ?? viewedFolder)) ?? githubChoices[0]
+  const githubChat = githubLocation?.target?.threadId ? project?.sessions.find(chat => chat.id === githubLocation.target!.threadId) : selectedSession
+  const managedGitHubChat = githubChat && githubChat.importInfo?.continuation !== "history-only" ? githubChat : undefined
+
+  function openGitHub(kind: GitHubKind, item?: GitHubItem, target: GitHubTarget | undefined = initialGitHubTarget, create?: true) {
+    if (!runner?.github || !target) return false
+    setSettingsOpen(false)
+    setGitHubLocation({ kind, item, target, create })
+    return true
+  }
+
+  function openGitHubLink(href: string, checkout?: WebLinkCheckout) {
+    const item = gitHubItemFromUrl(href)
+    if (!item || !runner?.github) return false
+    if (!checkout) return openGitHub(item.kind, item)
+    const owner = checkout.projectId ? registeredProjects.find(project => project.id === checkout.projectId) : project
+    if (!owner?.id) return false
+    const chat = owner.sessions.find(chat => chat.id === checkout.threadId)
+    const stored = [owner, ...owner.folders ?? []].map(folder => ({ hostId: folder.hostId ?? "local", directory: folder.directory }))
+    const registered = owner === project ? githubChoices : stored
+    const worktree = chat?.githubWorktree
+    const root = worktree?.hostId === checkout.hostId && runner.lastChatRun?.(chat!.id)?.directory === checkout.directory ? checkout :
+      registered.find(value => value.hostId === checkout.hostId && value.directory === checkout.directory) ??
+        registered.find(value => value.hostId === checkout.hostId) ?? registered[0]
+    if (!root) return false
+    if (owner !== project && chat) selectSession(chat.id, owner)
+    return openGitHub(item.kind, item, { projectId: owner.id, hostId: root.hostId, directory: root.directory, threadId: chat?.id })
+  }
+
+  function linkGitHubItem(link: GitHubLink) {
+    const chat = managedGitHubChat
+    if (!projectId || !chat) throw new Error("Choose a managed chat to link this GitHub item.")
+    if (chat.githubLinks?.some(item => sameGitHubItem(item, link))) return
+    if ((chat.githubLinks?.length ?? 0) >= 32) throw new Error("Unlink an item before adding another GitHub item to this chat.")
+    const item = { kind: link.kind, repo: link.repo, number: link.number, title: link.title, hostId: link.hostId, directory: link.directory }
+    updateSession(projectId, chat.id, chat => ({ ...chat, githubLinks: [...chat.githubLinks ?? [], item] }))
+  }
+
+  function startGitHubDraft(link: GitHubLink, detail: GitHubDetail, scope: GitHubScope, options: { worktree: boolean; line?: GitHubDiffLine }) {
+    if (!projectId || !project || !directory || !runner) return
+    if (savedDraft?.draft.trim() || savedDraft?.draftAttachments?.length || savedDraft?.githubLinks?.length) {
+      throw new Error("This project has an unsent draft. Send it or clear it before starting a new GitHub chat.")
+    }
+    const { hostId } = link
+    const fromWorktree = pinnedWorktree && link.directory === worktreeDirectory && hostId === pinnedWorktree.hostId
+    if (fromWorktree && !options.worktree && !options.line) throw new Error("Choose a registered project checkout to start this chat without a new worktree.")
+    const folder = fromWorktree ? pinnedWorktree.directory : link.directory
+    const current = rows?.find(row => row.id === hostId)
+    const local = hostId === "local"
+    if (!local && !current?.available) throw new Error("Reconnect this computer before starting a chat.")
+    const target: WorkspaceComputer = { id: hostId, name: computerName(hostId), directory: folder,
+      projectFolder: folder, projectDirectory: directory, projectId, available: true, kind: local ? "local" : "device" }
+    const label = link.kind === "issue" ? "issue" : "pull request"
+    const url = gitHubItemUrl(link)
+    const evidence = options.line ? { title: detail.title, url, commit: detail.pull?.head, path: options.line.path, side: options.line.side, line: options.line.line, code: options.line.text }
+      : { title: detail.title, url, description: detail.body.slice(0, 5_000), ...(detail.pull && { commit: detail.pull.head }) }
+    const prompt = options.line ? "Explain this line in the pull request and flag any issues you see." : `Work on GitHub ${label} ${link.repo} #${link.number}.`
+    const modelId = project.agentDefaults?.[hostId] ?? (defaultModel && modelRunsOn(defaultModel, hostId) ? defaultModel : undefined)
+    const draft: Session = { ...newSessionDraft(uid(), { mode: project.defaultMode ?? defaultMode, modelId }),
+      title: `#${link.number} ${link.title}`.slice(0, 120), draft: `${prompt}\n\n${quotedGitHubContext(evidence)}`,
+      githubLinks: [{ ...link, directory: folder }], ...(options.worktree && { githubWorktree: { ...scope, hostId, directory: folder,
+        pull: detail.pull ? { number: detail.number, head: detail.pull.head } : undefined } }) }
+    setSelection({ projectId, computer: target })
+    setDesktop(state => ({ ...state, draftProjectId: projectId, newDrafts: { ...state.newDrafts, [projectId]: draft } }))
+    setGitHubLocation(undefined)
+  }
+
+  function createGitHubPR(root: WorkingTree["root"], threadId?: string) {
+    if (!project?.id) return
+    openGitHub("pull", undefined, { projectId: project.id, hostId: root.computerId, directory: root.directory, threadId }, true)
+  }
+
+  async function pushGitHubBranch(target: GitHubTarget, remote: string, repo: string, branch: string, head: string, destination: string) {
+    const owner = githubChoices.find(choice => choice.hostId === target.hostId && choice.directory === target.directory)
+    if (!owner || !runner?.workspaceFor || !directory) throw new Error("The selected checkout is unavailable.")
+    const computer: WorkspaceComputer = { id: target.hostId, kind: target.hostId === "local" ? "local" : "device", name: computerName(target.hostId),
+      directory: target.directory, projectFolder: target.directory, projectDirectory: directory, projectId: target.projectId, available: true }
+    await runner.workspaceFor(target.threadId ?? "", undefined, undefined, computer).invoke("project_git_action", {
+      directory: target.directory, action: { kind: "push", github: { remote, repo, branch, head, destination } },
+    })
+  }
+
   const routeControls = <>
-    <ComputerSelector projectId={projectId ?? ""} label={mainComputer?.name ?? followedHost ?? "This computer"}
+    {pinnedWorktree ? <span className="px-2 text-xs text-muted-foreground" title={worktreeDirectory ?? pinnedWorktree.directory}>
+      {mainComputer?.name ?? computerName(pinnedWorktree.hostId)} · {unavailableName ? "Unavailable" : worktreeDirectory ? "Worktree" : "Worktree on first send"}
+    </span> : <ComputerSelector projectId={projectId ?? ""} label={mainComputer?.name ?? followedHost ?? "This computer"}
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
-      workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />
-    {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} running={project?.sessions.some(chat => running.has(chat.id)) ?? false} />}
+      workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />}
+    {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} running={project?.sessions.some(chat => running.has(chat.id)) ?? false}
+      createPullRequest={runner?.github ? root => createGitHubPR(root, selectedSession?.id) : undefined} />}
   </>
   const paneControls = paneChat && !paneDelegation && <>
     <ComputerSelector projectId={projectId ?? ""} label={paneComputer?.name ?? "Follow active agent"}
       unavailable={Boolean(paneRoute.error)} selected={paneHost ? { id: paneHost, name: paneComputer?.name ?? computerName(paneHost) } : undefined}
       list={listComputers} workspaceFor={runner?.workspaceFor} canFollow={true} onSelect={target => selectSideComputer(paneChat.id, target?.id)} />
     {paneTrees.some(tree => tree.data?.repository) && <GitMenu key={paneComputer?.id} trees={paneTrees}
-      running={running.has(paneChat.id) || Boolean(activeId && running.has(activeId) && paneTrees.some(tree => trees.includes(tree)))} />}
+      running={running.has(paneChat.id) || Boolean(activeId && running.has(activeId) && paneTrees.some(tree => trees.includes(tree)))}
+      createPullRequest={runner?.github ? root => createGitHubPR(root, paneChat.id) : undefined} />}
   </>
 
   const workspaceAlerts = <>
@@ -877,7 +980,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   </>
 
   return (
-    <WorkspaceAccessContext.Provider value={workspace}><div className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" onDrop={event => {
+    <WorkspaceAccessContext.Provider value={workspace}><WebLinkNavigation.Provider value={openGitHubLink}><div className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" onDrop={event => {
       if (event.dataTransfer.types.includes("Files")) event.preventDefault()
     }} onDragOver={event => {
       if (!event.defaultPrevented && event.dataTransfer.types.includes("Files")) {
@@ -919,7 +1022,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                     })
                     return { ...state, newDrafts: { ...state.newDrafts, [projectId]: { ...current, temporary: true } } }
                   })
-                }} addSession={newSession} newProjectSession={project => setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) }))} onChatAction={chatAction} openSettings={() => openSettings()} />
+                }} addSession={newSession} newProjectSession={project => { setGitHubLocation(undefined); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} openSettings={() => openSettings()}
+                openGitHub={runner?.github ? kind => { openGitHub(kind) } : undefined} />
             </ResizablePanel>
             <WorkspaceDivider aria-label="Resize project sidebar" />
           </>}
@@ -927,7 +1031,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             <div className="flex h-full min-w-0 flex-col">
               <main ref={settingsOpen ? undefined : mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 {!settingsOpen && workspaceAlerts}
-                {settingsOpen ? null : session && projectId && directory
+                {settingsOpen ? null : githubLocation && runner?.github ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted-foreground">Loading GitHub…</p>}>
+                  <GitHubWorkspace key={JSON.stringify(githubLocation)} location={githubLocation} gateway={runner.github} choices={githubChoices} push={pushGitHubBranch}
+                    linked={managedGitHubChat?.githubLinks} actions={{ work: startGitHubDraft, link: managedGitHubChat ? linkGitHubItem : undefined,
+                      watch: managedGitHubChat && runner.githubWatch ? { chatId: managedGitHubChat.id, chatTitle: managedGitHubChat.title, gateway: runner.githubWatch, computerName } : undefined }} close={() => setGitHubLocation(undefined)} />
+                </Suspense> : session && projectId && directory
                   ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
                         <DropdownMenu.Trigger asChild><button type="button" className="inline cursor-pointer rounded-sm px-1 [font:inherit] text-inherit hover:bg-muted focus-visible:bg-muted" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>
@@ -1001,7 +1109,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" ? settingsTerminalTabs() : [])} />
         </main>}
       </div>
-      <SessionSearch project={chatProject} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setSettingsOpen(false); selectSession(id) }} openSettings={section => {
+      <SessionSearch project={chatProject} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setSettingsOpen(false); selectSession(id) }}
+        openGitHub={runner?.github ? kind => { openGitHub(kind) } : undefined} openSettings={section => {
         searchOpenedSettings.current = true
         openSettings(section)
         if (!settingsOpen) settingsReturnFocus.current = searchReturnFocus.current
@@ -1077,6 +1186,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           </form>
         </DialogContent>
       </Dialog>
-    </div></WorkspaceAccessContext.Provider>
+    </div></WebLinkNavigation.Provider></WorkspaceAccessContext.Provider>
   )
 }

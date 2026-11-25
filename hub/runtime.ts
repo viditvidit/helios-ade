@@ -9,7 +9,7 @@ import { createHash } from "node:crypto"
 import { providerRuns } from "./providerRuns.ts"
 import { AdmissionBusyError, QueuedRuns } from "./queuedRuns.ts"
 import { isProviderChild, OrchestrationStore, type StoredRun } from "./orchestrationStore.ts"
-import { accessSync, constants, mkdirSync, realpathSync, statSync } from "node:fs"
+import { accessSync, constants, existsSync, mkdirSync, realpathSync, statSync } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
@@ -66,10 +66,14 @@ export class Runtime {
   projectRunEnded: (runId: string) => void = () => {}
   answerProjectCommand: (id: string, decision: "accept" | "decline" | "cancel") => void = () => {}
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
+  githubWorkspace: (threadId: string) => { directory: string; source: string; hostId: string; projectId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
   delegationEvidence: (runId: string) => string | undefined = () => undefined
   processDelegations: () => void = () => {}
   recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
+  watchOrigin(threadId: string) {
+    return [...this.runs.values()].findLast(run => run.threadId === threadId && run.dispatched && !run.assignmentId && !run.request.operation)
+  }
 
   workspaceLockState: (directory: string) => "busy" | "uncertain" | undefined = () => undefined
   workspaceLocked(directory: string) { return this.workspaceLockState(directory) !== undefined }
@@ -181,7 +185,7 @@ export class Runtime {
             if (!device) throw new Error("This follow-up used a retired executor route. Send it again with an account on the destination computer.")
             if (this.devices!.connection(device.hostId).status !== "connected") throw new Error("The original computer is unavailable.")
           }
-          const directory = this.delegatedWorkspace(request.threadId)?.directory ?? (request.computerId === "local" ? realpathSync(this.store.threadFolder(request.threadId, "local", request.projectFolder)) :
+          const directory = this.delegatedWorkspace(request.threadId)?.directory ?? this.githubWorkspace(request.threadId)?.directory ?? (request.computerId === "local" ? realpathSync(this.store.threadFolder(request.threadId, "local", request.projectFolder)) :
             this.devices!.location(request.threadId, request.computerId!, request.projectFolder).directory)
           if (directory !== checkout) throw new Error("The original checkout changed. Send a new follow-up to the selected workspace.")
           const participant = this.participants.list(request.threadId).find(member => member.id === request.participantId)
@@ -740,7 +744,12 @@ export class Runtime {
     const thread = this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(input.threadId)
     const projectId = thread ? String(thread.project_id) : this.store.registeredProjectId(input.projectId, input.projectDirectory)
     if (!projectId) throw new Error("Open a registered project before loading skills")
-    const projectFolder = (hostId: string) => this.store.projectFolder(projectId, hostId, input.projectFolder)
+    const github = thread && this.githubWorkspace(input.threadId)
+    const projectFolder = (hostId: string) => {
+      if (!github) return this.store.projectFolder(projectId, hostId, input.projectFolder)
+      if (github.hostId !== hostId || input.projectFolder && input.projectFolder !== github.source) throw new Error("This GitHub chat is bound to its worktree")
+      return github.directory
+    }
     const account = input.modelId.split("/")[0]
     const device = accountDevice(account)
     if (device) {
@@ -828,17 +837,21 @@ export class Runtime {
       if (host) execution = this.devices!.location(input.threadId, host.id, input.projectFolder)
     }
     const delegated = this.delegatedWorkspace(input.threadId)
-    const projectScope = deviceChat ? deviceChat.projectScope : delegated ? undefined : [this.store.hubId, String(thread.project_id)] as const
+    const github = !deviceChat ? this.githubWorkspace(input.threadId) : undefined
+    const projectScope = deviceChat ? deviceChat.projectScope : delegated || github ? undefined : [this.store.hubId, String(thread.project_id)] as const
     if (delegated && delegated.computerId !== (device?.hostId ?? "local")) throw new Error("This delegated chat is bound to its original computer")
     if (delegated && input.id !== delegated.firstRunId && !this.runs.has(delegated.firstRunId)) throw new Error("Wait for the delegated task to start first")
     if (delegated && !device && realpathSync(delegated.directory) !== delegated.directory) throw new Error("The delegated workspace moved")
-    const physicalDirectory = deviceChat?.directory ?? delegated?.directory ?? execution?.directory ?? realpathSync(this.store.threadFolder(input.threadId, "local", input.projectFolder))
+    if (github && (github.projectId !== thread.project_id || github.hostId !== (device?.hostId ?? "local") ||
+      (input.projectFolder && github.source !== input.projectFolder))) throw new Error("This GitHub chat is bound to its original worktree and computer")
+    if (github && !device && (!existsSync(github.directory) || realpathSync(github.directory) !== github.directory)) throw new Error("The GitHub worktree is unavailable at its saved path")
+    const physicalDirectory = deviceChat?.directory ?? delegated?.directory ?? github?.directory ?? execution?.directory ?? realpathSync(this.store.threadFolder(input.threadId, "local", input.projectFolder))
     const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
     if (!account || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     const hostId = device?.hostId ?? "local"
     const codex = !isAcp(account)
     const folders = deviceChat ? deviceChat.workspaceRoots ?? [physicalDirectory] : this.store.projectFolders(String(thread.project_id), hostId)
-    const workspaceRoots = codex && !delegated
+    const workspaceRoots = codex && !delegated && !github
       ? [...new Set([physicalDirectory, ...folders.map(folder => device ? folder : realpathSync(folder))])]
       : [physicalDirectory]
     if (this.executionHosts?.pending().some(p => p.hostId === execution?.hostId && workspaceRoots.some(root => overlappingDirectories(root, p.directory)))) throw new Error("Reconcile the remote workspace operation before starting another turn")

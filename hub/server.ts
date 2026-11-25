@@ -19,6 +19,10 @@ import { Imports } from "./imports.ts"
 import { HostTerminals } from "./hostTerminals.ts"
 import { PreviewShares } from "./previewShares.ts"
 import { DeviceGithub } from "./deviceGithub.ts"
+import { GitHub } from "./github.ts"
+import { GitHubWorktrees, githubWorktreeOperation } from "./githubWorktrees.ts"
+import { GitHubWatches } from "./githubWatches.ts"
+import type { GitHubRequest, GitHubResult } from "../src/shared/github.ts"
 import { Hosts } from "./hosts.ts"
 import { Delegations } from "./delegations.ts"
 import { modelRunsOn } from "../src/shared/devices.ts"
@@ -48,10 +52,13 @@ const store = (() => {
 })()
 const hosts = new Hosts(store)
 const github = new DeviceGithub(hosts)
+const gitHubWorkspace = new GitHub(store)
 const previews = new PreviewShares(hosts, store)
 const devices = new Devices(store, hosts)
 hosts.connected = id => devices.discover(id)
 const runtime = new Runtime(store, directory, hosts, devices)
+const gitHubWorktrees = new GitHubWorktrees(store, devices, runtime, resolve(directory, "github-worktrees"))
+runtime.githubWorkspace = threadId => gitHubWorktrees.binding(threadId)
 const deviceTerminals = new HostTerminals(store)
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
 const deviceService = new DeviceService(store, runtime, directory)
@@ -62,7 +69,8 @@ const projectLock = runtime.projectWorkspaceLock
 runtime.projectWorkspaceLock = (folder, hostId) => {
   const project = projectLock(folder, hostId)
   const git = hostId === "local" ? hosts.localGitLock(folder) : undefined
-  return project === "uncertain" || git === "uncertain" ? "uncertain" : project ?? git
+  const worktree = gitHubWorktrees.lock(folder, hostId)
+  return [project, git, worktree].includes("uncertain") ? "uncertain" : project ?? git ?? worktree
 }
 runtime.projectContext = run => projectAccess.describe(run)
 const deviceRuns = new DeviceRuns(devices, runtime)
@@ -91,8 +99,22 @@ function deviceUpdateBlockers() {
 }
 const hostCatalog = () => {
   const catalog = hosts.catalog()
-  return { ...catalog, pending: [...catalog.pending, ...projectOperations.uncertain()] }
+  return { ...catalog, pending: [...catalog.pending, ...projectOperations.uncertain(), ...gitHubWorktrees.uncertain()] }
 }
+
+async function requestGitHub({ target, action, scope }: GitHubRequest) {
+  if (process.env.HELIOS_DEVICE === "1") throw new Error("Open GitHub from the coordinating desktop.")
+  if (!target || typeof target.projectId !== "string" || typeof target.hostId !== "string" || typeof target.directory !== "string") throw new Error("Choose a project checkout for GitHub.")
+  const worktree = typeof target.threadId === "string" && gitHubWorktrees.binding(target.threadId)
+  const folder = worktree && worktree.projectId === target.projectId && worktree.hostId === target.hostId && worktree.directory === target.directory
+    ? worktree.directory : store.projectFolder(target.projectId, target.hostId, target.directory)
+  if (target.hostId === "local") return gitHubWorkspace.request(folder, { action, scope })
+  if (devices.connection(target.hostId).status !== "connected") throw new Error("Reconnect this computer in Settings → Devices to use GitHub.")
+  return devices.call<GitHubResult<unknown>>(target.hostId, "/device/github", { directory: folder, action, scope }).catch(() => {
+    throw new Error("The device’s GitHub response is unavailable. Reconnect or check for a runtime update in Settings → Updates.")
+  })
+}
+const gitHubWatches = new GitHubWatches(store, runtime, requestGitHub)
 async function coordinationTool(caller: StoredRun, input: { tool: string; args?: Record<string, unknown> }) {
   if (caller.state !== "running" || caller.stopRequested) throw new Error("The requesting turn is no longer active")
   if (input.tool === "helios_project_read") return projectAccess.read(caller, input.args)
@@ -197,11 +219,12 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/github", "/github/watch", "/device/github", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
+      const limit = contextRequest ? 16_384 : url.pathname === "/github/watch" ? 32_768 : url.pathname === "/github" || url.pathname === "/device/github" ? 512 * 1024 : 32 * 1024 * 1024
       for await (const chunk of request) {
         size += chunk.length
-        if (size > (contextRequest ? 16_384 : 32 * 1024 * 1024)) { response.writeHead(413); response.end(); return }
+        if (size > limit) { response.writeHead(413); response.end(); return }
         chunks.push(Buffer.from(chunk))
       }
       const body = Buffer.concat(chunks)
@@ -210,6 +233,15 @@ const server = createServer(async (request, response) => {
         const input = JSON.parse(body.toString("utf8"))
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
+          case "/github": result = await requestGitHub(input); break
+          case "/github/watch":
+            if (process.env.HELIOS_DEVICE === "1") throw new Error("Start PR watches on the coordinating desktop.")
+            result = await gitHubWatches.request(input)
+            break
+          case "/device/github":
+            if (process.env.HELIOS_DEVICE !== "1" || typeof input.directory !== "string" || !input.directory.startsWith("/") || input.directory.includes("\0")) throw new Error("Choose a registered device checkout for GitHub.")
+            result = await gitHubWorkspace.request(input.directory, input)
+            break
           case "/project/folder": {
             if (typeof input.hostId !== "string" || typeof input.directory !== "string" || input.directory.includes("\0") || (!input.directory.startsWith("/") && !(input.hostId !== "local" && input.directory.startsWith("~/")))) throw new Error("Choose a computer and enter an absolute folder path")
             if (input.list === true) {
@@ -284,6 +316,7 @@ const server = createServer(async (request, response) => {
           case "/hosts/reconcile":
             if (input.reviewed !== true) throw new Error("Inspect workspace changes before reconciling")
             if (projectCommandId(input.id)) await projectOperations.reconcile(input.id)
+            else if (githubWorktreeOperation(input.id)) await gitHubWorktrees.reconcile(input.id)
             else hosts.reconcile(input.id)
             result = hostCatalog()
             break
@@ -330,9 +363,15 @@ const server = createServer(async (request, response) => {
           case "/login/cancel": result = await runtime.cancelLogin(input.id); break
           case "/runs/queue": result = runtime.queueFollowUp(input); break
           case "/runs/queue/action": result = await runtime.changeFollowUp(input); break
-          case "/runs": result = runtime.startInteractive(input); break
+          case "/runs":
+            await gitHubWorktrees.prepare(input)
+            result = runtime.startInteractive(input)
+            break
           case "/steer": result = await runtime.steer(input); break
-          case "/stop": result = await runtime.stop(input.threadId, input.runId); break
+          case "/stop":
+            gitHubWorktrees.stopPendingRun(input.threadId, input.runId)
+            result = await runtime.stop(input.threadId, input.runId)
+            break
           case "/reconcile": result = await runtime.reconcile(input.id); break
           case "/answer": result = await runtime.answer(input); break
         }
@@ -366,6 +405,7 @@ server.listen(port, "127.0.0.1", () => {
   process.stdout.write(`Helios hub listening on 127.0.0.1:${actualPort}\n`)
   if (process.connected) process.send?.("ready")
   if (desktopManaged) process.stdout.write("HELIOS_HUB_READY\n")
+  if (process.env.HELIOS_DEVICE !== "1") gitHubWatches.listen()
   for (const host of hosts.hosts()) if (host.status === "connected") devices.discover(host.id)
 })
 let closing = false
@@ -375,6 +415,7 @@ async function shutdown() {
   const stopped = new Promise<void>(resolve => server.close(() => resolve()))
   server.closeIdleConnections()
   deviceRuns.close()
+  await gitHubWatches.close()
   await projectOperations.close()
   await projectCommandRunner.close()
   deviceTerminals.close()

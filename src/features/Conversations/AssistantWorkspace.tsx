@@ -5,6 +5,7 @@ import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import { useWorkspaceAccess } from "@/features/Hub"
+import { LinkedGitHubItems } from "@/features/GitHub"
 import { PendingApprovals } from "@/features/Hub"
 import { MentionComputerName, MessageFiles } from "./Transcript/MessageText"
 import { SourceImageContext } from "./Attachments/ChatImage"
@@ -394,6 +395,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <div className="relative flex min-h-0 flex-1 data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:bg-linear-to-b data-fade-top:before:from-background data-fade-top:before:to-transparent" data-fade-top={!atTop || undefined}>
     <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-none scroll-pt-6 scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] px-(--thread-gutter) pt-6 pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]" ref={transcript}>
+        {!!session.githubLinks?.length && <LinkedGitHubItems items={session.githubLinks} threadId={session.id} unlink={session.importInfo ? undefined : index =>
+          edit(current => ({ githubLinks: current.githubLinks?.filter((_, i) => i !== index) }))} />}
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
         <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline models={runner?.models} turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
           readPatch={runner?.readTurnPatch} delegations={childTasks} delegationsFor={id => {

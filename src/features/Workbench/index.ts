@@ -6,6 +6,8 @@ export { useComputerWorkingTrees, hasWorkingTreeChanges } from "./Git/projectGit
 export type { WorkingTree } from "./Git/projectGit"
 export { DiffCounts } from "./Git/Changes"
 export { FileDiff } from "./Files/FileDiff"
+export { CodeLines } from "./Files/CodeLines"
+export type { CodeLine } from "./Files/CodeLines"
 export { FileTypeIcon, fileName } from "./Files/FileTypeIcon"
 export { fileRootKey, ProjectRoots, sameFileRoot } from "./projectRoots"
 export { workingTreeChangeCount, workingTreeTotals } from "./Git/projectGit"

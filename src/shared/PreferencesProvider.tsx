@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState } from "react"
 import type { PropsWithChildren } from "react"
 import type { Mode } from "./runner"
+import { gitHubInboxViews, type GitHubInboxView, type GitHubMergeMethod } from "./github"
 
 export type Preferences = {
   theme: "system" | "light" | "dark"
@@ -26,6 +27,10 @@ export type Preferences = {
   browserHome: string
   browserSearch: "google" | "duckduckgo" | "off"
   browserRemember: boolean
+  pullRequestView: GitHubInboxView
+  gitWorktreeForPullRequests: boolean
+  gitDraftPullRequests: boolean
+  gitMergeMethod: "default" | GitHubMergeMethod
 }
 
 const defaults: Preferences = {
@@ -47,6 +52,10 @@ const defaults: Preferences = {
   browserHome: "",
   browserSearch: "google",
   browserRemember: true,
+  pullRequestView: "review-status",
+  gitWorktreeForPullRequests: true,
+  gitDraftPullRequests: false,
+  gitMergeMethod: "default",
 }
 
 const storageKey = "helios.preferences.v1"
@@ -57,7 +66,9 @@ function readPreferences(): Preferences {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null")
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
       const { palette: _previousPalette, ...preferences } = saved
-      return { ...defaults, ...preferences }
+      return { ...defaults, ...preferences,
+        pullRequestView: gitHubInboxViews.find(view => view.value === preferences.pullRequestView)?.value ?? defaults.pullRequestView,
+      }
     }
   } catch {
     // The workspace still opens if preference storage is unavailable.

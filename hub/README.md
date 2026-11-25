@@ -104,7 +104,7 @@ SSH file and folder mentions use [the remote workspace helper](remoteWorkspace.m
 
 The coordinator and target save operation receipts before dispatch. A running or uncertain command locks its target against managed writes. Connected local Git actions use the hub's [workspace operation receipts](hosts.ts) and share the lock for the Git worktree, including when the selected project folder is a subdirectory. Stop cancels the requesting turn’s active commands. Inspect an uncertain outcome on its original computer and acknowledge it in **Settings → Devices**. Reconnect older devices to install the current service.
 
-For branch creation, staging, commits, and pushes, use native tools on the target computer. A normal Codex Build turn can use Git in each registered folder on that computer.
+An agent performing branch creation, staging, commits, or pushes uses native tools on the target computer. A normal Codex Build turn can use Git in each registered folder on that computer. Explicit desktop Git actions use the workspace operation path.
 
 ## Delegated chats
 
@@ -122,6 +122,13 @@ See [Work on a project across computers](../docs/device-workspaces.md) for setup
 - **Routing.** A project can register multiple folders on local and remote computers. The desktop sends the execution computer and directory for each turn. **Follow active agent** uses the participant’s route. The hub validates the selected folder against the project and runs device-owned accounts on their device. Earlier runs keep their recorded locations. An unavailable device surfaces an error.
 - **Reconnection.** The device service keeps running after SSH disconnects. After a device reboot, use **Check connection** on the host or **Retry check** for its agent runtime. Helios reuses the device's state under `~/.helios/devices/<coordinator-hub-id>/data`. Discovery checks the running release against the hub bundle. **Settings → Updates** installs that release on request. Closing the desktop leaves device terminals with this service. A confirmed **Stop processes and update** interrupts active agent runs and terminates shells and jobs owned by the paired service. The SSH installer recognizes terminal bridges in older running releases. The device checks its open terminals, runs, sign-ins, managed installations and workspace operations again before shutdown. The coordinator reconnects to recorded run receipts on restart. Inspect interrupted Git and terminal operations before reconciling or restarting them. The hub stores saved SSH passwords in macOS Keychain or Linux Secret Service.
 
+## GitHub workspace
+
+[GitHub requests](github.ts) validate the selected repository against the checkout’s remotes. The coordinator runs requests locally or relays them to the paired device. The owning service reads the active CLI token through `gh`, verifies the signed-in account and calls GitHub. The token stays on that computer. Reads use a short in-memory cache scoped to the active credential. The owning service records write receipts before sending mutations. A merge includes the reviewed head SHA in GitHub’s merge request. Review drafts and saved inbox views live on the desktop.
+
+[GitHub worktrees](githubWorktrees.ts) save the project, source checkout, device and worktree on first send. GitHub-linked worktree chats run with that checkout as their workspace root. The source checkout’s uncommitted changes stay in place. Uncertain preparations retain their operation identity for recovery in **Settings → Devices**. PR creation uses the existing checkout locks for pushing the selected commit.
+
+[PR watches](githubWatches.ts) store the GitHub scope, prompt, selected events, and execution route in SQLite. The coordinator checks the PR periodically through the owning device. It saves the event and its run ID together before normal run admission. After a restart, an existing receipt settles the occurrence. GitHub discussion arrives as quoted context. The saved route supplies the agent account, model, checkout, and permission mode. [Using GitHub in Helios](../src/features/GitHub/README.md)
 
 ## Project preview tunnels
 

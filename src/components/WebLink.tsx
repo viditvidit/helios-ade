@@ -1,10 +1,17 @@
 import { cn } from "@/lib/utils"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { useState, type MouseEvent, type ReactNode } from "react"
+import { createContext, useContext, useState, type MouseEvent, type ReactNode } from "react"
 
-export function WebLink({ href, children, truncate }: { href: string; children: ReactNode; truncate?: boolean }) {
+export type WebLinkCheckout = { hostId: string; directory: string; projectId?: string; threadId?: string }
+export const WebLinkNavigation = createContext<((href: string, checkout?: WebLinkCheckout) => boolean) | undefined>(undefined)
+
+export function WebLink({ href, children, truncate, external, checkout }: { href: string; children: ReactNode; truncate?: boolean; external?: boolean; checkout?: WebLinkCheckout }) {
   const [failed, setFailed] = useState(false)
+  const navigate = useContext(WebLinkNavigation)
   function open(event: MouseEvent<HTMLAnchorElement>) {
+    if (!external && navigate && event.type === "click" && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && navigate(href, checkout)) {
+      event.preventDefault(); return
+    }
     if (!isTauri() || (event.type === "auxclick" && event.button !== 1)) return
     event.preventDefault()
     setFailed(false)

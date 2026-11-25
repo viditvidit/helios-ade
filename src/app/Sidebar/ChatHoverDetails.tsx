@@ -76,16 +76,17 @@ export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals,
       }
       const receipt = lastChatRun?.(chat.id)
       const directory = receipt?.directory ?? chat.importInfo?.sourceDirectory ?? project.directory
-      const host = chat.importInfo?.sourceHost ?? project.hostId ?? "local"
+      const host = receipt?.computerId ?? chat.importInfo?.sourceHost ?? project.hostId ?? "local"
       const access = receipt?.access ?? (host === "local" ? localWorkspaceAccess : undefined)
+      const checkout = { projectId: project.id, hostId: host, directory, threadId: chat.id }
       const git = transcriptGit(chat.turns)
       const branch = git.branchTurn && git.branchTurn === chat.turns.at(-1)?.id ? git.branch : receipt?.branch ?? git.branch
       if (branch && !["main", "master", "HEAD"].includes(branch)) {
-        queries.set(JSON.stringify([receipt?.device ?? host, directory, branch]), { path: branch, directory, access })
+        queries.set(JSON.stringify([receipt?.device ?? host, directory, branch]), { path: branch, directory, access, checkout })
       }
       for (const url of git.links) {
         mentioned.add(url)
-        if (!queries.get(url)?.access) queries.set(url, { path: url, directory, access })
+        if (!queries.get(url)?.access) queries.set(url, { path: url, directory, access, checkout })
       }
     }
     return { queries, mentioned, terminalDevices }

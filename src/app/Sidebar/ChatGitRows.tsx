@@ -27,7 +27,7 @@ export function ChatGitRows({ query, mentioned, visible }: { query: GitQuery; me
     {links.map(({ url, state }) => <div key={url} className="flex min-w-0 items-center gap-2" title={state ? `${state} pull request` : "Pull request status unavailable"}>
       <Icon icon={prIcons[state ?? "open"]} className={`shrink-0 ${prColor(state)}`} />
       <span className="sr-only">{state ?? "Unknown status"} pull request</span>
-      <WebLink href={url} truncate>{url.slice("https://github.com/".length).replace("/pull/", "#")}</WebLink>
+      <WebLink href={url} truncate checkout={query.checkout}>{url.slice("https://github.com/".length).replace("/pull/", "#")}</WebLink>
     </div>)}
   </>
 }

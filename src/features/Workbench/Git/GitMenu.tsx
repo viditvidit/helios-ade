@@ -31,7 +31,7 @@ const remoteActions = [
 
 type GitForm = { kind: "commit" } | { kind: "rename" | "delete"; name: string }
 
-export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boolean }) {
+export function GitMenu({ trees, running, createPullRequest }: { trees: WorkingTree[]; running: boolean; createPullRequest?: (root: WorkingTree["root"]) => void }) {
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
@@ -205,6 +205,8 @@ export function GitMenu({ trees, running }: { trees: WorkingTree[]; running: boo
           </CommandList>
         </Command>
         {running && <p className={noteClass}>Branch changes are paused while a session runs.</p>}
+        {branches.data?.has_remote && createPullRequest && <Button size="xs" type="button" variant="ghost" className="w-full justify-start" disabled={detached}
+          onClick={() => createPullRequest(selected.root)}>Create pull request</Button>}
         <div className="flex flex-wrap gap-1 p-1" role="group" aria-label="Git actions">
           {data?.has_staged && <Button type="button" variant="ghost" size="xs" className={remoteAction} data-action="commit" disabled={busy}
             aria-label="Commit staged changes" aria-expanded={commitOpen} aria-controls={commitOpen ? formId : undefined}
