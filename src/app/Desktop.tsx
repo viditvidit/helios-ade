@@ -76,7 +76,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 }) {
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
   const { preferences, update: updatePreferences } = usePreferences()
-  const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel, showAgentNativeThreads } = preferences
+  const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel, showAgentNativeThreads, browserRemember } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsProjectId, setSettingsProjectId] = useState<string>()
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general")
@@ -385,7 +385,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     function save() {
       function saveDevice(hubConnected: boolean, hubError = "") {
         try {
-          if (!receipt || !hubError) saveDesktop(desktop, hubConnected)
+          if (!receipt || !hubError) saveDesktop(desktop, hubConnected, browserRemember)
           setStorageError(hubError)
           if (!persistence) receipt?.resolve()
         } catch (error) {
@@ -423,7 +423,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       window.clearTimeout(timer)
       window.removeEventListener("pagehide", save)
     }
-  }, [desktop, running.size, persistence])
+  }, [desktop, running.size, persistence, browserRemember])
 
   function saveProject(next: Project, previous?: Project) {
     return new Promise<void>((resolve, reject) => {
@@ -691,7 +691,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         const next = editProject(desktop, ownerId, current => deleteSession(current, id))
         if (persistence) {
           if (!await persistence.expireChat(next, id)) return
-        } else saveDesktop(next)
+        } else saveDesktop(next, false, browserRemember)
         removeChat(ownerId, id)
         updatePreferences(current => {
           const expiresAt = { ...current.expiresAt }
@@ -705,7 +705,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       }
     }, Math.max(0, expiry - Date.now()))
     return () => clearTimeout(timer)
-  }, [desktop, chatTerminals, preferences.expiresAt, running, connecting, persistence, runner])
+  }, [desktop, chatTerminals, preferences.expiresAt, running, connecting, persistence, runner, browserRemember])
 
   function updateSession(projectId: string, id: string, update: (session: Session) => Session) {
     setDesktop((state) => editProject(state, projectId, (project) => editSession(project, id, update)))

@@ -1,4 +1,5 @@
 import { ToolOutput } from "./ToolOutput"
+import { PreviewLinkRun } from "@/shared/previewLinks"
 import { orderedResponseParts, type ResponsePart } from "./orderedResponseParts"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
@@ -63,9 +64,10 @@ function turnActivity({ contextStatus, parts, runState }: Turn) {
 
 type PlanAction = (markdown: string) => ReactNode
 
-function ResponseParts({ parts, planDecision, activityLabel }: { parts: ResponsePart[]; activityLabel: string; planDecision?: PlanAction }) {
+type RoutedPart = ResponsePart & { runId: string }
+function ResponseParts({ parts, planDecision, activityLabel }: { parts: RoutedPart[]; activityLabel: string; planDecision?: PlanAction }) {
   const decisionPart = planDecision && latestProposedPlan(parts)?.part
-  const groups: { trace: boolean; parts: ResponsePart[] }[] = []
+  const groups: { trace: boolean; parts: RoutedPart[] }[] = []
   for (const part of parts) {
     if (part.type === "text" && !part.text.trim()) continue
     const trace = part.type === "tool" || (part.type === "text" && part.phase === "reasoning")
@@ -76,11 +78,11 @@ function ResponseParts({ parts, planDecision, activityLabel }: { parts: Response
   return groups.map((group, index) => group.trace ? <Collapsible key={index}>
     <CollapsibleTrigger asChild><ActivityRow label={index === groups.findIndex(group => group.trace) ? activityLabel : "Activity"} /></CollapsibleTrigger>
     <CollapsibleContent className="flex flex-col gap-3 border-l pl-4">
-      {group.parts.map((part, i) => part.type === "tool" ? <ToolCall key={i} {...part} /> : part.type === "text" && <div key={i} className="text-xs text-muted-foreground"><MessageText text={part.text} /></div>)}
+      {group.parts.map((part, i) => part.type === "tool" ? <ToolCall key={i} {...part} /> : part.type === "text" && <PreviewLinkRun.Provider key={i} value={part.runId}><div className="text-xs text-muted-foreground"><MessageText text={part.text} /></div></PreviewLinkRun.Provider>)}
     </CollapsibleContent>
   </Collapsible> : <Fragment key={index}>{group.parts.map((part, i) => part.type === "steer"
-    ? <PromptMessage key={part.steer.id} turn={part.steer} delivery={part.steer.state} />
-    : part.type === "text" && <PlanMessage key={i} text={part.text} decision={part === decisionPart ? planDecision : undefined} />)}</Fragment>)
+    ? <PreviewLinkRun.Provider key={part.steer.id} value={part.runId}><PromptMessage turn={part.steer} delivery={part.steer.state} /></PreviewLinkRun.Provider>
+    : part.type === "text" && <PreviewLinkRun.Provider key={i} value={part.runId}><PlanMessage text={part.text} decision={part === decisionPart ? planDecision : undefined} /></PreviewLinkRun.Provider>)}</Fragment>)
 }
 
 const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceChat = false, readAttachment, resend, delivery }: {
@@ -193,7 +195,7 @@ export function ConversationTimeline({ turns, models, running, approvalActivity,
         const partsFor = (segment: Turn) => (segment === response ? !waitingForChild : segment.stopped)
           ? segment.parts : segment.parts.map(part => part.type === "text" ? { ...part, phase: "reasoning" as const } : part)
         const displayed = segments.map(partsFor)
-        const parts = displayed.flatMap((parts, index) => orderedResponseParts(parts, segments[index].steers))
+        const parts = displayed.flatMap((parts, index) => orderedResponseParts(parts, segments[index].steers).map(part => ({ ...part, runId: segments[index].id })))
         const responseText = displayed.flat().flatMap(part => part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? [part.text] : []).join("\n\n")
         const hasResponse = delegations.some(task => segments.some(segment => task.parentRunId === segment.id)) ||
           parts.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || request || response.stopped || response.error

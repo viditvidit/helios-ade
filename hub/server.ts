@@ -17,6 +17,8 @@ import { RemoteImports } from "./remoteImports.ts"
 import { ProviderHistory } from "./providerHistory.ts"
 import { Imports } from "./imports.ts"
 import { HostTerminals } from "./hostTerminals.ts"
+import { PreviewDiscovery } from "./previewDiscovery.ts"
+import { PreviewPorts } from "./previewPorts.ts"
 import { PreviewShares } from "./previewShares.ts"
 import { DeviceGithub } from "./deviceGithub.ts"
 import { Hosts } from "./hosts.ts"
@@ -53,6 +55,8 @@ const devices = new Devices(store, hosts)
 hosts.connected = id => devices.discover(id)
 const runtime = new Runtime(store, directory, hosts, devices)
 const deviceTerminals = new HostTerminals(store)
+const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? new PreviewDiscovery(runtime, deviceTerminals) : undefined
+const previewPorts = new PreviewPorts(store, hosts, devices, !previewDiscovery)
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
 const deviceService = new DeviceService(store, runtime, directory)
 const projectAccess = new ProjectAccess(store, hosts, devices)
@@ -160,6 +164,7 @@ const server = createServer(async (request, response) => {
       const update = deviceUpdateBlockers()
       result = { ...update, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0 }
     }
+    else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
     else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check(url.searchParams.get("hostId") ?? undefined) : devices.catalog()
     else if (request.method === "GET" && url.pathname === "/runtime") {
@@ -197,7 +202,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -230,6 +235,7 @@ const server = createServer(async (request, response) => {
               }
             })
             break
+          case "/project/preview-ports/resolve": result = await previewPorts.resolve(input.projectId, input.route); break
           case "/project/previews/start": result = previews.start(input); break
           case "/project/previews/stop": result = previews.stop(store.registeredProjectId(input.projectId, input.directory) ?? "", input.id); break
           case "/devices/connect": result = await devices.connect(input.hostId, input.detectOnly === true); break
@@ -378,6 +384,7 @@ async function shutdown() {
   await projectOperations.close()
   await projectCommandRunner.close()
   deviceTerminals.close()
+  previewPorts.close()
   previews.close()
   github.close()
   hosts.close()

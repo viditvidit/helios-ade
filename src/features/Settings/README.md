@@ -10,6 +10,8 @@ Project-specific views live in [Projects](Projects), with shared settings rows a
 
 **Updates** checks managed software when opened and uses one divider per row boundary. Devices shows runtime availability, and Agents links to Updates for installations. A blocked device update offers **Stop processes and update…** with the computer name and consequences. Confirming requests termination of Helios terminal jobs and active agent runs on that computer before the installer rechecks its blockers. The desktop and hub use the local build.
 
+**Browser → Allow localhost in external browser** defaults to off. Enabling it adds an explicit action to open local and forwarded previews in the default browser. Chat links to these addresses continue to open in the workbench.
+
 **Usage** opens the [agent usage page](../Usage/README.md) with the hub client’s cached quota data. The refresh icon checks all accounts on demand.
 
 [ProjectsSettings](Projects/ProjectsSettings.tsx) lists registered projects. Open a project to find folders grouped by computer. **Add project** opens the same project dialog as the sidebar. Choose local folders and browse or enter paths on connected SSH devices in one selection. The sidebar project’s three-dot menu shares the rename and **Add folders** dialogs with Settings. Choose **Project settings** from the same menu to open that project directly. In the project’s **Agents** tab, set its Codex mode, select a computer, then choose an account and model or inherit the app default. Editing the display name keeps the project identity. Removing a registration hides the project and keeps its folders and saved chats.

@@ -62,6 +62,11 @@ export class HostTerminals {
     if(s.ended)throw new Error("Terminal ended; commands were not replayed")
     s.process.stdin.write(JSON.stringify(input.action)+'\n')
   }
+  previewProcesses() {
+    return [...this.sessions.values()].flatMap(session => !session.ended && session.process.pid
+      ? [{ pid: session.process.pid, directory: session.directory, terminal: true }] : [])
+  }
+
   openTerminals() {
     return [...this.sessions].flatMap(([sessionId, session]) => session.ended ? [] : [{ sessionId, directory: session.directory }])
   }
