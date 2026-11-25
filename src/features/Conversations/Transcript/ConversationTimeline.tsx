@@ -158,6 +158,8 @@ export function ConversationTimeline({ turns, models, running, approvalActivity,
           (["queued", "preparing", "starting", "running"].includes(task.state) || task.continuation === "ready"))
         const request = approvalActivity?.approval.runId === response.id ? approvalActivity : undefined
         const waiting = request && !request.sending
+        const complete = !active && !request && !waitingForChild && !response.error && !response.stopped &&
+          (!response.runState || response.runState === "completed")
         const model = (models?.find(entry => entry.id === turn.modelId)?.name ?? turn.modelId?.replace(/^[^/]+\//, ""))?.replace(/(?:\[[\w.-]+=[^\]\n]+\])+$/, "")
         const duration = segments.reduce((seconds, segment) => seconds + (segment.finishedAt && segment.startedAt ? Math.max(0, segment.finishedAt - segment.startedAt) / 1000 : 0), 0)
         const elapsed = Math.max(1, Math.round(duration))
@@ -196,7 +198,7 @@ export function ConversationTimeline({ turns, models, running, approvalActivity,
                 <AlertTitle>Turn failed</AlertTitle>
                 <AlertDescription>{response.error}</AlertDescription>
               </Alert>}
-              {responseText && <div className={messageActions}>
+              {complete && responseText && <div className={messageActions}>
                 <CopyButton text={responseText} content="message" />
                 <SessionTime timestamp={response.finishedAt ?? response.startedAt} absolute />
               </div>}
