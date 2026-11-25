@@ -50,6 +50,7 @@ export interface WorkspaceRunner {
   uploadAttachment?: (file: Blob, name: string, mimeType: ChatAttachment["mimeType"]) => Promise<ChatAttachment>
   readAttachment?: (hash: string) => Promise<Blob>
   readTurnPatch?: (runId: string, hash: string) => Promise<string>
+  readHtmlOutput?: (runId: string, publicationId: string, signal: AbortSignal) => Promise<string>
   modelCatalogReady?: boolean
   models?: readonly Model[]
   run(

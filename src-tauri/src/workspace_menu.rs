@@ -89,6 +89,11 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             let app = app.clone();
             let renderer = main.clone();
             let _ = main.with_webview(move |platform| {
+                if crate::html_output::has_focus() {
+                    let _ = renderer.eval("window.dispatchEvent(new Event('helios-close-html-output'))");
+                    let _ = renderer.set_focus();
+                    return;
+                }
                 let preview = preview_has_focus(&platform);
                 let script = format!(
                     "window.dispatchEvent(new CustomEvent('helios-close-workbench', {{ cancelable: true, detail: {preview} }}))"

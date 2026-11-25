@@ -16,6 +16,8 @@ import { fileURLToPath } from "node:url"
 import type { Hosts } from "./hosts.ts"
 import { Participants } from "./participants.ts"
 import { SharedContext } from "./context.ts"
+import { htmlOutputContext, prepareHtmlOutput, publishHtmlTool } from "./htmlOutputs.ts"
+import { maxHtmlOutputs, validHtmlOutputs } from "../src/shared/htmlOutputs.ts"
 import type { Participant } from "../src/shared/participants.ts"
 import { randomUUID } from "node:crypto"
 import { loginCallback } from "./agentLogin.ts"
@@ -201,6 +203,21 @@ export class Runtime {
   }
   async readContext(token: string, args: unknown) {
     return this.context.read(this.contextCaller(token).threadId, args)
+  }
+  publishHtml(token: string, input: Record<string, unknown>) {
+    const run = this.contextCaller(token)
+    if (run.id !== input.runId || run.state !== "running" || run.stopRequested || run.request.operation || run.runtimeHostId) {
+      throw new Error("HTML publishing is only available to the active requesting turn.")
+    }
+    const { output, bytes } = prepareHtmlOutput(input)
+    const previous = run.turn.htmlOutputs
+    if (previous?.some(candidate => candidate.id === output.id)) return { publicationId: output.id }
+    if (previous?.length === maxHtmlOutputs) throw new Error("A turn can publish up to four HTML outputs.")
+    this.store.putArtifact(bytes)
+    run.turn.htmlOutputs = [...previous ?? [], output]
+    try { this.persist(run, { method: "publish_html" }) }
+    catch (error) { run.turn.htmlOutputs = previous; throw error }
+    return { publicationId: output.id }
   }
   private runDigest(request: RunRequest) {
     return createHash("sha256").update(JSON.stringify(request)).digest("hex")
@@ -965,7 +982,7 @@ export class Runtime {
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
-      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" } } }
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, [publishHtmlTool.name]: { approval_mode: "approve" } } }
     const operation = run.request.operation
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"
@@ -1002,7 +1019,7 @@ export class Runtime {
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
       cwd: directory,
       ...(modern ? { runtimeWorkspaceRoots: roots, environments: [{ environmentId: "local", cwd: directory, runtimeWorkspaceRoots: roots }] } : { effort: run.request.reasoningEffort }),
-      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [...(context.text ? [{ type: "text", text: context.text }] : []), { type: "text", text: providerPrompt(run) }, ...attachments, ...skillInputs], model,
+      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: [context.text, htmlOutputContext(run.id)].filter(Boolean).join("\n\n") }, { type: "text", text: providerPrompt(run) }, ...attachments, ...skillInputs], model,
       serviceTierForTurn: run.request.serviceTier,
       approvalPolicy, approvalsReviewer: reviewer,
       sandboxPolicy: plan ? { type: "readOnly", networkAccess: false } : full ? { type: "dangerFullAccess" } : { type: "workspaceWrite", writableRoots: roots, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
@@ -1051,7 +1068,7 @@ export class Runtime {
       const attachments = attachmentInputs(this.store, input.attachments, "acp", agent.capabilities.images === true)
       const media = nativeCommand ? [] : await acpAttachments(input.prompt, cwd, agent.capabilities, account.providerKind === "antigravity", run.projectHostId ?? "local")
       const prompt = nativeCommand ? [{ type: "text", text: input.prompt }] : [
-        { type: "text", text: run.context!.text }, { type: "text", text: providerPrompt(run) }, ...attachments, ...media,
+        { type: "text", text: [run.context!.text, htmlOutputContext(run.id)].filter(Boolean).join("\n\n") }, { type: "text", text: providerPrompt(run) }, ...attachments, ...media,
       ]
       if (!overlapping()) before = await captureAcpTurnStart(cwd)
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
@@ -1236,6 +1253,7 @@ export class Runtime {
       const item = { status: frame.method === "item/started" ? "inProgress" : "completed", ...p.item as NativeItem }
       // The turn already records the user prompt and artifact references.
       if (item.type === "userMessage") return
+      if (item.type === "mcpToolCall" && item.tool === publishHtmlTool.name) delete item.arguments
       const index = run.items.findIndex(i => i.id === item.id)
       if (index < 0) run.items.push(item)
       else {
@@ -1492,7 +1510,8 @@ export class Runtime {
       for (const pending of run.turn.steers ?? []) {
         if (pending.state !== "accepted" && !steers?.some(steer => steer.id === pending.id)) (steers ??= []).push(pending)
       }
-      run.turn = { ...incoming.turn, steers, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      const htmlOutputs = validHtmlOutputs(incoming.turn.htmlOutputs) ? incoming.turn.htmlOutputs : run.turn.htmlOutputs
+      run.turn = { ...incoming.turn, steers, htmlOutputs, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
       this.persist(run)
       affected.delete(run.id)

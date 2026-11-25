@@ -13,6 +13,7 @@ import { SourcePrompt } from "./SourcePrompt"
 import { ChatImage } from "../Attachments/ChatImage"
 import { ChatAttachments } from "../Attachments/ChatAttachments"
 import { TurnFiles } from "./TurnFiles"
+import { HtmlOutputCard } from "./HtmlOutputCard"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ActivityRow, ActivityStatus } from "./TranscriptActivity"
 import { Button } from "@/components/ui/button"
@@ -169,7 +170,7 @@ function conversationTurns(turns: Turn[], delegations: DelegationView[]) {
   })
 }
 
-export function ConversationTimeline({ turns, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, readPatch, delegations = [], delegationsFor, agent = "codex", monochrome = false }: { turns: Turn[]; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string, prompt: string) => Promise<void>; readAttachment?: WorkspaceRunner["readAttachment"]; readPatch?: WorkspaceRunner["readTurnPatch"]; delegations?: DelegationView[]; delegationsFor?: (id: string) => ReactNode; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
+export function ConversationTimeline({ turns, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, readPatch, readHtmlOutput, delegations = [], delegationsFor, agent = "codex", monochrome = false }: { turns: Turn[]; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string, prompt: string) => Promise<void>; readAttachment?: WorkspaceRunner["readAttachment"]; readPatch?: WorkspaceRunner["readTurnPatch"]; readHtmlOutput?: WorkspaceRunner["readHtmlOutput"]; delegations?: DelegationView[]; delegationsFor?: (id: string) => ReactNode; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
   turns = visibleConversationTurns(turns.filter(turn => !turn.replacesTurnId || !turn.pendingAdmission))
   const groups = conversationTurns(turns, delegations)
   return (
@@ -195,7 +196,9 @@ export function ConversationTimeline({ turns, models, running, approvalActivity,
         const displayed = segments.map(partsFor)
         const parts = displayed.flatMap((parts, index) => orderedResponseParts(parts, segments[index].steers))
         const responseText = displayed.flat().flatMap(part => part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? [part.text] : []).join("\n\n")
-        const hasResponse = delegations.some(task => segments.some(segment => task.parentRunId === segment.id)) ||
+        const outputs = segments.flatMap(segment => (segment.htmlOutputs ?? []).map(output =>
+          <HtmlOutputCard key={`${segment.id}:${output.id}`} runId={segment.id} output={output} read={readHtmlOutput} />))
+        const hasResponse = outputs.length > 0 || delegations.some(task => segments.some(segment => task.parentRunId === segment.id)) ||
           parts.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || request || response.stopped || response.error
         return <Fragment key={turn.id}>
           {!turn.continuationOf && turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {index > 0 && <AgentIcon agent={groups[index - 1][0].providerKind ?? "codex"} size={12} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
@@ -208,6 +211,7 @@ export function ConversationTimeline({ turns, models, running, approvalActivity,
               </span></div>
               {cards}
               <ResponseParts parts={parts} activityLabel={activityLabel} planDecision={latest && !waitingForChild ? planDecision : undefined} />
+              {outputs}
               {segments.map(segment => !segment.error && !segment.stopped && (segment.runState === "completed" || (!segment.runState && !active)) &&
                 <TurnFiles key={segment.id} turn={segment} readPatch={readPatch} />)}
               {complete && responseText && <div className={`${messageActions} group-hover/response:opacity-100 group-focus-within/response:opacity-100`}>

@@ -9,6 +9,7 @@ name = "helios_lib"
 
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }
+cc = "1"
 
 [dependencies]
 tauri = { version = "2.12", features = ["unstable"] }

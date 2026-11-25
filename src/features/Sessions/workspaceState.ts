@@ -1,12 +1,14 @@
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import type { Change, CodexPermission, Mode, TranscriptPart } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
+import type { HtmlOutput } from "@/shared/htmlOutputs"
 
 export type Turn = {
   replacesTurnId?: string
   continuationOf?: string
   implementationPlanId?: string
   fileChanges?: import("@/shared/runner").TurnFileChange[]
+  htmlOutputs?: HtmlOutput[]
   modelId?: string
   reasoningEffort?: string
   pendingAdmission?: true

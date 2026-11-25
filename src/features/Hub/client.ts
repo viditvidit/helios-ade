@@ -233,6 +233,8 @@ export class HubClient implements WorkspaceRunner {
   }
   readTurnPatch = (runId: string, hash: string) =>
     this.api<string>(`/runs/diff?${new URLSearchParams({ runId, hash })}`)
+  readHtmlOutput: NonNullable<WorkspaceRunner["readHtmlOutput"]> = (runId, publicationId, signal) =>
+    this.api<string>(`/runs/html-output?${new URLSearchParams({ runId, publicationId })}`, undefined, AbortSignal.any([signal, AbortSignal.timeout(70_000)]))
   readSource: import("@/shared/imports").ReadSourceChat = async (id, signal) => {
     const result = await this.api<import("@/shared/imports").SourceChat>(`/imports/read?id=${encodeURIComponent(id)}`, undefined, signal ?? null)
     return {...result, readImage: (path: string) => this.api<string>("/imports/remote/image",{id,path})}

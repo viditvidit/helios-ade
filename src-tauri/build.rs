@@ -1,8 +1,18 @@
 fn main() {
     println!("cargo:rerun-if-changed=icons");
 
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/html_output.m");
+        cc::Build::new()
+            .file("src/html_output.m")
+            .flag("-fobjc-arc")
+            .compile("helios_html_output");
+        println!("cargo:rustc-link-lib=framework=WebKit");
+    }
+
     let commands = &[
         "browser_control",
+        "html_output_control",
         "open_codex_thread",
         "open_external_url",
         "dev_hub_token",

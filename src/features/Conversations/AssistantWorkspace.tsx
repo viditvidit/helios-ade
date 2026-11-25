@@ -390,13 +390,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     lastTurn && (!lastTurn.providerKind || lastTurn.providerKind === "codex") &&
     !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
   const ready = sessionStatus(session, running).tone === "success"
-  return <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
+  return <div data-conversation className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
     <div className="relative flex min-h-0 flex-1 data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:bg-linear-to-b data-fade-top:before:from-background data-fade-top:before:to-transparent" data-fade-top={!atTop || undefined}>
     <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-none scroll-pt-6 scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] px-(--thread-gutter) pt-6 pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
         <MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline models={runner?.models} turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
-          readPatch={runner?.readTurnPatch} delegations={childTasks} delegationsFor={id => {
+          readPatch={runner?.readTurnPatch} readHtmlOutput={runner?.readHtmlOutput} delegations={childTasks} delegationsFor={id => {
             const tasks = childTasks.filter(task => task.parentRunId === id)
             return tasks.length && openDelegation && runner?.delegations ? <DelegationResults tasks={tasks} access={runner.delegations}
               open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} /> : null
@@ -432,7 +432,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       </div>
     </div>
     </div>
-    <div ref={footer} className={[
+    <div ref={footer} data-conversation-footer className={[
       "pointer-events-none absolute inset-x-0 bottom-0 isolate z-2",
       "before:absolute before:inset-x-0 before:bottom-0 before:top-[calc(-1*var(--conversation-bottom-fade))] before:-z-1 before:bg-background",
       "before:[mask-image:linear-gradient(transparent,rgb(0_0_0/.16)_24%,rgb(0_0_0/.48)_52%,rgb(0_0_0/.84)_78%,#000)]",

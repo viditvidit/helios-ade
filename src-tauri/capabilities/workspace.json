@@ -6,6 +6,7 @@
     "dialog:allow-open",
     "core:window:allow-start-dragging",
     "allow-browser-control",
+    "allow-html-output-control",
     "allow-open-codex-thread",
     "allow-open-external-url",
     "allow-dev-hub-token",
