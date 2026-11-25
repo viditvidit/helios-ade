@@ -76,7 +76,7 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
         : runtime === "current" ? "Up to date" : "Runtime version has not been verified.")
       return <section key={id} aria-label={name} className="space-y-2">
         <h3 className="font-medium">{name}</h3>
-        <div className="rounded-lg border bg-(--settings-surface) divide-y divide-border">
+        <div className="rounded-lg border bg-(--settings-surface) [&>*+*]:border-t">
           {local ? <SettingRow title="Helios desktop and hub" description="Updated together through your local build.">{null}</SettingRow> :
             <SettingRow title="Helios device runtime" description={runtimeStatus}>
               {(recover || (online && runtime === "available")) && <Button size="sm" disabled={disabled} onClick={() => update("runtime")}>{busy === id + "/runtime" ? "Updating…" : recover ? "Recover runtime" : canStop ? "Stop processes and update…" : "Update runtime"}</Button>}

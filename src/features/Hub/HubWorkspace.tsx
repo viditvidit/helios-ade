@@ -10,7 +10,7 @@ import { editProject, loadDesktop, projectKey } from "@/features/Sessions"
 import type { DesktopState } from "@/features/Sessions"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { WorkspaceAccessContext } from "./Workspace/workspaceAccess"
-import { ProjectsSettings } from "@/features/Settings"
+import { ProjectsSettings, SettingRow } from "@/features/Settings"
 import { ProjectSettings } from "./Projects/ProjectSettings"
 import { UpdateSettings } from "./Updates/UpdateSettings"
 import { HostSettings } from "./Devices/HostSettings"
@@ -98,10 +98,11 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
             else restore(current => editProject(current, projectKey(project), target => ({ ...target, ...changes })))
           }} />} />,
       connections: <>
-      <div className="rounded-lg border bg-(--settings-surface) min-w-0 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Helios hub</h3><HubConnectionStatus client={client} /></div>
-        <p className="mt-1 text-sm text-muted-foreground">{client ? "Projects and conversations are saved in the hub on this computer." : "Connect to detect coding agents and save conversations in your hub. Your local conversations will be imported."}</p>
-        {!client && <form className="mt-4 flex flex-col gap-3" onSubmit={event => { event.preventDefault(); void connect(state, restore) }}>
+      <div className="min-w-0 rounded-lg border bg-(--settings-surface)">
+        <SettingRow title="Helios hub" description={client ? "Projects and conversations are saved in the hub on this computer." : "Connect to detect coding agents and save conversations in your hub. Your local conversations will be imported."}>
+          <HubConnectionStatus client={client} />
+        </SettingRow>
+        {!client && <form className="flex flex-col gap-3 px-4 pb-4" onSubmit={event => { event.preventDefault(); void connect(state, restore) }}>
           {automaticHub && <Button className="self-start" type="button" variant="outline" disabled={busy} onClick={() => void connect(state, restore, true)}>Retry local hub</Button>}
           <Label htmlFor="hub-token">Standalone hub access token</Label>
           <div className="flex flex-wrap gap-2">
