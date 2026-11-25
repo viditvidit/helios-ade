@@ -10,20 +10,39 @@ import type { Project, Session } from "../workspaceState"
 
 const clockTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", hour12: true })
 
-const sessionTimeClass = "shrink-0 text-[length:11px] text-muted-foreground tabular-nums data-pinned:hidden data-sidebar:@max-[185px]:hidden data-sidebar:group-hover/chat:hidden data-sidebar:[@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden data-sidebar:group-has-[[data-thread-menu-open]]/chat:hidden"
+const sessionTimeClass = "shrink-0 text-[length:11px] text-muted-foreground tabular-nums data-sidebar:@max-[185px]:hidden data-sidebar:group-hover/chat:hidden data-sidebar:[@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden data-sidebar:group-has-[[data-thread-menu-open]]/chat:hidden"
 const sessionStatusClass = "group/status inline-flex min-w-0 shrink-0 items-center gap-1.5 text-[length:12px] font-medium text-muted-foreground data-[tone=success]:text-(--success) data-[tone=running]:text-(--running) data-[tone=error]:text-destructive"
 const statusDotClass = "size-1.5 shrink-0 rounded-full bg-current group-data-[tone=running]/status:bg-[#eab308] group-data-[tone=neutral]/status:opacity-65"
 const spotlightResultClass = "flex min-h-[38px] cursor-default items-center gap-2 rounded-xl px-1.5 py-1 text-[length:13px] outline-hidden select-none data-selected:bg-muted data-selected:text-foreground"
 
-export function SessionTime({ timestamp, trailing = false, absolute = false, sidebar = false, pinned = false }: { timestamp?: number; trailing?: boolean; absolute?: boolean; sidebar?: boolean; pinned?: boolean }) {
+export function SessionTime({ timestamp, trailing = false, absolute = false, sidebar = false }: { timestamp?: number; trailing?: boolean; absolute?: boolean; sidebar?: boolean }) {
   if (timestamp == null || !Number.isFinite(timestamp)) return null
   const date = new Date(timestamp)
   if (Number.isNaN(date.getTime())) return null
-  if (absolute) return <time data-sidebar={sidebar || undefined} data-pinned={pinned || undefined} className={sessionTimeClass} dateTime={date.toISOString()} title={date.toLocaleString()}>{clockTime.format(date)}</time>
+  if (absolute) return <time data-sidebar={sidebar || undefined} className={sessionTimeClass} dateTime={date.toISOString()} title={date.toLocaleString()}>{clockTime.format(date)}</time>
 
   const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000))
   const age = minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
-  return <time data-sidebar={sidebar || undefined} data-pinned={pinned || undefined} className={sessionTimeClass} dateTime={date.toISOString()}>{age}{trailing && age !== "Now" ? " ago" : ""}</time>
+  return <time data-sidebar={sidebar || undefined} className={sessionTimeClass} dateTime={date.toISOString()}>{age}{trailing && age !== "Now" ? " ago" : ""}</time>
+}
+
+export function SessionExpiry({ timestamp }: { timestamp: number }) {
+  const [now, setNow] = useState(Date.now)
+  const date = new Date(timestamp)
+  const valid = Number.isFinite(date.getTime())
+  const remaining = timestamp - now
+  const expired = remaining <= 0
+  useEffect(() => {
+    if (!valid || expired) return
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000)
+    return () => window.clearInterval(timer)
+  }, [valid, expired])
+
+  if (!valid) return null
+  const minutes = Math.floor(remaining / 60_000)
+  const label = expired ? "Expired" : minutes < 1 ? "<1m" : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h`
+  return <time data-sidebar className={sessionTimeClass} dateTime={date.toISOString()}
+    aria-label={expired ? label : `${label} until expiry`} title={`Expires ${date.toLocaleString()}`}>{label}</time>
 }
 
 export function SessionIndicator({ connected }: { connected: boolean }) {

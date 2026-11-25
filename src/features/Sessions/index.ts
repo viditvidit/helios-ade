@@ -1,4 +1,4 @@
-export { SessionSearch, SessionStatus, SessionTime, SessionIndicator } from "./components/SessionList"
+export { SessionExpiry, SessionSearch, SessionStatus, SessionTime, SessionIndicator } from "./components/SessionList"
 export { ThreadMenu } from "./components/ThreadMenu"
 export type { ThreadAction } from "./components/ThreadMenu"
 export {
