@@ -1,7 +1,7 @@
 import { codexPermissions, type Change, type CodexPermission, type Mode, type TranscriptPart } from "./runner.ts"
 import { validateChatAttachments, type ChatAttachment } from "./chatAttachments.ts"
 
-export type SavedTurn = { continuationOf?: string; fileChanges?: import("./runner.ts").TurnFileChange[]; modelId?: string; reasoningEffort?: string; steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; startedAt?: number; error?: string; stopped?: true }
+export type SavedTurn = { replacesTurnId?: string; continuationOf?: string; implementationPlanId?: string; fileChanges?: import("./runner.ts").TurnFileChange[]; modelId?: string; reasoningEffort?: string; steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; startedAt?: number; finishedAt?: number; error?: string; stopped?: true }
 export type SavedThread = { agentMode?: string; permission?: CodexPermission; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type ProjectFolder = { hostId: string; directory: string }
 export type ProjectFolderListing = { directory: string; folders: string[]; truncated: boolean }
@@ -82,7 +82,7 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
       if (t.fast !== undefined && typeof t.fast !== "boolean") throw new Error("Invalid Fast setting")
       if (t.participantId !== undefined) string(t.participantId)
       for (const input of array(t.turns)) {
-        const turn = object(input); id(turn.id, turnIds); string(turn.prompt); timestamp(turn.startedAt)
+        const turn = object(input); id(turn.id, turnIds); string(turn.prompt); timestamp(turn.startedAt); timestamp(turn.finishedAt)
         if (turn.fileChanges !== undefined) for (const entry of array(turn.fileChanges)) {
           const file = object(entry)
           string(file.path)

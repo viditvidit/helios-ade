@@ -16,7 +16,7 @@ Follow this order to start with one agent, then use several agents and computers
 | --- | --- |
 | Keep one chat while changing from Cursor to Codex | [Switch agents in the same chat](agents-and-chats.md#switch-agents-in-the-same-chat) |
 | Use different defaults on your laptop and Linux device | [Default agent and model](accounts-and-models.md#set-a-project-default) |
-| Revise an earlier prompt after the agent has edited files | [Edit from here](agents-and-chats.md#edit-from-here) |
+| Revise an earlier prompt after the agent has edited files | [Edit a sent message](agents-and-chats.md#edit-a-sent-message) |
 | Run two writers or integrate a completed task | [Delegate and review work](collaboration.md#run-independent-work) |
 | Inspect files, stage changes, or run a preview | [Project tools](../../features.md#project-tools) · [Preview tunnels](../../features.md#preview-tunnels-for-cross-device-testing) |
 | Find out what happened after a device stopped responding | [Recover a run](../operations/hub-and-recovery.md#recover-a-run) |

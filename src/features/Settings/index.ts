@@ -1,0 +1,8 @@
+export { OpenUpdates } from "./OpenUpdates"
+export { ProjectRenameDialog } from "./Projects/ProjectRenameDialog"
+export { ProjectsSettings } from "./Projects/ProjectsSettings"
+export { SettingRow } from "./components/SettingRow"
+export { SettingsPage } from "./SettingsPage"
+export type { SettingsPanels } from "./SettingsPage"
+export { settingsSections } from "./sections"
+export type { SettingsSection } from "./sections"

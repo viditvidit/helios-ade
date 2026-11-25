@@ -1,1 +1,7 @@
 export { AssistantWorkspace } from "./AssistantWorkspace"
+export type { RuntimeComposerPanels } from "./AssistantWorkspace"
+export { ChatImage, isImagePath } from "./Attachments/ChatImage"
+export { ConversationTimeline } from "./Transcript/ConversationTimeline"
+export { FindReferencedThread, MessageFiles } from "./Transcript/MessageText"
+export { OpenPlan, OpenedPlans } from "./Plans/planContext"
+export { PlanDecisionButtons, PlanPane, planTitle } from "./Plans/PlanView"

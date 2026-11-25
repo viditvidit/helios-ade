@@ -1,0 +1,243 @@
+import { cn } from "@/lib/utils"
+import { WorkspaceMenu } from "@/components/WorkspaceMenu"
+import {
+  Add01Icon, Clock01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
+  MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon,
+} from "@hugeicons/core-free-icons"
+import { ChatHoverDetails } from "./ChatHoverDetails"
+import type { TerminalTabs } from "@/features/Terminal"
+import type { WorkspaceRunner } from "@/shared/runner"
+import { DropdownMenu } from "radix-ui"
+import { useContext, useId, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Icon } from "@/components/ui/icon"
+import { Kbd } from "@/components/ui/kbd"
+import { IconButton } from "@/components/IconButton"
+import { HeliosMark } from "@/components/Brand/HeliosMark"
+import { projectKey, projectName, recentSessions, SessionExpiry, SessionStatus, sessionStatus, SessionTime, SessionIndicator, sideChatParent, ThreadMenu } from "@/features/Sessions"
+import type { Project, Session, ThreadAction } from "@/features/Sessions"
+import { usePreferences } from "@/shared/PreferencesProvider"
+import { PendingApprovals } from "@/features/Hub"
+
+const projectActionClass = cn(
+  "shrink-0 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0",
+  "group-hover/project:pointer-events-auto group-hover/project:opacity-100",
+  "group-has-[:focus-visible]/project:pointer-events-auto group-has-[:focus-visible]/project:opacity-100",
+)
+const sidebarShortcut = "ms-auto min-w-0 bg-transparent p-0 text-[length:11px] font-normal"
+
+type ProjectAction = "settings" | "rename" | "folders" | "delete"
+type OnProjectAction = (project: Project, action: ProjectAction, trigger: HTMLElement) => void
+
+function ProjectMenu({ project, onAction, newSession }: { project: Project; onAction: OnProjectAction; newSession: (project: Project) => void }) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  function select(action: ProjectAction) {
+    const button = trigger.current
+    if (button) requestAnimationFrame(() => onAction(project, action, button))
+  }
+  return <DropdownMenu.Root modal={false}>
+    <DropdownMenu.Trigger asChild>
+      <IconButton ref={trigger} data-project-menu className={cn(projectActionClass, "hover:bg-transparent aria-expanded:bg-transparent data-[state=open]:pointer-events-auto data-[state=open]:opacity-100")} label={`More actions for ${projectName(project)}`}>
+        <Icon icon={MoreHorizontalIcon} />
+      </IconButton>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <WorkspaceMenu variant="project" side="right" align="start" sideOffset={5}>
+        <DropdownMenu.Item onSelect={() => newSession(project)}><Icon icon={Add01Icon} />New session</DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={() => select("settings")}><Icon icon={Settings01Icon} />Project settings</DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={() => select("rename")}><Icon icon={Edit03Icon} />Rename project</DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={() => select("folders")}><Icon icon={FolderAddIcon} />Add folders</DropdownMenu.Item>
+        <DropdownMenu.Separator />
+        <DropdownMenu.Item onSelect={() => select("delete")} className="text-destructive"><Icon icon={Delete02Icon} />Delete project…</DropdownMenu.Item>
+      </WorkspaceMenu>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>
+}
+
+type SidebarProps = {
+  chatTerminals: Record<string, TerminalTabs>
+  lastChatRun?: WorkspaceRunner["lastChatRun"]
+  projects: Project[]
+  project?: Project
+  drafting: boolean
+  opening: boolean
+  running: ReadonlySet<string>
+  remoteHost: (project: Project, session: Session) => string | undefined
+  connected: boolean
+  browse: () => void
+  selectSession: (id: string, project: Project) => void
+  temporarySession: () => void
+  addSession: () => void
+  newProjectSession: (project: Project) => void
+  onProjectAction: OnProjectAction
+  onChatAction: (id: string, action: ThreadAction, trigger: HTMLElement, project: Project) => void
+  openSettings: () => void
+}
+
+export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings }: SidebarProps) {
+  const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
+  const pendingApprovals = useContext(PendingApprovals)
+  const { preferences: { expandedProjects, pinnedChats, archivedChats, expiresAt }, update } = usePreferences()
+  const id = useId()
+  const [previewChat, setPreviewChat] = useState<string | null>(null)
+  const current = project?.sessions.find(session => session.id === project.active)
+  const currentHost = project && current && remoteHost(project, current)
+  const expanded = new Set(expandedProjects)
+  const archived = new Set(archivedChats)
+  const archivedRows = projects.flatMap(item => item.sessions.filter(chat => archived.has(chat.id) && !sideChatParent(item, chat)).map(session => ({ item, session })))
+  const pins = new Set(pinnedChats)
+  const isTemporary = (session: Session) => Boolean(session.temporary || expiresAt[session.id])
+
+  const runningSideChatParents = new Set<string>()
+  const waitingSideChatParents = new Set<string>()
+  const pinnedRows: { item: Project; session: Session }[] = []
+  const temporaryRows: typeof pinnedRows = []
+  for (const item of projects) {
+    for (const chat of item.sessions) {
+      if (running.has(chat.id)) {
+        const parent = sideChatParent(item, chat)
+        const request = pendingApprovals.get(chat.id)
+        if (parent) (request && !request.sending ? waitingSideChatParents : runningSideChatParents).add(parent.id)
+      }
+    }
+    const grouped = item.sessions.filter(session =>
+      (pins.has(session.id) || isTemporary(session)) && !archived.has(session.id) && !sideChatParent(item, session))
+    for (const session of recentSessions(grouped)) {
+      const rows = pins.has(session.id) ? pinnedRows : temporaryRows
+      rows.push({ item, session })
+    }
+  }
+
+  function chatRow(item: Project, session: Session) {
+    const host = remoteHost(item, session)
+    const pinned = pins.has(session.id)
+    const temporary = isTemporary(session)
+    const showProject = pinned || (temporary && !archived.has(session.id))
+    const expiry = expiresAt[session.id]
+    const pinOverTime = !showProject || Boolean(expiry)
+    const isCurrent = !drafting && project && projectKey(project) === projectKey(item) && project.active === session.id
+    const chatRunning = running.has(session.id)
+    const request = pendingApprovals.get(session.id)
+    const pending = request?.sending ? undefined : request?.approval
+    const processing = chatRunning && !pending || runningSideChatParents.has(session.id)
+    const activity = processing ? chatRunning && !pending ? "Running" : "Side chat running"
+      : pending ? pending.questions ? "Waiting for your answer" : "Waiting for approval"
+      : waitingSideChatParents.has(session.id) ? "Side chat waiting for a response" : undefined
+    const status = sessionStatus(session, chatRunning)
+    const togglePin = () => update({ pinnedChats: pinned ? pinnedChats.filter(id => id !== session.id) : [...pinnedChats, session.id] })
+    return <ChatHoverDetails key={session.id} project={item} session={session} lastChatRun={lastChatRun} chatTerminals={chatTerminals}
+      open={previewChat === session.id} onOpenChange={open => {
+        setPreviewChat(current => open ? session.id : current === session.id ? null : current)
+      }}><li id={`${id}-chat-${session.id}`} className={cn(
+        "group/chat relative flex min-w-0 items-center rounded-lg [&+li]:mt-0.5",
+        "data-current:bg-sidebar-accent data-current:text-sidebar-accent-foreground",
+        "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]))]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
+        "hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
+      )} data-slot="sidebar-chat-row" data-current={isCurrent || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
+      <ThreadMenu archived={archived.has(session.id)} closeable={!temporary && item.tabs.includes(session.id)}
+        pin={temporary ? undefined : { pinned, toggle: togglePin }}
+        onAction={(action, trigger) => onChatAction(session.id, action, trigger, item)}>
+        <Button variant="ghost" className={cn(
+          "h-[30px] w-full min-w-0 flex-1 justify-start gap-2 px-[9px] font-normal hover:bg-transparent aria-[current=page]:font-medium",
+          "in-data-[density=compact]:h-7 group-data-show-project/chat:h-auto group-data-show-project/chat:min-h-[42px] group-data-show-project/chat:leading-[1.3]",
+          pinOverTime && "[@media(hover:hover)]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7",
+        )} type="button" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts="Shift+F10"
+          onClick={() => selectSession(session.id, item)}>
+          {!chatRunning && status.tone !== "neutral" && <SessionStatus session={session} running={false} dotOnly />}
+          {temporary && <span role="img" aria-label="Temporary chat" title="Temporary chat"><Icon icon={Clock01Icon} size={14} /></span>}
+          {host && <span className="inline-flex shrink-0" role="img" aria-label={`Execution on ${host}`}><Icon icon={ComputerTerminal01Icon} size={14} /></span>}
+          <span className="min-w-0 flex-1 text-start">
+            <span className="block truncate">{session.title}</span>
+            {showProject && <small className="block truncate text-muted-foreground">{projectName(item)}</small>}
+          </span>
+          {activity ? <span role="img" aria-label={activity} title={activity} className="grid size-6 shrink-0 place-items-center">
+            {processing ? <HeliosMark size={24} cubesOnly decorative loading /> : <Icon icon={HelpCircleIcon} size={15} />}
+          </span> : expiry ? <SessionExpiry timestamp={expiry} /> : !showProject && <SessionTime sidebar timestamp={session.updatedAt} />}
+        </Button>
+      </ThreadMenu>
+      <IconButton className={cn(
+        "shrink-0 text-muted-foreground hover:bg-transparent group-data-pinned/chat:[&>svg]:fill-current",
+        "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0",
+        pinOverTime && "[@media(hover:hover)]:absolute [@media(hover:hover)]:end-0",
+        "group-hover/chat:pointer-events-auto group-hover/chat:opacity-100 group-has-[:focus-visible]/chat:pointer-events-auto group-has-[:focus-visible]/chat:opacity-100",
+        "group-has-[[data-thread-menu-open]]/chat:opacity-100",
+      )} data-slot="sidebar-pin" label={`${pinned ? "Unpin" : "Pin"} ${session.title}`}
+        onClick={event => {
+          const keyboard = event.detail === 0
+          togglePin()
+          if (keyboard) requestAnimationFrame(() => {
+            const row = document.getElementById(`${id}-chat-${session.id}`)
+            const target = row?.querySelector<HTMLButtonElement>('[data-slot="sidebar-pin"]') ?? document.getElementById(`${id}-toggle-${projectKey(item)}`)
+            target?.focus()
+          })
+        }}><Icon icon={PinIcon} size={14} /></IconButton>
+    </li></ChatHoverDetails>
+  }
+
+  function setExpanded(key: string, open: boolean) {
+    update({ expandedProjects: open ? [...expandedProjects, key] : expandedProjects.filter(id => id !== key) })
+  }
+
+  return <aside className="@container flex h-full w-full min-w-0 flex-col bg-sidebar text-sidebar-foreground" aria-label="Project sidebar">
+    <header className="flex items-center gap-1 px-2.5 pt-2.5 pb-1">
+      <Button className="h-[34px] w-full min-w-0 flex-1 justify-start gap-2 px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" onClick={project ? addSession : browse} disabled={opening}>
+        <Icon icon={project ? Add01Icon : FolderAddIcon} /><span>{project ? "New session" : "Open project"}</span>
+        {!project && <Kbd className={cn(sidebarShortcut, "@max-[230px]:hidden")}>{modifier} ⇧ O</Kbd>}
+      </Button>
+      {project && <IconButton label="New temporary chat" title="New temporary chat" onClick={temporarySession} disabled={opening}><Icon icon={Clock01Icon} /></IconButton>}
+    </header>
+    <nav className="min-h-0 flex-1 overflow-auto px-2.5 py-2" aria-label="Projects">
+      {[{ title: "Pinned", rows: pinnedRows }, { title: "Temporary", rows: temporaryRows }].map(({ title, rows }) => rows.length > 0 &&
+        <section key={title} aria-label={`${title} chats`} className="mb-3">
+          <div className="flex min-h-7 items-center justify-between ps-2 text-[length:12px] font-medium text-muted-foreground"><h2>{title}</h2></div>
+          <ul>{rows.map(({ item, session }) => chatRow(item, session))}</ul>
+        </section>)}
+      <div className="flex min-h-7 items-center justify-between ps-2 text-[length:12px] font-medium text-muted-foreground">
+        <h2>Projects</h2>
+        {project && <IconButton label="Open project" onClick={browse} disabled={opening}><Icon icon={Add01Icon} size={14} /></IconButton>}
+      </div>
+      <ul className="space-y-0.5">
+        {projects.map((item, index) => {
+          const name = projectName(item)
+          const key = projectKey(item)
+          const open = expanded.has(key)
+          const selected = project && projectKey(project) === key
+          const chatListId = `${id}-project-${index}`
+          const sessions = open ? recentSessions(item.sessions).filter(session => !pins.has(session.id) && !isTemporary(session) && !archived.has(session.id) && !sideChatParent(item, session)) : []
+          return <li key={key}>
+            <div className="group/project relative flex min-w-0 items-center rounded-lg hover:bg-muted has-[:focus-visible]:bg-muted has-[[data-project-menu][data-state=open]]:bg-muted [&_svg]:text-muted-foreground">
+              <Button type="button" variant="ghost" className="h-8 w-full min-w-0 flex-1 justify-start gap-1.5 px-[9px] font-semibold hover:bg-transparent aria-expanded:bg-transparent" id={`${id}-toggle-${key}`} aria-current={selected ? "true" : undefined}
+                aria-expanded={open} aria-controls={chatListId} onClick={() => {
+                  setExpanded(key, !open)
+                }}>
+                <Icon icon={open ? FolderOpenIcon : Folder01Icon} />
+                <span className="truncate">{name}</span>
+              </Button>
+              <ProjectMenu project={item} onAction={onProjectAction} newSession={newProjectSession} />
+              <IconButton className={cn(projectActionClass,
+                "group-has-[[data-project-menu][data-state=open]]/project:pointer-events-auto group-has-[[data-project-menu][data-state=open]]/project:opacity-100")} label={`New session in ${name}`} onClick={() => newProjectSession(item)}>
+                <Icon icon={Add01Icon} />
+              </IconButton>
+            </div>
+            <div id={chatListId} hidden={!open} className="ms-[22px] mt-0.5 mb-1.5">
+              {open && (sessions.length ? <ul>{sessions.map(session => chatRow(item, session))}</ul> : item.sessions.some(chat => pins.has(chat.id) || isTemporary(chat)) ? null : <p className="px-[9px] py-1 text-[length:12px] text-muted-foreground">No chats yet</p>)}
+            </div>
+          </li>
+        })}
+      </ul>
+      {archivedRows.length > 0 && <details><summary className="flex min-h-7 items-center justify-between ps-2 text-[length:12px] font-medium text-muted-foreground cursor-pointer">Archived chats</summary>
+        <ul>{archivedRows.map(({ item, session }) => chatRow(item, session))}</ul>
+      </details>}
+    </nav>
+    <footer className="mx-2.5 flex flex-col gap-1 py-2">
+      {(!connected || currentHost) && <div className="flex min-h-[27px] items-center gap-2 px-[9px] text-[length:12px] text-muted-foreground">
+        <SessionIndicator connected={connected} />
+        {connected && currentHost && <Icon icon={ComputerTerminal01Icon} size={14} />}
+        <span className="truncate">{connected ? `Execution on ${currentHost}` : "Runner disconnected"}</span>
+      </div>}
+      <Button className="h-[34px] w-full min-w-0 justify-start gap-2 rounded-[10px] px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" data-slot="sidebar-settings" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
+        <Icon icon={Settings01Icon} /><span>Settings</span><Kbd className={cn(sidebarShortcut, "opacity-0 group-hover/button:opacity-100 group-focus-visible/button:opacity-100")} aria-hidden="true">{modifier} ,</Kbd>
+      </Button>
+    </footer>
+  </aside>
+}

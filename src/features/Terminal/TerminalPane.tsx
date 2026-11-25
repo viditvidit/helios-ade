@@ -1,11 +1,13 @@
-import { localWorkspaceAccess, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import "@xterm/xterm/css/xterm.css"
+import styles from "./TerminalPane.module.css"
+import { localWorkspaceAccess, useWorkspaceAccess } from "@/features/Hub"
 import { Channel } from "@tauri-apps/api/core"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
 import type { ITheme } from "@xterm/xterm"
 import { Alert02Icon, Cancel01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
-import { useContext, useEffect, useEffectEvent, useRef, useState } from "react"
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/IconButton"
@@ -13,8 +15,8 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { projectName, uid } from "@/features/Sessions"
-import type { FileRoot } from "@/features/Sessions/workspaceState"
-import { ProjectRoots, sameFileRoot } from "@/features/Workbench/projectRoots"
+import type { FileRoot } from "@/features/Sessions"
+import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
 import { closeShell, type ShellTab, type TerminalTabs } from "./terminalTabs"
 import type { WorkspaceAccess } from "@/shared/hosts"
 import { terminalKey } from "./terminalKey"
@@ -72,6 +74,8 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
   const accessFor = (tab: ShellTab) => options.find(option => sameFileRoot(tab.root, option.root))?.source?.access
   const attachments = useRef(new Map<string, Promise<number>>())
   const closingTab = useRef<string>(undefined)
+  const pane = useRef<HTMLDivElement>(null)
+  const focusSelectedTab = useRef(false)
   const activeAccess = active && accessFor(active)
   useEffect(() => {
     if (tabs.shells?.length || !initialSource) return
@@ -88,7 +92,8 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
       shells: current.shells.map(tab => tab.id === id && (patch.owner === undefined || patch.owner >= (tab.owner ?? 0)) ? { ...tab, ...patch } : tab),
     } : current)
   }
-  async function close(tab: ShellTab) {
+  async function close(tab: ShellTab, restoreFocus = false) {
+    if (closingTab.current) return
     closingTab.current = tab.id
     setClosing(true)
     setError("")
@@ -96,6 +101,7 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
       const owner = await attachments.current.get(tab.id) ?? tab.owner
       await closeShell({ ...tab, owner }, closeAccess(tab.root))
       attachments.current.delete(tab.id)
+      focusSelectedTab.current = restoreFocus && Boolean(pane.current?.contains(document.activeElement))
       edit(current => {
         const previous = current.shells ?? []
         const remaining = previous.filter(shell => shell.id !== tab.id)
@@ -106,28 +112,69 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
     finally { setClosing(false); closingTab.current = undefined }
   }
 
-  return <Tabs className="terminal-pane gap-0" data-slot="session-bottom-pane" aria-label="Terminal pane" value={active?.id ?? ""}
+  useLayoutEffect(() => {
+    if (!focusSelectedTab.current) return
+    focusSelectedTab.current = false
+    pane.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus()
+  }, [active?.id])
+
+  const closeFromMenu = useEffectEvent((event: Event) => {
+    if (event.defaultPrevented || (event as CustomEvent<boolean>).detail || !pane.current?.contains(document.activeElement)) return
+    event.preventDefault()
+    if (active) void close(active, true)
+    else hide()
+  })
+  useEffect(() => {
+    window.addEventListener("helios-close-workbench", closeFromMenu)
+    return () => window.removeEventListener("helios-close-workbench", closeFromMenu)
+  }, [])
+
+  function shortcut(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.altKey || event.nativeEvent.isComposing || !event.currentTarget.contains(event.target as Node)) return
+    const key = event.key.toLowerCase()
+    const control = event.ctrlKey && !event.metaKey
+    const command = event.metaKey && !event.ctrlKey
+    const cycle = control && key === "tab"
+    const closeActive = !event.shiftKey && (control && key === "d" || command && key === "w")
+    if (!cycle && !closeActive) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.repeat || closingTab.current) return
+    if (closeActive) {
+      if (active) void close(active, true)
+      else hide()
+    } else if (active && shells.length > 1) {
+      const index = shells.indexOf(active)
+      const offset = event.shiftKey ? -1 : 1
+      focusSelectedTab.current = true
+      edit(current => ({ ...current, active: shells[(index + offset + shells.length) % shells.length].id }))
+    }
+  }
+
+  return <Tabs ref={pane} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-sidebar gap-0" data-slot="session-bottom-pane" aria-label="Terminal pane" value={active?.id ?? ""}
+    onKeyDownCapture={shortcut}
     onValueChange={id => { if (!closing) edit(current => ({ ...current, active: id })) }}>
-    <header className="pane-heading terminal-heading">
+    <header className="flex min-h-(--header-height) shrink-0 items-center justify-between gap-[7px] px-2">
       <div className="flex min-w-0 items-center gap-1">
         <TabsList aria-label="Terminal tabs" className="min-w-0 overflow-x-auto">
           {shells.map((shell, index) => {
             const cwd = shell.cwd ?? shell.root.directory
             const name = projectName(cwd)
             const computer = shell.computer
-            return <div key={shell.id} className="terminal-tab" data-active={shell === active || undefined}>
-              <TabsTrigger value={shell.id} aria-label={`${name} on ${computer}`} title={`${cwd} · ${computer}`} disabled={closing}>
+            return <div key={shell.id} className="flex max-w-64 shrink-0 items-center rounded-full hover:bg-muted data-active:bg-accent data-active:text-accent-foreground" data-active={shell === active || undefined}>
+              <TabsTrigger className="min-w-0 flex-1 bg-transparent pe-1 focus-visible:underline focus-visible:underline-offset-[3px]"
+                value={shell.id} aria-label={`${name} on ${computer}`} title={`${cwd} · ${computer}`} disabled={closing}>
                 <span className="truncate">{name}</span>
                 <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{computer}</span>
               </TabsTrigger>
-              <IconButton label={`Close terminal ${index + 1} in ${name} on ${computer}`} disabled={closing} onClick={() => void close(shell)}><Icon icon={Cancel01Icon} /></IconButton>
+              <IconButton className="me-[3px] size-6 rounded-full [&>svg]:size-3.5" label={`Close terminal ${index + 1} in ${name} on ${computer}`} disabled={closing} onClick={() => void close(shell)}><Icon icon={Cancel01Icon} /></IconButton>
             </div>
           })}
         </TabsList>
         <TerminalSourceMenu options={options} disabled={closing} open={open} />
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {active && <span className="terminal-device" role="img" aria-label={active.computer} title={active.computer} tabIndex={0}><DeviceIcon kind={active.root.computerId === "local" ? "computer" : "server"} /></span>}
+        {active && <span className="grid size-7 place-items-center text-muted-foreground" role="img" aria-label={active.computer} title={active.computer} tabIndex={0}><DeviceIcon kind={active.root.computerId === "local" ? "computer" : "server"} /></span>}
         <Button size="xs" variant="ghost" disabled={closing} onClick={hide}>Hide</Button>
       </div>
     </header>
@@ -221,6 +268,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
         return
       }
       exited = true
+      record({ owner: id, unavailable: true })
       setEnded(true)
       setStatus(event.code == null ? "Shell exited" : `Shell exited (${event.code})`)
       terminal.options.disableStdin = true
@@ -253,7 +301,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
         if (!previousOwner) record({ owner: id })
         attachment = invoke<void>("terminal_attach", { sessionId, pinned: true, previousOwner, resumeOnly, directory, owner: id, size, output })
           .then(() => {
-            record({ owner: id, attached: true })
+            record({ owner: id, attached: true, unavailable: exited || undefined })
             if (disposed) return
             ready = true
             if (!exited) {
@@ -264,7 +312,10 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
           .catch((error: unknown) => {
             owner.current = previousOwner ?? id
             report(error)
-            if (!disposed) setStatus("")
+            if (!disposed) {
+              record({ unavailable: true })
+              setStatus("")
+            }
           })
         connecting(attachment.then(() => owner.current))
       })
@@ -311,8 +362,8 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
         {status && <span className="truncate px-1 text-xs text-muted-foreground" role="status">{status}</span>}
         {(ended || error) && <Button variant="ghost" size="sm" type="button" onClick={restart} disabled={restarting}><Icon icon={ReloadIcon} data-icon="inline-start" /> Restart</Button>}
       </div>}
-      {error && <Alert variant="destructive" className="pane-alert"><Icon icon={Alert02Icon} /><AlertTitle>Terminal error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
-      <div ref={host} className="terminal-host" aria-label="Project shell" />
+      {error && <Alert variant="destructive" className="mx-1.5 my-1 w-auto"><Icon icon={Alert02Icon} /><AlertTitle>Terminal error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+      <div ref={host} className={`${styles.terminalHost} isolate mx-2 mb-2 min-h-0 min-w-0 flex-1 overflow-hidden rounded-md bg-(--terminal-surface) [clip-path:inset(0_round_var(--radius-md))]`} aria-label="Project shell" />
     </>
   )
 }

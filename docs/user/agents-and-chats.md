@@ -4,6 +4,8 @@
 
 A Helios chat is the conversation you see. A participant is an agent in that chat with its own account and native session. Each turn records its model and working folder. The native session is the conversation the provider's CLI opens and resumes. One chat can contain several of these sessions.
 
+Use **New session** to start another chat in the same project while an agent is working. Chats on the same computer and checkout see the same files and edits. The hub allows up to three active or uncertain runs at a time.
+
 ## Switch agents in the same chat
 
 Open the composer model picker and select a different model or account. The left rail shows providers. The right pane lists models under each account on the selected computer. Codex reuses the most recently used compatible thread for that account and computer, including when the folder or reasoning level changes. Each reply shows the model and effort recorded for that turn.
@@ -44,10 +46,10 @@ For the login example, a good first Codex message is “Apply Cursor's fix to to
 | Codex **Build · Auto-review** | On supported runtimes, Codex reviews escalation requests. Cross-computer command approvals still go through Helios. |
 | Codex **Build · Auto (sandboxed)** | Allows workspace edits. Actions requiring escalation are denied without an approval prompt. |
 | Codex **Build · Full access** | Runs with the agent account's file and network access without the workspace sandbox. |
-| Cursor and Antigravity native modes | Use the modes and permissions advertised by the connected CLI. They hold the workspace write lock even when the label describes planning or questions. |
-| **Reasoning effort** and **Fast** | Appear when supported by the selected model. An unsupported composer command gives feedback in a toast. |
+| Cursor and Antigravity native modes | Use the modes and permissions advertised by the connected CLI. Helios treats them as write-capable for checkout operations, including modes labeled Plan or Ask. |
+| **Reasoning effort** and **Fast** | Appear when supported by the selected model. |
 
-Cursor and Antigravity show provider-supplied labels such as **Plan · Native** when those modes are advertised. Read the in-chat approval or question to see what the agent needs. For example, Cursor can pause for a plan decision and continue on the original run when you respond. A toast reports brief feedback such as an unsupported `/fast` command. Pending requests remain in the conversation.
+Cursor and Antigravity show provider-supplied labels such as **Plan · Native** when those modes are advertised. When a plan needs a decision, choose **Approve**, **Decline**, or **Cancel** beneath the preview. In Cursor, **Approve** switches the chat to **Agent** and starts implementation as soon as the planning prompt finishes. The same account, computer, and chat carry the work forward. In Codex, **Approve** starts implementation, **Decline** opens a field for requested changes, and **Cancel** dismisses the decision. Composer command feedback appears inline. Pending requests remain in the conversation.
 
 Type `@` to find project files, folders, and other computers. Type `/` at the start of the prompt for commands and enabled Codex skills. Type `/` inside a prompt to toggle Codex Fast or Plan when available, add a Codex skill, or choose an advertised Cursor or Antigravity shortcut. Enter `/side` to start a side chat. Commands and file attachments depend on the agent and route. [Composer reference](../../src/features/Conversations/README.md)
 
@@ -55,13 +57,17 @@ Type `@` to find project files, folders, and other computers. Type `/` at the st
 
 ## Send a follow-up while work runs
 
-Send a message while a turn is running to queue it for that turn’s participant, model, computer, and checkout. The message appears above the composer with edit and delete actions. The hub sends queued messages in order after successful work, even if you reload the desktop. When Antigravity advertises live steering, **Send live** delivers text to the current run.
+Use the pause button to interrupt a response. With an empty composer, select the play icon to continue beneath the original prompt. If the turn stopped before reaching the agent, Play sends the original message and attachments. Type a follow-up to bring back the send arrow.
+
+In **Settings → General → Follow-ups during a run**, choose **Queue** (the default) or **Steer**. While the agent works, Enter and the send button use that choice. Command+Enter on macOS or Ctrl+Enter elsewhere uses the opposite choice. A steer appears as a user message bubble where you sent it. The agent continues beneath it in the same turn. When the turn cannot accept steering, the primary action queues the message. An explicit steering shortcut keeps the draft and shows an explanation if steering is unavailable.
+
+Queued follow-ups appear as one-line previews in the computer and branch dock. Choose **Steer** beside a queued message to send it to the active turn immediately. This action appears for text the running agent can accept on the saved route. The message leaves the queue and appears in the transcript. Other messages keep their queue order, and your composer draft stays in place. Select **Edit** to pull a message out of the queue and back into an empty composer. Select **Delete** to remove it. The hub sends messages still in the queue in order after successful work on their saved participant, model, computer, and checkout, even if you reload the desktop.
 
 For example, while an agent repairs login, queue “Summarize the files you changed and any remaining edge cases.” If you choose **Stop**, the follow-up becomes **Held**. Use **Resume** when you are ready to send it to its saved target, or use the delete icon to remove it. Failed and uncertain turns can also leave a follow-up held. A model selected later in the composer does not change a queued message's target. [Run recovery](../operations/hub-and-recovery.md#recover-a-run)
 
-## Edit from here
+## Edit a sent message
 
-In an idle managed Cursor or Antigravity chat, use **Edit from here** on an earlier user message. Helios opens a new chat, copies the turns before that message, and puts the chosen prompt in the new composer for editing. Its first send opens a fresh native session. The original chat stays available.
+In an idle managed chat, hover over a sent message or focus its actions. Choose **Retry message** (the circular arrow) to resend the original prompt and attachments. To change the wording first, choose the pencil, edit the text in the bubble, and choose **Save and resend**. Both actions replace the visible conversation from that message onward and keep the earlier messages. The selected agent starts a fresh native session with the earlier messages as context. Files and Git state stay as they are.
 
 For example, you can try a new prompt after a design discussion while keeping the original implementation chat. The two chats still use the same project checkout when you run both there. Any edits already on disk are visible to the new chat. Inspect **Changes** first if the original turn modified files.
 

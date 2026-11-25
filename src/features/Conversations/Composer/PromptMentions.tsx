@@ -1,0 +1,248 @@
+import { useEffect, useId, useRef, useState } from "react"
+import type { ComponentProps } from "react"
+import { ArrowLeft01Icon, ArrowRight01Icon, CommandLineIcon, ComputerIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { Icon } from "@/components/ui/icon"
+import { IconButton } from "@/components/IconButton"
+import { FileTypeIcon } from "@/features/Workbench"
+import { useMentionMatches, type MentionMatch } from "./useMentionMatches"
+import { composerArrow, PromptEditor } from "./PromptEditor"
+import { projectName } from "@/features/Sessions"
+import { projectReferenceToken, type ProjectReference } from "@/shared/projectReference"
+import type { Skill, WorkspaceRunner } from "@/shared/runner"
+import type { WorkspaceComputer } from "@/shared/hosts"
+
+type Command = { name: string; description: string; native?: boolean; select?: () => void; selectInline?: (draft: string) => boolean }
+
+type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "onPasteFiles" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
+  directory: string
+  projectId?: string
+  computers?: WorkspaceRunner["computers"]
+  currentComputerId: string
+  value: string
+  change: (value: string) => void
+  commands?: Command[]
+  loadSkills?: () => Promise<Skill[]>
+  recentFiles?: () => ProjectReference[]
+}
+
+type Option = { label: string; path: string; detail: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch } & Pick<Command, "select" | "selectInline">
+const matchLabel = ({ path, root }: MentionMatch) => path.split("/").at(-1) || projectName(root?.directory ?? "")
+
+export function PromptMentions({ directory, projectId, computers, currentComputerId, value, change, commands, loadSkills, recentFiles, computerName, onKeyDown, ...props }: Props) {
+  const field = useRef<HTMLDivElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const nextCaret = useRef<number | null>(null)
+  const id = useId()
+  const [caret, setCaret] = useState<number>()
+  const [dismissed, setDismissed] = useState(false)
+  const [active, setActive] = useState<string>()
+  const [navigation, setNavigation] = useState<{ anchor: string; folders: MentionMatch[] }>()
+  const [devices, setDevices] = useState<{ projectId: string; entries?: WorkspaceComputer[]; error?: true }>()
+  const [skills, setSkills] = useState<{ load: typeof loadSkills; entries?: Skill[]; error?: true }>()
+  const prefix = caret === undefined || dismissed || props.readOnly ? undefined : value.slice(0, caret)
+  const mention = prefix === undefined ? null : /(?:^|\s)@((?:(?:file|folder):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
+  const slash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
+  const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
+  const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
+  const skillList = skills?.load === loadSkills ? skills : undefined
+  const query = mention?.[1] ?? ""
+  const filter = /^(device|file|folder):/.exec(query)?.[1]
+  const wantSkills = Boolean(slash && loadSkills)
+  const quoted = query.slice(filter ? filter.length + 1 : 0).startsWith('"')
+  const term = query.slice((filter ? filter.length + 1 : 0) + Number(quoted))
+  const needle = term.toLowerCase()
+  const browsing = Boolean(mention && filter !== "device")
+  const folders = navigation && navigation.anchor === prefix ? navigation.folders : undefined
+  const within = folders?.at(-1)
+  const { project, result, matches: found } = useMentionMatches({ directory, computerId: currentComputerId, projectId, term, browsing, within, recentFiles })
+  const showDevices = Boolean(mention && !within && (!filter || filter === "device") && computers)
+  const listing = devices?.projectId === projectId ? devices : undefined
+  const matchingDevices = showDevices ? (listing?.entries ?? []).filter(device =>
+    device.name.toLowerCase().includes(needle) || device.id.toLowerCase().includes(needle)).slice(0, 4) : []
+  const matches = found
+    .filter(entry => within || (filter !== "folder" || entry.directory) && (filter !== "file" || !entry.directory))
+    .sort((a, b) => Number(Boolean(b.change)) - Number(Boolean(a.change)) ||
+      Number(b.directory) - Number(a.directory) ||
+      Number(matchLabel(b).toLowerCase() === needle) - Number(matchLabel(a).toLowerCase() === needle) ||
+      Number(matchLabel(b).toLowerCase().startsWith(needle)) - Number(matchLabel(a).toLowerCase().startsWith(needle)) ||
+      Number(Boolean(a.path)) - Number(Boolean(b.path)) || matchLabel(a).localeCompare(matchLabel(b)) ||
+      a.path.localeCompare(b.path) || (a.root?.computerId ?? "").localeCompare(b.root?.computerId ?? "") ||
+      (a.root?.directory ?? "").localeCompare(b.root?.directory ?? ""))
+  const directoryMatches = matches.filter(entry => entry.directory)
+  const exactDirectories = directoryMatches.filter(entry => matchLabel(entry).toLowerCase() === needle).length
+  const matchingPaths = within ? matches : [...directoryMatches.slice(0, Math.max(12, exactDirectories)),
+    ...matches.filter(entry => !entry.directory).slice(0, 12)]
+  const fileOptions: Option[] = (mention ? matchingPaths : []).map(({ path, directory, root, change }) => ({
+    label: matchLabel({ path, root, directory }), path, change,
+    detail: root ? `${path ? projectName(root.directory) + " · " : ""}${project?.nameFor(root)}` : directory ? "Folder" : "File",
+    title: root && `${project?.nameFor(root)} · ${root.directory}${path ? "/" + path : ""}`,
+    icon: directory ? <Icon icon={Folder01Icon} size={14} /> : <FileTypeIcon path={path} />,
+    folder: directory ? { path, root, directory } : undefined,
+    token: root ? projectReferenceToken(directory ? "folder" : "file", { hostId: root.computerId, directory: root.directory, path })
+      : (directory ? "@folder:" : "@file:") + (/[\s@"'\\]/.test(path) ? JSON.stringify(path) : path),
+  }))
+  const options: Option[] = [
+    ...(slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline) &&
+      command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
+      label: "/" + command.name, path: "", detail: command.description,
+      icon: <Icon icon={command.native ? CubeIcon : CommandLineIcon} size={14} className={command.native ? "text-(--skill-mention)" : undefined} />,
+      token: (command.native ? "/$" : "/") + command.name, select: command.select,
+      selectInline: commandSlash ? undefined : command.selectInline,
+    })) : []),
+    ...fileOptions.filter(option => option.change),
+    ...matchingDevices.map(device => ({
+      label: device.name, path: "", detail: device.available && device.directory ? "Computer" : "Computer · unavailable",
+      icon: <Icon icon={ComputerIcon} size={14} />, token: "@device:" + device.id,
+    })),
+    ...(wantSkills ? (skillList?.entries ?? [])
+      .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i)
+        .filter(skill => skill.name.toLowerCase().includes((slash?.[1] ?? "").toLowerCase())).slice(0, 12).map(skill => {
+        const separator = skill.name.lastIndexOf(":")
+        return { label: skill.name.slice(separator + 1), author: separator > 0 ? skill.name.slice(0, separator) : undefined,
+          path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name }
+      }) : []),
+    ...fileOptions.filter(option => !option.change),
+  ]
+  const index = options.length ? Math.max(0, options.findIndex(option => option.token === active)) : -1
+
+  useEffect(() => {
+    if (!wantSkills || !loadSkills) return
+    let cancelled = false
+    void loadSkills().then(entries => {
+      if (!cancelled) setSkills({ load: loadSkills, entries })
+    }, () => {
+      if (!cancelled) setSkills({ load: loadSkills, error: true })
+    })
+    return () => { cancelled = true }
+  }, [wantSkills, loadSkills])
+
+  useEffect(() => {
+    if (!showDevices || !computers || !projectId) return
+    let cancelled = false
+    void computers(projectId).then(entries => {
+      if (!cancelled) setDevices({ projectId, entries })
+    }, () => {
+      if (!cancelled) setDevices({ projectId, error: true })
+    })
+    return () => { cancelled = true }
+  }, [showDevices, computers, projectId])
+
+  function track(position?: number) {
+    if (position !== caret) {
+      setDismissed(false)
+      setActive(undefined)
+      setNavigation(undefined)
+    }
+    setCaret(position)
+  }
+
+  function insert(option: Option) {
+    if (!trigger || caret === undefined) return
+    setDismissed(true)
+    setNavigation(undefined)
+    const start = caret - trigger[1].length - 1
+    const suffix = value.slice(caret).replace(mention ? quoted ? /^[^"\n]*"?/ : /^[^\s@"']*/ : /^[\w.:-]*/, "")
+    const before = value.slice(0, start)
+    if (option.selectInline) {
+      if (option.selectInline(before + suffix)) nextCaret.current = start
+      return
+    }
+    if (option.select) { option.select(); return }
+    const { token } = option
+    const separator = /^\s/.test(suffix) ? "" : " "
+    nextCaret.current = start + token.length + separator.length
+    change(before + token + separator + suffix)
+  }
+
+  function enterFolder(folder: MentionMatch) {
+    if (prefix === undefined) return
+    setNavigation({ anchor: prefix, folders: [...folders ?? [], folder] })
+    setActive(undefined)
+  }
+
+  function leaveFolder() {
+    if (!folders?.length || prefix === undefined) return
+    setNavigation(folders.length > 1 ? { anchor: prefix, folders: folders.slice(0, -1) } : undefined)
+    setActive(undefined)
+  }
+
+  return <>
+    {trigger && <div ref={menu} onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} className="absolute inset-x-0 bottom-[calc(100%+4px)] z-10 max-h-[min(240px,32vh)] touch-pan-y overflow-auto overscroll-contain rounded-[16px] border bg-popover p-1 text-popover-foreground select-none">
+      {within && <div className="sticky -top-1 z-1 flex items-center gap-2 bg-popover px-1 py-0.5">
+        <IconButton label="Back to previous folder or search" title="Back (←)" size="icon-xs" tabIndex={-1}
+          onClick={leaveFolder}><Icon icon={ArrowLeft01Icon} className="translate-y-px" /></IconButton>
+        <span className="truncate text-xs font-semibold" title={within.root ? `${project?.nameFor(within.root)} · ${within.root.directory}/${within.path}` : within.path}>
+          {within.path || matchLabel(within)}{within.root && ` · ${project?.nameFor(within.root)}`}
+        </span>
+      </div>}
+      <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, and device mentions"}>
+        {options.map((option, position) => <div
+          id={`${id}-${position}`} key={option.token}
+          className="flex items-center justify-between gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent [&>svg]:shrink-0 [&>img]:shrink-0 [&>button]:shrink-0"
+          role="option" aria-selected={index === position}
+          aria-keyshortcuts={option.folder ? "ArrowRight" : undefined}
+          aria-description={option.folder ? `${option.title ?? option.path}. Press Right Arrow to browse this folder.` : option.title ?? (option.path || undefined)}
+          onPointerMove={event => { if (event.pointerType === "mouse") setActive(option.token) }} onClick={() => insert(option)}>
+          {option.icon}
+          <span className="grid min-w-0 flex-1">
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="min-w-0 truncate">{option.label}</span>
+              {option.author && <small className="truncate text-[length:11px] text-muted-foreground">{option.author}</small>}
+            </span>
+            {!mention && <small className="truncate text-[length:11px] text-muted-foreground">{option.detail}</small>}
+            {(option.change || option.path.includes("/")) && <small className="truncate text-[length:11px] text-muted-foreground">
+              {[option.change, option.path.slice(0, Math.max(0, option.path.lastIndexOf("/")))].filter(Boolean).join(" · ")}
+            </small>}
+          </span>
+          {mention && <small className="min-w-0 max-w-[45%] truncate text-[length:11px] text-muted-foreground" title={option.title ?? option.detail}>{option.detail}</small>}
+          {option.folder && <IconButton label={`Browse ${option.label}`} title={`Browse ${option.label} (→)`} size="icon-xs" tabIndex={-1}
+            onClick={event => { event.stopPropagation(); enterFolder(option.folder!) }}><Icon icon={ArrowRight01Icon} /></IconButton>}
+        </div>)}
+      </div>
+      {browsing && Boolean(result?.errors) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">{within ? "Couldn’t open this folder." : "Some folders couldn’t be searched."}</p>}
+      {showDevices && listing?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load devices. Close and reopen mentions to retry.</p>}
+      {wantSkills && skillList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load skills. Close and reopen the list to retry.</p>}
+      {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantSkills && skillList?.error) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">
+        {(browsing && (!result || result.pending > 0)) || (showDevices && !listing) || (wantSkills && !skillList) ? "Searching…" : within ? "No visible files or folders" : "No matches"}
+      </p>}
+    </div>}
+    <PromptEditor {...props} field={field} nextCaret={nextCaret} value={value} change={change} track={track}
+      computerName={id => listing?.entries?.find(device => device.id === id)?.name ?? computerName?.(id)}
+      onBlur={event => { if (!menu.current?.contains(event.relatedTarget)) track() }}
+      aria-controls={trigger ? id : undefined}
+      aria-activedescendant={trigger && index >= 0 ? `${id}-${index}` : undefined}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+        if (trigger && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          const arrow = composerArrow(event.key, event.code)
+          const folder = options[index]?.folder
+          if (arrow === "ArrowRight" && folder) {
+            event.preventDefault()
+            enterFolder(folder)
+            return
+          }
+          if (arrow === "ArrowLeft" && within) {
+            event.preventDefault()
+            leaveFolder()
+            return
+          }
+          if (arrow === "ArrowUp" || arrow === "ArrowDown") {
+            event.preventDefault()
+            if (index >= 0) {
+              const next = (index + (arrow === "ArrowDown" ? 1 : -1) + options.length) % options.length
+              setActive(options[next].token)
+              document.getElementById(`${id}-${next}`)?.scrollIntoView({ block: "nearest" })
+            }
+            return
+          }
+          if (event.key === "Escape" || (event.key === "Enter" && (mention || index >= 0))) {
+            event.preventDefault()
+            if (event.key === "Escape") { setDismissed(true); setNavigation(undefined) }
+            else if (index >= 0) insert(options[index])
+            return
+          }
+        }
+        onKeyDown?.(event)
+      }} />
+  </>
+}

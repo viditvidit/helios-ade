@@ -1,7 +1,7 @@
 import type { AcpAccount, AcpAgent } from "./acpAgent.ts"
-import type { Codex } from "./codex.ts"
+import { CODEX_VERSION, codexAtLeast, type Codex } from "./codex.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
-import type { AccountView, ProviderCapabilities } from "../src/shared/runtime.ts"
+import type { AccountView, ProviderCapabilities, SteerRequest } from "../src/shared/runtime.ts"
 import type { Participant } from "../src/shared/participants.ts"
 import { isAcp } from "./acpAgent.ts"
 
@@ -11,6 +11,7 @@ type ProviderRunAdapter = {
   capabilities: ProviderCapabilities
   start: (target: Start) => Promise<void>
   stop: (run: StoredRun) => Promise<void>
+  steer?: (run: StoredRun, input: SteerRequest) => Promise<void>
   verifyInactive: (run: StoredRun) => Promise<string>
 }
 
@@ -24,7 +25,7 @@ type RuntimeHooks = {
 
 export function providerRuns(hooks: RuntimeHooks) {
   const codex: ProviderRunAdapter = {
-    capabilities: { modes: [], readOnlyPlan: true, nativeChatOperations: true, skills: true, images: true },
+    capabilities: { modes: [], readOnlyPlan: true, nativeChatOperations: true, skills: true, images: true, steer: true },
     start: hooks.startCodex,
     async stop(run) {
       const rpc = await hooks.codex(run.accountId)
@@ -35,12 +36,20 @@ export function providerRuns(hooks: RuntimeHooks) {
       if (!run.nativeTurnId) throw new Error("Turn is still starting; retry Stop shortly")
       await rpc.request("turn/interrupt", { threadId: run.nativeThreadId, turnId: run.nativeTurnId })
     },
+    async steer(run, input) {
+      const { nativeThreadId: threadId, nativeTurnId: expectedTurnId } = run
+      const rpc = await hooks.codex(run.accountId)
+      if (!codexAtLeast(rpc.version, CODEX_VERSION) || !threadId || !expectedTurnId ||
+        run.nativeTurnId !== expectedTurnId || run.state !== "running" || run.stopRequested) throw new Error("This turn is not accepting live follow-ups")
+      await rpc.request("turn/steer", { threadId, expectedTurnId, clientUserMessageId: input.id, input: [{ type: "text", text: input.prompt }] })
+    },
     async verifyInactive(run) {
       const rpc = await hooks.codex(run.accountId)
-      const state = await rpc.request<{ thread: { status: { type: string } } }>("thread/read", { threadId: run.nativeThreadId })
+      const deadline = Date.now() + 5000
+      const state = await rpc.inspect<{ thread: { status: { type: string } } }>("thread/read", { threadId: run.nativeThreadId }, deadline)
       if (!["idle", "notLoaded"].includes(state.thread.status.type)) throw new Error("Native session is still active or unavailable; cannot release it")
       if (run.request.operation?.kind === "goal") {
-        const { goal } = await rpc.request<{ goal: { status: string } | null }>("thread/goal/get", { threadId: run.nativeThreadId })
+        const { goal } = await rpc.inspect<{ goal: { status: string } | null }>("thread/goal/get", { threadId: run.nativeThreadId }, deadline)
         if (goal?.status === "active") throw new Error("The native goal is still active. Pause it in Codex before reconciling.")
       }
       return "Native session is inactive. Inspect workspace changes before continuing."

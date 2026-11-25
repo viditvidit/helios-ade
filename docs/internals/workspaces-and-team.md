@@ -2,7 +2,7 @@
 
 [Internals guide](README.md) · [User guide to delegation](../user/collaboration.md)
 
-A stable project ID groups checkouts across computers. Files shows all registered roots and the active worktree. The desktop selects the execution checkout from the saved chat route, the model’s computer, or the project folders. Run admission verifies the resulting account and folder. A legacy Team assignment can also specify the destination checkout for an approved worker patch.
+A stable project ID groups checkouts across computers. Files shows all registered roots and the active worktree. The desktop selects the execution checkout from the saved chat route, the model’s computer, or the project folders. Run admission verifies the resulting account and folder.
 
 ## Resolve the workspace
 
@@ -22,29 +22,10 @@ The parent stays in its own session and records the linked chat and target route
 
 Results settle independently of the parent. The delegation record stores the bounded result and parent continuation together. For independent checkouts, the context tool can wait for settlement and return the result in the current provider turn. If the tool returns only a receipt, the hub can resume later on the saved route. The continuation ID derives from the child ID, and its saved reply refers to the original parent run. Restart reads the existing run receipt before deciding whether the continuation still needs dispatch. [Delegation scheduler](../../hub/delegations.ts)
 
-## Capture and integrate a result
-
-This section applies to assignments created before delegated chats.
-
-```mermaid
-flowchart TD
-    A["Worker completes in its own worktree"]
-    A --> B["Stage changed files in a temporary index"]
-    B --> C["Diff the captured tree against the recorded base"]
-    C --> D["Save the patch for review"]
-    D --> E{"User approves and destination is clean at the base?"}
-    E -- "Yes" --> F["Check and apply patch to the destination index"]
-    E -- "No" --> G["Keep the worker checkout available"]
-```
-
-The temporary index captures tracked changes, non-ignored untracked files, and binary changes without touching the worker's staging area. Helios saves the patch as an artifact. Integration checks the destination's head and status, then checks that the patch can apply to the index and worktree. Applying it stages the changes for review and commit.
-
-For example, a Linux worker starts from commit `A`, and the assignment records the Mac checkout as the integration destination. The Linux checkout supplies the result. When you choose **Integrate reviewed changes**, the Mac checkout must still be clean at `A`. If it has moved to `B`, the Linux worktree remains available for manual integration. [Patch capture and application](../../hub/teamWorkspace.ts) · [Destination checks](../../hub/teamDevices.ts)
-
 ## Recover an interrupted workspace operation
 
-Device worktree preparation and integration write an operation ID and request digest before changing Git state. A completed receipt returns its stored result on an identical request. A receipt with no result means the effect needs inspection. The device blocks another conflicting operation on that folder while the old receipt remains unresolved.
+Device worktree preparation writes an operation ID and request digest before changing Git state. A completed receipt returns its stored result on an identical request. A receipt with no result means the effect needs inspection. The device blocks another conflicting operation on that folder while the old receipt remains unresolved.
 
-If SSH fails partway through integration, inspect the destination's head, index, and files, and keep the worker checkout. Reconciliation records that the unresolved operation was reviewed. It does not apply the patch again. This receipt is separate from the worker's run, which can already have completed successfully. [Device operation receipts](../../hub/deviceService.ts)
+If SSH fails during worktree preparation, inspect the original checkout and the retained worktree. Reconciliation records that the outcome was reviewed and leaves the checkout available for manual recovery. [Device operation receipts](../../hub/deviceService.ts)
 
 Next, [read how run and workspace records are stored](orchestration-and-storage.md).

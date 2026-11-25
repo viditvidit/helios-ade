@@ -14,12 +14,12 @@ Before launching a provider, the hub checks these boundaries.
 | --- | --- |
 | Submission identity | The same run ID and request digest return the existing runtime view. A changed request with the same ID is rejected. |
 | Account and route | The account must be available on the selected route. Device-owned accounts use their owning device. New remote work uses an account on the destination computer. |
-| Workspace | The chat must belong to the saved project. The runtime records the workspace roots and checks them for conflicting runs, direct project commands, remote workspace operations, and Team work. Ordinary Codex turns use the registered roots on the execution computer. Delegated turns reserve their assigned checkout. |
-| Concurrency | Up to three active or uncertain runs per hub. The same participant and ordinary chat turn cannot overlap. Runs in separate worktrees can proceed independently when slots are available. |
+| Workspace | The chat must belong to the saved project. The runtime records the workspace roots and checks them for conflicting runs, direct project commands, and remote workspace operations. Ordinary Codex turns use the registered roots on the execution computer. Delegated turns reserve their assigned checkout. |
+| Concurrency | Up to three active or uncertain runs per hub. Each chat and participant runs one turn at a time. Independent chats in the same project and runs in separate worktrees can proceed when slots are available. |
 
-A side chat and its direct parent can run together on the same checkout with their selected permissions. Device-owned runs use the coordinator’s chat identities to recognize that relationship. The scheduler also permits overlapping, enforceably read-only Plan turns in specific cases. Cursor and Antigravity native modes reserve the folder as writers because the provider owns their tool permissions. An uncertain run can continue occupying both a slot and its workspace reservation.
+Independent chats in the same project can run together on a shared checkout with their selected permissions. On a paired device, the coordinator and project IDs identify which chats can share. Delegated runs keep their assigned checkout reservations. The scheduler also permits overlapping read-only Plan turns in the cases supported by the existing admission rules.
 
-For example, two independent chats with different agents still compete for the same checkout when both want to edit locally. A delegated chat uses the same admission checks. Runs whose reserved roots do not overlap can proceed when slots are available. [Admission and adapters](../../hub/runtime.ts) · [Delegation scheduler](../../hub/delegations.ts)
+An uncertain run can continue occupying both a slot and its checkout reservation. Direct project commands and managed Git operations keep checkout locks. Cursor and Antigravity native modes remain write-capable for those locks. [Admission and adapters](../../hub/runtime.ts) · [Delegation scheduler](../../hub/delegations.ts)
 
 ## First dispatch and continuation
 
@@ -63,17 +63,17 @@ For example, if a Cursor turn on **Dev Linux** asks for permission, changing the
 
 A queued follow-up saves the original participant, model, computer, and checkout. The hub checks those again when the preceding work completes. It waits when run capacity is full or a conflicting active run occupies the workspace. Acknowledging the queue entry and admitting its run happen in the same transaction. Stop, failure, uncertainty, or an unavailable original target can hold the follow-up for manual action. Live steering sends to the active run only when the provider and route expose that capability.
 
-Provider-reported child activity is part of the parent run. On normal completion, ACP waits while reported children are still active, so finishing the response text alone does not release the checkout. A delegated child has a separate chat, run, and bound route. Its known outcome becomes an attributed result and schedules a parent follow-up. [Queue implementation](../../hub/queuedRuns.ts) · [Team worktree results](workspaces-and-team.md#capture-and-integrate-a-result)
+Provider-reported child activity is part of the parent run. On normal completion, ACP waits while reported children are still active, so finishing the response text alone does not release the checkout. A delegated child has a separate chat, run, and bound route. Its known outcome becomes an attributed result and schedules a parent follow-up. [Queue implementation](../../hub/queuedRuns.ts)
 
 ## Disconnect and recovery
 
 | What the hub knows | What it can do |
 | --- | --- |
 | Dispatch had not been recorded before the hub restarted | Mark the interrupted preparation as failed. |
-| A local or executor run may have reached the provider | Mark it uncertain. Reconcile after verifying that the old runtime or native turn is inactive. |
+| A local run may have reached the provider | Mark it uncertain. On startup, attempt reconciliation by verifying that the old runtime or native turn is inactive. Keep the reservation and manual reconciliation available if verification fails. |
 | A device-owned run disconnected | Read the same device receipt and poll its run views on reconnect. The device can report an outcome produced while the desktop was offline. |
 | A device confirms no native run was dispatched | Record failure. The user can choose whether to send a fresh turn. |
 
-The coordinator retries reading device state with backoff. Recovery uses the original run ID throughout, and **Stop** targets the recorded execution owner. If the device recorded admission but never wrote a matching run, it reports interrupted admission and requires reconciliation. [Device polling](../../hub/deviceRuns.ts) · [Device admission](../../hub/deviceService.ts) · [Operator steps](../operations/hub-and-recovery.md#recover-a-run)
+The coordinator retries reading device state with backoff. Recovery uses the original run ID throughout, and **Stop** targets the recorded execution owner. If the device recorded admission but never wrote a matching run, it reports interrupted admission and requires reconciliation. A closed Cursor plan request keeps its plan in the transcript after the original run ends. [Device polling](../../hub/deviceRuns.ts) · [Device admission](../../hub/deviceService.ts) · [Operator steps](../operations/hub-and-recovery.md#recover-a-run)
 
 Next, [trace the context and history that reach the provider](context-and-history.md).

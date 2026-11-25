@@ -1,10 +1,12 @@
+import { SettingsHeading } from "./components/SettingsHeading"
+import { TitleBar } from "@/components/TitleBar"
 import { OpenUpdatesContext } from "./OpenUpdates"
 import { settingsSections, type SettingsSection } from "./sections"
 import { useEffect, useRef, useState } from "react"
 import { ArrowLeft01Icon, ComputerIcon, Moon02Icon, Sun01Icon } from "@hugeicons/core-free-icons"
 import { RadioGroup } from "radix-ui"
 import type { FormEvent, ReactNode } from "react"
-import { TitlebarBrand } from "@/components/HeliosMark"
+import { TitlebarBrand } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -18,7 +20,7 @@ import { Switch } from "@/components/ui/switch"
 import { resolveBrowserAddress } from "@/features/Workbench"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { SettingRow } from "./SettingRow"
+import { SettingRow } from "./components/SettingRow"
 import { UsagePage } from "@/features/Usage"
 
 export type SettingsPanels = Partial<Record<"agent" | "devices" | "connections" | "imports" | "project" | "updates", ReactNode>>
@@ -58,7 +60,7 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   }
 
   return (
-    <form className="settings-home" onSubmit={submit}>
+    <form className="border-t px-4 py-3" onSubmit={submit}>
       <Field data-invalid={Boolean(error)}>
         <FieldLabel htmlFor="browser-home">Start page</FieldLabel>
         <FieldDescription>Opens in new browser panes without a saved address.</FieldDescription>
@@ -81,7 +83,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
   const heading = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => { heading.current?.focus() }, [])
-  useEffect(() => { heading.current?.closest(".settings-layout")?.querySelector(".settings-page")?.scrollTo(0, 0) }, [activeSection])
+  useEffect(() => { document.querySelector('[data-slot="settings-page"]')?.scrollTo(0, 0) }, [activeSection])
 
   useEffect(() => {
     function navigateByShortcut(event: KeyboardEvent) {
@@ -104,41 +106,49 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
     ["Open command palette", modifier, "K"],
     ["Toggle left sidebar", modifier, "B"],
     ["Toggle right sidebar", modifier, modifier === "⌘" ? "⌥" : "Alt", "B"],
-    ["Next right-sidebar tab", "Ctrl", "Tab"],
+    ["New right-sidebar tab", modifier, "T"],
+    ["Next tab in the active pane", "Ctrl", "Tab"],
+    ...(modifier === "⌘" ? [["Close active terminal or right-sidebar tab", modifier, "W"]] : []),
+    ["End terminal and close its tab", "Ctrl", "D"],
     ["Toggle terminal", ...(modifier === "⌘" ? [modifier, "J"] : ["Ctrl", "`"])],
-    ["Send prompt", ...(prefs.sendOn === "ctrlEnter" ? [modifier, "Enter"] : ["Enter"])],
+    ["Send prompt when idle", ...(prefs.sendOn === "ctrlEnter" ? [modifier, "Enter"] : ["Enter"])],
+    ["Use preferred follow-up action", "Enter"],
+    [prefs.runningMessageAction === "steer" ? "Queue during a run" : "Steer during a run", modifier, "Enter"],
   ]
 
   return (
     <OpenUpdatesContext.Provider value={() => selectSection("updates")}>
-    <Tabs value={activeSection} onValueChange={value=>selectSection(value as SettingsSection)} className="settings-layout">
-      <header className="titlebar app-titlebar settings-titlebar" data-mac={nativeOverlay || undefined} data-tauri-drag-region={nativeOverlay || undefined}>
-        <div className="titlebar-start" data-tauri-drag-region={nativeOverlay || undefined}>
+    <Tabs value={activeSection} onValueChange={value=>selectSection(value as SettingsSection)} className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-0">
+      <TitleBar nativeOverlay={nativeOverlay} settings start={<>
           <Button variant="ghost" size="icon-sm" onClick={close} disabled={connecting} aria-label="Back to workspace"><Icon icon={ArrowLeft01Icon} /></Button>
-          <h1 ref={heading} tabIndex={-1}>Settings</h1>
-        </div>
+          <h1 className="text-[length:14px] font-semibold outline-none" ref={heading}>Settings</h1>
+        </>}>
         <TitlebarBrand nativeOverlay={nativeOverlay} loading={connecting} />
-      </header>
-      <TabsList aria-label="Settings sections" className="settings-nav" variant="navigation">
+      </TitleBar>
+      <TabsList aria-label="Settings sections" className="flex w-full shrink-0 flex-wrap justify-center gap-2 px-4 pt-4 pb-2.5 @max-[440px]:gap-1" variant="navigation">
         {settingsSections.map(({ id, title }, index) => (
-          <TabsTrigger key={id} value={id} data-usage-tab={id === "usage" || undefined} aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`}>{title}</TabsTrigger>
+          <TabsTrigger className="group-data-[variant=navigation]/tabs-list:data-[state=active]:bg-[color-mix(in_srgb,#4f7bc8_13%,var(--background))] group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#315b99] dark:group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#a2c1f2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            key={id} value={id} aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`}>{title}</TabsTrigger>
         ))}
       </TabsList>
-      <ScrollEdges label="Settings" viewportClassName="settings-page" bottom={false}>
-        <div className="settings-page-inner">
+      <ScrollEdges label="Settings" viewportClassName={"px-[clamp(16px,5vw,40px)] pt-5 pb-11 [container-type:size]"} viewportSlot="settings-page" bottom={false}>
+        <div className="mx-auto flex max-w-[730px] flex-col gap-8 text-[length:14px] @max-[440px]:gap-6">
           {storageError && <p role="alert" className="text-sm text-destructive">Preferences could not be saved.</p>}
           {settingsSections.map(({ id, title, description }) => (
-            <TabsContent key={id} value={id} className="settings-section" forceMount={id === "devices" || id === "connections" || id === "imports" ? true : undefined}>
+            <TabsContent key={id} value={id} data-slot="settings-section" className="flex flex-col gap-[18px] data-[state=inactive]:hidden" forceMount={id === "devices" || id === "connections" || id === "imports" ? true : undefined}>
               {(id !== "project" || !panels?.project) && <header className="flex flex-col gap-1">
-                <h2 id={"settings-" + id} tabIndex={-1}>{title}</h2>
+                <SettingsHeading id={"settings-" + id}>{title}</SettingsHeading>
                 <p className="text-muted-foreground">{description}</p>
               </header>}
-              {id === "general" && <FieldGroup className="settings-card gap-0">
+              {id === "general" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
                 <SettingRow id="temporary-hours" title="Temporary chat lifetime" description="Starts when you send the first message.">
                   <PreferenceSelect id="temporary-hours" value={prefs.temporaryHours} options={[["1", "1 hour"], ["3", "3 hours"], ["5", "5 hours"]]} onChange={temporaryHours => update({ temporaryHours })} />
                 </SettingRow>
-                <SettingRow id="preference-send" title="Send prompt with" description="Choose how Enter behaves in the composer.">
+                <SettingRow id="preference-send" title="Send prompt with" description="Choose how to send when the chat is idle.">
                   <PreferenceSelect id="preference-send" value={prefs.sendOn} options={[[ "ctrlEnter", `${modifier}+Enter` ], ["enter", "Enter"]]} onChange={(sendOn) => update({ sendOn })} />
+                </SettingRow>
+                <SettingRow id="running-message-action" title="Follow-ups during a run" description={`Enter and the send button use this action. ${modifier}+Enter uses the other action. Steering requires a supported agent.`}>
+                  <PreferenceSelect id="running-message-action" value={prefs.runningMessageAction} options={[["queue", "Queue"], ["steer", "Steer"]]} onChange={runningMessageAction => update({ runningMessageAction })} />
                 </SettingRow>
                 <SettingRow id="preference-native-threads" title="Show agent-native threads" description="Include linked Codex, Cursor, and Antigravity history in chat lists.">
                   <Switch id="preference-native-threads" checked={prefs.showAgentNativeThreads} onCheckedChange={(showAgentNativeThreads) => update({ showAgentNativeThreads })} />
@@ -146,11 +156,11 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
               </FieldGroup>}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-appearance">
                 <h3 id="settings-appearance" className="font-medium">Appearance</h3>
-                <FieldGroup className="settings-card gap-0">
+                <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
                 <SettingRow title="Theme" description="System follows your operating system appearance.">
-                  <RadioGroup.Root className="settings-theme" aria-label="Theme" orientation="horizontal" value={prefs.theme}
+                  <RadioGroup.Root className="inline-flex gap-0.5 rounded-lg border bg-muted p-[3px]" aria-label="Theme" orientation="horizontal" value={prefs.theme}
                     onValueChange={(theme) => update({ theme: theme as typeof prefs.theme })}>
-                    {themes.map(({ value, label, icon }) => <RadioGroup.Item key={value} value={value} aria-label={label}>
+                    {themes.map(({ value, label, icon }) => <RadioGroup.Item className="grid h-7 w-8 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=checked]:bg-card data-[state=checked]:text-foreground data-[state=checked]:shadow-[0_1px_2px_rgb(0_0_0/.1)]" key={value} value={value} aria-label={label}>
                       <Icon icon={icon} size={16} />
                     </RadioGroup.Item>)}
                   </RadioGroup.Root>
@@ -159,12 +169,12 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
               {(id === "agent" || id === "devices" || id === "connections" || id === "imports" || id === "project" || id === "updates") && panels?.[id]}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-terminal">
                 <h3 id="settings-terminal" className="font-medium">Terminal</h3>
-                <FieldGroup className="settings-card gap-0">
+                <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
                 <SettingRow title="Font size" description="Text size in the terminal dock.">
-                  <div className="settings-slider">
+                  <div className="flex w-[clamp(90px,16vw,175px)] items-center gap-2">
                     <Slider min={10} max={22} step={1} value={[prefs.terminalFont]} aria-label="Terminal font size"
                       onValueChange={([terminalFont]) => update({ terminalFont })} />
-                    <output>{prefs.terminalFont} px</output>
+                    <output className="shrink-0 text-muted-foreground tabular-nums">{prefs.terminalFont} px</output>
                   </div>
                 </SettingRow>
                 <SettingRow id="preference-cursor" title="Cursor style" description="Shape of the terminal caret.">
@@ -177,7 +187,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                   <PreferenceSelect id="preference-scrollback" value={String(prefs.terminalScrollback)} options={[["1000", "1,000 lines"], ["3000", "3,000 lines"], ["10000", "10,000 lines"], ["20000", "20,000 lines"]]} onChange={(value) => update({ terminalScrollback: Number(value) })} />
                 </SettingRow>
               </FieldGroup></section>}
-              {id === "browser" && <FieldGroup className="settings-card gap-0">
+              {id === "browser" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
                 <SettingRow id="preference-search" title="Address bar search" description="Choose how the browser handles text that isn’t an address.">
                   <PreferenceSelect id="preference-search" value={prefs.browserSearch} options={[["google", "Google"], ["duckduckgo", "DuckDuckGo"], ["off", "Addresses only"]]} onChange={(browserSearch) => update({ browserSearch })} />
                 </SettingRow>
@@ -188,10 +198,10 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
               </FieldGroup>}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-shortcuts">
                 <h3 id="settings-shortcuts" className="font-medium">Shortcuts</h3>
-                <div className="settings-card settings-shortcuts">
-                {shortcuts.map(([label, ...keys]) => <div key={label}><span>{label}</span><span className="flex gap-1">{keys.map((key) => <Kbd key={key}>{key}</Kbd>)}</span></div>)}
+                <div className="rounded-lg border bg-(--settings-surface) divide-y divide-border">
+                {shortcuts.map(([label, ...keys]) => <div key={label} className="flex min-h-11 items-center justify-between gap-2 px-4 py-2"><span>{label}</span><span className="flex gap-1">{keys.map((key) => <Kbd key={key}>{key}</Kbd>)}</span></div>)}
               </div></section>}
-              {id === "general" && <div className="settings-actions">
+              {id === "general" && <div className="flex justify-end">
                 <Button variant="outline" size="sm" onClick={reset}>Restore defaults</Button>
               </div>}
               {id === "usage" && <UsagePage usage={runner?.usage} />}

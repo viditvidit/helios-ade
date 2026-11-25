@@ -33,3 +33,4 @@ dist-ssr
 # Local implementation reference
 /PHASES-4-8.local.md
 *.helios-trial
+/roadmap/
