@@ -7,8 +7,8 @@ import { GitHubErrorMessage, GitHubText } from "./GitHubControls"
 export type GitHubWatchControl = { chatId: string; chatTitle: string; gateway: NonNullable<WorkspaceRunner["githubWatch"]>; computerName: (id: string) => string }
 const eventNames: Record<GitHubWatchEvent, string> = { checks: "Check results", reviews: "Reviews", comments: "Comments", conflicts: "Merge conflicts", closure: "Closed or merged" }
 
-export function GitHubWatch({ control, target, scope, repo, number, open, link }: {
-  control: GitHubWatchControl; target: GitHubTarget; scope?: GitHubScope; repo: string; number: number; open: boolean; link?: () => void
+export function GitHubWatch({ control, target, scope, repo, number, open, link, showForm = false }: {
+  control: GitHubWatchControl; target: GitHubTarget; scope?: GitHubScope; repo: string; number: number; open: boolean; link?: () => void; showForm?: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
   const [view, setView] = useState<GitHubWatchView>()
@@ -48,18 +48,18 @@ export function GitHubWatch({ control, target, scope, repo, number, open, link }
     finally { setBusy(false) }
   }
 
-  if (!open && !watching) return null
+  if (!open && !watching && !showForm) return null
   const route = view?.route
   const valid = route?.hostId === hostId
   return <section className="space-y-2" aria-label="Pull request watch">
-    <div className="flex flex-wrap items-center gap-2">
+    {!showForm && <div className="flex flex-wrap items-center gap-2">
       <Button size="xs" variant="outline" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{watching ? "Watching PR" : "Watch PR"}</Button>
       {view?.watch && <span role="status" className="text-xs text-muted-foreground">{view.watch.status}</span>}
-    </div>
-    {expanded && <form className="space-y-3 rounded-md border p-3" onSubmit={event => { event.preventDefault(); if (!watching) void change("start") }}>
+    </div>}
+    <GitHubErrorMessage>{error}</GitHubErrorMessage>
+    {showForm && !open && !watching ? <p className="text-sm text-muted-foreground">{view ? "This pull request is closed." : "Checking watch status…"}</p> : (expanded || showForm) && <form className="space-y-3 rounded-md border p-3" onSubmit={event => { event.preventDefault(); if (!watching) void change("start") }}>
       <p className="wrap-anywhere text-sm">Run in <strong>{control.chatTitle}</strong> when GitHub reports an update. The hub must be running.</p>
       {route && <p className="wrap-anywhere text-xs text-muted-foreground">{control.computerName(route.hostId)} · {route.directory} · {route.modelId.split("/").at(-1)} · {route.permission}</p>}
-      <GitHubErrorMessage>{error}</GitHubErrorMessage>
       {view?.watch ? <>
         <p className="text-xs text-muted-foreground">{view.watch.events.map(event => eventNames[event]).join(" · ")}</p>
         <GitHubText label="Prompt" readOnly value={view.watch.prompt} />

@@ -1,39 +1,35 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
+import { Add01Icon, MoreHorizontalIcon, RefreshIcon } from "@hugeicons/core-free-icons"
+import { DropdownMenu, Popover } from "radix-ui"
+import { WorkspaceMenu } from "@/components/WorkspaceMenu"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Icon } from "@/components/ui/icon"
+import { usePreferences } from "@/shared/PreferencesProvider"
 import { Button } from "@/components/ui/button"
-import { WebLink } from "@/components/WebLink"
-import { gitHubItemUrl, type GitHubCheck, type GitHubCommit, type GitHubDetail as ItemDetail, type GitHubDiffLine, type GitHubItem, type GitHubLink, type GitHubMergeMethod, type GitHubPage, type GitHubScope, type GitHubTarget, type GitHubWrite } from "@/shared/github"
-import { GitHubErrorMessage, GitHubInput, GitHubMarkdown, GitHubPages, GitHubSelect, GitHubStatus, GitHubText } from "./GitHubControls"
-import { GitHubFiles } from "./GitHubFiles"
-import { GitHubReview, useGitHubReview } from "./GitHubReview"
+import { openExternalWebLink, WebLink } from "@/components/WebLink"
+import { gitHubItemUrl, type GitHubDetail as ItemDetail, type GitHubDiffLine, type GitHubItem, type GitHubLink, type GitHubScope, type GitHubTarget } from "@/shared/github"
+import { GitHubErrorMessage, GitHubInput, GitHubMarkdown } from "./GitHubControls"
+import { GitHubActivity, GitHubItemHeader, type SendGitHubWrite } from "./GitHubItemSummary"
+import { GitHubPullReview } from "./GitHubPullReview"
 import { GitHubWatch, type GitHubWatchControl } from "./GitHubWatch"
 import { useGitHubRead, type GitHubGateway } from "./githubClient"
 import { useGitHubWrite } from "./useGitHubWrite"
 
 export type GitHubItemActions = {
-  work: (link: GitHubLink, item: ItemDetail, scope: GitHubScope, options: { worktree: boolean; line?: GitHubDiffLine }) => void
+  work: (link: GitHubLink, item: ItemDetail, scope: GitHubScope, options: { worktree: boolean; line?: GitHubDiffLine; ask?: boolean }) => void
   link?: (link: GitHubLink) => void
+  openLinkedChat?: () => void
   watch?: GitHubWatchControl
 }
 
 type Props = {
-  gateway: GitHubGateway; target: GitHubTarget; scope: GitHubScope; item: GitHubItem
+  gateway: GitHubGateway; target: GitHubTarget; scope: GitHubScope; item: GitHubItem; linkedChatTitle?: string
   actions: GitHubItemActions; select: (item: GitHubItem) => void; refreshList: () => void
 }
 
-type Send = (change: GitHubWrite) => Promise<unknown>
+type ItemAction = "work" | "watch"
 
-function Comment({ detail, disabled, send }: { detail: ItemDetail; disabled: boolean; send: Send }) {
-  const [body, setBody] = useState("")
-  return <form className="space-y-2" onSubmit={event => {
-    event.preventDefault()
-    if (body.trim() && !disabled) void send({ kind: "comment", item: detail.kind, number: detail.number, body }).then(sent => { if (sent) setBody("") })
-  }}>
-    <GitHubText label="Comment" maxLength={32_000} value={body} onChange={event => setBody(event.target.value)} />
-    <Button size="xs" type="submit" disabled={!body.trim() || disabled}>Post comment</Button>
-  </form>
-}
-
-function IssueFields({ detail, disabled, send }: { detail: ItemDetail; disabled: boolean; send: Send }) {
+function IssueFields({ detail, disabled, send }: { detail: ItemDetail; disabled: boolean; send: SendGitHubWrite }) {
   const [people, setPeople] = useState(detail.assignees.join(", "))
   const [labels, setLabels] = useState(detail.labels)
   const choices = [...new Set([...detail.labelsAvailable, ...detail.labels])]
@@ -55,119 +51,28 @@ function IssueFields({ detail, disabled, send }: { detail: ItemDetail; disabled:
   </section>
 }
 
-function Activity({ detail, anchor, send, disabled }: { detail: ItemDetail; anchor?: string; send: Send; disabled: boolean }) {
-  return <div className="space-y-4">
-    {detail.activity.length > 0 ? <ul className="space-y-3">{detail.activity.map(entry => <li key={entry.id} className={`space-y-1 rounded-md border p-3 ${anchor && entry.url?.endsWith(anchor) ? "border-ring" : ""}`}>
-      <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><strong className="text-foreground">{entry.author}</strong>
-        {entry.state && <span className="capitalize">{entry.state.toLowerCase().replaceAll("_", " ")}</span>}
-        {entry.at && <time dateTime={entry.at}>{new Date(entry.at).toLocaleString()}</time>}
-        {entry.url && /^https:\/\/github\.com\//.test(entry.url) && <WebLink href={entry.url} external>Link</WebLink>}
-      </p>
-      {entry.path && <p className="wrap-anywhere font-mono text-xs text-muted-foreground">{entry.path}{entry.line ? ` · ${entry.line}` : ""}</p>}
-      {entry.body && <GitHubMarkdown text={entry.body} />}
-    </li>)}</ul> : <p className="text-sm text-muted-foreground">No activity yet.</p>}
-    <Comment detail={detail} disabled={disabled} send={send} />
-  </div>
-}
-
-type PullTab = "summary" | "activity" | "checks" | "commits" | "files"
-const pullTabs = ["summary", "activity", "checks", "commits", "files"] as const
-
-function CheckList({ gateway, target, scope, detail, revision }: { gateway: GitHubGateway; target: GitHubTarget; scope: GitHubScope; detail: ItemDetail; revision: number }) {
-  const checks = useGitHubRead<GitHubCheck[]>(gateway, { target, scope, action: { kind: "checks", number: detail.number, head: detail.pull!.head } }, revision)
-  return <div className="space-y-2">
-    <GitHubErrorMessage>{checks.issue?.message}</GitHubErrorMessage>
-    {checks.loading && <p role="status" className="text-xs text-muted-foreground">Loading checks…</p>}
-    {checks.value?.length ? <ul className="divide-y rounded-md border">{checks.value.map(check => <li key={check.id} className="flex flex-wrap items-center justify-between gap-2 p-2 text-sm">
-      {check.url && /^https?:\/\//i.test(check.url) ? <WebLink href={check.url} external>{check.name}</WebLink> : <span>{check.name}</span>}
-      <span className={`text-xs capitalize ${check.state === "success" ? "text-(--success)" : check.state === "failure" ? "text-destructive" : "text-muted-foreground"}`}>{check.state.replaceAll("_", " ")}</span>
-    </li>)}</ul> : checks.value && <p className="text-sm text-muted-foreground">GitHub reports no checks for this commit.</p>}
-  </div>
-}
-
-function CommitList({ gateway, target, scope, detail, revision }: { gateway: GitHubGateway; target: GitHubTarget; scope: GitHubScope; detail: ItemDetail; revision: number }) {
-  const [page, setPage] = useState(1)
-  const pull = detail.pull!
-  const commits = useGitHubRead<GitHubPage<GitHubCommit>>(gateway, { target, scope, action: { kind: "commits", number: detail.number, page, head: pull.head, base: pull.base } }, revision)
-  return <div className="space-y-2">
-    <GitHubPages page={page} more={Boolean(commits.value?.more)} loading={commits.loading} setPage={setPage} />
-    <GitHubErrorMessage>{commits.issue?.message}</GitHubErrorMessage>
-    {commits.loading && <p role="status" className="text-xs text-muted-foreground">Loading commits…</p>}
-    {commits.value && <ul className="divide-y rounded-md border">{commits.value.rows.map(commit => <li key={commit.sha} className="flex min-w-0 items-start justify-between gap-2 p-2 text-sm">
-      <span className="min-w-0 wrap-anywhere">{commit.title}<span className="block text-xs text-muted-foreground">{commit.author}</span></span>
-      <WebLink href={`https://github.com/${detail.repo}/commit/${commit.sha}`} external>{commit.sha.slice(0, 8)}</WebLink>
-    </li>)}</ul>}
-  </div>
-}
-
-function PullReview({ gateway, target, scope, detail, anchor, send, disabled, revision, ask }: {
-  gateway: GitHubGateway; target: GitHubTarget; scope: GitHubScope; detail: ItemDetail; anchor?: string
-  send: Send; disabled: boolean; revision: number; ask?: (line: GitHubDiffLine) => void
-}) {
-  const [tab, setTab] = useState<PullTab>(() => anchor?.startsWith("/files") || anchor?.startsWith("#diff-") ? "files" : anchor?.startsWith("/checks") ? "checks" : anchor?.startsWith("/commits") ? "commits" : anchor ? "activity" : "summary")
-  const [reviewer, setReviewer] = useState("")
-  const [method, setMethod] = useState<GitHubMergeMethod>()
-  const [confirm, setConfirm] = useState<{ head: string; baseRef: string; method: GitHubMergeMethod }>()
-  const pull = detail.pull!
-  const changed = confirm && (confirm.head !== pull.head || confirm.baseRef !== pull.baseRef)
-  const review = useGitHubReview(JSON.stringify([target.projectId, target.hostId, scope.accountId, detail.repo, detail.number]), pull)
-  const choice = method && pull.mergeMethods.includes(method) ? method : pull.mergeMethods[0]
-  return <>
-    <nav aria-label="Pull request sections" className="flex flex-wrap gap-1 border-b py-1.5">
-      {pullTabs.map(section => <Button key={section} variant={tab === section ? "secondary" : "ghost"} size="xs" aria-pressed={tab === section}
-        className="capitalize" onClick={() => { setTab(section); if (section !== "files") review.setMoving(undefined) }}>{section}</Button>)}
-    </nav>
-    {tab === "summary" && <div className="space-y-4">
-      <p className="wrap-anywhere text-xs text-muted-foreground">{pull.headRepo && `${pull.headRepo}:`}{pull.headRef} → {pull.baseRef} · <code>{pull.head.slice(0, 8)}</code></p>
-      {detail.body ? <GitHubMarkdown text={detail.body} /> : <p className="text-sm text-muted-foreground">No description.</p>}
-      <form className="space-y-2 rounded-md border p-3" onSubmit={event => {
-        event.preventDefault()
-        if (!disabled && reviewer.trim()) void send({ kind: "reviewers", number: detail.number, reviewers: reviewer.split(",").map(value => value.trim().replace(/^@/, "")).filter(Boolean) }).then(sent => { if (sent) setReviewer("") })
-      }}>
-        {pull.reviewers.length > 0 && <p className="text-xs text-muted-foreground">Requested · {pull.reviewers.join(", ")}</p>}
-        <GitHubInput label="Reviewers · GitHub usernames separated by commas" value={reviewer} maxLength={1_500} onChange={event => setReviewer(event.target.value)} />
-        <Button type="submit" size="xs" variant="outline" disabled={disabled || detail.state !== "open" || !reviewer.trim()}>Request review</Button>
-      </form>
-      {detail.state === "open" && <section className="space-y-2 rounded-md border p-3" aria-label="Merge pull request">
-        <p className="text-xs text-muted-foreground">GitHub merge status · {pull.mergeState.replaceAll("_", " ")}</p>
-        {pull.mergeQueue && <p className="text-sm text-muted-foreground">This branch uses GitHub’s merge queue.</p>}
-        {choice && !pull.mergeQueue && <GitHubSelect label="Merge method" value={choice} disabled={Boolean(confirm)} onChange={event => setMethod(event.target.value as GitHubMergeMethod)}>
-          {pull.mergeMethods.map(method => <option value={method} key={method}>{method === "merge" ? "Merge commit" : method === "squash" ? "Squash and merge" : "Rebase and merge"}</option>)}
-        </GitHubSelect>}
-        {confirm ? <div className="space-y-2">
-          <p className="wrap-anywhere text-sm">Confirm {confirm.method} of {confirm.head.slice(0, 8)} into <strong>{confirm.baseRef}</strong>.</p>
-          {changed && <p role="alert" className="text-xs text-destructive">The pull request changed. Review the latest revision and target, then confirm again.</p>}
-          <div className="flex gap-2">
-            <Button size="xs" disabled={disabled || changed || pull.mergeQueue} onClick={() => void send({ kind: "merge", number: detail.number, ...confirm }).then(() => setConfirm(undefined))}>Confirm merge</Button>
-            <Button size="xs" variant="ghost" onClick={() => setConfirm(undefined)}>Cancel</Button>
-          </div>
-        </div> : <div className="flex flex-wrap items-center gap-2">
-          {!pull.mergeQueue && <Button size="xs" disabled={disabled || !detail.canPush || pull.mergeable !== true || pull.mergeState === "blocked" || detail.draft || !choice} onClick={() => { if (choice) setConfirm({ head: pull.head, baseRef: pull.baseRef, method: choice }) }}>Merge pull request</Button>}
-          <WebLink href={gitHubItemUrl(detail)} external>{pull.mergeQueue ? "Continue on GitHub" : "Open on GitHub"}</WebLink>
-        </div>}
-      </section>}
-    </div>}
-    {tab === "activity" && <Activity detail={detail} anchor={anchor} send={send} disabled={disabled} />}
-    {tab === "checks" && <CheckList gateway={gateway} target={target} scope={scope} detail={detail} revision={revision} />}
-    {tab === "commits" && <CommitList gateway={gateway} target={target} scope={scope} detail={detail} revision={revision} />}
-    {tab === "files" && <GitHubFiles gateway={gateway} target={target} scope={scope} detail={detail} revision={revision} available={!disabled && !review.stale && detail.state === "open"}
-      moving={review.moving !== undefined} onComment={review.comment} ask={line => ask?.(line)} canAsk={Boolean(ask)}
-      markViewed={file => send({ kind: "viewed", number: detail.number, path: file.path, viewed: file.viewed !== "VIEWED", head: pull.head, base: pull.base })} />}
-    {detail.state === "open" && (tab === "files" || review.draft.comments.length > 0 || review.draft.body || review.draft.event !== "COMMENT") && <GitHubReview item={detail} model={review} available={!disabled}
-      submit={review => send({ kind: "review", number: detail.number, review })} move={index => { review.setMoving(index); setTab("files") }} />}
-  </>
-}
-
-export function GitHubDetail({ gateway, target, scope, item, actions, select, refreshList }: Props) {
+export function GitHubDetail({ gateway, target, scope, item, actions, select, refreshList, linkedChatTitle }: Props) {
+  const { preferences } = usePreferences()
   const [revision, setRevision] = useState(0)
   const [inspected, setInspected] = useState(false)
-  const [worktree, setWorktree] = useState(item.kind === "pull")
+  const [worktree, setWorktree] = useState(false)
   const [actionError, setActionError] = useState("")
+  const [dialog, setDialog] = useState<ItemAction>()
+  const [reviewer, setReviewer] = useState("")
+  const [reviewersOpen, setReviewersOpen] = useState(false)
+  const reviewerTrigger = useRef<HTMLButtonElement>(null)
+  const reviewerAnchor = useRef<HTMLButtonElement | null>(null)
+  const menuTrigger = useRef<HTMLButtonElement>(null)
   const resource = useGitHubRead<ItemDetail>(gateway, { target, scope, action: { kind: "detail", item: item.kind, number: item.number } }, revision)
   const feedback = useGitHubWrite(gateway, target, scope, `${item.kind}:${item.number}`, () => { setRevision(value => value + 1); refreshList() })
   const detail = resource.value
-  const disabled = feedback.busy || Boolean(feedback.pending || resource.issue) || resource.loading
-  function refresh() { setRevision(value => value + 1); setInspected(Boolean(feedback.pending)) }
+  const disabled = feedback.busy || Boolean(feedback.pending || resource.issue) || resource.refreshing
+  function refresh() { setRevision(value => value + 1); refreshList(); setInspected(Boolean(feedback.pending)) }
+  function openReviewers(anchor: HTMLButtonElement | null) {
+    reviewerAnchor.current = anchor
+    setActionError("")
+    setReviewersOpen(true)
+  }
   function act(fn: () => void) {
     try { setActionError(""); fn() } catch (error) { setActionError(error instanceof Error ? error.message : String(error)) }
   }
@@ -178,33 +83,105 @@ export function GitHubDetail({ gateway, target, scope, item, actions, select, re
     {actions.watch && item.kind === "pull" && <GitHubWatch control={actions.watch} target={target} repo={item.repo} number={item.number} open={false} />}
     <WebLink href={gitHubItemUrl(item)} external>Open on GitHub</WebLink>
   </section>
+
   const link: GitHubLink = { kind: detail.kind, repo: detail.repo, number: detail.number, title: detail.title, hostId: target.hostId, directory: target.directory }
-  return <section className="min-w-0 space-y-4 p-4" aria-label={`GitHub item ${detail.number}`}>
-    <header className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2"><GitHubStatus item={detail} /><span className="text-xs text-muted-foreground">{detail.repo} #{detail.number} · @{detail.author}</span>
-        <Button size="xs" variant="ghost" className="ms-auto" onClick={refresh} disabled={resource.loading}>Refresh</Button></div>
-      <h2 className="wrap-anywhere text-lg font-semibold">{detail.title}</h2>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="xs" variant="outline" disabled={disabled} onClick={() => act(() => actions.work(link, detail, scope, { worktree }))}>{item.kind === "issue" ? "Work on issue" : "Work on PR"}</Button>
-        <label className="flex items-center gap-1 text-xs text-muted-foreground"><input type="checkbox" checked={worktree} onChange={event => setWorktree(event.target.checked)} />New worktree</label>
-        {actions.link && <Button size="xs" variant="ghost" disabled={disabled} onClick={() => act(() => actions.link!(link))}>Link to chat</Button>}
-        <span className="text-xs"><WebLink href={gitHubItemUrl(item)} external>Open on GitHub</WebLink></span>
-      </div>
-    </header>
-    {actions.watch && detail.pull && <GitHubWatch key={actions.watch.chatId} control={actions.watch} target={target} scope={scope} repo={detail.repo} number={detail.number}
-      open={detail.state === "open"} link={actions.link ? () => actions.link!(link) : undefined} />}
-    <GitHubErrorMessage>{actionError || feedback.error || resource.issue?.message}</GitHubErrorMessage>
+  const workLabel = item.kind === "pull" ? "Work on PR" : "Work on issue"
+  function show(next: ItemAction) {
+    setActionError("")
+    if (next === "work") setWorktree(preferences.gitWorktreeForPullRequests && item.kind === "pull")
+    setDialog(next)
+  }
+  const menu = <DropdownMenu.Root modal={false}>
+    <DropdownMenu.Trigger asChild><Button ref={menuTrigger} size="icon-sm" variant="ghost" aria-label="Actions" title="Actions"><Icon icon={MoreHorizontalIcon} /></Button></DropdownMenu.Trigger>
+    <DropdownMenu.Portal><WorkspaceMenu align="end" sideOffset={6} onCloseAutoFocus={event => {
+      if (reviewerAnchor.current && reviewerAnchor.current === menuTrigger.current) event.preventDefault()
+    }}>
+      <DropdownMenu.Item disabled={disabled} onSelect={() => show("work")}>{workLabel}…</DropdownMenu.Item>
+      {actions.link && <DropdownMenu.Item disabled={disabled || Boolean(linkedChatTitle)} onSelect={() => act(() => actions.link!(link))}>Link to current chat</DropdownMenu.Item>}
+      {detail.pull && <DropdownMenu.Item disabled={disabled || detail.state !== "open"} onSelect={() => openReviewers(menuTrigger.current)}>Request review…</DropdownMenu.Item>}
+      {actions.watch && detail.pull && <DropdownMenu.Item onSelect={() => show("watch")}>Watch PR…</DropdownMenu.Item>}
+      <DropdownMenu.Separator />
+      <DropdownMenu.Item onSelect={() => void openExternalWebLink(gitHubItemUrl(item)).catch(() => setActionError("Couldn’t open GitHub."))}>Open on GitHub</DropdownMenu.Item>
+    </WorkspaceMenu></DropdownMenu.Portal>
+  </DropdownMenu.Root>
+  const toolbar = <>{menu}<Button size="icon-sm" variant="ghost" disabled={resource.refreshing} aria-label="Refresh from GitHub" title="Refresh from GitHub" onClick={refresh}>
+    <Icon icon={RefreshIcon} className={resource.refreshing ? "motion-safe:animate-spin" : undefined} />
+  </Button></>
+
+  const errors = <>{!dialog && !reviewersOpen && <GitHubErrorMessage>{actionError || feedback.error || resource.issue?.message}</GitHubErrorMessage>}
     {feedback.pending && !feedback.busy && <div className="space-y-2 rounded-md border p-3 text-xs text-muted-foreground" role="status">
       <p>Refresh and inspect the last action before clearing its receipt.</p>
+      <Button size="xs" variant="outline" disabled={resource.refreshing} onClick={refresh}>Refresh</Button>{" "}
       <Button size="xs" variant="outline" disabled={!inspected || resource.loading || Boolean(resource.issue)} onClick={() => void feedback.reconcile()}>I checked the result</Button>
-    </div>}
-    {detail.pull ? <PullReview gateway={gateway} target={target} scope={scope} detail={detail} anchor={item.anchor} revision={revision} send={feedback.write} disabled={disabled}
-      ask={line => act(() => actions.work(link, detail, scope, { worktree: false, line }))} /> : <>
-      {detail.body ? <GitHubMarkdown text={detail.body} /> : <p className="text-sm text-muted-foreground">No description.</p>}
-      <IssueFields key={JSON.stringify([detail.assignees, detail.labels])} detail={detail} disabled={disabled} send={feedback.write} />
-      {detail.linked.length > 0 && <div className="space-y-1 text-sm"><h3 className="font-medium">Linked pull requests</h3>
-        {detail.linked.map(pr => <Button key={pr.number} className="block h-auto max-w-full wrap-anywhere whitespace-normal text-start" size="xs" variant="link" onClick={() => select(pr)}>#{pr.number} {pr.title}</Button>)}</div>}
-      <Activity detail={detail} anchor={item.anchor} send={feedback.write} disabled={disabled} />
+    </div>}</>
+
+  const reviewerButton = detail.state === "open" && <Popover.Trigger asChild>
+    <Button ref={reviewerTrigger} size="icon-xs" variant="ghost" aria-label="Add reviewers" title="Add reviewers" disabled={disabled}><Icon icon={Add01Icon} /></Button>
+  </Popover.Trigger>
+
+  return <Popover.Root open={reviewersOpen} onOpenChange={open => {
+    if (open) openReviewers(reviewerTrigger.current)
+    else setReviewersOpen(false)
+  }}><section className="@container flex min-h-0 min-w-0 flex-1 flex-col" aria-label={`GitHub item ${detail.number}`}>
+    {detail.pull ? <GitHubPullReview gateway={gateway} target={target} scope={scope} detail={detail} anchor={item.anchor} send={feedback.write} disabled={disabled}
+      revision={revision} busy={feedback.busy} menu={toolbar} requestReview={reviewerButton} notice={errors} writeError={feedback.error} preferredMethod={preferences.gitMergeMethod}
+      linkedChatTitle={linkedChatTitle} openLinkedChat={actions.openLinkedChat}
+      ask={() => act(() => actions.work(link, detail, scope, { worktree: false, ask: true }))}
+      askLine={line => act(() => actions.work(link, detail, scope, { worktree: false, line }))} /> : <>
+      <div className="flex min-h-12 justify-end gap-1 border-b px-4 py-2">{toolbar}</div>
+      <div className="min-h-0 overflow-auto">
+        <div className="mx-auto max-w-3xl space-y-5 px-5 py-6">
+          {errors}<GitHubItemHeader detail={detail} />
+          {detail.body ? <GitHubMarkdown text={detail.body} /> : <p className="text-sm text-muted-foreground">No description.</p>}
+          <IssueFields key={JSON.stringify([detail.assignees, detail.labels])} detail={detail} disabled={disabled} send={feedback.write} />
+          {detail.linked.length > 0 && <div className="space-y-1 text-sm"><h3 className="font-medium">Linked pull requests</h3>
+            {detail.linked.map(pr => <Button key={pr.number} className="block h-auto max-w-full wrap-anywhere whitespace-normal text-start" size="xs" variant="link" onClick={() => select(pr)}>#{pr.number} {pr.title}</Button>)}</div>}
+          <GitHubActivity detail={detail} anchor={item.anchor} send={feedback.write} disabled={disabled} />
+        </div>
+      </div>
     </>}
-  </section>
+    <Dialog open={Boolean(dialog)} onOpenChange={open => { if (!open) { setActionError(""); setDialog(undefined) } }}>
+      <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-md" onCloseAutoFocus={event => { event.preventDefault(); menuTrigger.current?.focus() }}>
+        <DialogHeader>
+          <DialogTitle>{dialog === "work" ? workLabel : "Watch pull request"}</DialogTitle>
+          <DialogDescription>{dialog === "work" ? "Start a chat with this GitHub item attached." : "Run a chat when GitHub reports an update."}</DialogDescription>
+        </DialogHeader>
+        <GitHubErrorMessage>{actionError || feedback.error}</GitHubErrorMessage>
+        {dialog === "work" && <>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={worktree} onChange={event => setWorktree(event.target.checked)} />New worktree</label>
+          <DialogFooter><Button size="sm" disabled={disabled} onClick={() => act(() => actions.work(link, detail, scope, { worktree }))}>Start chat</Button></DialogFooter>
+        </>}
+        {dialog === "watch" && actions.watch && <GitHubWatch key={actions.watch.chatId} control={actions.watch} target={target} scope={scope}
+          repo={detail.repo} number={detail.number} open={detail.state === "open"} showForm link={actions.link ? () => actions.link!(link) : undefined} />}
+      </DialogContent>
+    </Dialog>
+    <Popover.Anchor virtualRef={reviewerAnchor} />
+    <Popover.Portal><Popover.Content side="bottom" align="end" sideOffset={8} collisionPadding={12} aria-label="Request review"
+      onInteractOutside={() => { reviewerAnchor.current = null }}
+      onCloseAutoFocus={event => {
+        event.preventDefault()
+        if (reviewerAnchor.current?.isConnected) reviewerAnchor.current.focus()
+        reviewerAnchor.current = null
+      }}
+      className="z-50 max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1.5rem)] space-y-3 overflow-auto rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg">
+      <h3 className="text-sm font-semibold">Request review</h3>
+      <GitHubErrorMessage>{feedback.error}</GitHubErrorMessage>
+      <form className="space-y-4" onSubmit={event => {
+          event.preventDefault()
+          const names = reviewer.trim().split(/[\s,]+/).map(value => value.replace(/^@/, "")).filter(Boolean)
+          const reviewers = names.filter(value => !value.includes("/"))
+          const teams = names.filter(value => value.includes("/"))
+          if (!disabled && detail.state === "open" && names.length) void feedback.write({ kind: "reviewers", number: detail.number, reviewers, teams }).then(sent => {
+            if (sent) { setReviewer(""); setReviewersOpen(false) }
+          })
+        }}>
+          <GitHubInput label="GitHub usernames or organization/team names" placeholder="@username" autoCapitalize="none" spellCheck={false} value={reviewer} maxLength={1_500} onChange={event => setReviewer(event.target.value)} />
+          <p className="text-xs text-muted-foreground">Separate names with spaces or commas.</p>
+          <div className="flex justify-end gap-2 border-t pt-3">
+            <Button type="button" size="sm" variant="ghost" onClick={() => setReviewersOpen(false)}>Cancel</Button>
+            <Button type="submit" size="sm" disabled={disabled || detail.state !== "open" || !reviewer.trim()}>Request review</Button>
+          </div>
+        </form>
+    </Popover.Content></Popover.Portal>
+  </section></Popover.Root>
 }
