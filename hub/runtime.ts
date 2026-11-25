@@ -147,7 +147,15 @@ export class Runtime {
       }
       if (run.dispatched) previousByThread.set(run.threadId, run)
       this.runs.set(run.id, run)
-      if (activeRun(run.state)) { run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = "Hub restarted during execution. Reconcile before continuing; the prompt was not replayed."; this.persist(run) }
+      if (activeRun(run.state)) {
+        if (run.state !== "uncertain") {
+          run.state = run.dispatched ? "uncertain" : "failed"
+          run.turn.error = run.dispatched ? "The hub restarted while the agent was working. Its outcome is unverified." : "The hub restarted before dispatching the turn."
+        }
+        this.persist(run)
+      } else if (run.state === "interrupted" && (run.turn.error || run.turn.stopped) && this.preserveExpiredPlan(run)) {
+        this.persist(run)
+      }
     }
     const excluded = new Set(this.runs.keys())
     for (const threadId of new Set([...this.runs.values()].map(run => run.threadId))) {
@@ -155,6 +163,12 @@ export class Runtime {
       if (member && store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(threadId)) this.context.seed(threadId, member, excluded, [...this.runs.values()].filter(run => run.threadId === threadId && !activeRun(run.state)).map(run => run.turn))
     }
     this.recovering = false
+    for (const run of this.runs.values()) {
+      if (run.state === "uncertain" && !run.runtimeHostId) {
+        // Keep the receipt and its reservations when inactivity cannot be verified.
+        void this.reconcile(run.id).catch(() => {})
+      }
+    }
     this.queueTimer = setInterval(() => {
       if (this.shuttingDown) return
       try {
@@ -1402,9 +1416,20 @@ export class Runtime {
     }
     if (!run.nativeThreadId) { run.state = "failed"; run.turn.error = "Stopped before a native turn could be submitted."; this.persist(run); return this.view() }
     const message = await this.adapter(run.turn.providerKind).verifyInactive(run)
+    if (this.shuttingDown || run.state !== "uncertain") return this.view()
     run.state = "interrupted"; run.turn.stopped = true
     run.turn.error = message
+    this.preserveExpiredPlan(run)
     this.persist(run); return this.view()
+  }
+  private preserveExpiredPlan(run: StoredRun) {
+    if (run.turn.providerKind !== "cursor" || run.stopRequested) return false
+    const plan = this.store.orchestration.lastRequest(run.id, cursorPlanRequest, "closed")
+    if (!plan || !run.items.some(item => item.type === "plan" && item.text === plan.details)) return false
+    recordApprovalActivity(run, plan, "closed without a response")
+    run.turn.error = undefined
+    run.turn.stopped = undefined
+    return true
   }
   deviceHosts() { return new Set([...this.runs.values()].filter(r => r.runtimeHostId && r.dispatched && activeRun(r.state)).map(r => r.runtimeHostId!)) }
   deviceUnavailable(hostId: string, error: unknown) {

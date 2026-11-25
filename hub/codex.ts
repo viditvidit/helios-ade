@@ -85,7 +85,7 @@ export class Codex {
     })
   }
   async request<T>(method: string, params: Record<string, unknown> = {}): Promise<T> { await this.ready; return this.call(method, params) as Promise<T> }
-  async inspect<T>(method: "account/read" | "model/list" | "thread/read" | "skills/list" | "account/rateLimits/read", params: Record<string, unknown>, deadline: number): Promise<T> {
+  async inspect<T>(method: "account/read" | "model/list" | "thread/read" | "thread/goal/get" | "skills/list" | "account/rateLimits/read", params: Record<string, unknown>, deadline: number): Promise<T> {
     await this.ready
     const remaining = deadline - Date.now()
     if (remaining <= 0) throw new Error("Account check timed out. Choose Detect again to retry.")
