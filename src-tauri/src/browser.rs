@@ -163,6 +163,41 @@ fn attach(
         .map_err(|error| error.to_string())
 }
 
+#[cfg(target_os = "macos")]
+async fn current_url(view: &Webview) -> Result<Option<Url>, String> {
+    use std::ffi::{c_char, c_void, CStr};
+
+    extern "C" {
+        fn helios_preview_copy_url(view: *mut c_void) -> *mut c_char;
+    }
+
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    // Wry 0.57 unwraps WKWebView.URL, which can be nil during the first navigation.
+    view.with_webview(move |platform| {
+        let url = unsafe {
+            let bytes = helios_preview_copy_url(platform.inner());
+            if bytes.is_null() {
+                Ok(None)
+            } else {
+                let url = CStr::from_ptr(bytes)
+                    .to_str()
+                    .map_err(|error| error.to_string())
+                    .and_then(|url| Url::parse(url).map_err(|error| error.to_string()));
+                libc::free(bytes.cast());
+                url.map(Some)
+            }
+        };
+        let _ = sender.try_send(url);
+    })
+    .map_err(|error| error.to_string())?;
+    receiver.recv().await.unwrap_or(Ok(None))
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn current_url(view: &Webview) -> Result<Option<Url>, String> {
+    view.url().map(Some).map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub async fn browser_control(
     app: AppHandle,
@@ -201,7 +236,9 @@ pub async fn browser_control(
         Action::Reload => view.reload(),
         Action::Close => view.close(),
         Action::Location => {
-            let url = view.url().map_err(|error| error.to_string())?;
+            let Some(url) = current_url(&view).await? else {
+                return Ok(None);
+            };
             if !allowed(&url, app.config().build.dev_url.as_ref()) {
                 return Ok(None);
             }
@@ -210,7 +247,9 @@ pub async fn browser_control(
             return Ok(Some(url));
         }
         Action::OpenExternal => {
-            let url = view.url().map_err(|error| error.to_string())?;
+            let url = current_url(&view)
+                .await?
+                .ok_or("The preview has no page yet.")?;
             open_external_url(app, url.into()).await?;
             return Ok(None);
         }
