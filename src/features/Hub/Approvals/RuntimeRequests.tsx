@@ -8,12 +8,13 @@ import type { HubClient } from "../client"
 import { ApprovalCard } from "./ApprovalCard"
 import type { useApprovalDrafts } from "./useApprovalDrafts"
 
-export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDelegations }: {
+export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDelegations, inlinePlanId }: {
   client: HubClient
   view: RuntimeView
   approvalDrafts: ReturnType<typeof useApprovalDrafts>
   thread: Pick<Session, "id" | "title">
   hiddenDelegations: readonly DelegationView[]
+  inlinePlanId?: string
 }) {
   const [busy, setBusy] = useState(false)
   const [reconcileError, setReconcileError] = useState<{ id: string; text: string }>()
@@ -22,10 +23,11 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
   const uncertain = view.runs.filter(run => run.threadId === threadId && run.state === "uncertain")
   const delegatedChats = new Map(hiddenDelegations.map(task => [task.child.id, task]))
   const pending = view.approvals.filter(approval => !client.approvalResponse(approval.id))
-  const [approval, nextApproval] = [
+  const [first, nextApproval] = [
     ...pending.filter(request => request.threadId === threadId),
     ...pending.filter(request => delegatedChats.has(request.threadId)),
   ]
+  const approval = first?.id === inlinePlanId ? undefined : first
   const delegation = approval && delegatedChats.get(approval.threadId)
   const originRun = approval && view.runs.find(run => run.id === approval.runId && run.threadId === approval.threadId)
   const computerId = originRun ? originRun.runtimeHostId ?? originRun.hostId ?? "local" : delegation?.computerId
@@ -38,16 +40,9 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
   const hasFloatingRequest = Boolean(approval)
   const singleFloatingRequest = hasFloatingRequest && !uncertain.length && !client.connectionError
 
-  async function answer(body: ApprovalAnswer) {
-    if (client.approvalResponse(body.id)) return
+  function answer(body: ApprovalAnswer) {
     focusOnApproval.current = document.activeElement?.matches(":focus-visible") ? nextApproval?.id : undefined
-    approvalDrafts.update(body.id, { error: undefined })
-    try { await client.answerApproval(body) }
-    catch (error) {
-      if (client.runtime.approvals.some(request => request.id === body.id)) {
-        approvalDrafts.update(body.id, { error: error instanceof Error ? error.message : String(error) })
-      }
-    }
+    void approvalDrafts.answer(client, body)
   }
 
   return <>

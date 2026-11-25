@@ -20,7 +20,7 @@ type Operation = ProjectCommand & {
 export function projectWritesAllowed(run: StoredRun) {
   if (run.request.mode === "plan" || run.request.operation) return false
   if (run.turn.providerKind === "codex" || !run.turn.providerKind) return true
-  if (/^\s*\/(?:ask|plan)(?:\s|$)/i.test(run.request.prompt)) return false
+  if (!run.turn.implementationPlanId && /^\s*\/(?:ask|plan)(?:\s|$)/i.test(run.request.prompt)) return false
   return ["agent", "build", "default", "supervised", "auto", "full", "turbo"].includes((run.agentMode ?? "").toLowerCase())
 }
 

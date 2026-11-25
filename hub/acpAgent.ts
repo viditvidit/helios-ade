@@ -140,8 +140,8 @@ export class AcpAgent {
   }
 
   private option(category: string) { return this.config.find(option => option.category === category || option.id === category) }
-  private async setOption(option: Record<string, unknown>, value: string) {
-    if (option.currentValue === value) return
+  private async setOption(option: Record<string, unknown>, value: string, force = false) {
+    if (!force && option.currentValue === value) return
     const result = record(await this.rpc.request("session/set_config_option", { sessionId: this.sessionId, configId: option.id, value }))
     if (Array.isArray(result.configOptions)) this.config = records(result.configOptions)
   }
@@ -180,11 +180,15 @@ export class AcpAgent {
     if (effort && effortOption && choices(effortOption.options).some(value => value.id === effort)) await this.setOption(effortOption, effort)
     const preferred = this.account.providerKind === "cursor" ? ["agent"] : ["default", "supervised"]
     const selected = mode ?? preferred.find(id => this.capabilities.modes.some(entry => entry.id === id))
-    const modeOption = this.option("mode")
-    if (!selected) return string(modeOption?.currentValue) ?? string(record(this.session.modes).currentModeId)
+    if (!selected) return string(this.option("mode")?.currentValue) ?? string(record(this.session.modes).currentModeId)
+    return this.setMode(selected)
+  }
+
+  async setMode(selected: string, force = false) {
     if (!this.capabilities.modes.some(entry => entry.id === selected)) throw new Error("The selected agent mode is not available in this session")
-    if (modeOption) await this.setOption(modeOption, selected)
-    else if (record(this.session.modes).currentModeId !== selected) {
+    const modeOption = this.option("mode")
+    if (modeOption) await this.setOption(modeOption, selected, force)
+    else if (force || record(this.session.modes).currentModeId !== selected) {
       await this.rpc.request("session/set_mode", { sessionId: this.sessionId, modeId: selected })
     }
     return selected

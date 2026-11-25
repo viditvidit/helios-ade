@@ -20,6 +20,7 @@ import { HubClient } from "./client"
 import { RuntimeSettings, useRuntimeControls } from "./Agents/RuntimeControls"
 import { PendingApprovals } from "./Approvals/pendingApprovals"
 import { RuntimeRequests } from "./Approvals/RuntimeRequests"
+import { PlanApprovalActions } from "./Approvals/ApprovalCard"
 import { useApprovalDrafts } from "./Approvals/useApprovalDrafts"
 
 const managedHubPort = 1422
@@ -68,8 +69,10 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
 
   const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? (thread, hiddenDelegations) => ({
-      requests: <RuntimeRequests key={thread.id} client={client} view={controls.view}
+      requests: inlinePlanId => <RuntimeRequests key={thread.id} client={client} view={controls.view} inlinePlanId={inlinePlanId}
         approvalDrafts={approvalDrafts} thread={thread} hiddenDelegations={hiddenDelegations} />,
+      planActions: approval => <PlanApprovalActions key={approval.id} approval={approval}
+        answer={body => void approvalDrafts.answer(client, body)} error={approvalDrafts.drafts.get(approval.id)?.error} />,
       queuedFollowUps: {
         items: controls.view.queued?.filter(item => item.threadId === thread.id) ?? [],
         change: input => client.changeQueuedFollowUp(input),

@@ -1,6 +1,6 @@
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
-import { antigravityPlanCommand } from "@/shared/runtime"
+import { antigravityPlanCommand, cursorPlanRequest, type Approval } from "@/shared/runtime"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
@@ -26,7 +26,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import type { CodexPermission, Mode, SendPrompt, WorkspaceRunner } from "@/shared/runner"
-import { PlanDecision } from "./Plans/PlanView"
+import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
 import { projectName, sessionStatus } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
@@ -36,7 +36,11 @@ import { attachmentAccept, useComposerAttachments } from "./Composer/useComposer
 
 const unavailableSourceImage = async (): Promise<string> => { throw new Error("Source image unavailable") }
 
-export type RuntimeComposerPanels = { requests: ReactNode; queuedFollowUps: QueueControls }
+export type RuntimeComposerPanels = {
+  requests: (inlinePlanId?: string) => ReactNode
+  planActions: (approval: Approval) => ReactNode
+  queuedFollowUps: QueueControls
+}
 
 type Props = {
   computer?: import("@/shared/hosts").WorkspaceComputer
@@ -237,10 +241,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const localQueueHeld = Boolean(queued && (queued.held || (!running &&
     (runner?.queueFollowUp || !sameTarget || lastTurn?.id !== queued.afterTurn || lastTurn.runState !== "completed"))))
   const hubQueue = runtimeRequests?.queuedFollowUps
+  const pending = waitingForApproval ? approvalActivity.approval : undefined
+  const inlinePlan = pending?.method === cursorPlanRequest && lastTurn?.runState === "running" && lastTurn.id === pending.runId &&
+    latestProposedPlan(lastTurn.parts)?.markdown === pending.details.trim() ? pending : undefined
   const composer = historyOnlyAcp ? <div className={composerPosition} data-composer-position>
     <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
   </div> : <div className={composerPosition} data-composer-position>
-    {runtimeRequests?.requests}
+    {runtimeRequests?.requests(inlinePlan?.id)}
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
     <div className="mx-2.5 -mb-2 flex min-w-0 flex-col gap-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] empty:hidden">
       {routeControls && <div className="flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} role="group" aria-label="Execution computer and branch">{routeControls}</div>}
@@ -379,7 +386,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     </div>
   </div>
 
-  const canDecide = runner && commandModel?.capabilities?.readOnlyPlan && participantReady && !running && lastTurn && !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
+  const canDecide = runner && commandModel?.capabilities?.readOnlyPlan && participantReady && !running &&
+    lastTurn && (!lastTurn.providerKind || lastTurn.providerKind === "codex") &&
+    !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
   const ready = sessionStatus(session, running).tone === "success"
   return <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
     <div className="relative flex min-h-0 flex-1 data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:bg-linear-to-b data-fade-top:before:from-background data-fade-top:before:to-transparent" data-fade-top={!atTop || undefined}>
@@ -392,7 +401,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             return tasks.length && openDelegation && runner?.delegations ? <DelegationResults tasks={tasks} access={runner.delegations}
               open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} /> : null
           }}
-          planDecision={canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
+          planDecision={inlinePlan ? () => runtimeRequests?.planActions(inlinePlan) : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></MentionComputerName.Provider>

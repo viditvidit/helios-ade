@@ -1,12 +1,13 @@
 import { AcpApprovalCard, CommandPreview } from "./AcpApprovalCard"
 import { QuestionCard } from "./QuestionCard"
 import { cn } from "cn"
-import type { ReactNode } from "react"
+import { useContext, type ReactNode } from "react"
+import { OpenPlan, PlanDecisionButtons, planTitle } from "@/features/Conversations"
 import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { approvalFields } from "@/shared/approvalDetails"
-import { codexPermissionRequest, type Approval, type ApprovalAnswer } from "@/shared/runtime"
+import { codexPermissionRequest, cursorPlanRequest, type Approval, type ApprovalAnswer } from "@/shared/runtime"
 import type { ApprovalDraft } from "./useApprovalDrafts"
 
 export function ApprovalCard({ approval, answer, draft, origin, updateDraft }: {
@@ -21,8 +22,25 @@ export function ApprovalCard({ approval, answer, draft, origin, updateDraft }: {
     <div className="flex min-w-0 gap-1.5"><dt className="shrink-0 font-medium">{origin.delegated ? "Delegated thread" : "Thread"}</dt><dd className="min-w-0 truncate" title={origin.thread}>{origin.thread}</dd></div>
   </dl>
   if (approval.questions) return <QuestionCard approval={approval} questions={approval.questions} answer={answer} draft={draft} sourceDetails={sourceDetails} updateDraft={updateDraft} />
+  if (approval.method === cursorPlanRequest) return <PlanApprovalActions approval={approval} answer={answer} error={draft?.error} sourceDetails={sourceDetails} />
   if (approval.providerKind && approval.providerKind !== "codex" && approval.method !== "helios/projectCommand") return <AcpApprovalCard approval={approval} answer={answer} error={draft?.error} sourceDetails={sourceDetails} />
   return <CodexApprovalCard approval={approval} answer={answer} error={draft?.error} sourceDetails={sourceDetails} />
+}
+
+export function PlanApprovalActions({ approval, answer, error, sourceDetails }: {
+  approval: Approval; answer: (body: ApprovalAnswer) => void; error?: string; sourceDetails?: ReactNode
+}) {
+  const open = useContext(OpenPlan)
+  const respond = (decision: string) => answer({ id: approval.id, decision })
+  return <div className="flex min-w-0 flex-col gap-2">
+    {sourceDetails && <>
+      {sourceDetails}
+      <Button type="button" variant="ghost" size="xs" className="max-w-full self-start" disabled={!open}
+        onClick={() => open?.(approval.details.trim())}><span className="truncate">Open plan · {planTitle(approval.details)}</span></Button>
+    </>}
+    <PlanDecisionButtons approve={() => respond("accept")} decline={() => respond("decline")} cancel={() => respond("cancel")} />
+    {error && <p role="alert" className="wrap-anywhere text-xs text-destructive">{error}</p>}
+  </div>
 }
 
 function CodexApprovalCard({ approval, answer, error, sourceDetails }: { approval: Approval; answer: (body: ApprovalAnswer) => void; error?: string; sourceDetails: ReactNode }) {

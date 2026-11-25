@@ -25,7 +25,7 @@ export function AcpApprovalCard({ approval, answer, error, sourceDetails }: { ap
   const edit = summary?.edit || approval.method === "item/fileChange/requestApproval"
   const reason = typeof fields.reason === "string" ? fields.reason : undefined
   const location = summary?.cwd ?? (typeof fields.cwd === "string" ? fields.cwd : typeof fields.grantRoot === "string" ? fields.grantRoot : undefined)
-  const title = approval.method === "cursor/create_plan" ? "Review Cursor’s plan" : execution ? "Run this command?" : edit ? "Allow file changes?" : "Allow this action?"
+  const title = execution ? "Run this command?" : edit ? "Allow file changes?" : "Allow this action?"
   const actionDescribed = summary?.action && (approval.providerKind !== "antigravity" || typeof fields.title === "string")
   const expandDetails = !command && (execution || !(reason || actionDescribed || summary?.paths.length))
   const submit = (decision: string) => answer({ id: approval.id, decision })

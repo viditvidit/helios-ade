@@ -1,5 +1,5 @@
 import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
-import { codexPermissionRequest, participantLabel } from "../src/shared/runtime.ts"
+import { codexPermissionRequest, cursorPlanRequest, participantLabel } from "../src/shared/runtime.ts"
 import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivity.ts"
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
@@ -1021,11 +1021,8 @@ export class Runtime {
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.state = "running"; run.dispatched = true
       this.persist(run)
-      const result = record(await agent.prompt(prompt))
+      stopReason = await this.promptAcp(run, agent, prompt)
       includedContext = !nativeCommand
-      stopReason = string(result.stopReason)
-      if (!stopReason) throw new Error("ACP returned no turn outcome")
-      if (stopReason !== "cancelled" && stopReason !== "refusal") await this.waitForAcpChildren(run, agent)
       if (before && stopReason !== "cancelled" && stopReason !== "refusal" && !run.stopRequested && run.state === "running" && !overlapping()) {
         const changes = await captureAcpTurnFiles(cwd, before, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
         if (!run.stopRequested && run.state === "running" && !overlapping()) run.turn.fileChanges = changes
@@ -1044,6 +1041,25 @@ export class Runtime {
     if (run.state === "interrupted") run.turn.stopped = true
     if (run.state === "failed") run.turn.error = "The agent refused this prompt."
     this.persist(run)
+  }
+  private async promptAcp(run: StoredRun, agent: AcpAgent, prompt: object[]) {
+    const stopping = () => run.stopRequested || this.stoppingAcp.has(run.id) || this.shuttingDown || run.state !== "running"
+    while (true) {
+      const result = record(await agent.prompt(prompt))
+      const reason = string(result.stopReason)
+      if (!reason) throw new Error("ACP returned no turn outcome")
+      if (reason === "cancelled" || reason === "refusal") return reason
+      await this.waitForAcpChildren(run, agent)
+      if (reason !== "end_turn" || run.turn.providerKind !== "cursor" || stopping()) return reason
+      const plan = this.store.orchestration.lastRequest(run.id, cursorPlanRequest, "answered")
+      if (plan?.decision !== "accept" || plan.id === run.turn.implementationPlanId) return reason
+      const mode = await agent.setMode("agent", true)
+      if (stopping()) return "cancelled"
+      run.agentMode = mode
+      run.turn.implementationPlanId = plan.id
+      this.persist(run, { method: "cursor/implement_plan" })
+      prompt = [{ type: "text", text: `Implement the approved plan:\n\n${plan.details}` }]
+    }
   }
   private async waitForAcpChildren(run: StoredRun, agent: AcpAgent) {
     while (run.items.some(item => isProviderChild(item) && ["pending", "running", "in_progress", "inProgress"].includes(item.status ?? ""))) {
@@ -1064,7 +1080,7 @@ export class Runtime {
       const pending = acpApproval(message, cursor)
       if (!pending) { agent.rpc.reject(message.id); return }
       if ([...this.approvals.values()].some(approval => approval.runId === run.id && approval.rpcId === message.id)) return
-      if (message.method === "cursor/create_plan") {
+      if (message.method === cursorPlanRequest) {
         run.items.push({ id: randomUUID(), type: "plan", text: pending.details })
         run.turn.parts = itemParts(run.items)
       }

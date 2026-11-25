@@ -46,7 +46,7 @@ export class QueuedRuns {
     const { id: _id, prompt: _prompt, operation: _operation, ...target } = previous.request
     const request: RunRequest = { ...target, replacesTurnId: undefined, attachments: undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
     const checkout = previous.executionDirectory ?? realpathSync(previous.request.directory)
-    const encoded = JSON.stringify({ request, checkout, originRunId: previous.id })
+    const encode = () => JSON.stringify({ request, checkout, originRunId: previous.id })
     const db = this.store.db
     db.exec("BEGIN IMMEDIATE")
     try {
@@ -54,7 +54,8 @@ export class QueuedRuns {
       if (existing) {
         const { originalPrompt, ...saved } = JSON.parse(String(existing.request)) as QueueTarget
         if (originalPrompt !== undefined) saved.request.prompt = originalPrompt
-        if (JSON.stringify(saved) !== encoded) throw new Error("Queued follow-up identity reused")
+        if (previous.turn.implementationPlanId) request.agentMode = saved.request.agentMode
+        if (JSON.stringify(saved) !== encode()) throw new Error("Queued follow-up identity reused")
       } else {
         if (db.prepare("SELECT 1 FROM runs WHERE id=?").get(id)) throw new Error("Run identity already exists")
         const count = db.prepare("SELECT count(*) AS count FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held')").get(previous.threadId)
@@ -62,8 +63,9 @@ export class QueuedRuns {
         const last = db.prepare("SELECT id,state FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held') ORDER BY sequence DESC LIMIT 1").get(previous.threadId)
         const after = last ? String(last.id) : previous.id
         const held = previous.stopRequested || last?.state === "held"
+        if (previous.turn.implementationPlanId) request.agentMode = previous.agentMode
         db.prepare("INSERT INTO orchestration_queue(id,thread_id,after_run_id,request,state,reason) VALUES (?,?,?,?,?,?)")
-          .run(id, previous.threadId, after, encoded, held ? "held" : "waiting", held ? "Previous work is on hold." : null)
+          .run(id, previous.threadId, after, encode(), held ? "held" : "waiting", held ? "Previous work is on hold." : null)
         this.store.orchestration.append(previous.threadId, previous.id, "queue.added", { request, checkout, after })
       }
       db.exec("COMMIT")
