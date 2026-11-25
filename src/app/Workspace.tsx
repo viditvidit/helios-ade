@@ -123,7 +123,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   }, [sidePane, contextPanel, width])
   const terminalLayout = useDefaultLayout({ id: "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
 
-  return <ProjectRoots.Provider value={{ roots, accessFor, nameFor, open: (root, path) => openFile(path, undefined, root), offline: root => projectComputers?.find(target => target.id === root.computerId)?.available === false, reveal(root, path) {
+  return <ProjectRoots.Provider value={{ roots, workingTrees: trees, accessFor, nameFor, open: (root, path) => openFile(path, undefined, root), offline: root => projectComputers?.find(target => target.id === root.computerId)?.available === false, reveal(root, path) {
     setRevealedFolder({ root, path })
     edit(current => openWorkbenchTab(current, { kind: "panel", id: "files" }))
     showWorkbench()
