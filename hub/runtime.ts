@@ -218,7 +218,7 @@ export class Runtime {
       this.store.db.exec("COMMIT")
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
   }
-  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, items: _items, workspaceRoots: _roots, runtimePid: _pid, dispatched: _dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectHostId: _projectHostId, ...run }) => ({ ...run, branch: context?.branch, modelId: _dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory })), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
+  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, items: _items, workspaceRoots: _roots, runtimePid: _pid, dispatched: _dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({ ...run, branch: context?.branch, modelId: _dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory })), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
   usageAccounts(): UsageAccount[] {
     const local = this.accounts().map(account => this.usageAccount(account, account.providerKind === "cursor" ? "dashboard" : "checking"))
     const remote = this.devices?.catalog().devices.flatMap(device => device.accounts.map(account => this.usageAccount(account,
@@ -737,7 +737,7 @@ export class Runtime {
   }
 
   start(input: RunRequest, { injectedContext, deviceChat, parentRunId, allowFolderSwitch, continuationOf }: {
-    injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean; projectHostId?: string; directory?: string; workspaceRoots?: string[] }
+    injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean; projectHostId?: string; projectScope?: StoredRun["projectScope"]; directory?: string; workspaceRoots?: string[] }
     parentRunId?: string; allowFolderSwitch?: boolean; continuationOf?: string
   } = {}) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
@@ -798,6 +798,7 @@ export class Runtime {
       if (host) execution = this.devices!.location(input.threadId, host.id, input.projectFolder)
     }
     const delegated = this.delegatedWorkspace(input.threadId)
+    const projectScope = deviceChat ? deviceChat.projectScope : delegated ? undefined : [this.store.hubId, String(thread.project_id)] as const
     if (delegated && delegated.computerId !== (device?.hostId ?? "local")) throw new Error("This delegated chat is bound to its original computer")
     if (delegated && input.id !== delegated.firstRunId && !this.runs.has(delegated.firstRunId)) throw new Error("Wait for the delegated task to start first")
     if (delegated && !device && realpathSync(delegated.directory) !== delegated.directory) throw new Error("The delegated workspace moved")
@@ -811,19 +812,20 @@ export class Runtime {
       ? [...new Set([physicalDirectory, ...folders.map(folder => device ? folder : realpathSync(folder))])]
       : [physicalDirectory]
     if (this.executionHosts?.pending().some(p => p.hostId === execution?.hostId && workspaceRoots.some(root => overlappingDirectories(root, p.directory)))) throw new Error("Reconcile the remote workspace operation before starting another turn")
-    if (device && (codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
+    if (device && (projectScope || codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
     const preparations = workspaceRoots.map(root => this.delegationPreparation(root, hostId))
     if (preparations.includes("uncertain")) throw new Error("Reconcile the worktree preparation before starting another turn")
     if (preparations.includes("preparing")) throw new AdmissionBusyError("A worktree is being prepared for this checkout")
     const conflicts = [...this.runs.values()].filter(run => {
       if (!activeRun(run.state)) return false
       if ((!run.assignmentId && run.threadId === input.threadId) || (input.participantId && run.participantId === input.participantId)) return true
-      const parentAndSideChat = !run.assignmentId && run.state !== "uncertain" &&
-        sideChat !== Boolean(run.sideChat) && sideChatRootId === (run.sideChatRootId ?? run.threadId)
-      if (parentAndSideChat) return false
-      const canShare = input.mode === "plan" && run.request.mode === "plan" &&
-        (sideChat || run.sideChat ? run.state !== "uncertain" : injectedContext)
-      return !canShare && (run.hostId ?? "local") === (execution?.hostId ?? "local") &&
+      if (run.state !== "uncertain") {
+        const sameProject = projectScope && run.projectScope?.[0] === projectScope[0] && run.projectScope[1] === projectScope[1]
+        const parentAndSideChat = sideChat !== Boolean(run.sideChat) && sideChatRootId === (run.sideChatRootId ?? run.threadId)
+        if (!run.assignmentId && (sameProject || parentAndSideChat)) return false
+        if (input.mode === "plan" && run.request.mode === "plan" && (sideChat || run.sideChat || injectedContext)) return false
+      }
+      return (run.hostId ?? "local") === (execution?.hostId ?? "local") &&
         workspaceRoots.some(root => runOverlaps(run, root))
     })
     const locks = [
@@ -874,7 +876,7 @@ export class Runtime {
       (source?.source_directory && source.source_directory !== physicalDirectory))) throw new Error("Select the original session’s computer, folder, and account")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = previousRuns[0]
-    const run: StoredRun = { workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+    const run: StoredRun = { workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(!input.replacesTurnId && previousMember && (previousMember.accountId !== accountId || previousMember.hostId !== execution?.hostId || !codex && previousMember.participantId !== member.id) ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
@@ -901,7 +903,7 @@ export class Runtime {
     if (run.runtimeHostId) {
       const device = accountDevice(run.accountId)!
       const input: DeviceRun = { workspaceRoots: run.workspaceRoots, parentRunId: run.parentRunId, continuationOf: run.turn.continuationOf, coordinatorId: this.store.hubId, projectHostId: run.runtimeHostId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
-        parentThreadId: run.sideChat ? run.sideChatRootId : undefined,
+        parentThreadId: run.sideChat ? run.sideChatRootId : undefined, sharedProjectId: run.projectScope?.[1],
         attachmentData: run.request.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")),
         request: { ...run.request, prompt: run.request.resumeOf ? resumePrompt : run.request.prompt, replacesTurnId: undefined, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)

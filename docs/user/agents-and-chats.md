@@ -4,6 +4,8 @@
 
 A Helios chat is the conversation you see. A participant is an agent in that chat with its own account and native session. Each turn records its model and working folder. The native session is the conversation the provider's CLI opens and resumes. One chat can contain several of these sessions.
 
+Use **New session** to start another chat in the same project while an agent is working. Chats on the same computer and checkout see the same files and edits. The hub allows up to three active or uncertain runs at a time.
+
 ## Switch agents in the same chat
 
 Open the composer model picker and select a different model or account. The left rail shows providers. The right pane lists models under each account on the selected computer. Codex reuses the most recently used compatible thread for that account and computer, including when the folder or reasoning level changes. Each reply shows the model and effort recorded for that turn.
@@ -44,7 +46,7 @@ For the login example, a good first Codex message is “Apply Cursor's fix to to
 | Codex **Build · Auto-review** | On supported runtimes, Codex reviews escalation requests. Cross-computer command approvals still go through Helios. |
 | Codex **Build · Auto (sandboxed)** | Allows workspace edits. Actions requiring escalation are denied without an approval prompt. |
 | Codex **Build · Full access** | Runs with the agent account's file and network access without the workspace sandbox. |
-| Cursor and Antigravity native modes | Use the modes and permissions advertised by the connected CLI. They hold the workspace write lock even when the label describes planning or questions. |
+| Cursor and Antigravity native modes | Use the modes and permissions advertised by the connected CLI. Helios treats them as write-capable for checkout operations, including modes labeled Plan or Ask. |
 | **Reasoning effort** and **Fast** | Appear when supported by the selected model. |
 
 Cursor and Antigravity show provider-supplied labels such as **Plan · Native** when those modes are advertised. When a plan needs a decision, choose **Approve**, **Decline**, or **Cancel** beneath the preview. In Cursor, **Approve** switches the chat to **Agent** and starts implementation as soon as the planning prompt finishes. The same account, computer, and chat carry the work forward. In Codex, **Approve** starts implementation, **Decline** opens a field for requested changes, and **Cancel** dismisses the decision. Composer command feedback appears inline. Pending requests remain in the conversation.
