@@ -27,6 +27,7 @@ import type { StoredRun } from "./orchestrationStore.ts"
 import { ProjectAccess } from "./projectAccess.ts"
 import { ProjectCommandRunner, projectCommandId } from "./projectCommandRunner.ts"
 import { ProjectOperations, projectWritesAllowed } from "./projectOperations.ts"
+import { publishHtmlPath, readHtmlOutput } from "./htmlOutputs.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
 if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--data-dir requires a path")
@@ -148,7 +149,8 @@ const server = createServer(async (request, response) => {
     response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
     response.writeHead(204); response.end(); return
   }
-  const contextRequest = request.method === "POST" && ["/context/read", "/context/team"].includes(request.url ?? "")
+  const publishHtmlRequest = request.method === "POST" && request.url === publishHtmlPath
+  const contextRequest = publishHtmlRequest || (request.method === "POST" && ["/context/read", "/context/team"].includes(request.url ?? ""))
   if (!contextRequest && !timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
   const devicePost = process.env.HELIOS_DEVICE === "1" && request.method === "POST" && request.url?.split("?", 1)[0] !== "/device/shutdown"
   if (devicePost) deviceRequests++
@@ -188,6 +190,9 @@ const server = createServer(async (request, response) => {
         result = patch
       }
     }
+    else if (request.method === "GET" && url.pathname === "/runs/html-output") {
+      result = await readHtmlOutput(store, devices, runtime.recordedRun(url.searchParams.get("runId") ?? ""), url.searchParams.get("publicationId") ?? "")
+    }
     else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
     else if (request.method === "GET" && url.pathname === "/events") {
@@ -197,11 +202,12 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && [publishHtmlPath, "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+      if (url.pathname === publishHtmlPath) runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
-        if (size > (contextRequest ? 16_384 : 32 * 1024 * 1024)) { response.writeHead(413); response.end(); return }
+        if (size > (publishHtmlRequest ? 4 * 1024 * 1024 : contextRequest ? 16_384 : 32 * 1024 * 1024)) { response.writeHead(413); response.end(); return }
         chunks.push(Buffer.from(chunk))
       }
       const body = Buffer.concat(chunks)
@@ -303,6 +309,10 @@ const server = createServer(async (request, response) => {
             result = hosts.remove(input.id); github.remove(input.id); break
           case "/delegations": result = delegations.start(input); break
           case "/delegations/action": result = await delegations.action(input.id, input.action); break
+          case publishHtmlPath: {
+            result = runtime.publishHtml((request.headers.authorization ?? "").replace(/^Bearer /, ""), input)
+            break
+          }
           case "/context/team": {
             const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
             result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "team", input) : await coordinationTool(caller, input)

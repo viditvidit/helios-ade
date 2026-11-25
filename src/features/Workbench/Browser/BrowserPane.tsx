@@ -1,6 +1,7 @@
 import { useWorkspaceAccess } from "@/features/Hub"
 import { resolveBrowserAddress } from "./browserAddress"
 import { usePreferences } from "@/shared/PreferencesProvider"
+import { nativeViewOverlays } from "@/shared/nativeView"
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Globe02Icon, ReloadIcon } from "@hugeicons/core-free-icons"
@@ -47,10 +48,8 @@ export function discardBrowser(tabId: string) {
   return closeBrowser(tabId)
 }
 
-const overlaySelector = 'dialog[open], [data-slot="dialog-overlay"], [data-slot="select-content"], [data-slot="thread-menu"], [data-slot="workspace-menu"], [data-separator="active"]'
-
 function paneBounds(element: HTMLElement): Bounds | null {
-  if (document.hidden || document.querySelector(overlaySelector)) return null
+  if (document.hidden || document.querySelector(nativeViewOverlays)) return null
   const area = element.getBoundingClientRect()
   const page = element.closest('[data-slot="workbench-view"]')?.getBoundingClientRect()
   const header = element.closest('[data-slot="workbench"]')?.querySelector('[data-slot="workbench-header"]')?.getBoundingClientRect()
@@ -131,7 +130,7 @@ function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: Browser
     let loaded = ""
     let failed = ""
     let geometry = ""
-    let modal = Boolean(document.querySelector(overlaySelector))
+    let modal = Boolean(document.querySelector(nativeViewOverlays))
     let unlistenPage: (() => void) | undefined
     void listen<[string, BrowserPage]>("browser-page", ({ payload: [id, page] }) => {
       if (!stopped && id === tabId) savePage.current(page)
@@ -210,7 +209,7 @@ function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: Browser
     size.observe(element)
     // Native views paint above the renderer. Hide them when a DOM dialog opens.
     const dialogs = new MutationObserver(() => {
-      const next = Boolean(document.querySelector(overlaySelector))
+      const next = Boolean(document.querySelector(nativeViewOverlays))
       if (next !== modal) { modal = next; schedule() }
     })
     dialogs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-state", "data-separator"] })

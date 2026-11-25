@@ -1,4 +1,5 @@
 mod browser;
+mod html_output;
 mod managed_hub;
 mod project;
 mod terminal;
@@ -39,13 +40,19 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let builder = builder
         .menu(workspace_menu::menu)
-        .on_menu_event(workspace_menu::on_event);
+        .on_menu_event(workspace_menu::on_event)
+        .on_page_load(|view, payload| {
+            if view.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                let _ = view.with_webview(|_| html_output::reset());
+            }
+        });
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(terminal::Terminals::default())
         .manage(managed_hub::ManagedHub::default())
         .invoke_handler(tauri::generate_handler![
             browser::browser_control,
+            html_output::html_output_control,
             browser::open_codex_thread,
             browser::open_external_url,
             dev_hub_token,

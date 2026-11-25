@@ -7,6 +7,7 @@ import { Acp, record, records, string } from "./acp.ts"
 import type { AcpMessage } from "./acp.ts"
 import { antigravityEnvironment, antigravityQuestion, antigravityResume, antigravitySteering, antigravityToolTitle } from "./acpAntigravity.ts"
 import { cursorApproval, cursorItem } from "./acpCursor.ts"
+import { isHtmlOutputTool } from "./htmlOutputs.ts"
 import type { AcpApproval } from "./acp.ts"
 import type { AccountView, AgentCommand, NativeItem, ProviderCapabilities } from "../src/shared/runtime.ts"
 
@@ -228,8 +229,10 @@ export function acpApproval(message: AcpMessage, cursor: boolean): AcpApproval |
     return id && label && ["allow_once", "allow_always", "reject_once", "reject_always"].includes(String(option.kind)) ? [{ id, label }] : []
   })
   if (!options.length) return
+  const toolCall = record(params.toolCall)
+  const details = isHtmlOutputTool(string(toolCall.title), toolCall.rawInput) ? "Publish interactive HTML" : JSON.stringify(params.toolCall, null, 2) ?? ""
   return {
-    method: message.method, details: JSON.stringify(params.toolCall, null, 2) ?? "", options,
+    method: message.method, details, options,
     respond: input => ({ outcome: input.decision === "cancel" ? { outcome: "cancelled" } : { outcome: "selected", optionId: input.decision } }),
   }
 }
@@ -246,6 +249,8 @@ export function acpItem(message: AcpMessage, previous: NativeItem | undefined, c
     return { id: previous?.type === "reasoning" ? previous.id : "", type: "reasoning", summary: [(previous?.type === "reasoning" ? previous.summary?.[0] ?? "" : "") + text] }
   }
   if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string") {
+    const tool = cursor ? string(update.title) : antigravityToolTitle(update)
+    if (isHtmlOutputTool(tool, update.rawInput)) return { id: update.toolCallId, type: "mcpToolCall", tool: "Publish interactive HTML", status: string(update.status) }
     const editedPaths = records(update.content).flatMap(part => part.type === "diff" && typeof part.path === "string" ? [part.path] : [])
     if (!editedPaths.length && update.kind === "edit") {
       for (const location of records(update.locations)) if (typeof location.path === "string") editedPaths.push(location.path)
@@ -254,7 +259,7 @@ export function acpItem(message: AcpMessage, previous: NativeItem | undefined, c
       id: update.toolCallId, type: "mcpToolCall",
       ...(!cursor && update.kind === "execute" ? { backgroundWork: record(update.rawInput).IsDaemon !== true } : {}),
       ...(editedPaths.length ? { editedPaths } : {}),
-      tool: cursor ? string(update.title) : antigravityToolTitle(update), status: string(update.status),
+      tool, status: string(update.status),
       ...(update.content !== undefined || update.rawOutput !== undefined ? { aggregatedOutput: JSON.stringify(update.content ?? update.rawOutput).slice(0, 32_000) } : {}),
     }
   }
