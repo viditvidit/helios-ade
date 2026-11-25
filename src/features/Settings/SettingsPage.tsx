@@ -19,6 +19,7 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { resolveBrowserAddress } from "@/features/Workbench"
 import { usePreferences } from "@/shared/PreferencesProvider"
+import { gitHubInboxViews } from "@/shared/github"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { SettingRow } from "./components/SettingRow"
 import { UsagePage } from "@/features/Usage"
@@ -195,6 +196,23 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                   <Switch id="preference-restore" checked={prefs.browserRemember} onCheckedChange={(browserRemember) => update({ browserRemember })} />
                 </SettingRow>
                 <BrowserHomeField key={prefs.browserHome} browserHome={prefs.browserHome} save={(browserHome) => update({ browserHome })} />
+              </FieldGroup>}
+              {id === "git" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
+                <SettingRow id="preference-pull-request-view" title="Pull request view" description="Choose how the Code review sidebar groups pull requests.">
+                  <PreferenceSelect id="preference-pull-request-view" value={prefs.pullRequestView}
+                    options={gitHubInboxViews.map(view => [view.value, view.label] as const)} onChange={pullRequestView => update({ pullRequestView })} />
+                </SettingRow>
+                <SettingRow id="preference-pr-worktree" title="New worktree for PR chats" description="Preselect a new worktree when you choose Work on PR.">
+                  <Switch id="preference-pr-worktree" checked={prefs.gitWorktreeForPullRequests} onCheckedChange={gitWorktreeForPullRequests => update({ gitWorktreeForPullRequests })} />
+                </SettingRow>
+                <SettingRow id="preference-pr-draft" title="Create pull requests as drafts" description="Preselect Create as draft when opening a pull request.">
+                  <Switch id="preference-pr-draft" checked={prefs.gitDraftPullRequests} onCheckedChange={gitDraftPullRequests => update({ gitDraftPullRequests })} />
+                </SettingRow>
+                <SettingRow id="preference-pr-merge" title="Preferred merge method" description="Preselect this method when the repository allows it.">
+                  <PreferenceSelect id="preference-pr-merge" value={prefs.gitMergeMethod}
+                    options={[["default", "First allowed"], ["merge", "Merge commit"], ["squash", "Squash and merge"], ["rebase", "Rebase and merge"]]}
+                    onChange={gitMergeMethod => update({ gitMergeMethod })} />
+                </SettingRow>
               </FieldGroup>}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-shortcuts">
                 <h3 id="settings-shortcuts" className="font-medium">Shortcuts</h3>

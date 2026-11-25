@@ -8,6 +8,8 @@ Project-specific views live in [Projects](Projects), with shared settings rows a
 
 **General → Follow-ups during a run** defaults to Queue. Enter and the send button use this preference, with Queue available when the turn cannot accept steering. Command+Enter on macOS or Ctrl+Enter elsewhere selects the opposite action. **Send prompt with** controls the idle composer shortcut.
 
+**Git** stores the desktop’s [pull request inbox view](../GitHub/README.md) and defaults for new PR worktrees, draft publication, and merge method. **Review status** is the initial view. The worktree, draft, and merge controls can be changed for each action.
+
 **Updates** checks managed software when opened and uses one divider per row boundary. Devices shows runtime availability, and Agents links to Updates for installations. A blocked device update offers **Stop processes and update…** with the computer name and consequences. Confirming requests termination of Helios terminal jobs and active agent runs on that computer before the installer rechecks its blockers. The desktop and hub use the local build.
 
 **Usage** opens the [agent usage page](../Usage/README.md) with the hub client’s cached quota data. The refresh icon checks all accounts on demand.

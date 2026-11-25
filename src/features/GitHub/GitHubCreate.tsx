@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { WebLink } from "@/components/WebLink"
+import { usePreferences } from "@/shared/PreferencesProvider"
 import type { GitHubContext, GitHubLink, GitHubRow, GitHubScope, GitHubTarget } from "@/shared/github"
 import { GitHubErrorMessage, GitHubInput, GitHubSelect, GitHubText } from "./GitHubControls"
 import { callGitHub, useGitHubRead, type GitHubGateway } from "./githubClient"
@@ -14,7 +15,8 @@ export function GitHubCreate({ gateway, scope, target, context, issue, push, lin
 }) {
   const [title, setTitle] = useState(() => issue?.title.slice(0, 256) ?? context.branch?.split("/").at(-1)?.replaceAll("-", " ") ?? "")
   const [body, setBody] = useState(() => issue ? `Closes #${issue.number}` : "")
-  const [draft, setDraft] = useState(false)
+  const { preferences } = usePreferences()
+  const [draft, setDraft] = useState(preferences.gitDraftPullRequests)
   const [message, setMessage] = useState("")
   const [error, setError] = useState("")
   const [base, setBase] = useState<string>()

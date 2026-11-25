@@ -1,159 +1,139 @@
-import { useMemo, useState } from "react"
+import { useEffect, useState } from "react"
+import { ArrowLeft01Icon, FilterHorizontalIcon, Search01Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Icon } from "@/components/ui/icon"
+import { usePreferences } from "@/shared/PreferencesProvider"
 import { WebLink } from "@/components/WebLink"
-import { gitHubItemUrl, sameGitHubItem, type GitHubContext, type GitHubFilter, type GitHubItem, type GitHubKind, type GitHubLink, type GitHubPage, type GitHubRow, type GitHubScope, type GitHubTarget } from "@/shared/github"
+import { gitHubItemFromUrl, gitHubItemUrl, type GitHubContext, type GitHubFilter, type GitHubItem, type GitHubKind, type GitHubLink, type GitHubTarget } from "@/shared/github"
 import type { GitHubLocation } from "./githubNavigation"
-import { GitHubErrorMessage, GitHubInput, GitHubPages, GitHubSelect, GitHubStatus } from "./GitHubControls"
+import { GitHubErrorMessage, GitHubPages } from "./GitHubControls"
 import { GitHubCreate, type PushGitHubBranch } from "./GitHubCreate"
 import { GitHubDetail, type GitHubItemActions } from "./GitHubDetail"
+import { GitHubInbox } from "./GitHubInbox"
+import { GitHubInboxSettings } from "./GitHubInboxSettings"
 import { GitHubWatch } from "./GitHubWatch"
-import { localGitHubState, saveGitHubState, useGitHubRead, type GitHubGateway } from "./githubClient"
+import { sameCheckout, useGitHubInbox, type GitHubCheckoutChoice } from "./githubInboxData"
+import { useGitHubRead, type GitHubGateway } from "./githubClient"
 
-export type GitHubCheckoutChoice = GitHubTarget & { label: string }
-const checkoutKey = ({ hostId, directory }: GitHubTarget) => JSON.stringify([hostId, directory])
 const initialFilter: GitHubFilter = { query: "", state: "open", involvement: "all", sort: "updated" }
-type SavedView = { id: string; name: string; checkout: string; remote: string; filter: GitHubFilter }
 
-function Inbox({ kind, gateway, target, scope, filter, setFilter, selected, open, revision }: {
-  kind: GitHubKind; gateway: GitHubGateway; target: GitHubTarget; scope: GitHubScope; filter: GitHubFilter; setFilter: (filter: GitHubFilter) => void
-  selected?: GitHubItem; open: (item: GitHubItem) => void; revision: number
-}) {
-  const [page, setPage] = useState(1)
-  const [query, setQuery] = useState(filter.query)
-  const list = useGitHubRead<GitHubPage<GitHubRow>>(gateway, { target, scope, action: { kind: "search", item: kind, filter, page } }, revision)
-  function change(next: Partial<GitHubFilter>) { setPage(1); setFilter({ ...filter, ...next }) }
-  return <section aria-label={kind === "issue" ? "Issues" : "Pull requests"} className="flex min-h-0 min-w-0 flex-col">
-    <div className="space-y-2 border-b p-3">
-      <form className="flex items-end gap-2" onSubmit={event => { event.preventDefault(); change({ query }) }}>
-        <GitHubInput className="flex-1" label={kind === "issue" ? "Search issues" : "Search pull requests"} value={query} maxLength={300} onChange={event => setQuery(event.target.value)} />
-        <Button type="submit" size="sm" variant="outline">Search</Button>
-      </form>
-      <div className="grid grid-cols-2 gap-2">
-        <GitHubSelect label="State" value={filter.state} onChange={event => change({ state: event.target.value as GitHubFilter["state"] })}>
-          <option value="open">Open</option><option value="closed">Closed</option><option value="all">All</option>
-        </GitHubSelect>
-        <GitHubSelect label="Involvement" value={filter.involvement} onChange={event => change({ involvement: event.target.value as GitHubFilter["involvement"] })}>
-          <option value="all">Everyone</option><option value="mine">{kind === "issue" ? "Opened by me" : "My PRs"}</option>
-          {kind === "issue" ? <option value="assigned">Assigned to me</option> : <option value="reviewing">Review requested</option>}
-        </GitHubSelect>
-        <GitHubSelect label="Sort" value={filter.sort} onChange={event => change({ sort: event.target.value as GitHubFilter["sort"] })}>
-          <option value="updated">Recently updated</option><option value="created">Recently created</option>
-        </GitHubSelect>
-      </div>
-    </div>
-    <div className="min-h-0 flex-1 overflow-auto p-2">
-      <GitHubErrorMessage>{list.issue?.message}</GitHubErrorMessage>
-      {list.loading && <p role="status" className="p-2 text-sm text-muted-foreground">Loading from GitHub…</p>}
-      {list.value?.rows.length === 0 && <p className="p-2 text-sm text-muted-foreground">No matches for these filters.</p>}
-      <ul className="space-y-1">{list.value?.rows.map(row => <li key={`${row.repo}:${row.number}`}>
-        <button type="button" data-active={selected ? sameGitHubItem(selected, row) : undefined} onClick={() => open(row)}
-          className="block w-full space-y-1 rounded-md px-2 py-2 text-start hover:bg-muted data-[active=true]:bg-accent">
-          <span className="flex min-w-0 items-start gap-2"><span className="min-w-0 flex-1 wrap-anywhere text-sm font-medium">{row.title}</span><GitHubStatus item={row} /></span>
-          <span className="block text-xs text-muted-foreground">#{row.number} · @{row.author}</span>
-        </button>
-      </li>)}</ul>
-    </div>
-    <div className="border-t p-2"><GitHubPages page={page} more={Boolean(list.value?.more)} loading={list.loading} setPage={setPage} /></div>
-  </section>
-}
-
-export default function GitHubWorkspace({ gateway, location, choices, actions, linked, push, close }: {
-  gateway: GitHubGateway; location: GitHubLocation; choices: GitHubCheckoutChoice[]
-  actions: GitHubItemActions; linked?: GitHubLink[]; push?: PushGitHubBranch; close: () => void
+export default function GitHubWorkspace({ gateway, location, choices, actionsFor, push, openSettings }: {
+  gateway: GitHubGateway; location: GitHubLocation; choices: GitHubCheckoutChoice[]; push?: PushGitHubBranch; openSettings: () => void
+  actionsFor: (target: GitHubTarget) => { actions: GitHubItemActions; linked?: GitHubLink[]; linkedChatTitle?: string }
 }) {
   const [kind, setKind] = useState(location.kind)
-  const [item, setItem] = useState(location.item)
+  const [selected, setSelected] = useState<{ item: GitHubItem; target?: GitHubTarget } | undefined>(() => location.item && { item: location.item, target: location.target })
   const [creating, setCreating] = useState(Boolean(location.create))
-  const [checkout, setCheckout] = useState(() => location.target ? checkoutKey(location.target) : choices[0] ? checkoutKey(choices[0]) : "")
   const [remote, setRemote] = useState<string>()
+  const [project, setProject] = useState("")
   const [revision, setRevision] = useState(0)
   const [filter, setFilter] = useState(initialFilter)
-  const [viewName, setViewName] = useState("")
-  const [viewId, setViewId] = useState("")
-  const [views, setViews] = useState<Record<GitHubKind, SavedView[]>>(() => localGitHubState(`helios.github.views.${choices[0]?.projectId}`, { issue: [], pull: [] }))
-  const [viewError, setViewError] = useState("")
-  const [inboxVersion, setInboxVersion] = useState(0)
-  const choice = choices.find(choice => checkoutKey(choice) === checkout)
-  const target = useMemo(() => choice && location.target && checkoutKey(location.target) === checkoutKey(choice) ? location.target : choice,
-    [choice, location.target])
-  const context = useGitHubRead<GitHubContext>(gateway, target ? { target, action: { kind: "context" } } : undefined, revision)
-  const remotes = context.value?.remotes ?? []
-  const selectedRemote = remotes.find(value => value.name === remote) ?? (item && remotes.find(value => value.repo === item.repo)) ?? remotes.find(value => value.name === "origin") ?? remotes[0]
-  const scope = selectedRemote && context.value && { remote: selectedRemote.name, repo: selectedRemote.repo, accountId: context.value.account.id }
+  const [page, setPage] = useState(1)
+  const [query, setQuery] = useState("")
+  const [showReader, setShowReader] = useState(Boolean(location.item || location.create))
+  const { preferences } = usePreferences()
+  const inbox = useGitHubInbox(gateway, project ? choices.filter(choice => choice.projectId === project) : choices, kind, filter, page, revision)
+  const item = selected?.item
+  const explicit = creating ? location.target : selected?.target
+  const knownRoute = item && inbox.routes.find(route => route.scope.repo === item.repo && (!explicit || sameCheckout(route.target, explicit)))
+  const target = explicit ?? knownRoute?.target
+  const context = useGitHubRead<GitHubContext>(gateway, target && !knownRoute ? { target, action: { kind: "context" } } : undefined, revision)
+  const activeContext = knownRoute?.context ?? context.value
+  const selectedRemote = knownRoute ? activeContext?.remotes.find(option => option.name === knownRoute.scope.remote) :
+    activeContext?.remotes.find(option => creating ? option.name === remote : option.repo === item?.repo) ??
+      (creating ? activeContext?.remotes.find(option => option.name === "origin") ?? activeContext?.remotes[0] : undefined)
+  const scope = selectedRemote && activeContext && { remote: selectedRemote.name, repo: selectedRemote.repo, accountId: activeContext.account.id }
+  const chat = target && actionsFor(target)
+  const scoped = target && scope ? JSON.stringify([target.projectId, target.hostId, target.directory, scope.remote, scope.accountId]) : ""
   const refresh = () => setRevision(value => value + 1)
-  const title = kind === "issue" ? "Issues" : "Pull requests"
-  function open(next: GitHubItem) { setItem(next); setKind(next.kind); setCreating(false); setRemote(remotes.find(value => value.repo === next.repo)?.name) }
-  function changeKind(value: GitHubKind) {
-    setKind(value); setItem(undefined); setCreating(false); setViewId(""); setViewName(""); setFilter(initialFilter)
+  const first = inbox.rows[0]
+  useEffect(() => {
+    if (!selected && !creating && first) setSelected({ item: first, target: first.route.target })
+  }, [selected, creating, first])
+
+  function applyFilters(next: GitHubFilter, nextProject = project) {
+    setPage(1); setFilter(next); setQuery(next.query)
+    if (nextProject !== project) { setProject(nextProject); setSelected(undefined); setShowReader(false) }
   }
-  function updateViews(next: SavedView[]) {
-    const updated = { ...views, [kind]: next }
-    try { saveGitHubState(`helios.github.views.${choices[0]?.projectId}`, updated); setViews(updated); setViewError("") }
-    catch { setViewError("Could not save the view on this desktop.") }
+  function changeKind(next: GitHubKind) {
+    setKind(next); setSelected(undefined); setCreating(false); setShowReader(false); applyFilters(initialFilter)
   }
-  function saveView() {
-    if (!viewName.trim() || !scope) return
-    const view = { id: viewId || crypto.randomUUID(), name: viewName.trim(), checkout, remote: scope.remote, filter }
-    updateViews([...views[kind].filter(old => old.id !== view.id), view]); setViewId(view.id)
+  function open(next: GitHubItem, route?: GitHubTarget) {
+    if (next.kind !== kind) changeKind(next.kind)
+    setSelected({ item: next, target: route }); setShowReader(true); setCreating(false)
   }
-  function loadView(id: string) {
-    setViewId(id)
-    const view = views[kind].find(value => value.id === id)
-    setViewName(view?.name ?? "")
-    if (!view) return
-    setCheckout(view.checkout); setRemote(view.remote); setFilter(view.filter); setItem(undefined); setInboxVersion(value => value + 1)
-  }
-  const scoped = target && scope ? JSON.stringify([target.hostId, target.directory, scope.remote, scope.accountId]) : ""
-  return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="GitHub workspace">
-    <header className="space-y-3 border-b bg-card/50 p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="me-2 text-base font-semibold">{title}</h1>
-        <Button size="xs" variant={kind === "issue" ? "secondary" : "ghost"} onClick={() => changeKind("issue")}>Issues</Button>
-        <Button size="xs" variant={kind === "pull" ? "secondary" : "ghost"} onClick={() => changeKind("pull")}>Pull requests</Button>
-        <Button className="ms-auto" size="xs" variant="outline" onClick={close}>Back to chat</Button>
-      </div>
-      <div className="flex flex-wrap items-end gap-2">
-        <GitHubSelect label="Computer and checkout" className="max-w-full flex-1" value={checkout} onChange={event => { setCheckout(event.target.value); setRemote(undefined) }}>
-          {!choice && <option value={checkout}>Choose a checkout</option>}
-          {choices.map(choice => <option key={checkoutKey(choice)} value={checkoutKey(choice)}>{choice.label}</option>)}
-        </GitHubSelect>
-        {selectedRemote && <GitHubSelect label="Repository" className="max-w-full flex-1" value={selectedRemote.name} onChange={event => { setRemote(event.target.value); setItem(undefined) }}>
-          {remotes.map(value => <option key={value.name} value={value.name}>{value.repo} · {value.name}</option>)}
-        </GitHubSelect>}
-        {context.value && <span className="shrink-0 pb-2 text-xs text-muted-foreground">GitHub · @{context.value.account.login}</span>}
-        <Button size="xs" variant="ghost" disabled={context.loading || !target} onClick={refresh}>Refresh</Button>
-      </div>
-      {scope && !creating && <div className="flex flex-wrap items-end gap-2">
-        <GitHubSelect label="Saved views" value={viewId} onChange={event => loadView(event.target.value)}>
-          <option value="">Current filters</option>{views[kind].map(view => <option key={view.id} value={view.id}>{view.name}</option>)}
-        </GitHubSelect>
-        <GitHubInput label="View name" value={viewName} maxLength={80} onChange={event => setViewName(event.target.value)} />
-        <Button size="xs" variant="outline" disabled={!viewName.trim()} onClick={saveView}>{viewId ? "Update view" : "Save view"}</Button>
-        {viewId && <Button size="xs" variant="ghost" onClick={() => { updateViews(views[kind].filter(view => view.id !== viewId)); setViewId(""); setViewName("") }}>Delete view</Button>}
-        <GitHubErrorMessage>{viewError}</GitHubErrorMessage>
-      </div>}
-    </header>
-    {context.issue && <div className="space-y-2 p-4"><GitHubErrorMessage>{context.issue.message}</GitHubErrorMessage>
-      {item && <WebLink href={gitHubItemUrl(item)} external>Open on GitHub</WebLink>}
-      {target && item?.kind === "pull" && actions.watch && <GitHubWatch control={actions.watch} target={target} repo={item.repo} number={item.number} open={false} />}
-    </div>}
-    {context.loading && <p role="status" className="p-4 text-sm text-muted-foreground">Checking GitHub access…</p>}
-    {!target && <p className="p-4 text-sm text-muted-foreground">Open a project with a GitHub checkout.</p>}
-    {target && scope && context.value && !context.issue && (creating
-      ? <div className="min-h-0 flex-1 overflow-auto"><GitHubCreate key={scoped} gateway={gateway} target={target} scope={scope} context={context.value}
-        issue={linked?.find(item => item.kind === "issue" && item.repo === scope.repo)} push={push} link={actions.link} open={open} reload={refresh} /></div>
-      : <div className="grid min-h-0 flex-1 grid-cols-[minmax(210px,1fr)_minmax(0,2fr)] overflow-hidden max-[700px]:grid-cols-1 max-[700px]:grid-rows-[minmax(190px,1fr)_minmax(0,2fr)]">
-        <div className="flex min-h-0 min-w-0 flex-col border-e max-[700px]:border-b max-[700px]:border-e-0">
-          <Inbox key={`${kind}:${scoped}:${inboxVersion}`} kind={kind} gateway={gateway} target={target} scope={scope} filter={filter} setFilter={setFilter} selected={item} open={open} revision={revision} />
+
+  return <div className="@container relative flex min-h-0 min-w-0 flex-1 overflow-hidden" aria-label="GitHub">
+    <aside aria-label={kind === "issue" ? "Issues" : "Pull requests"}
+      className={`relative flex min-h-0 w-71 shrink-0 flex-col border-e bg-sidebar @max-[680px]:w-full @max-[680px]:border-0 ${showReader ? "@max-[680px]:hidden" : ""}`}>
+      <header className="space-y-2 px-3 pt-3 pb-2">
+        <div className="flex min-h-8 items-center gap-1">
+          <h1 className="me-auto text-base font-semibold">{kind === "issue" ? "Issues" : "Code review"}</h1>
+          <Button size="xs" variant="ghost" onClick={() => changeKind(kind === "pull" ? "issue" : "pull")}>{kind === "pull" ? "Issues" : "Pull requests"}</Button>
+          <GitHubInboxSettings key={kind} kind={kind} filter={filter} project={project} choices={choices} apply={applyFilters} openSettings={openSettings}
+            createRemote={creating && activeContext ? { value: selectedRemote?.name, options: activeContext.remotes, set: setRemote } : undefined}>
+            <Button size="icon-xs" variant="ghost" aria-label="Inbox settings" title="Inbox settings"><Icon icon={FilterHorizontalIcon} /></Button>
+          </GitHubInboxSettings>
         </div>
-        <div className="min-h-0 min-w-0 overflow-auto">{item ? item.repo === scope.repo
-          ? <GitHubDetail key={`${scoped}:${item.kind}:${item.number}:${item.anchor ?? ""}`} gateway={gateway} target={target} scope={scope} item={item} actions={{ ...actions,
-            work: (link, detail, scope, options) => {
-              if (detail.pull && !options.worktree && !options.line && context.value?.head !== detail.pull.head) throw new Error("Choose New worktree or check out the pull request’s displayed head first.")
-              actions.work(link, detail, scope, options)
-            } }} select={open} refreshList={refresh} />
-          : <div className="space-y-2 p-4 text-sm text-muted-foreground"><p>Choose a checkout with the {item.repo} remote to open this item here.</p><WebLink href={gitHubItemUrl(item)} external>Open on GitHub</WebLink></div>
-          : <p className="p-5 text-sm text-muted-foreground">Select {kind === "issue" ? "an issue" : "a pull request"}.</p>}</div>
-      </div>)}
+        <form className="relative" role="search" onSubmit={event => {
+          event.preventDefault()
+          const link = gitHubItemFromUrl(query.trim())
+          if (link) { applyFilters({ ...(link.kind === kind ? filter : initialFilter), query: "" }, ""); open(link) }
+          else applyFilters({ ...filter, query })
+        }}>
+          <Icon icon={Search01Icon} className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" size={14} />
+          <Input type="search" className="h-9 bg-muted/60 ps-8 text-sm" autoCapitalize="none" spellCheck={false}
+            aria-label={kind === "issue" ? "Search issues or paste a link" : "Search pull requests or paste a link"}
+            placeholder={kind === "issue" ? "Search or paste an issue link" : "Search or paste a PR link"}
+            value={query} maxLength={300} onChange={event => { setQuery(event.target.value); if (!event.target.value && filter.query) applyFilters({ ...filter, query: "" }) }} />
+        </form>
+      </header>
+      <div className="min-h-0 flex-1 overflow-auto px-3">
+        {creating && <Button variant="outline" size="sm" className="mb-2 hidden @max-[680px]:inline-flex" onClick={() => setShowReader(true)}>Return to new pull request</Button>}
+        {inbox.loading && choices.length > 0 && <p role="status" className="py-2 text-xs text-muted-foreground">Loading from GitHub…</p>}
+        {!choices.length ? <p className="py-2 text-sm text-muted-foreground">Add a project with a GitHub checkout.</p> :
+          !inbox.loading && !inbox.rows.length && (!inbox.failures.length || inbox.loaded > 0) &&
+            <p className="py-2 text-sm text-muted-foreground">{inbox.loaded ? "No matches for these filters." : "No GitHub repositories found."}</p>}
+        {!!inbox.rows.length && <GitHubInbox rows={inbox.rows} kind={kind} sort={filter.sort} view={preferences.pullRequestView}
+          selected={item} open={row => open(row, row.route.target)} />}
+        {!!inbox.failures.length && <details open={inbox.rows.length ? undefined : true} className="mt-2 rounded-lg border px-2.5 py-2 text-xs text-muted-foreground">
+          <summary className="cursor-pointer">{inbox.loaded ? "Some GitHub sources couldn’t load" : "Couldn’t load GitHub sources"}</summary>
+          <ul className="mt-2 space-y-2.5">{inbox.failures.map(({ source, message }, index) => <li key={`${source}:${index}`} className="wrap-anywhere">
+            <p className="font-medium text-foreground">{source}</p><p className="mt-0.5">{message}</p>
+          </li>)}</ul>
+          <Button variant="ghost" size="xs" className="mt-1 -ms-2" disabled={inbox.refreshing} onClick={refresh}>Retry</Button>
+        </details>}
+      </div>
+      <footer className="space-y-2 border-t px-3 py-2">
+        <GitHubPages page={page} more={Boolean(inbox.more)} loading={inbox.loading} setPage={setPage} />
+        <p className="truncate text-xs text-muted-foreground">{project ? choices.find(choice => choice.projectId === project)?.project : "All projects"}</p>
+      </footer>
+    </aside>
+    <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${!showReader ? "@max-[680px]:hidden" : ""}`}>
+      <Button size="sm" variant="ghost" className="m-2 hidden self-start @max-[680px]:inline-flex" onClick={() => setShowReader(false)}>
+        <Icon icon={ArrowLeft01Icon} />{kind === "pull" ? "Pull requests" : "Issues"}
+      </Button>
+      {target && scope && activeContext && chat && creating ? <div className="min-h-0 flex-1 overflow-auto">
+        <GitHubCreate key={scoped} gateway={gateway} target={target} scope={scope} context={activeContext}
+          issue={chat.linked?.find(link => link.kind === "issue" && link.repo === scope.repo)} push={push}
+          link={chat.actions.link} open={next => open(next, target)} reload={refresh} />
+      </div> : item && target && scope && chat ? <GitHubDetail key={`${scoped}:${item.kind}:${item.number}:${item.anchor ?? ""}`}
+        gateway={gateway} target={target} scope={scope} item={item}
+        linkedChatTitle={chat.linked?.some(link => link.kind === item.kind && link.repo === item.repo && link.number === item.number) ? chat.linkedChatTitle : undefined}
+        actions={{ ...chat.actions, work: (link, detail, scope, options) => {
+          if (detail.pull && !options.worktree && !options.line && !options.ask && activeContext?.head !== detail.pull.head) throw new Error("Choose New worktree or check out the pull request’s displayed head first.")
+          chat.actions.work(link, detail, scope, options)
+        } }} select={next => open(next, target)} refreshList={refresh} /> :
+        context.loading || (item && inbox.loading) ? <p role="status" className="p-4 text-sm text-muted-foreground">Checking GitHub access…</p> :
+        item || creating ? <div className="space-y-2 p-5 text-sm text-muted-foreground">
+          <GitHubErrorMessage>{context.issue?.message}</GitHubErrorMessage>
+          {!context.issue && <p>{item ? `No connected checkout has the ${item.repo} remote.` : "Choose a checkout with a GitHub remote to create a pull request."}</p>}
+          {context.issue && <Button variant="ghost" size="sm" onClick={refresh}>Retry</Button>}
+          {item && <WebLink href={gitHubItemUrl(item)} external>Open on GitHub</WebLink>}
+          {target && item?.kind === "pull" && chat?.actions.watch && <GitHubWatch control={chat.actions.watch} target={target}
+            repo={item.repo} number={item.number} open={false} />}
+        </div> : <p className="m-auto p-5 text-sm text-muted-foreground">Select {kind === "issue" ? "an issue" : "a pull request"}.</p>}
+    </div>
   </div>
 }

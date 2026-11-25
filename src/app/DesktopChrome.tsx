@@ -21,6 +21,7 @@ type TitlebarProps = {
   processing: boolean
   loading: boolean
   sidebar: boolean
+  reviewingGitHub?: boolean
   nativeOverlay: boolean
   sidePane: boolean
   sideChats: Session[]
@@ -30,9 +31,13 @@ type TitlebarProps = {
   sidePaneToggleRef: Ref<HTMLButtonElement>
 }
 
-export function Titlebar({ newSession, project, session, trees, processing, loading, sidebar, nativeOverlay, sidePane, sideChats, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef }: TitlebarProps) {
+export function Titlebar({ newSession, project, session, trees, processing, loading, sidebar, reviewingGitHub, nativeOverlay, sidePane, sideChats, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef }: TitlebarProps) {
   const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
   const title = chat?.title ?? (session ? "New session" : project ? "Sessions" : "Workspace")
+
+  if (reviewingGitHub) return <TitleBar nativeOverlay={nativeOverlay} start={<span className="font-medium">GitHub</span>}>
+    <TitlebarBrand nativeOverlay={nativeOverlay} loading={loading || processing} />
+  </TitleBar>
 
   return <TitleBar nativeOverlay={nativeOverlay} start={<>
       <IconButton className="shrink-0 rounded-md" label={sidebar ? "Hide project sidebar" : "Show project sidebar"} onClick={toggleSidebar}>
