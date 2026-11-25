@@ -55,6 +55,8 @@ Type `@` to find project files, folders, and other computers. Type `/` at the st
 
 ## Send a follow-up while work runs
 
+Use the pause button to interrupt a response. With an empty composer, select the play icon to continue beneath the original prompt. Type a follow-up to bring back the send arrow.
+
 Send a message while a turn is running to queue it for that turn’s participant, model, computer, and checkout. The message appears above the composer with edit and delete actions. The hub sends queued messages in order after successful work, even if you reload the desktop. When Antigravity advertises live steering, **Send live** delivers text to the current run.
 
 For example, while an agent repairs login, queue “Summarize the files you changed and any remaining edge cases.” If you choose **Stop**, the follow-up becomes **Held**. Use **Resume** when you are ready to send it to its saved target, or use the delete icon to remove it. Failed and uncertain turns can also leave a follow-up held. A model selected later in the composer does not change a queued message's target. [Run recovery](../operations/hub-and-recovery.md#recover-a-run)

@@ -48,7 +48,10 @@ function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
 }
 
+const resumePrompt = "Continue the interrupted response from where you left off."
+
 function providerPrompt(run: StoredRun) {
+  if (run.request.resumeOf) return resumePrompt
   return run.turn.continuationOf ? `Helios delegation continuation:\n${run.request.prompt}`
     : (run.context?.text ? "Current user message:\n" : "") + agentProjectPrompt(run.request.prompt)
 }
@@ -738,13 +741,18 @@ export class Runtime {
   } = {}) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
     if (input.attachments !== undefined) validateChatAttachments(input.attachments)
-    if (!input.prompt.trim() && !input.attachments?.length) throw new Error("Enter a prompt or attach a file")
+    const resumeOf = input.resumeOf
+    if (!input.prompt.trim() && !input.attachments?.length && resumeOf === undefined) throw new Error("Enter a prompt or attach a file")
     if (input.permission !== undefined && (!codexPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid Codex permission")
     if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
     if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
     if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) throw new Error("Invalid project folder")
     const operation = input.operation
     if (operation !== undefined && (!operation || !["compact", "review", "goal"].includes(operation.kind))) throw new Error("Invalid chat command")
+    if (resumeOf !== undefined && (typeof resumeOf !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(resumeOf) ||
+      input.replacesTurnId !== undefined || operation || input.attachments?.length || (deviceChat ? continuationOf !== resumeOf : input.prompt !== ""))) {
+      throw new Error("Invalid continuation request")
+    }
     if (input.attachments?.length && (operation)) throw new Error("Send attachments in a regular message")
     if (operation?.kind === "goal" && input.prompt.length > 4000) throw new Error("Keep the goal within 4,000 characters")
     if (operation?.kind === "review" && operation.baseBranch !== undefined && (typeof operation.baseBranch !== "string" || !/^[^\s\x00-\x1f]{1,255}$/.test(operation.baseBranch))) throw new Error("Enter a valid base branch")
@@ -759,6 +767,12 @@ export class Runtime {
     const sideChatRootId = deviceChat?.rootId ?? parentThreadId ?? input.threadId
     const source = this.store.db.prepare("SELECT archive,native_id,host,home,source_directory FROM imports WHERE thread_id=?").get(input.threadId)
     const chatRuns = [...this.runs.values()].filter(run => run.threadId === input.threadId)
+    if (resumeOf && !deviceChat) {
+      const history = visibleConversationTurns([...this.store.orchestration.history(input.threadId), ...chatRuns.map(run => run.turn)])
+      const lastTurn = history.at(-1)
+      if (lastTurn?.id !== resumeOf || !lastTurn.stopped) throw new Error("Only the latest interrupted response can be resumed")
+      continuationOf = resumeOf
+    }
     if (input.replacesTurnId !== undefined) {
       if (!allowFolderSwitch || operation || source || typeof input.replacesTurnId !== "string") throw new Error("Only managed chat messages can be replaced")
       if (this.store.threadBusy(input.threadId) || this.followUps.view().some(queued => queued.threadId === input.threadId) ||
@@ -888,7 +902,7 @@ export class Runtime {
       const input: DeviceRun = { workspaceRoots: run.workspaceRoots, parentRunId: run.parentRunId, continuationOf: run.turn.continuationOf, coordinatorId: this.store.hubId, projectHostId: run.runtimeHostId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
         parentThreadId: run.sideChat ? run.sideChatRootId : undefined,
         attachmentData: run.request.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")),
-        request: { ...run.request, replacesTurnId: undefined, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
+        request: { ...run.request, prompt: run.request.resumeOf ? resumePrompt : run.request.prompt, replacesTurnId: undefined, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${run.request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)
       const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/runs", input)
       this.acceptDevice(run.runtimeHostId, result)

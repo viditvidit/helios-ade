@@ -1,7 +1,7 @@
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { antigravityPlanCommand } from "@/shared/runtime"
-import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, GitPullRequestIcon, HelpCircleIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import { useWorkspaceAccess } from "@/features/Hub"
@@ -155,6 +155,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const queued = session.queued
   const canQueue = Boolean(mayQueue && !steering && prompt.trim() && (runner?.queueFollowUp || !queued))
   const canSubmit = canSend || canQueue
+  const resumableTurnId = !running && lastTurn?.stopped && !session.draft.trim() && !files.length ? lastTurn.id : undefined
+  function resumeResponse(turnId: string) {
+    setComposerNotice(undefined)
+    void send("", undefined, undefined, true, undefined, turnId).catch(error => {
+      setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
+    })
+  }
   const sameTarget = queued?.modelId === memberModel && queued?.computerId === computer?.id &&
     queued?.participantId === selectedId && queued?.agentMode === agentMode
   useEffect(() => {
@@ -310,10 +317,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           <ModelPicker expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel} disabled={running}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
-          {(!running || canSubmit) && <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant={running ? "secondary" : "default"} type="submit" disabled={!canSubmit}
-            aria-label={canQueue && !submitSide && !commands.submit ? "Send follow-up" : "Send prompt"}
-            aria-description={!runner ? "Runner disconnected" : undefined}><Icon icon={ArrowUp02Icon} /></InputGroupButton>}
-          {!running && lastTurn?.stopped && canRun && <Button type="button" size="xs" variant="ghost" onClick={() => void send("Continue the interrupted response from where you left off.", undefined, undefined, true)}>Resume</Button>}
+          {(!running || canSubmit) && <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant={running ? "secondary" : "default"}
+            type={resumableTurnId ? "button" : "submit"} disabled={resumableTurnId ? !canRun || attachments.busy : !canSubmit}
+            aria-label={resumableTurnId ? "Resume response" : canQueue && !submitSide && !commands.submit ? "Send follow-up" : "Send prompt"}
+            aria-description={!runner ? "Runner disconnected" : undefined}
+            onClick={resumableTurnId ? () => resumeResponse(resumableTurnId) : undefined}>
+            <Icon icon={resumableTurnId ? PlayIcon : ArrowUp02Icon} />
+          </InputGroupButton>}
           {running && <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" aria-label="Pause response" title="Interrupt the current turn" onClick={stop}><Icon icon={PauseIcon} /></InputGroupButton>}
         </InputGroupAddon>
       </form>
