@@ -5,10 +5,11 @@ import { closeShell, useTerminalTabs, type SavedTerminalTab } from "@/features/T
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { Alert02Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, GithubIcon, MessageMultiple01Icon, Settings01Icon } from "@hugeicons/core-free-icons"
 import { useDefaultLayout } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
+import { IconButton } from "@/components/IconButton"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { useSourceChat } from "@/features/Hub"
@@ -310,8 +311,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const treeByRoot = new Map(workingTrees.map(tree => [fileRootKey(tree.root), tree]))
   const paneTrees = paneRoute.checkouts.map(checkout => treeByRoot.get(fileRootKey(checkout.root))!)
   const reviewChat = activeTab === "changes" && paneChat?.id === reviewChatId ? paneChat : undefined
+  const reviewingGitHub = Boolean(githubLocation && runner?.github)
+  const showProjectSidebar = sidebar && !reviewingGitHub
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: "helios:projects", panelIds: sidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
+    id: "helios:projects", panelIds: showProjectSidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
   })
 
   useEffect(() => {
@@ -861,18 +864,21 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 
   const listComputers = runner?.computers ?? (async () => checkoutComputer ? [checkoutComputer] : [])
   const computerName = (id: string) => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id
-  const githubFolders: Omit<GitHubTarget, "projectId">[] = [...foldersForSelection]
-  if (pinnedWorktree && worktreeDirectory && selectedSession) githubFolders.unshift({ hostId: pinnedWorktree.hostId, directory: worktreeDirectory, threadId: selectedSession.id })
-  if (githubLocation?.target?.projectId === project?.id && githubLocation?.target) githubFolders.push(githubLocation.target)
-  const githubChoices = project?.id ? githubFolders.filter((folder, index, folders) =>
-    folders.findIndex(other => other.hostId === folder.hostId && other.directory === folder.directory) === index)
-    .map(folder => ({ ...folder, projectId: project.id!, label: `${computerName(folder.hostId)} · ${folder.directory}` })) : []
-  const initialGitHubTarget = githubChoices.find(choice => choice.hostId === viewedHost && choice.directory === (pinnedWorktree?.directory ?? viewedFolder)) ?? githubChoices[0]
-  const githubChat = githubLocation?.target?.threadId ? project?.sessions.find(chat => chat.id === githubLocation.target!.threadId) : selectedSession
-  const managedGitHubChat = githubChat && githubChat.importInfo?.continuation !== "history-only" ? githubChat : undefined
+  const githubChoices = registeredProjects.flatMap(owner => {
+    if (!owner.id) return []
+    const folders: Omit<GitHubTarget, "projectId">[] = owner === project ? [...foldersForSelection] :
+      [{ hostId: owner.hostId ?? "local", directory: owner.directory }, ...owner.folders ?? []]
+    if (owner === project && pinnedWorktree && worktreeDirectory && selectedSession) {
+      folders.unshift({ hostId: pinnedWorktree.hostId, directory: worktreeDirectory, threadId: selectedSession.id })
+    }
+    if (githubLocation?.target?.projectId === owner.id) folders.unshift(githubLocation.target)
+    return folders.filter((folder, index) => folders.findIndex(other => other.hostId === folder.hostId && other.directory === folder.directory) === index)
+      .map(folder => ({ ...folder, projectId: owner.id!, project: projectName(owner), label: `${computerName(folder.hostId)} · ${folder.directory}` }))
+  })
+  const showGitNavigation = Boolean(runner?.github && githubChoices.length)
 
-  function openGitHub(kind: GitHubKind, item?: GitHubItem, target: GitHubTarget | undefined = initialGitHubTarget, create?: true) {
-    if (!runner?.github || !target) return false
+  function openGitHub(kind: GitHubKind, item?: GitHubItem, target?: GitHubTarget, create?: true) {
+    if (!runner?.github || (!target && !githubChoices.length)) return false
     setSettingsOpen(false)
     setGitHubLocation({ kind, item, target, create })
     return true
@@ -886,7 +892,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (!owner?.id) return false
     const chat = owner.sessions.find(chat => chat.id === checkout.threadId)
     const stored = [owner, ...owner.folders ?? []].map(folder => ({ hostId: folder.hostId ?? "local", directory: folder.directory }))
-    const registered = owner === project ? githubChoices : stored
+    const registered = owner === project ? githubChoices.filter(choice => choice.projectId === owner.id) : stored
     const worktree = chat?.githubWorktree
     const root = worktree?.hostId === checkout.hostId && runner.lastChatRun?.(chat!.id)?.directory === checkout.directory ? checkout :
       registered.find(value => value.hostId === checkout.hostId && value.directory === checkout.directory) ??
@@ -896,41 +902,48 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     return openGitHub(item.kind, item, { projectId: owner.id, hostId: root.hostId, directory: root.directory, threadId: chat?.id })
   }
 
-  function linkGitHubItem(link: GitHubLink) {
-    const chat = managedGitHubChat
-    if (!projectId || !chat) throw new Error("Choose a managed chat to link this GitHub item.")
+  function linkGitHubItem(projectId: string, chat: Session, link: GitHubLink) {
+    if (!chat) throw new Error("Choose a managed chat to link this GitHub item.")
     if (chat.githubLinks?.some(item => sameGitHubItem(item, link))) return
     if ((chat.githubLinks?.length ?? 0) >= 32) throw new Error("Unlink an item before adding another GitHub item to this chat.")
     const item = { kind: link.kind, repo: link.repo, number: link.number, title: link.title, hostId: link.hostId, directory: link.directory }
     updateSession(projectId, chat.id, chat => ({ ...chat, githubLinks: [...chat.githubLinks ?? [], item] }))
   }
 
-  function startGitHubDraft(link: GitHubLink, detail: GitHubDetail, scope: GitHubScope, options: { worktree: boolean; line?: GitHubDiffLine }) {
-    if (!projectId || !project || !directory || !runner) return
+  function startGitHubDraft(route: GitHubTarget, link: GitHubLink, detail: GitHubDetail, scope: GitHubScope, options: { worktree: boolean; line?: GitHubDiffLine; ask?: boolean }) {
+    const owner = registeredProjects.find(candidate => candidate.id === route.projectId)
+    if (!runner || !owner) throw new Error("Choose an available project for this GitHub item.")
+    const { projectId } = route
+    const projectDirectory = owner.directory
+    const savedDraft = desktop.newDrafts?.[projectId]
     if (savedDraft?.draft.trim() || savedDraft?.draftAttachments?.length || savedDraft?.githubLinks?.length) {
       throw new Error("This project has an unsent draft. Send it or clear it before starting a new GitHub chat.")
     }
     const { hostId } = link
-    const fromWorktree = pinnedWorktree && link.directory === worktreeDirectory && hostId === pinnedWorktree.hostId
-    if (fromWorktree && !options.worktree && !options.line) throw new Error("Choose a registered project checkout to start this chat without a new worktree.")
-    const folder = fromWorktree ? pinnedWorktree.directory : link.directory
+    const sourceChat = owner.sessions.find(chat => chat.id === route.threadId)
+    const sourceWorktree = sourceChat?.githubWorktree
+    const fromWorktree = sourceWorktree && link.directory === runner.lastChatRun?.(sourceChat.id)?.directory && hostId === sourceWorktree.hostId
+    if (fromWorktree && !options.worktree && !options.line && !options.ask) throw new Error("Choose a registered project checkout to start this chat without a new worktree.")
+    const folder = fromWorktree ? sourceWorktree.directory : link.directory
     const current = rows?.find(row => row.id === hostId)
     const local = hostId === "local"
-    if (!local && !current?.available) throw new Error("Reconnect this computer before starting a chat.")
+    if (!local && owner === project && rows && !current?.available) throw new Error("Reconnect this computer before starting a chat.")
     const target: WorkspaceComputer = { id: hostId, name: computerName(hostId), directory: folder,
-      projectFolder: folder, projectDirectory: directory, projectId, available: true, kind: local ? "local" : "device" }
+      projectFolder: folder, projectDirectory, projectId, available: true, kind: local ? "local" : "device" }
     const label = link.kind === "issue" ? "issue" : "pull request"
     const url = gitHubItemUrl(link)
     const evidence = options.line ? { title: detail.title, url, commit: detail.pull?.head, path: options.line.path, side: options.line.side, line: options.line.line, code: options.line.text }
       : { title: detail.title, url, description: detail.body.slice(0, 5_000), ...(detail.pull && { commit: detail.pull.head }) }
-    const prompt = options.line ? "Explain this line in the pull request and flag any issues you see." : `Work on GitHub ${label} ${link.repo} #${link.number}.`
-    const modelId = project.agentDefaults?.[hostId] ?? (defaultModel && modelRunsOn(defaultModel, hostId) ? defaultModel : undefined)
-    const draft: Session = { ...newSessionDraft(uid(), { mode: project.defaultMode ?? defaultMode, modelId }),
+    const prompt = options.line ? "Explain this line in the pull request and flag any issues you see."
+      : options.ask ? `Summarize GitHub pull request ${link.repo} #${link.number} and flag anything worth reviewing.`
+      : `Work on GitHub ${label} ${link.repo} #${link.number}.`
+    const modelId = owner.agentDefaults?.[hostId] ?? (defaultModel && modelRunsOn(defaultModel, hostId) ? defaultModel : undefined)
+    const draft: Session = { ...newSessionDraft(uid(), { mode: owner.defaultMode ?? defaultMode, modelId }),
       title: `#${link.number} ${link.title}`.slice(0, 120), draft: `${prompt}\n\n${quotedGitHubContext(evidence)}`,
       githubLinks: [{ ...link, directory: folder }], ...(options.worktree && { githubWorktree: { ...scope, hostId, directory: folder,
         pull: detail.pull ? { number: detail.number, head: detail.pull.head } : undefined } }) }
     setSelection({ projectId, computer: target })
-    setDesktop(state => ({ ...state, draftProjectId: projectId, newDrafts: { ...state.newDrafts, [projectId]: draft } }))
+    setDesktop(state => ({ ...state, projectId, draftProjectId: projectId, newDrafts: { ...state.newDrafts, [projectId]: draft } }))
     setGitHubLocation(undefined)
   }
 
@@ -940,10 +953,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   async function pushGitHubBranch(target: GitHubTarget, remote: string, repo: string, branch: string, head: string, destination: string) {
-    const owner = githubChoices.find(choice => choice.hostId === target.hostId && choice.directory === target.directory)
-    if (!owner || !runner?.workspaceFor || !directory) throw new Error("The selected checkout is unavailable.")
+    const owner = registeredProjects.find(project => project.id === target.projectId)
+    if (!owner || !runner?.workspaceFor || !githubChoices.some(choice => choice.projectId === target.projectId && choice.hostId === target.hostId && choice.directory === target.directory)) throw new Error("The selected checkout is unavailable.")
     const computer: WorkspaceComputer = { id: target.hostId, kind: target.hostId === "local" ? "local" : "device", name: computerName(target.hostId),
-      directory: target.directory, projectFolder: target.directory, projectDirectory: directory, projectId: target.projectId, available: true }
+      directory: target.directory, projectFolder: target.directory, projectDirectory: owner.directory, projectId: target.projectId, available: true }
     await runner.workspaceFor(target.threadId ?? "", undefined, undefined, computer).invoke("project_git_action", {
       directory: target.directory, action: { kind: "push", github: { remote, repo, branch, head, destination } },
     })
@@ -988,7 +1001,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         event.dataTransfer.dropEffect = "none"
       }
     }}>
-      {!settingsOpen && <Titlebar newSession={newSession} project={project} session={session} sidebar={sidebar} sidePane={sidePane}
+      {!settingsOpen && <Titlebar newSession={newSession} project={project} session={session} sidebar={sidebar} sidePane={sidePane} reviewingGitHub={reviewingGitHub}
         sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} openSideChat={id => selectSession(id)}
         trees={trees}
         processing={project?.sessions.some(chat => {
@@ -999,10 +1012,20 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         nativeOverlay={nativeOverlay}
         toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} sidePaneToggleRef={rightSidebarToggle} />}
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-clip">
+        {showGitNavigation && <nav aria-label="Workspace navigation" inert={settingsOpen}
+          className={`flex w-[46px] shrink-0 flex-col items-center gap-1.5 border-e bg-sidebar py-2 ${settingsOpen ? "invisible absolute inset-y-0 start-0" : ""}`}>
+          <IconButton label="Chats" title="Chats" aria-current={!reviewingGitHub ? "page" : undefined}
+            className="rounded-lg text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-foreground" onClick={() => setGitHubLocation(undefined)}><Icon icon={MessageMultiple01Icon} size={18} /></IconButton>
+          <IconButton label="GitHub" title="GitHub" aria-current={reviewingGitHub ? "page" : undefined}
+            className="rounded-lg text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-foreground" onClick={() => { if (!reviewingGitHub) openGitHub("pull") }}><Icon icon={GithubIcon} size={18} /></IconButton>
+          <IconButton label={reviewingGitHub ? "Git settings" : "Settings"} title={reviewingGitHub ? "Git settings" : "Settings"}
+            className="mt-auto rounded-lg text-muted-foreground" onClick={() => openSettings(reviewingGitHub ? "git" : "general")}><Icon icon={Settings01Icon} size={17} /></IconButton>
+        </nav>}
         {/* Keep the group measurable so Settings navigation preserves the sidebar’s pixel width. */}
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}
-          className={settingsOpen ? "absolute inset-0 invisible" : undefined} inert={settingsOpen}>
-          {sidebar && <>
+          className={settingsOpen ? `absolute inset-0 invisible ${showGitNavigation ? "start-[46px]" : ""}` : undefined}
+          style={settingsOpen && showGitNavigation ? { width: "calc(100% - 46px)" } : undefined} inert={settingsOpen}>
+          {showProjectSidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
               <ProjectSidebar chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
                 remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
@@ -1022,8 +1045,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                     })
                     return { ...state, newDrafts: { ...state.newDrafts, [projectId]: { ...current, temporary: true } } }
                   })
-                }} addSession={newSession} newProjectSession={project => { setGitHubLocation(undefined); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} openSettings={() => openSettings()}
-                openGitHub={runner?.github ? kind => { openGitHub(kind) } : undefined} />
+                }} addSession={newSession} newProjectSession={project => { setGitHubLocation(undefined); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} openSettings={showGitNavigation ? undefined : () => openSettings()} />
             </ResizablePanel>
             <WorkspaceDivider aria-label="Resize project sidebar" />
           </>}
@@ -1031,11 +1053,20 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             <div className="flex h-full min-w-0 flex-col">
               <main ref={settingsOpen ? undefined : mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 {!settingsOpen && workspaceAlerts}
-                {settingsOpen ? null : githubLocation && runner?.github ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted-foreground">Loading GitHub…</p>}>
+                {githubLocation && runner?.github ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted-foreground">Loading GitHub…</p>}>
                   <GitHubWorkspace key={JSON.stringify(githubLocation)} location={githubLocation} gateway={runner.github} choices={githubChoices} push={pushGitHubBranch}
-                    linked={managedGitHubChat?.githubLinks} actions={{ work: startGitHubDraft, link: managedGitHubChat ? linkGitHubItem : undefined,
-                      watch: managedGitHubChat && runner.githubWatch ? { chatId: managedGitHubChat.id, chatTitle: managedGitHubChat.title, gateway: runner.githubWatch, computerName } : undefined }} close={() => setGitHubLocation(undefined)} />
-                </Suspense> : session && projectId && directory
+                    openSettings={() => openSettings("git")} actionsFor={target => {
+                      const owner = registeredProjects.find(project => project.id === target.projectId)
+                      const selected = target.threadId ? owner?.sessions.find(chat => chat.id === target.threadId) : owner === project ? selectedSession : undefined
+                      const chat = selected?.importInfo?.continuation === "history-only" ? undefined : selected
+                      return { linked: chat?.githubLinks, linkedChatTitle: chat?.title, actions: {
+                        work: (link, detail, scope, options) => startGitHubDraft(target, link, detail, scope, options),
+                        link: chat ? link => linkGitHubItem(target.projectId, chat, link) : undefined,
+                        openLinkedChat: chat && owner ? () => selectSession(chat.id, owner) : undefined,
+                        watch: chat && runner.githubWatch ? { chatId: chat.id, chatTitle: chat.title, gateway: runner.githubWatch, computerName } : undefined,
+                      } }
+                    }} />
+                </Suspense> : settingsOpen ? null : session && projectId && directory
                   ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
                         <DropdownMenu.Trigger asChild><button type="button" className="inline cursor-pointer rounded-sm px-1 [font:inherit] text-inherit hover:bg-muted focus-visible:bg-muted" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>

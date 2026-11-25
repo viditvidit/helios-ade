@@ -71,11 +71,10 @@ type SidebarProps = {
   newProjectSession: (project: Project) => void
   onProjectAction: OnProjectAction
   onChatAction: (id: string, action: ThreadAction, trigger: HTMLElement, project: Project) => void
-  openSettings: () => void
-  openGitHub?: (kind: import("@/shared/github").GitHubKind) => void
+  openSettings?: () => void
 }
 
-export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings, openGitHub }: SidebarProps) {
+export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences: { expandedProjects, pinnedChats, archivedChats, expiresAt }, update } = usePreferences()
@@ -187,10 +186,6 @@ export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, 
       </Button>
       {project && <IconButton label="New temporary chat" title="New temporary chat" onClick={temporarySession} disabled={opening}><Icon icon={Clock01Icon} /></IconButton>}
     </header>
-    {project && openGitHub && <div className="flex flex-wrap gap-1 px-2.5 pb-1" aria-label="GitHub views">
-      <Button size="xs" variant="ghost" onClick={() => openGitHub("issue")}>Issues</Button>
-      <Button size="xs" variant="ghost" onClick={() => openGitHub("pull")}>Pull requests</Button>
-    </div>}
     <nav className="min-h-0 flex-1 overflow-auto px-2.5 py-2" aria-label="Projects">
       {[{ title: "Pinned", rows: pinnedRows }, { title: "Temporary", rows: temporaryRows }].map(({ title, rows }) => rows.length > 0 &&
         <section key={title} aria-label={`${title} chats`} className="mb-3">
@@ -240,9 +235,9 @@ export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, 
         {connected && currentHost && <Icon icon={ComputerTerminal01Icon} size={14} />}
         <span className="truncate">{connected ? `Execution on ${currentHost}` : "Runner disconnected"}</span>
       </div>}
-      <Button className="h-[34px] w-full min-w-0 justify-start gap-2 rounded-[10px] px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" data-slot="sidebar-settings" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
+      {openSettings && <Button className="h-[34px] w-full min-w-0 justify-start gap-2 rounded-[10px] px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" data-slot="sidebar-settings" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
         <Icon icon={Settings01Icon} /><span>Settings</span><Kbd className={cn(sidebarShortcut, "opacity-0 group-hover/button:opacity-100 group-focus-visible/button:opacity-100")} aria-hidden="true">{modifier} ,</Kbd>
-      </Button>
+      </Button>}
     </footer>
   </aside>
 }
