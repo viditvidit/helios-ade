@@ -35,6 +35,7 @@ export class DeviceService {
     if (!input || typeof input.context !== 'string' || input.context.length > 2_000_000 || typeof input.coordinatorId !== 'string' || !/^[\w-]{1,120}$/.test(input.request?.id) || !/^[\w-]{1,120}$/.test(input.request?.participantId ?? '') || typeof input.participantName !== 'string' || !input.participantName.trim() || input.participantName.length > 80) throw new Error('Invalid device run')
     if (input.parentRunId !== undefined && !/^[\w-]{1,120}$/.test(input.parentRunId)) throw new Error('Invalid parent run')
     if (input.projectHostId !== undefined && (typeof input.projectHostId !== "string" || !/^[\w-]{1,120}$/.test(input.projectHostId))) throw new Error("Invalid project computer")
+    if (input.sharedProjectId !== undefined && (typeof input.sharedProjectId !== "string" || !/^[\w-]{1,120}$/.test(input.sharedProjectId))) throw new Error("Invalid shared project")
     if (typeof input.request.threadId !== 'string' || !/^[\w-]{1,120}$/.test(input.request.threadId)) throw new Error('Invalid chat identity')
     if (input.parentThreadId !== undefined && (input.sideChat !== true || typeof input.parentThreadId !== 'string' || !/^[\w-]{1,120}$/.test(input.parentThreadId) || input.parentThreadId === input.request.threadId)) throw new Error('Invalid side chat parent')
     if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
@@ -86,7 +87,9 @@ export class DeviceService {
     // Device threads are per participant. Side chat relationships follow the coordinator's chats.
     const rootId = JSON.stringify([input.coordinatorId, input.parentThreadId ?? input.request.threadId])
     return this.runtime.start({ ...input.request, directory: String(existing?.directory ?? directory), threadId }, {
-      injectedContext: input.context, deviceChat: { rootId, directory, workspaceRoots: roots, sideChat: input.sideChat === true, projectHostId: input.projectHostId }, parentRunId: input.parentRunId, continuationOf: input.continuationOf,
+      injectedContext: input.context, deviceChat: { rootId, directory, workspaceRoots: roots, sideChat: input.sideChat === true, projectHostId: input.projectHostId,
+        projectScope: input.sharedProjectId === undefined ? undefined : [input.coordinatorId, input.sharedProjectId] },
+      parentRunId: input.parentRunId, continuationOf: input.continuationOf,
     })
   }
   poll(after: number): DevicePoll {

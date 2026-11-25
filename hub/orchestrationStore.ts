@@ -10,6 +10,7 @@ export type StoredRun = RunView & {
   request: RunRequest; items: NativeItem[]; injectedContext?: string; deviceSequence?: number
   context?: ContextPacket; runtimePid?: number; dispatched?: boolean; goalStatus?: string; goalTurnActive?: boolean
   parentRunId?: string; sideChatRootId?: string; stopRequested?: boolean; projectHostId?: string
+  projectScope?: readonly [coordinatorId: string, projectId: string]
 }
 
 export function isProviderChild(item: NativeItem) {
