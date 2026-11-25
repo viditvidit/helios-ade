@@ -4,6 +4,7 @@ import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
 import { WorkspaceDivider } from "./WorkspaceDivider"
 import { Spinner } from "@/components/ui/spinner"
+import { ChatPreviewLinks, PreviewLinks, type OpenPreview } from "@/shared/previewLinks"
 import { AssistantWorkspace, type RuntimeComposerPanels } from "@/features/Conversations"
 import { checkoutAccess, useWorkspaceAccess } from "@/features/Hub"
 import { Workbench } from "@/features/Workbench"
@@ -93,6 +94,10 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
       },
     }
   }, [activeRoot, directory, projectComputers, projectFolders, projectId, runner, sideChats, workspaceAccess])
+  const openPreview: OpenPreview = (preview) => {
+    edit(current => openWorkbenchTab(current, { id: uid(), kind: "browser", url: preview.url, preview }))
+    showWorkbench()
+  }
   const [revealedFolder, setRevealedFolder] = useState<{ root: FileRoot; path: string }>()
   useEffect(() => { if (!sidePane) setRevealedFolder(undefined) }, [sidePane])
   const nameFor = (root: FileRoot) => delegationComputerName?.(root.computerId) ?? root.computerId
@@ -142,11 +147,11 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         }}>
           <ResizablePanel id="chat" minSize={sidePane ? "25%" : 0}>
             <div className="@container flex h-full min-h-0 min-w-0 flex-col">
-              <AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
+              <PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
                 openAgentSettings={openAgentSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
-                runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} />
+                runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} /></PreviewLinks.Provider>
             </div>
           </ResizablePanel>
           {sidePane && <>
@@ -157,7 +162,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
             }} />
             <ResizablePanel id="context" panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize="75%" groupResizeBehavior="preserve-pixel-size">
               <aside className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar" aria-label="Right sidebar">
-                <Workbench directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={reviewFiles ? { ...session, files: reviewFiles } : session} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} renderSideChat={renderSideChat} createSideChat={createSideChat} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} />
+                <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={reviewFiles ? { ...session, files: reviewFiles } : session} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} renderSideChat={renderSideChat} createSideChat={createSideChat} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
               </aside>
             </ResizablePanel>
           </>}

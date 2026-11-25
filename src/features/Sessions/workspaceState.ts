@@ -36,7 +36,7 @@ export type FileRoot = { computerId: string; directory: string }
 export type WorkbenchTab =
   | { id: "changes" | "files"; kind: "panel" }
   | { id: string; kind: "file"; path: string; directory?: string; root?: FileRoot; staged?: true; fragment?: string }
-  | { id: string; kind: "browser"; url?: string }
+  | { id: string; kind: "browser"; url?: string; preview?: import("@/shared/previewPorts").PreviewRoute }
   | { id: string; kind: "side-chat"; chatId: string }
   | { id: string; kind: "plan"; markdown: string }
 
@@ -191,14 +191,18 @@ export function loadDesktop(): DesktopState {
   return { projects: [] }
 }
 
-export function desktopForStorage(state: DesktopState, hubConnected = false): DesktopState {
-  return { ...state, projects: state.projects.map(project => ({
+export function desktopForStorage(state: DesktopState, hubConnected = false, browserRemember = true): DesktopState {
+  const storedTabs = (tabs: Session["workbenchTabs"]) => browserRemember ? tabs : tabs?.map(tab =>
+    tab.kind === "browser" ? { ...tab, url: undefined, preview: undefined } : tab)
+  const newDrafts = !browserRemember && state.newDrafts ? Object.fromEntries(Object.entries(state.newDrafts).map(([id, draft]) =>
+    [id, { ...draft, workbenchTabs: storedTabs(draft.workbenchTabs) }])) : state.newDrafts
+  return { ...state, newDrafts, projects: state.projects.map(project => ({
     ...project, sessions: project.sessions.map(session => {
       // Open plans can contain read-through transcript content, so keep their tabs in memory.
       const plans = new Set(session.workbenchTabs?.filter(tab => tab.kind === "plan").map(tab => tab.id))
       const history = session.workbenchHistory?.filter(id => !plans.has(id))
       return { ...session, ...(hubConnected ? { turns: [], files: [] } : {}),
-        workbenchTabs: session.workbenchTabs?.filter(tab => tab.kind !== "plan"),
+        workbenchTabs: storedTabs(session.workbenchTabs?.filter(tab => tab.kind !== "plan")),
         workbenchHistory: history,
         activeWorkbenchTab: plans.has(session.activeWorkbenchTab ?? "") ? history?.[0] ?? "" : session.activeWorkbenchTab,
       }
@@ -206,8 +210,8 @@ export function desktopForStorage(state: DesktopState, hubConnected = false): De
   })) }
 }
 
-export function saveDesktop(state: DesktopState, hubConnected = false) {
-  localStorage.setItem(storageKey, JSON.stringify({ ...desktopForStorage(state, hubConnected), layoutVersion: 2 }))
+export function saveDesktop(state: DesktopState, hubConnected: boolean, browserRemember: boolean) {
+  localStorage.setItem(storageKey, JSON.stringify({ ...desktopForStorage(state, hubConnected, browserRemember), layoutVersion: 2 }))
 }
 
 export function uid() {

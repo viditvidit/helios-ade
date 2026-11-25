@@ -1,3 +1,5 @@
+import type { PreviewRoute } from "@/shared/previewPorts"
+import type { WorkspaceRunner } from "@/shared/runner"
 import { Add01Icon, ComputerTerminal01Icon, Cancel01Icon, Folder01Icon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
@@ -34,7 +36,9 @@ function tabTitle(tab: WorkbenchTab, sideChats: Session[]) {
   }
 }
 
-export function Workbench({ directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, sideChats, renderSideChat, createSideChat, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
+export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, sideChats, renderSideChat, createSideChat, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
+  projectId: string
+  runner?: WorkspaceRunner
   directory: string
   roots: FileRoot[]
   activeRoot?: FileRoot
@@ -140,12 +144,15 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     }
   }, [])
 
-  function saveUrl(id: string, url: string) {
+  function saveUrl(id: string, url: string, preview?: PreviewRoute) {
     setBrowserAddresses((addresses) => addresses[id] === url ? addresses : { ...addresses, [id]: url })
-    if (!preferences.browserRemember || inherited.remote(directory)) return
-    edit((current) => ({
-      workbenchTabs: workbenchTabs(current).map((tab) => tab.kind === "browser" && tab.id === id ? { ...tab, url } : tab),
-    }))
+    if (!preview && (!preferences.browserRemember || inherited.remote(directory))) return
+    edit(current => {
+      const tabs = workbenchTabs(current)
+      const tab = tabs.find(tab => tab.kind === "browser" && tab.id === id)
+      if (!tab || tab.kind !== "browser" || (tab.url === url && JSON.stringify(tab.preview) === JSON.stringify(preview))) return {}
+      return { workbenchTabs: tabs.map(entry => entry === tab ? { ...tab, url, preview } : entry) }
+    })
   }
 
   function savePage(id: string, page: BrowserPage) {
@@ -234,7 +241,8 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       return <TabsContent key={tab.id} value={tab.id} className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
         {tab.kind === "browser" && <BrowserPane directory={directory} tabId={tab.id} url={tab.url} launcher={launcher}
-          onUrl={url => saveUrl(tab.id, url)} onPage={page => savePage(tab.id, page)} />}
+          root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
+          onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
         {tab.kind === "plan" && <PlanPane markdown={tab.markdown} />}
         {tab.kind === "side-chat" && (chat ? renderSideChat(chat) : <p className="p-4 text-muted-foreground">This side chat is no longer available.</p>)}
       </TabsContent>
