@@ -1,4 +1,4 @@
-import { gitHubSha, type GitHubActivity, type GitHubCheck, type GitHubCommit, type GitHubDetail, type GitHubFile, type GitHubFilter, type GitHubKind, type GitHubMergeMethod, type GitHubPage, type GitHubRow } from "../src/shared/github.ts"
+import { gitHubRepository, gitHubSha, type GitHubActivity, type GitHubCheck, type GitHubCommit, type GitHubCommitDetail, type GitHubDetail, type GitHubFile, type GitHubFilter, type GitHubKind, type GitHubMergeMethod, type GitHubPage, type GitHubRow } from "../src/shared/github.ts"
 import { GitHubError, type GitHubConnection } from "./githubTransport.ts"
 
 type User = { login?: string; id?: number }
@@ -8,10 +8,21 @@ export type RemoteItem = {
   number: number; title: string; user?: User; state: string; body?: string | null; updated_at?: string; created_at?: string; labels?: Label[]
   draft?: boolean; merged?: boolean; merged_at?: string | null; pull_request?: { merged_at?: string | null }
   assignees?: User[]; id: number; node_id?: string; head?: Ref; base?: Ref; mergeable?: boolean | null
-  mergeable_state?: string; changed_files?: number; additions?: number; deletions?: number; commits?: number; requested_reviewers?: User[]
+  mergeable_state?: string; changed_files?: number; additions?: number; deletions?: number; commits?: number; requested_reviewers?: User[]; requested_teams?: { slug: string }[]
 }
 export type RemoteRepo = { id: number; full_name: string; default_branch: string; permissions?: { push?: boolean }; allow_merge_commit?: boolean; allow_squash_merge?: boolean; allow_rebase_merge?: boolean }
 type RemoteActivity = { id?: number; user?: User; actor?: User; body?: string | null; created_at?: string; submitted_at?: string; state?: string; event?: string; html_url?: string; path?: string; line?: number; source?: { issue?: RemoteItem & { repository_url?: string } } }
+type RemoteFile = { filename: string; previous_filename?: string; status: string; additions: number; deletions: number; patch?: string }
+type RemoteCommit = { sha: string; author?: User; commit: { message: string; author?: { name?: string; date?: string } } }
+
+function githubFile(file: RemoteFile, viewed?: string): GitHubFile {
+  return { path: file.filename, previousPath: file.previous_filename, state: file.status, additions: file.additions, deletions: file.deletions,
+    patch: file.patch && file.patch.length <= 120_000 ? file.patch : undefined, viewed }
+}
+
+function githubCommitRow(row: RemoteCommit): GitHubCommit {
+  return { sha: row.sha, title: row.commit.message.split("\n")[0], author: row.author?.login ?? row.commit.author?.name ?? "", at: row.commit.author?.date }
+}
 
 const perPage = 30
 const pageQuery = (page: number) => `per_page=${perPage}&page=${page}`
@@ -147,7 +158,8 @@ export async function githubDetail(connection: GitHubConnection, repo: RemoteRep
     assignees: logins(raw.assignees), labelsAvailable: labels.map(label => label.name), linked: [...linked.values()], activity,
     defaultBranch: repo.default_branch, canPush: repo.permissions?.push === true,
     ...(raw.head && raw.base && { pull: { head: raw.head.sha, base: raw.base.sha, headRef: raw.head.ref, baseRef: raw.base.ref, headRepo: raw.head.repo?.full_name.toLowerCase(),
-      mergeable: raw.mergeable ?? null, mergeState: raw.mergeable_state ?? "unknown", reviewers: logins(raw.requested_reviewers), changes: raw.changed_files ?? 0,
+      mergeable: raw.mergeable ?? null, mergeState: raw.mergeable_state ?? "unknown", reviewers: logins(raw.requested_reviewers),
+      reviewerTeams: raw.requested_teams?.map(team => `${name.split("/")[0]}/${team.slug}`), changes: raw.changed_files ?? 0,
       additions: raw.additions, deletions: raw.deletions, commits: raw.commits ?? 0, mergeMethods, mergeQueue, viewedSupported: Boolean(raw.node_id) } }),
   }
 }
@@ -163,21 +175,36 @@ export async function githubFiles(connection: GitHubConnection, repo: string, nu
   const path = `/repos/${repo}/pulls/${number}`
   await githubHead(connection, path, head, base)
   const [files, viewed] = await Promise.all([
-    connection.request<{ filename: string; previous_filename?: string; status: string; additions: number; deletions: number; patch?: string }[]>(`${path}/files?${pageQuery(page)}`, "GET", undefined, true),
+    connection.request<RemoteFile[]>(`${path}/files?${pageQuery(page)}`, "GET", undefined, true),
     githubFileViews(connection, repo, number, Math.ceil(page * perPage / 100)).catch(() => undefined),
   ])
   await githubHead(connection, path, head, base)
-  return { rows: files.data.map(file => ({ path: file.filename, previousPath: file.previous_filename, state: file.status, additions: file.additions, deletions: file.deletions,
-    patch: file.patch && file.patch.length <= 120_000 ? file.patch : undefined, viewed: viewed?.seen.get(file.filename) })), more: files.more }
+  return { rows: files.data.map(file => githubFile(file, viewed?.seen.get(file.filename))), more: files.more }
 }
 
 export async function githubCommits(connection: GitHubConnection, path: string, page: number, head: string, base: string): Promise<GitHubPage<GitHubCommit>> {
   await githubHead(connection, path, head, base)
-  const result = await connection.request<{ sha: string; author?: User; commit: { message: string; author?: { name?: string } } }[]>(`${path}/commits?${pageQuery(page)}`, "GET", undefined, true)
+  const result = await connection.request<RemoteCommit[]>(`${path}/commits?${pageQuery(page)}`, "GET", undefined, true)
   await githubHead(connection, path, head, base)
-  return { rows: result.data.map(row => ({ sha: row.sha, title: row.commit.message.split("\n")[0], author: row.author?.login ?? row.commit.author?.name ?? "" })), more: result.more }
+  return { rows: result.data.map(githubCommitRow), more: result.more }
 }
 
+export async function githubCommit(connection: GitHubConnection, repo: string, number: number, sha: string, page: number): Promise<GitHubCommitDetail> {
+  if (!gitHubSha.test(sha)) throw new GitHubError("bad-input", "Choose a GitHub commit.")
+  const read = (name: string) => connection.request<RemoteCommit & { stats?: { additions: number; deletions: number }; files?: RemoteFile[] }>(
+    `/repos/${name}/commits/${sha}?${pageQuery(page)}`)
+  const result = await read(repo).catch(async error => {
+    if (!(error instanceof GitHubError) || error.code !== "not-found") throw error
+    const pull = await connection.get<RemoteItem>(`/repos/${repo}/pulls/${number}`)
+    const fork = pull.head?.repo?.full_name.toLowerCase()
+    if (!fork || fork === repo || !gitHubRepository.test(fork)) throw error
+    return read(fork)
+  })
+  const commit = githubCommitRow(result.data)
+  return { ...commit, body: result.data.commit.message.slice(commit.title.length).trim().slice(0, 32_000),
+    additions: result.data.stats?.additions, deletions: result.data.stats?.deletions,
+    files: { rows: (result.data.files ?? []).map(file => githubFile(file)), more: result.more } }
+}
 export async function githubChecks(connection: GitHubConnection, endpoint: string, number: number, head: string): Promise<GitHubCheck[]> {
   // Check suites come from the head repository for a fork PR.
   const pull = await githubHead(connection, `${endpoint}/pulls/${number}`, head)

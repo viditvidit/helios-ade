@@ -29,7 +29,8 @@ export type GitHubWatchRoute = { directory: string; hostId: string; modelId: str
 export type GitHubWatchView = { route?: GitHubWatchRoute; watch?: { prompt: string; events: GitHubWatchEvent[]; status: string } }
 export type GitHubWatchRequest = { target: GitHubTarget; repo: string; number: number } &
   ({ kind: "status" | "stop" } | { kind: "start"; scope: GitHubScope; prompt: string; events: GitHubWatchEvent[]; route: GitHubWatchRoute })
-export type GitHubCommit = { sha: string; title: string; author: string }
+export type GitHubCommit = { sha: string; title: string; author: string; at?: string }
+export type GitHubCommitDetail = GitHubCommit & { body: string; additions?: number; deletions?: number; files: GitHubPage<GitHubFile> }
 export type GitHubDiffLine = { path: string; side: "LEFT" | "RIGHT"; line: number; text: string }
 export type GitHubReviewLine = GitHubDiffLine & { body: string }
 export type GitHubReviewDraft = { head: string; base: string; body: string; comments: GitHubReviewLine[]; event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES" }
@@ -37,7 +38,7 @@ export type GitHubDetail = GitHubRow & {
   body: string; account: GitHubAccount; assignees: string[]; labelsAvailable: string[]; linked: GitHubRow[]; activity: GitHubActivity[]
   defaultBranch: string; canPush: boolean; pull?: {
     head: string; base: string; headRef: string; baseRef: string; headRepo?: string; mergeable: boolean | null
-    mergeState: string; reviewers: string[]; changes: number; additions?: number; deletions?: number
+    mergeState: string; reviewers: string[]; reviewerTeams?: string[]; changes: number; additions?: number; deletions?: number
     commits: number; mergeMethods: GitHubMergeMethod[]; viewedSupported: boolean; mergeQueue?: boolean
   }
 }
@@ -49,6 +50,7 @@ export type GitHubRead =
   | { kind: "search"; item: GitHubKind; filter: GitHubFilter; page: number }
   | ({ kind: "detail" } & GitHubItemTarget)
   | { kind: "files" | "commits"; number: number; page: number; head: string; base: string }
+  | { kind: "commit"; number: number; sha: string; page: number }
   | { kind: "checks"; number: number; head: string }
   | { kind: "watch-snapshot"; number: number }
 export type GitHubItemTarget = { item: GitHubKind; number: number }
@@ -57,11 +59,11 @@ export type GitHubWrite =
   | { kind: "issue"; number: number; state?: "open" | "closed"; labels?: string[]; assignees?: string[] }
   | { kind: "create"; title: string; body: string; headRepo: string; headRef: string; baseRef: string; draft: boolean; head: string }
   | { kind: "review"; number: number; review: GitHubReviewDraft }
-  | { kind: "reviewers"; number: number; reviewers: string[] }
+  | { kind: "reviewers"; number: number; reviewers: string[]; teams?: string[] }
   | { kind: "viewed"; number: number; path: string; viewed: boolean; head: string; base: string }
   | { kind: "merge"; number: number; head: string; baseRef: string; method: GitHubMergeMethod }
 export type GitHubAction = GitHubRead | { kind: "write"; id: string; change: GitHubWrite } | { kind: "reconcile"; id: string }
-export type GitHubRequest = { target: GitHubTarget; scope?: GitHubScope; action: GitHubAction }
+export type GitHubRequest = { target: GitHubTarget; scope?: GitHubScope; action: GitHubAction; refresh?: boolean }
 export type GitHubResult<T> = { data: T; error?: never } | { error: { code: string; message: string; operationId?: string }; data?: never }
 
 export const gitHubRepository = /^[a-z\d](?:[a-z\d-]{0,38})\/[a-z\d_.-]{1,100}$/i

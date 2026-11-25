@@ -25,7 +25,11 @@ export function gitHubRepositoryFromRemote(url: string) {
 }
 
 export async function githubRemotes(directory: string) {
-  const names = (await git(directory, ["remote"])).trim().split("\n").filter(name => name && !name.startsWith("-")).slice(0, 32)
+  const remotes = await git(directory, ["remote"], { LC_ALL: "C" }).catch(error => {
+    if (typeof error.stderr === "string" && error.stderr.includes("not a git repository")) return ""
+    throw error
+  })
+  const names = remotes.trim().split("\n").filter(name => name && !name.startsWith("-")).slice(0, 32)
   return (await Promise.all(names.map(async name => {
     const repo = gitHubRepositoryFromRemote(await git(directory, ["remote", "get-url", "--", name]))
     if (!repo) return []
@@ -46,7 +50,7 @@ export async function githubCheckout(directory: string): Promise<Omit<GitHubCont
   return { remotes, branch, head, upstream, pushRemote: configuredPush ?? defaultPush ?? tracking ?? (remotes.some(remote => remote.name === "origin") ? "origin" : remotes.length === 1 ? remotes[0].name : undefined) }
 }
 
-export async function githubConnection(expectedAccount?: number, fresh = false) {
+export async function githubConnection(expectedAccount?: number, fresh = false, refreshReads = false) {
   let token: string
   try {
     token = (await run("gh", ["auth", "token", "--hostname", "github.com"], {
@@ -62,7 +66,7 @@ export async function githubConnection(expectedAccount?: number, fresh = false) 
   async function request<T>(path: string, method = "GET", body?: unknown, live = false): Promise<GitHubResponse<T>> {
     const reading = method === "GET" || path === "/graphql" && live === false && typeof body === "object" && body !== null && "query" in body && typeof body.query === "string" && body.query.startsWith("query ")
     const cacheKey = `${key}:${path}${body ? JSON.stringify(body) : ""}`
-    const saved = reading && !live ? cache.get(cacheKey) : undefined
+    const saved = reading && !live && !refreshReads ? cache.get(cacheKey) : undefined
     if (saved && saved.expires > Date.now()) return saved.response as GitHubResponse<T>
     const response = await fetch(`https://api.github.com${path}`, {
       method, redirect: "error", signal: AbortSignal.timeout(12_000),
@@ -80,6 +84,9 @@ export async function githubConnection(expectedAccount?: number, fresh = false) 
       }
       if (response.status === 403) throw new GitHubError("forbidden", "This GitHub account does not have access to that action or repository.")
       if (response.status === 404) throw new GitHubError("not-found", "GitHub could not find this item for the selected account.")
+      if (response.status === 422 && path.endsWith("/requested_reviewers")) {
+        throw new GitHubError("bad-input", "GitHub rejected the review request. Check that each username or team has access to this repository.")
+      }
       if (!reading && response.status >= 500) throw new GitHubError("uncertain", "GitHub did not confirm the action. Refresh and check the result before retrying.")
       throw new GitHubError(response.status === 409 ? "changed" : "github", message || `GitHub rejected the request (${response.status}).`)
     }

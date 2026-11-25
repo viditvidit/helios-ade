@@ -102,15 +102,15 @@ const hostCatalog = () => {
   return { ...catalog, pending: [...catalog.pending, ...projectOperations.uncertain(), ...gitHubWorktrees.uncertain()] }
 }
 
-async function requestGitHub({ target, action, scope }: GitHubRequest) {
+async function requestGitHub({ target, action, scope, refresh }: GitHubRequest) {
   if (process.env.HELIOS_DEVICE === "1") throw new Error("Open GitHub from the coordinating desktop.")
   if (!target || typeof target.projectId !== "string" || typeof target.hostId !== "string" || typeof target.directory !== "string") throw new Error("Choose a project checkout for GitHub.")
   const worktree = typeof target.threadId === "string" && gitHubWorktrees.binding(target.threadId)
   const folder = worktree && worktree.projectId === target.projectId && worktree.hostId === target.hostId && worktree.directory === target.directory
     ? worktree.directory : store.projectFolder(target.projectId, target.hostId, target.directory)
-  if (target.hostId === "local") return gitHubWorkspace.request(folder, { action, scope })
+  if (target.hostId === "local") return gitHubWorkspace.request(folder, { action, scope, refresh })
   if (devices.connection(target.hostId).status !== "connected") throw new Error("Reconnect this computer in Settings → Devices to use GitHub.")
-  return devices.call<GitHubResult<unknown>>(target.hostId, "/device/github", { directory: folder, action, scope }).catch(() => {
+  return devices.call<GitHubResult<unknown>>(target.hostId, "/device/github", { directory: folder, action, scope, refresh }).catch(() => {
     throw new Error("The device’s GitHub response is unavailable. Reconnect or check for a runtime update in Settings → Updates.")
   })
 }
