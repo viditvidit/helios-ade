@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
-import type { Approval } from "@/shared/runtime"
+import type { Approval, ApprovalAnswer } from "@/shared/runtime"
+import type { HubClient } from "../client"
 
 export type QuestionDraft = { choices: number[]; text: string }
 export type ApprovalDraft = {
@@ -23,5 +24,16 @@ export function useApprovalDrafts(approvals: readonly Approval[]) {
     setDrafts(current => new Map(current).set(id, { ...current.get(id), ...changes }))
   }
 
-  return { drafts, update }
+  async function answer(client: HubClient, body: ApprovalAnswer) {
+    if (client.approvalResponse(body.id)) return
+    update(body.id, { error: undefined })
+    try { await client.answerApproval(body) }
+    catch (error) {
+      if (client.runtime.approvals.some(request => request.id === body.id)) {
+        update(body.id, { error: error instanceof Error ? error.message : String(error) })
+      }
+    }
+  }
+
+  return { drafts, update, answer }
 }

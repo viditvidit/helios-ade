@@ -23,6 +23,7 @@ export function steerPosition(parts: TranscriptPart[]): NonNullable<RunSteer["po
 }
 export type ApprovalAnswer = { id: string; decision?: string; answers?: Record<string, { answers: string[] }> }
 export const codexPermissionRequest = "item/permissions/requestApproval"
+export const cursorPlanRequest = "cursor/create_plan"
 
 export type RunRequest = { id: string; replacesTurnId?: string; resumeOf?: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
 export type RunState = "starting" | "running" | "completed" | "interrupted" | "failed" | "uncertain"

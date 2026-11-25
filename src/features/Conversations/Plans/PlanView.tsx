@@ -11,6 +11,15 @@ import { proposedPlanTag } from "@/shared/runtime"
 export const planTitle = (markdown: string) => markdown.match(/^#\s+(.+)$/m)?.[1] || "Plan"
 export const proposedPlans = (text: string) => [...text.matchAll(proposedPlanTag)].map(match => match[1].trim())
 
+export function latestProposedPlan(parts: readonly { type: string; phase?: string; text?: string }[]) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i]
+    if (part.type !== "text" || part.phase || !part.text) continue
+    const markdown = proposedPlans(part.text).at(-1)
+    if (markdown !== undefined) return { part, markdown }
+  }
+}
+
 export function PlanMessage({ text, decision }: { text: string; decision?: (markdown: string) => ReactNode }) {
   const open = useContext(OpenPlan)
   const opened = useContext(OpenedPlans)
@@ -43,24 +52,29 @@ export function PlanMessage({ text, decision }: { text: string; decision?: (mark
   })
 }
 
+export function PlanDecisionButtons({ approve, decline, cancel, disabled }: {
+  approve: () => void; decline: () => void; cancel: () => void; disabled?: boolean
+}) {
+  return <div role="group" aria-label="Plan decision" className="flex flex-wrap justify-end gap-2">
+    <Button type="button" size="sm" disabled={disabled} onClick={approve}>Approve</Button>
+    <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={decline}>Decline</Button>
+    <Button type="button" size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
+  </div>
+}
+
 export function PlanDecision({ disabled, implement, revise, cancel }: {
   disabled: boolean; implement: () => void; revise: (feedback: string) => void; cancel: () => void
 }) {
   const [feedback, setFeedback] = useState<string>()
+  if (feedback === undefined) return <PlanDecisionButtons approve={implement} decline={() => setFeedback("")} cancel={cancel} disabled={disabled} />
   return <form aria-label="Plan decision" className="flex w-full flex-wrap items-center justify-end gap-2" onSubmit={event => {
     event.preventDefault()
-    if (!disabled && feedback?.trim()) revise(feedback.trim())
+    if (!disabled && feedback.trim()) revise(feedback.trim())
   }}>
-    {feedback === undefined ? <p className="text-sm font-medium">Implement this plan?</p> :
-      <Textarea className="basis-full" autoFocus aria-label="Requested plan changes" placeholder="What should change in the plan?"
-        value={feedback} onChange={event => setFeedback(event.target.value)} />}
-    <div className="flex flex-wrap justify-end gap-2">
-      {feedback === undefined ? <>
-        <Button type="button" size="sm" disabled={disabled} onClick={implement}>Yes, implement</Button>
-        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => setFeedback("")}>No, request changes</Button>
-      </> : <Button type="submit" size="sm" disabled={disabled || !feedback.trim()}>Send changes</Button>}
-      <Button type="button" size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
-    </div>
+    <Textarea className="basis-full" autoFocus aria-label="Requested plan changes" placeholder="What should change in the plan?"
+      value={feedback} onChange={event => setFeedback(event.target.value)} />
+    <Button type="submit" size="sm" disabled={disabled || !feedback.trim()}>Send changes</Button>
+    <Button type="button" size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
   </form>
 }
 

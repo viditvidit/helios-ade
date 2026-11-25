@@ -5,6 +5,7 @@ import type { ChatAttachment } from "@/shared/chatAttachments"
 export type Turn = {
   replacesTurnId?: string
   continuationOf?: string
+  implementationPlanId?: string
   fileChanges?: import("@/shared/runner").TurnFileChange[]
   modelId?: string
   reasoningEffort?: string

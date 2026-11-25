@@ -7,7 +7,7 @@ import { delegationContinuationId, type DelegationView } from "@/shared/delegati
 import { Fragment, memo, useContext, useMemo, useState } from "react"
 import { AlertCircleIcon, Edit03Icon, CommandLineIcon, HelpCircleIcon, ReloadIcon } from "@hugeicons/core-free-icons"
 import type { ComponentProps, ReactNode } from "react"
-import { PlanMessage, proposedPlans } from "../Plans/PlanView"
+import { latestProposedPlan, PlanMessage } from "../Plans/PlanView"
 import { MessageFiles, MessageText, messageAttachments } from "./MessageText"
 import { SourcePrompt } from "./SourcePrompt"
 import { ChatImage } from "../Attachments/ChatImage"
@@ -64,8 +64,7 @@ function turnActivity({ contextStatus, parts, runState }: Turn) {
 type PlanAction = (markdown: string) => ReactNode
 
 function ResponseParts({ parts, planDecision, activityLabel }: { parts: ResponsePart[]; activityLabel: string; planDecision?: PlanAction }) {
-  const decisionPart = planDecision && [...parts].reverse().find(part =>
-    part.type === "text" && !part.phase && proposedPlans(part.text).length > 0)
+  const decisionPart = planDecision && latestProposedPlan(parts)?.part
   const groups: { trace: boolean; parts: ResponsePart[] }[] = []
   for (const part of parts) {
     if (part.type === "text" && !part.text.trim()) continue

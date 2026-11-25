@@ -119,9 +119,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           if (!updates.length) return session
           const ids = new Set(updates.map(r => r.id))
           const turns = [...session.turns.filter(t => !ids.has(t.id)), ...updates.map(r => r.turn)]
-          if (JSON.stringify(turns) === JSON.stringify(session.turns)) return session
+          const latest = updates.at(-1)
+          const planId = latest?.turn.implementationPlanId
+          const lastTurn: Turn | undefined = session.turns.at(-1)
+          const enterAgent = planId && latest.modelId === session.modelId && session.agentMode !== "agent" &&
+            !lastTurn?.pendingAdmission &&
+            (latest.state === "running" || session.turns.find(turn => turn.id === latest.id)?.implementationPlanId !== planId)
+          if (!enterAgent && JSON.stringify(turns) === JSON.stringify(session.turns)) return session
           changed = true
-          return { ...session, turns }
+          return enterAgent ? { ...session, turns, mode: "build" as const, agentMode: "agent" } : { ...session, turns }
         }) }
       })
       return changed ? { ...state, projects } : state
