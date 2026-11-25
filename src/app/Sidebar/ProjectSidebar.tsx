@@ -220,7 +220,7 @@ export function ProjectSidebar({ lastChatRun, projects, project, drafting, openi
         {connected && currentHost && <Icon icon={ComputerTerminal01Icon} size={14} />}
         <span className="truncate">{connected ? `Execution on ${currentHost}` : "Runner disconnected"}</span>
       </div>}
-      <Button className="h-[34px] w-full min-w-0 flex-1 justify-start gap-2 px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" data-slot="sidebar-settings" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
+      <Button className="h-[34px] w-full min-w-0 justify-start gap-2 rounded-[10px] px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" data-slot="sidebar-settings" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
         <Icon icon={Settings01Icon} /><span>Settings</span><Kbd className={cn(sidebarShortcut, "opacity-0 group-hover/button:opacity-100 group-focus-visible/button:opacity-100")} aria-hidden="true">{modifier} ,</Kbd>
       </Button>
     </footer>
