@@ -14,7 +14,7 @@ import { Icon } from "@/components/ui/icon"
 import { Kbd } from "@/components/ui/kbd"
 import { IconButton } from "@/components/IconButton"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
-import { projectKey, projectName, recentSessions, SessionStatus, sessionStatus, SessionTime, SessionIndicator, sideChatParent, ThreadMenu } from "@/features/Sessions"
+import { projectKey, projectName, recentSessions, SessionExpiry, SessionStatus, sessionStatus, SessionTime, SessionIndicator, sideChatParent, ThreadMenu } from "@/features/Sessions"
 import type { Project, Session, ThreadAction } from "@/features/Sessions"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { PendingApprovals } from "@/features/Hub"
@@ -86,10 +86,13 @@ export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, 
   const archived = new Set(archivedChats)
   const archivedRows = projects.flatMap(item => item.sessions.filter(chat => archived.has(chat.id) && !sideChatParent(item, chat)).map(session => ({ item, session })))
   const pins = new Set(pinnedChats)
+  const isTemporary = (session: Session) => Boolean(session.temporary || expiresAt[session.id])
 
   const runningSideChatParents = new Set<string>()
   const waitingSideChatParents = new Set<string>()
-  const pinnedRows = projects.flatMap(item => {
+  const pinnedRows: { item: Project; session: Session }[] = []
+  const temporaryRows: typeof pinnedRows = []
+  for (const item of projects) {
     for (const chat of item.sessions) {
       if (running.has(chat.id)) {
         const parent = sideChatParent(item, chat)
@@ -97,13 +100,21 @@ export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, 
         if (parent) (request && !request.sending ? waitingSideChatParents : runningSideChatParents).add(parent.id)
       }
     }
-    return recentSessions(item.sessions.filter(chat => pins.has(chat.id) && !archived.has(chat.id) && !sideChatParent(item, chat)))
-      .map(session => ({ item, session }))
-  })
+    const grouped = item.sessions.filter(session =>
+      (pins.has(session.id) || isTemporary(session)) && !archived.has(session.id) && !sideChatParent(item, session))
+    for (const session of recentSessions(grouped)) {
+      const rows = pins.has(session.id) ? pinnedRows : temporaryRows
+      rows.push({ item, session })
+    }
+  }
 
   function chatRow(item: Project, session: Session) {
     const host = remoteHost(item, session)
     const pinned = pins.has(session.id)
+    const temporary = isTemporary(session)
+    const showProject = pinned || (temporary && !archived.has(session.id))
+    const expiry = expiresAt[session.id]
+    const pinOverTime = !showProject || Boolean(expiry)
     const isCurrent = !drafting && project && projectKey(project) === projectKey(item) && project.active === session.id
     const chatRunning = running.has(session.id)
     const request = pendingApprovals.get(session.id)
@@ -122,31 +133,32 @@ export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, 
         "data-current:bg-sidebar-accent data-current:text-sidebar-accent-foreground",
         "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]))]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
         "hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
-      )} data-slot="sidebar-chat-row" data-current={isCurrent || undefined} data-pinned={pinned || undefined}>
-      <ThreadMenu archived={archived.has(session.id)} closeable={item.tabs.includes(session.id)} pin={{ pinned, toggle: togglePin }}
+      )} data-slot="sidebar-chat-row" data-current={isCurrent || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
+      <ThreadMenu archived={archived.has(session.id)} closeable={!temporary && item.tabs.includes(session.id)}
+        pin={temporary ? undefined : { pinned, toggle: togglePin }}
         onAction={(action, trigger) => onChatAction(session.id, action, trigger, item)}>
         <Button variant="ghost" className={cn(
           "h-[30px] w-full min-w-0 flex-1 justify-start gap-2 px-[9px] font-normal hover:bg-transparent aria-[current=page]:font-medium",
-          "in-data-[density=compact]:h-7 group-data-pinned/chat:h-auto group-data-pinned/chat:min-h-[42px] group-data-pinned/chat:leading-[1.3]",
-          "[@media(hover:hover)]:group-[:not([data-pinned]):is(:hover,:has(:focus-visible))]/chat:pe-7 group-[:not([data-pinned]):has([data-thread-menu-open])]/chat:pe-7",
+          "in-data-[density=compact]:h-7 group-data-show-project/chat:h-auto group-data-show-project/chat:min-h-[42px] group-data-show-project/chat:leading-[1.3]",
+          pinOverTime && "[@media(hover:hover)]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7",
         )} type="button" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts="Shift+F10"
           onClick={() => selectSession(session.id, item)}>
           {!chatRunning && status.tone !== "neutral" && <SessionStatus session={session} running={false} dotOnly />}
-          {expiresAt[session.id] && <span role="img" aria-label="Temporary chat" title="Temporary chat"><Icon icon={Clock01Icon} size={14} /></span>}
+          {temporary && <span role="img" aria-label="Temporary chat" title="Temporary chat"><Icon icon={Clock01Icon} size={14} /></span>}
           {host && <span className="inline-flex shrink-0" role="img" aria-label={`Execution on ${host}`}><Icon icon={ComputerTerminal01Icon} size={14} /></span>}
           <span className="min-w-0 flex-1 text-start">
             <span className="block truncate">{session.title}</span>
-            {pinned && <small className="block truncate text-muted-foreground">{projectName(item)}</small>}
+            {showProject && <small className="block truncate text-muted-foreground">{projectName(item)}</small>}
           </span>
           {activity ? <span role="img" aria-label={activity} title={activity} className="grid size-6 shrink-0 place-items-center">
             {processing ? <HeliosMark size={24} cubesOnly decorative loading /> : <Icon icon={HelpCircleIcon} size={15} />}
-          </span> : <SessionTime sidebar pinned={pinned} timestamp={session.updatedAt} />}
+          </span> : expiry ? <SessionExpiry timestamp={expiry} /> : !showProject && <SessionTime sidebar timestamp={session.updatedAt} />}
         </Button>
       </ThreadMenu>
       <IconButton className={cn(
         "shrink-0 text-muted-foreground hover:bg-transparent group-data-pinned/chat:[&>svg]:fill-current",
         "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0",
-        !pinned && "[@media(hover:hover)]:absolute [@media(hover:hover)]:end-0",
+        pinOverTime && "[@media(hover:hover)]:absolute [@media(hover:hover)]:end-0",
         "group-hover/chat:pointer-events-auto group-hover/chat:opacity-100 group-has-[:focus-visible]/chat:pointer-events-auto group-has-[:focus-visible]/chat:opacity-100",
         "group-has-[[data-thread-menu-open]]/chat:opacity-100",
       )} data-slot="sidebar-pin" label={`${pinned ? "Unpin" : "Pin"} ${session.title}`}
@@ -175,10 +187,11 @@ export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, 
       {project && <IconButton label="New temporary chat" title="New temporary chat" onClick={temporarySession} disabled={opening}><Icon icon={Clock01Icon} /></IconButton>}
     </header>
     <nav className="min-h-0 flex-1 overflow-auto px-2.5 py-2" aria-label="Projects">
-      {pinnedRows.length > 0 && <section aria-label="Pinned chats" className="mb-3">
-        <div className="flex min-h-7 items-center justify-between ps-2 text-[length:12px] font-medium text-muted-foreground"><h2>Pinned</h2></div>
-        <ul>{pinnedRows.map(({ item, session }) => chatRow(item, session))}</ul>
-      </section>}
+      {[{ title: "Pinned", rows: pinnedRows }, { title: "Temporary", rows: temporaryRows }].map(({ title, rows }) => rows.length > 0 &&
+        <section key={title} aria-label={`${title} chats`} className="mb-3">
+          <div className="flex min-h-7 items-center justify-between ps-2 text-[length:12px] font-medium text-muted-foreground"><h2>{title}</h2></div>
+          <ul>{rows.map(({ item, session }) => chatRow(item, session))}</ul>
+        </section>)}
       <div className="flex min-h-7 items-center justify-between ps-2 text-[length:12px] font-medium text-muted-foreground">
         <h2>Projects</h2>
         {project && <IconButton label="Open project" onClick={browse} disabled={opening}><Icon icon={Add01Icon} size={14} /></IconButton>}
@@ -190,7 +203,7 @@ export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, 
           const open = expanded.has(key)
           const selected = project && projectKey(project) === key
           const chatListId = `${id}-project-${index}`
-          const sessions = open ? recentSessions(item.sessions).filter(session => !pins.has(session.id) && !archived.has(session.id) && !sideChatParent(item, session)) : []
+          const sessions = open ? recentSessions(item.sessions).filter(session => !pins.has(session.id) && !isTemporary(session) && !archived.has(session.id) && !sideChatParent(item, session)) : []
           return <li key={key}>
             <div className="group/project relative flex min-w-0 items-center rounded-lg hover:bg-muted has-[:focus-visible]:bg-muted has-[[data-project-menu][data-state=open]]:bg-muted [&_svg]:text-muted-foreground">
               <Button type="button" variant="ghost" className="h-8 w-full min-w-0 flex-1 justify-start gap-1.5 px-[9px] font-semibold hover:bg-transparent aria-expanded:bg-transparent" id={`${id}-toggle-${key}`} aria-current={selected ? "true" : undefined}
@@ -207,7 +220,7 @@ export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, 
               </IconButton>
             </div>
             <div id={chatListId} hidden={!open} className="ms-[22px] mt-0.5 mb-1.5">
-              {open && (sessions.length ? <ul>{sessions.map(session => chatRow(item, session))}</ul> : item.sessions.some(chat => pins.has(chat.id)) ? null : <p className="px-[9px] py-1 text-[length:12px] text-muted-foreground">No chats yet</p>)}
+              {open && (sessions.length ? <ul>{sessions.map(session => chatRow(item, session))}</ul> : item.sessions.some(chat => pins.has(chat.id) || isTemporary(chat)) ? null : <p className="px-[9px] py-1 text-[length:12px] text-muted-foreground">No chats yet</p>)}
             </div>
           </li>
         })}
