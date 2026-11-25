@@ -224,6 +224,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
         return
       }
       exited = true
+      record({ owner: id, unavailable: true })
       setEnded(true)
       setStatus(event.code == null ? "Shell exited" : `Shell exited (${event.code})`)
       terminal.options.disableStdin = true
@@ -256,7 +257,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
         if (!previousOwner) record({ owner: id })
         attachment = invoke<void>("terminal_attach", { sessionId, pinned: true, previousOwner, resumeOnly, directory, owner: id, size, output })
           .then(() => {
-            record({ owner: id, attached: true })
+            record({ owner: id, attached: true, unavailable: exited || undefined })
             if (disposed) return
             ready = true
             if (!exited) {
@@ -267,7 +268,10 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
           .catch((error: unknown) => {
             owner.current = previousOwner ?? id
             report(error)
-            if (!disposed) setStatus("")
+            if (!disposed) {
+              record({ unavailable: true })
+              setStatus("")
+            }
           })
         connecting(attachment.then(() => owner.current))
       })

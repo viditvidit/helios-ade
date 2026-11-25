@@ -1,7 +1,10 @@
 import { HoverCard } from "radix-ui"
+import { ComputerTerminal01Icon } from "@hugeicons/core-free-icons"
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type PointerEvent, type ReactElement } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
+import { Icon } from "@/components/ui/icon"
+import type { TerminalTabs } from "@/features/Terminal"
 import { SessionTime, sideChatParent, type Project, type Session } from "@/features/Sessions"
 import { localWorkspaceAccess } from "@/features/Hub"
 import type { GitQuery } from "./useChatGitStatus"
@@ -28,7 +31,8 @@ function transcriptGit(turns: Session["turns"]) {
   return { links, branch, branchTurn }
 }
 
-export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenChange, children }: {
+export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals, open, onOpenChange, children }: {
+  chatTerminals: Record<string, TerminalTabs>
   open: boolean; onOpenChange: (open: boolean) => void
   children: ReactElement; project: Project; session: Session; lastChatRun?: WorkspaceRunner["lastChatRun"]
 }) {
@@ -55,10 +59,11 @@ export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenCh
   const device = run?.device ?? (source?.sourceHost === "local" ? "This computer" : source?.sourceHost)
   const provider = run?.provider ?? session.turns.at(-1)?.providerKind ?? source?.providerKind ?? (source ? "codex" : undefined)
   const lastTurn = session.turns.at(-1)
-  const { queries, mentioned } = useMemo(() => {
+  const { queries, mentioned, terminalDevices } = useMemo(() => {
     const queries = new Map<string, GitQuery>()
     const mentioned = new Set<string>()
-    if (!visible && !open) return { queries, mentioned }
+    const terminalDevices = new Map<string, string>()
+    if (!visible && !open) return { queries, mentioned, terminalDevices }
     const family = new Set([session])
     for (const parent of family) {
       for (const child of project.sessions) {
@@ -66,6 +71,9 @@ export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenCh
       }
     }
     for (const chat of family) {
+      for (const shell of chatTerminals[chat.id]?.shells ?? []) {
+        if (shell.attached && !shell.unavailable) terminalDevices.set(shell.root.computerId, shell.computer)
+      }
       const receipt = lastChatRun?.(chat.id)
       const directory = receipt?.directory ?? chat.importInfo?.sourceDirectory ?? project.directory
       const host = chat.importInfo?.sourceHost ?? project.hostId ?? "local"
@@ -80,8 +88,8 @@ export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenCh
         if (!queries.get(url)?.access) queries.set(url, { path: url, directory, access })
       }
     }
-    return { queries, mentioned }
-  }, [project, session, lastChatRun, visible, open])
+    return { queries, mentioned, terminalDevices }
+  }, [project, session, lastChatRun, chatTerminals, visible, open])
 
   const gitRows = Array.from(queries, ([key, query]) => <ChatGitRows key={key} query={query} mentioned={mentioned} visible={open} />)
 
@@ -122,6 +130,10 @@ export function ChatHoverDetails({ project, session, lastChatRun, open, onOpenCh
             {provider && <AgentIcon agent={provider} size={16} />}
             <span className="truncate">{[run?.model ?? (provider && participantLabel(undefined, provider)), device].filter(Boolean).join(" · ")}</span>
           </div>}
+          {Array.from(terminalDevices, ([id, name]) => <div key={id} className="flex min-w-0 items-center gap-2">
+            <Icon icon={ComputerTerminal01Icon} className="shrink-0" />
+            <span className="truncate" title={name}>Terminal open on {name}</span>
+          </div>)}
           <div className="grid min-w-0 gap-1 empty:hidden">{gitRows}</div>
         </div>
       </div>

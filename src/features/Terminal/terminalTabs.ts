@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useState } from "react"
 import type { FileRoot } from "@/features/Sessions"
 import type { WorkspaceAccess } from "@/shared/hosts"
 
-export type ShellTab = { id: string; root: FileRoot; computer: string; cwd?: string; owner?: number; attached?: boolean }
+export type ShellTab = { id: string; root: FileRoot; computer: string; cwd?: string; owner?: number; attached?: boolean; unavailable?: true }
 export type TerminalTabs = { visible?: boolean; shells?: ShellTab[]; active?: string }
 
 export async function closeShell(tab: ShellTab, access?: WorkspaceAccess) {
