@@ -70,10 +70,10 @@ Provider-reported child activity is part of the parent run. On normal completion
 | What the hub knows | What it can do |
 | --- | --- |
 | Dispatch had not been recorded before the hub restarted | Mark the interrupted preparation as failed. |
-| A local run may have reached the provider | Mark it uncertain. Reconcile after verifying that the old runtime or native turn is inactive. |
+| A local run may have reached the provider | Mark it uncertain. On startup, attempt reconciliation by verifying that the old runtime or native turn is inactive. Keep the reservation and manual reconciliation available if verification fails. |
 | A device-owned run disconnected | Read the same device receipt and poll its run views on reconnect. The device can report an outcome produced while the desktop was offline. |
 | A device confirms no native run was dispatched | Record failure. The user can choose whether to send a fresh turn. |
 
-The coordinator retries reading device state with backoff. Recovery uses the original run ID throughout, and **Stop** targets the recorded execution owner. If the device recorded admission but never wrote a matching run, it reports interrupted admission and requires reconciliation. [Device polling](../../hub/deviceRuns.ts) · [Device admission](../../hub/deviceService.ts) · [Operator steps](../operations/hub-and-recovery.md#recover-a-run)
+The coordinator retries reading device state with backoff. Recovery uses the original run ID throughout, and **Stop** targets the recorded execution owner. If the device recorded admission but never wrote a matching run, it reports interrupted admission and requires reconciliation. A closed Cursor plan request keeps its plan in the transcript after the original run ends. [Device polling](../../hub/deviceRuns.ts) · [Device admission](../../hub/deviceService.ts) · [Operator steps](../operations/hub-and-recovery.md#recover-a-run)
 
 Next, [trace the context and history that reach the provider](context-and-history.md).

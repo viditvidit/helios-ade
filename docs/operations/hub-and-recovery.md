@@ -36,6 +36,8 @@ For a migration problem, preserve the database files and the artifacts directory
 
 **Uncertain** means Helios cannot verify what happened after dispatch. The agent may still be running or may have already made changes. Opening a new turn in the same workspace before resolving it could repeat work.
 
+On restart, the owning hub checks whether uncertain local runs are inactive and reconciles those it can verify. If a Cursor run had been waiting for plan approval, its saved plan remains available to open after that approval expires.
+
 1. Read the status in the original chat. Check the recorded computer and checkout.
 2. If the run was device-owned, reconnect that device in **Settings → Devices**. The hub checks the original run receipt and can recover its outcome when the device has it.
 3. If the run is still uncertain, inspect the run’s working checkout, any other registered folders it could write, and, where possible, the native process on the recorded computer. Check for running commands, edits, and staged changes before choosing **Reconcile**.

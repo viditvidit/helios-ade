@@ -45,10 +45,11 @@ export function providerRuns(hooks: RuntimeHooks) {
     },
     async verifyInactive(run) {
       const rpc = await hooks.codex(run.accountId)
-      const state = await rpc.request<{ thread: { status: { type: string } } }>("thread/read", { threadId: run.nativeThreadId })
+      const deadline = Date.now() + 5000
+      const state = await rpc.inspect<{ thread: { status: { type: string } } }>("thread/read", { threadId: run.nativeThreadId }, deadline)
       if (!["idle", "notLoaded"].includes(state.thread.status.type)) throw new Error("Native session is still active or unavailable; cannot release it")
       if (run.request.operation?.kind === "goal") {
-        const { goal } = await rpc.request<{ goal: { status: string } | null }>("thread/goal/get", { threadId: run.nativeThreadId })
+        const { goal } = await rpc.inspect<{ goal: { status: string } | null }>("thread/goal/get", { threadId: run.nativeThreadId }, deadline)
         if (goal?.status === "active") throw new Error("The native goal is still active. Pause it in Codex before reconciling.")
       }
       return "Native session is inactive. Inspect workspace changes before continuing."
