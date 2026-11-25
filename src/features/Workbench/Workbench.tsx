@@ -34,7 +34,7 @@ function tabTitle(tab: WorkbenchTab, sideChats: Session[]) {
   }
 }
 
-export function Workbench({ directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, sideChats, renderSideChat, createSideChat, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
+export function Workbench({ directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, sideChats, renderSideChat, createSideChat, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
   directory: string
   roots: FileRoot[]
   activeRoot?: FileRoot
@@ -43,6 +43,7 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
   session: Session
   edit: (update: SessionEdit) => void
   trees: WorkingTree[]
+  reviewTrees?: WorkingTree[]
   sideChats: Session[]
   renderSideChat: (chat: Session) => ReactNode
   createSideChat?: () => void
@@ -206,7 +207,7 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
       <IconButton className="ms-auto shrink-0" label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
     </header>
     <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
-      <Changes viewKey={JSON.stringify([session.id, workingTree.root.computerId])} reported={session.files} openFile={openFile} trees={trees} />
+      <Changes viewKey={JSON.stringify([session.id, (reviewTrees?.[0] ?? workingTree).root.computerId])} reported={session.files} openFile={openFile} trees={reviewTrees ?? trees} />
     </TabsContent>
     {tabs.some(tab => tab.id === "files") && <TabsContent value="files" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
       <ProjectFiles chatId={session.id} directory={directory} revision={trees.reduce((sum, tree) => sum + tree.filesRevision, 0)} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}
