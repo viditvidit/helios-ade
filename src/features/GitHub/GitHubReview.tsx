@@ -1,9 +1,11 @@
 import { useState } from "react"
+import { CheckmarkCircle02Icon, InformationCircleIcon, Message01Icon } from "@hugeicons/core-free-icons"
+import { Icon } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
 import { WebLink } from "@/components/WebLink"
 import { gitHubItemUrl, type GitHubDetail, type GitHubDiffLine, type GitHubReviewDraft, type GitHubReviewLine } from "@/shared/github"
 import { localGitHubState, saveGitHubState } from "./githubClient"
-import { GitHubErrorMessage, GitHubSelect, GitHubText } from "./GitHubControls"
+import { GitHubErrorMessage, GitHubText } from "./GitHubControls"
 
 type Draft = Omit<GitHubReviewDraft, "comments"> & { comments: (GitHubReviewLine & { revision: string })[] }
 const hasContent = (draft: Draft) => Boolean(draft.body || draft.comments.length || draft.event !== "COMMENT")
@@ -37,19 +39,23 @@ export function useGitHubReview(key: string, pull: NonNullable<GitHubDetail["pul
   return { draft, stale, revision, update, comment, moving, setMoving, error, clear: () => update(fresh()) }
 }
 
-export function GitHubReview({ item, model, available, submit, move }: {
+const decisions = [
+  { value: "COMMENT", title: "Comment", detail: "Leave feedback.", icon: Message01Icon, tone: "text-muted-foreground" },
+  { value: "APPROVE", title: "Approve", detail: "Approve these changes.", icon: CheckmarkCircle02Icon, tone: "text-(--success)" },
+  { value: "REQUEST_CHANGES", title: "Request changes", detail: "Ask for updates before merging.", icon: InformationCircleIcon, tone: "text-destructive" },
+] as const
+
+export function GitHubReview({ item, model, available, submit, move, close }: {
   item: GitHubDetail; model: ReturnType<typeof useGitHubReview>; available: boolean
-  submit: (review: GitHubReviewDraft) => Promise<unknown>; move: (index: number) => void
+  submit: (review: GitHubReviewDraft) => Promise<unknown>; move: (index: number) => void; close: () => void
 }) {
   const { draft, stale, update, revision } = model
-  const submitDisabled = !available || stale || draft.comments.some(comment => comment.revision !== revision) ||
+  const ownPull = item.author.toLowerCase() === item.account.login.toLowerCase()
+  const submitDisabled = !available || (ownPull && draft.event !== "COMMENT") || stale || draft.comments.some(comment => comment.revision !== revision) ||
     (draft.event === "COMMENT" && !draft.body.trim() && !draft.comments.length) || (draft.event === "REQUEST_CHANGES" && !draft.body.trim())
-  return <form className="space-y-3 rounded-lg border bg-card p-3" onSubmit={event => {
+  return <form className="space-y-4" onSubmit={event => {
     event.preventDefault(); if (!submitDisabled) void submit(draft).then(sent => { if (sent) model.clear() })
   }}>
-    <div className="flex items-center justify-between gap-2">
-      <h3 className="text-sm font-medium">Review draft</h3><span className="font-mono text-xs text-muted-foreground">{draft.head.slice(0, 8)}</span>
-    </div>
     {stale && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span>The diff changed. Check your comments against the latest commits.</span>
       <Button type="button" size="xs" variant="outline" onClick={() => update({ ...draft, head: item.pull!.head, base: item.pull!.base })}>Use latest revision</Button>
@@ -63,12 +69,25 @@ export function GitHubReview({ item, model, available, submit, move }: {
           onClick={() => { model.setMoving(undefined); update({ ...draft, comments: draft.comments.filter((_, i) => i !== index) }) }}>Remove</Button>
       </div>
     </li>)}</ul>}
-    <GitHubText label="Review summary" value={draft.body} maxLength={32_000} onChange={event => update({ ...draft, body: event.target.value })} />
-    <GitHubSelect label="Decision" value={draft.event} onChange={event => update({ ...draft, event: event.target.value as Draft["event"] })}>
-      <option value="COMMENT">Comment</option><option value="APPROVE">Approve</option><option value="REQUEST_CHANGES">Request changes</option>
-    </GitHubSelect>
+    <GitHubText label="Review summary" placeholder="Explain your review…" value={draft.body} maxLength={32_000} onChange={event => update({ ...draft, body: event.target.value })} />
+    <fieldset className="space-y-1">
+      <legend className="mb-1 text-xs text-muted-foreground">Decision</legend>
+      {decisions.map(decision => <label key={decision.value}
+        className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted has-checked:bg-muted has-disabled:cursor-default has-disabled:opacity-55">
+        <input type="radio" name="review-decision" checked={draft.event === decision.value} disabled={ownPull && decision.value !== "COMMENT"}
+          onChange={() => update({ ...draft, event: decision.value })} />
+        <Icon icon={decision.icon} className={decision.tone} />
+        <span><span className="block text-sm font-medium">{decision.title}</span><span className="block text-xs text-muted-foreground">{decision.detail}</span></span>
+      </label>)}
+    </fieldset>
+    {ownPull && <p className="text-xs text-muted-foreground">You can comment on your own pull request.</p>}
     <GitHubErrorMessage>{model.error}</GitHubErrorMessage>
-    <div className="flex items-center gap-3"><Button size="xs" type="submit" disabled={submitDisabled}>Submit review</Button>
-      <WebLink href={`${gitHubItemUrl(item)}/files`} external>Review on GitHub</WebLink></div>
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+      <span className="text-xs"><WebLink href={`${gitHubItemUrl(item)}/files`} external>Review on GitHub</WebLink></span>
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="ghost" type="button" onClick={close}>Cancel</Button>
+        <Button size="sm" type="submit" disabled={submitDisabled}>Submit review</Button>
+      </div>
+    </div>
   </form>
 }

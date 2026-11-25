@@ -5,6 +5,11 @@ import { createContext, useContext, useState, type MouseEvent, type ReactNode } 
 export type WebLinkCheckout = { hostId: string; directory: string; projectId?: string; threadId?: string }
 export const WebLinkNavigation = createContext<((href: string, checkout?: WebLinkCheckout) => boolean) | undefined>(undefined)
 
+export async function openExternalWebLink(url: string) {
+  if (isTauri()) await invoke("open_external_url", { url })
+  else window.open(url, "_blank", "noopener,noreferrer")
+}
+
 export function WebLink({ href, children, truncate, external, checkout }: { href: string; children: ReactNode; truncate?: boolean; external?: boolean; checkout?: WebLinkCheckout }) {
   const [failed, setFailed] = useState(false)
   const navigate = useContext(WebLinkNavigation)
@@ -15,7 +20,7 @@ export function WebLink({ href, children, truncate, external, checkout }: { href
     if (!isTauri() || (event.type === "auxclick" && event.button !== 1)) return
     event.preventDefault()
     setFailed(false)
-    void invoke("open_external_url", { url: href }).catch(() => setFailed(true))
+    void openExternalWebLink(href).catch(() => setFailed(true))
   }
 
   return <>

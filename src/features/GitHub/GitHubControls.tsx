@@ -1,12 +1,15 @@
 import type { ComponentProps, ReactNode } from "react"
 import { Button } from "@/components/ui/button"
+import { GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon, InformationCircleIcon, CancelCircleIcon } from "@hugeicons/core-free-icons"
+import { Icon } from "@/components/ui/icon"
 import { MarkdownSurface } from "@/components/MarkdownSurface"
 import { WebLink } from "@/components/WebLink"
+import { SessionTime } from "@/features/Sessions"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import type { GitHubRow } from "@/shared/github"
 
-const control = "min-w-0 rounded-md border bg-background px-2.5 py-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+const control = "min-w-0 rounded-lg border bg-muted/45 px-2.5 py-1.5 text-sm text-foreground disabled:opacity-50"
 
 export function GitHubSelect({ label, children, className, ...props }: ComponentProps<"select"> & { label: string }) {
   return <label className={`flex min-w-0 flex-col gap-1 text-xs text-muted-foreground ${className ?? ""}`}>
@@ -40,12 +43,30 @@ export function GitHubMarkdown({ text }: { text: string }) {
 const colors: Record<string, string> = {
   open: "bg-(--success-background) text-(--success)",
   closed: "bg-(--destructive-background) text-destructive",
-  merged: "bg-muted text-(--syntax-keyword)",
+  merged: "bg-violet-500/10 text-violet-700 dark:text-violet-300",
 }
 
-export function GitHubStatus({ item }: { item: Pick<GitHubRow, "state" | "draft"> }) {
-  const state = item.draft && item.state === "open" ? "draft" : item.state
-  return <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs capitalize ${colors[state] ?? "bg-muted text-muted-foreground"}`}>{state}</span>
+type ItemStatus = Pick<GitHubRow, "state" | "draft" | "kind">
+const itemState = (item: ItemStatus) => item.draft && item.state === "open" ? "draft" : item.state
+
+export function GitHubStateIcon({ item }: { item: ItemStatus }) {
+  const state = itemState(item)
+  const icon = item.kind === "issue" ? state === "closed" ? CancelCircleIcon : InformationCircleIcon :
+    state === "merged" ? GitMergeIcon : state === "closed" ? GitPullRequestClosedIcon : state === "draft" ? GitPullRequestDraftIcon : GitPullRequestIcon
+  const tone = state === "merged" ? "text-violet-700 dark:text-violet-300" :
+    state === "closed" ? "text-destructive" : state === "open" ? "text-(--success)" : "text-muted-foreground"
+  return <Icon icon={icon} className={`shrink-0 ${tone}`} size={14} />
+}
+
+export function GitHubStatus({ item }: { item: ItemStatus }) {
+  const state = itemState(item)
+  return <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs capitalize ${colors[state] ?? "bg-muted text-muted-foreground"}`}>
+    <GitHubStateIcon item={item} />{state}
+  </span>
+}
+
+export function GitHubTime({ value, trailing }: { value?: string; trailing?: boolean }) {
+  return value ? <SessionTime timestamp={Date.parse(value)} trailing={trailing} /> : null
 }
 
 export function GitHubPages({ page, more, loading, setPage }: { page: number; more: boolean; loading: boolean; setPage: (page: number) => void }) {
