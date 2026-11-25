@@ -157,8 +157,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const canFollowUp = running && !sendingFollowUp && !attachments.busy && !attachmentBlock && !files.length && Boolean(followUp)
   const canQueue = canFollowUp && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") &&
     Boolean(runner?.queueFollowUp || (native && memberModel && !queued))
-  const canSteer = canFollowUp && lastTurn?.runState === "running" && !!runner?.steer && !!activeModel?.capabilities?.steer &&
-    !followUp.startsWith("/") && !lastTurn.steers?.some(steer => steer.state === "sending")
+  const activeSteerRunId = running && !sendingFollowUp && lastTurn?.runState === "running" && runner?.steer && activeModel?.capabilities?.steer &&
+    !lastTurn.steers?.some(steer => steer.state === "sending") ? lastTurn.id : undefined
+  const canSteer = canFollowUp && !!activeSteerRunId && !followUp.startsWith("/")
   const primaryFollowUp = preferences.runningMessageAction === "steer" && canSteer ? "steer" : "queue"
   const alternateFollowUp = preferences.runningMessageAction === "steer" ? "queue" : "steer"
   const canSubmit = canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
@@ -243,13 +244,20 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
     <div className="mx-2.5 -mb-2 flex min-w-0 flex-col gap-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] empty:hidden">
       {routeControls && <div className="flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} role="group" aria-label="Execution computer and branch">{routeControls}</div>}
-      {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue}
+      {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue} activeSteerRunId={activeSteerRunId}
         onEdit={item => restoreQueuedFollowUp(item.prompt, () => hubQueue.change({ id: item.id, action: "discard" }))} />}
-      <QueuedFollowUps items={queued ? [{ id: queued.afterTurn, prompt: queued.prompt, state: localQueueHeld ? "held" : "waiting" }] : []}
+      <QueuedFollowUps activeSteerRunId={activeSteerRunId} items={queued ? [{ id: queued.afterTurn, prompt: queued.prompt, state: localQueueHeld ? "held" : "waiting",
+        steerRunId: !localQueueHeld && sameTarget && !queued.prompt.trimStart().startsWith("/") ? queued.afterTurn : undefined }] : []}
         onEdit={item => restoreQueuedFollowUp(item.prompt)}
         resumeLabel="Restore" change={async input => {
           if (!queued || input.id !== queued.afterTurn) throw new Error("This follow-up is no longer queued")
-          if (input.action === "resume") {
+          if (input.action === "steer") {
+            if (input.runId !== activeSteerRunId || !runner?.steer) throw new Error("This turn can no longer accept steering.")
+            // Hold the local queue before delivery so completion cannot send the same text again.
+            edit({ queued: { ...queued, held: true } })
+            await runner.steer({ id: crypto.randomUUID(), runId: input.runId, prompt: queued.prompt })
+            edit(current => current.queued?.afterTurn === queued.afterTurn && current.queued.prompt === queued.prompt ? { queued: undefined } : {})
+          } else if (input.action === "resume") {
             if (running) throw new Error("Wait for the turn to finish before restoring this message.")
             await restoreQueuedFollowUp(queued.prompt)
           } else edit({ queued: undefined })

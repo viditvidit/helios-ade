@@ -189,7 +189,7 @@ export class Runtime {
   private runDigest(request: RunRequest) {
     return createHash("sha256").update(JSON.stringify(request)).digest("hex")
   }
-  private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer) {
+  private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer, consumeQueued?: () => void) {
     if (run.stopRequested || !activeRun(run.state) || run.state === "uncertain") {
       for (const [id, approval] of this.approvals) if (approval.runId === run.id && approval.method === "helios/projectCommand") this.approvals.delete(id)
       this.projectRunEnded(run.id)
@@ -204,6 +204,7 @@ export class Runtime {
     try {
       if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId)
       this.store.orchestration.saveRun(run, event)
+      consumeQueued?.()
       if (answer?.decision) this.store.orchestration.recordDecision(run, answer.id, answer.decision)
       const pending = [...this.approvals.values()].filter(approval => approval.runId === run.id)
         .map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval)
@@ -217,7 +218,7 @@ export class Runtime {
       this.store.db.exec("COMMIT")
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
   }
-  view(after = 0): RuntimeView { return { queued: this.followUps.view(), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, items: _items, workspaceRoots: _roots, runtimePid: _pid, dispatched: _dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectHostId: _projectHostId, ...run }) => ({ ...run, branch: context?.branch, modelId: _dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory })), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
+  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, items: _items, workspaceRoots: _roots, runtimePid: _pid, dispatched: _dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectHostId: _projectHostId, ...run }) => ({ ...run, branch: context?.branch, modelId: _dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory })), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
   usageAccounts(): UsageAccount[] {
     const local = this.accounts().map(account => this.usageAccount(account, account.providerKind === "cursor" ? "dashboard" : "checking"))
     const remote = this.devices?.catalog().devices.flatMap(device => device.accounts.map(account => this.usageAccount(account,
@@ -1277,13 +1278,14 @@ export class Runtime {
     if (approval.method === codexPermissionRequest && input.decision === "cancel") return this.stop(run.threadId, run.id)
     return this.view()
   }
-  async steer(input: SteerRequest) {
+  async steer(input: SteerRequest, consumeQueued?: () => void) {
     if (!input || ![input.id, input.runId].every(id => typeof id === "string" && /^[\w-]{1,120}$/.test(id)) ||
       typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000 || /^\s*\//.test(input.prompt)) throw new Error("Enter a live follow-up without a slash command")
     const run = this.runs.get(input.runId)
     const existing = run?.turn.steers?.find(steer => steer.id === input.id)
-    if (existing) {
+    if (run && existing) {
       if (existing.prompt !== input.prompt) throw new Error("Follow-up identity reused")
+      if (consumeQueued) this.persist(run, undefined, undefined, consumeQueued)
       return this.view()
     }
     if (!run || run.state !== "running" || run.stopRequested) throw new Error("This turn is not accepting live follow-ups")
@@ -1291,17 +1293,30 @@ export class Runtime {
     if (!providerSteer && run.turn.providerKind !== "antigravity") throw new Error("This turn is not accepting live follow-ups")
     if (providerSteer && (!run.nativeTurnId || (run.goalStatus && !run.goalTurnActive))) throw new Error("This turn is not accepting live follow-ups")
     if (run.turn.steers?.some(steer => steer.state === "sending")) throw new Error("Wait for the previous live follow-up")
+    const agent = this.acpRuns.get(run.id)
+    if (consumeQueued && run.runtimeHostId && this.devices!.connection(run.runtimeHostId).status !== "connected") throw new Error("The queued message’s computer is unavailable.")
+    if (!run.runtimeHostId && !providerSteer && (!agent?.capabilities.steer || this.stoppingAcp.has(run.id))) throw new Error("This turn is not accepting live follow-ups")
+    const steer: RunSteer = { id: input.id, prompt: input.prompt, state: "sending", position: steerPosition(run.turn.parts) }
+    if (consumeQueued || !run.runtimeHostId) {
+      const previous = run.turn.steers
+      run.turn.steers = [...(previous ?? []), steer]
+      try { this.persist(run, undefined, undefined, consumeQueued) }
+      catch (error) { run.turn.steers = previous; throw error }
+    }
     if (run.runtimeHostId) {
-      const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/control", { id: run.id, action: "steer", steer: input })
-      this.acceptDevice(run.runtimeHostId, result)
+      try {
+        const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/control", { id: run.id, action: "steer", steer: input })
+        if (consumeQueued && !result.runs?.some(remote => remote.id === run.id && remote.turn.steers?.some(item => item.id === steer.id))) {
+          throw new Error("The computer did not confirm the live follow-up.")
+        }
+        this.acceptDevice(run.runtimeHostId, result)
+      } catch (error) {
+        const pending = run.turn.steers?.find(item => item.id === steer.id)
+        if (consumeQueued && pending?.state === "sending") { pending.state = "uncertain"; this.persist(run) }
+        throw error
+      }
       return this.view()
     }
-    const agent = this.acpRuns.get(run.id)
-    if (!providerSteer && (!agent?.capabilities.steer || this.stoppingAcp.has(run.id))) throw new Error("This turn is not accepting live follow-ups")
-    const steer: RunSteer = { id: input.id, prompt: input.prompt, state: "sending", position: steerPosition(run.turn.parts) }
-    const steers = run.turn.steers ??= []
-    steers.push(steer)
-    this.persist(run)
     const prompt = agentProjectPrompt(steer.prompt)
     void (providerSteer ? providerSteer(run, { ...input, prompt }) : agent!.steer(prompt)).then(
       () => { steer.state = "accepted"; this.persist(run) },
@@ -1318,7 +1333,12 @@ export class Runtime {
     return this.view()
   }
   changeFollowUp(input: QueuedRunAction) {
-    if (!input || typeof input.id !== "string" || !["resume", "discard", "edit"].includes(input.action)) throw new Error("Invalid follow-up action")
+    if (!input || typeof input.id !== "string" || !["resume", "discard", "edit", "steer"].includes(input.action)) throw new Error("Invalid follow-up action")
+    if (input.action === "steer") {
+      const queued = this.followUps.prepareSteer(input.id, this.runs.get(input.runId))
+      if (!queued) return this.view()
+      return this.steer({ id: input.id, runId: input.runId, prompt: queued.prompt }, queued.consume)
+    }
     if (input.action === "edit" && (typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000)) throw new Error("Enter a valid follow-up")
     this.followUps.change(input)
     return this.view()
@@ -1401,8 +1421,12 @@ export class Runtime {
       run.agentMode = incoming.agentMode
       if (incoming.branch && run.context) run.context.branch = incoming.branch
       run.deviceSequence = incoming.sequence; run.state = incoming.state; run.contextStatus = run.request.operation ? undefined : incoming.contextStatus
-      const steers = incoming.turn.steers?.map(steer => steer.position ? steer : { ...steer,
+      let steers = incoming.turn.steers?.map(steer => steer.position ? steer : { ...steer,
         position: run.turn.steers?.find(previous => previous.id === steer.id)?.position ?? steerPosition(incoming.turn.parts) })
+      // A device snapshot can arrive before a locally claimed queue item reaches it.
+      for (const pending of run.turn.steers ?? []) {
+        if (pending.state !== "accepted" && !steers?.some(steer => steer.id === pending.id)) (steers ??= []).push(pending)
+      }
       run.turn = { ...incoming.turn, steers, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
       this.persist(run)

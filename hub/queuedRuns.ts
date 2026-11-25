@@ -7,6 +7,14 @@ import type { Store } from "./store.ts"
 type QueueTarget = { request: RunRequest; checkout: string; originRunId?: string; originalPrompt?: string }
 type Queued = QueuedRun & QueueTarget & { afterRunId: string }
 
+function canSteerInto(row: Queued, run?: StoredRun) {
+  return run?.state === "running" && !run.stopRequested && !run.assignmentId &&
+    row.state !== "held" && !row.prompt.trimStart().startsWith("/") && row.threadId === run.threadId &&
+    row.request.participantId === run.participantId && row.request.modelId === run.request.modelId &&
+    row.request.computerId === (run.hostId ?? "local") &&
+    (row.originRunId === run.id || row.checkout === (run.executionDirectory ?? run.request.directory))
+}
+
 export class AdmissionBusyError extends Error {}
 
 export class QueuedRuns {
@@ -21,8 +29,17 @@ export class QueuedRuns {
     })
   }
 
-  view(): QueuedRun[] {
-    return this.rows().map(({ id, threadId, prompt, state, reason }) => ({ id, threadId, prompt, state, reason }))
+  view(runs?: Iterable<StoredRun>): QueuedRun[] {
+    const rows = this.rows()
+    const active = new Map<string, StoredRun>()
+    if (rows.length && runs) for (const run of runs) {
+      if (run.state === "running" && !run.assignmentId) active.set(run.threadId, run)
+    }
+    return rows.map(row => {
+      const { id, threadId, prompt, state, reason } = row
+      const run = active.get(threadId)
+      return { id, threadId, prompt, state, reason, steerRunId: canSteerInto(row, run) ? run?.id : undefined }
+    })
   }
 
   add(id: string, prompt: string, previous: StoredRun) {
@@ -59,7 +76,20 @@ export class QueuedRuns {
     this.store.orchestration.append(row.threadId, row.afterRunId, "queue." + state, { id: row.id, reason })
   }
 
-  change(input: QueuedRunAction) {
+  private remove(row: Queued, state: "discarded" | "steered") {
+    this.set(row, state)
+    this.store.db.prepare("UPDATE orchestration_queue SET after_run_id=? WHERE after_run_id=? AND thread_id=? AND state IN ('waiting','ready','held')")
+      .run(row.afterRunId, row.id, row.threadId)
+  }
+
+  prepareSteer(id: string, run?: StoredRun) {
+    const row = this.rows().find(row => row.id === id)
+    if (!row && run?.turn.steers?.some(steer => steer.id === id)) return
+    if (!row || !canSteerInto(row, run)) throw new Error("This queued message can no longer steer that turn.")
+    return { prompt: row.prompt, consume: () => this.remove(row, "steered") }
+  }
+
+  change(input: Exclude<QueuedRunAction, { action: "steer" }>) {
     const { id, action } = input
     this.transaction(() => {
       const row = this.rows().find(row => row.id === id)
@@ -72,11 +102,7 @@ export class QueuedRuns {
           checkout: row.checkout, originRunId: row.originRunId, originalPrompt: row.originalPrompt ?? row.prompt }
         this.store.db.prepare("UPDATE orchestration_queue SET request=? WHERE id=?").run(JSON.stringify(target), id)
         this.store.orchestration.append(row.threadId, row.afterRunId, "queue.edited", { id })
-      } else {
-        this.set(row, "discarded")
-        this.store.db.prepare("UPDATE orchestration_queue SET after_run_id=? WHERE after_run_id=? AND thread_id=? AND state IN ('waiting','ready','held')")
-          .run(row.afterRunId, id, row.threadId)
-      }
+      } else this.remove(row, "discarded")
     })
   }
 
