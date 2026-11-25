@@ -30,6 +30,7 @@
     "diff": "^8.0.4",
     "highlight.js": "11.11.2",
     "lowlight": "^3.3.0",
+    "mermaid": "^12.3.0",
     "motion": "^12.43.0",
     "radix-ui": "^1.8.1",
     "react": "^19.2",

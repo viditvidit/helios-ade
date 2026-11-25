@@ -1,9 +1,10 @@
 import syntax from "@/shared/highlightCode.module.css"
 import { MarkdownSurface } from "@/components/MarkdownSurface"
+import { MermaidDiagram } from "@/components/MermaidDiagram"
 import { useFileScroll } from "../useWorkbenchViewState"
 import { highlightCode, type CodeNode } from "@/shared/highlightCode"
 import { Markdown } from "@tanstack/markdown/react"
-import { useLayoutEffect, useMemo, useRef } from "react"
+import { isValidElement, useLayoutEffect, useMemo, useRef } from "react"
 import type { ComponentPropsWithoutRef, ReactNode } from "react"
 import { CodeLines, markMatch } from "./CodeLines"
 import type { CodeLine, SourceMatch } from "./CodeLines"
@@ -84,6 +85,12 @@ export function HighlightedCodeLines({ grammar, diff, ...props }: Omit<Component
 }
 
 const markdownComponents = {
+  pre({ children, ...props }: ComponentPropsWithoutRef<"pre"> & { "data-lang"?: string }) {
+    const code = <pre {...props}>{children}</pre>
+    if (props["data-lang"]?.toLowerCase() !== "mermaid" || !isValidElement<{ children?: ReactNode }>(children)) return code
+    const source = children.props.children
+    return typeof source === "string" ? <MermaidDiagram source={source} fallback={code} /> : code
+  },
   code({ className, children, ...props }: ComponentPropsWithoutRef<"code">) {
     const grammar = className?.match(/\blanguage-(\S+)/)?.[1]
     const tokens = typeof children === "string" ? highlightCode(children, grammar) : undefined
