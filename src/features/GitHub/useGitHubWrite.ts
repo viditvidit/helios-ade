@@ -1,6 +1,6 @@
 import { useState } from "react"
 import type { GitHubScope, GitHubTarget, GitHubWrite } from "@/shared/github"
-import { callGitHub, GitHubFeedback, localGitHubState, saveGitHubState, type GitHubGateway } from "./githubClient"
+import { callGitHub, GitHubFeedback, invalidateGitHubReads, localGitHubState, saveGitHubState, type GitHubGateway } from "./githubClient"
 
 export function useGitHubWrite(gateway: GitHubGateway, target: GitHubTarget, scope: GitHubScope, key: string, refresh: () => void) {
   const storage = `helios.github.pending.${JSON.stringify([target.projectId, target.hostId, scope.accountId, scope.repo, key])}`
@@ -20,6 +20,7 @@ export function useGitHubWrite(gateway: GitHubGateway, target: GitHubTarget, sco
     retain(id)
     try {
       const result = await callGitHub<T>(gateway, target, { kind: "write", id, change }, scope)
+      invalidateGitHubReads(gateway, scope)
       retain()
       refresh()
       return result

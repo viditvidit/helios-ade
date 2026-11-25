@@ -73,8 +73,13 @@ export async function writeGitHub(connection: GitHubConnection, directory: strin
       assignees: change.assignees === undefined ? undefined : selections(change.assignees, login) })
   } else if (change.kind === "reviewers") {
     const reviewers = selections(change.reviewers, login)
-    if (!reviewers.length) throw new GitHubError("bad-input", "Enter at least one GitHub username.")
-    await send(`${pull}/requested_reviewers`, "POST", { reviewers })
+    const owner = name.split("/")[0]
+    const teams = selections(change.teams ?? [], team => {
+      const [organization, slug, extra] = team.split("/")
+      return organization.toLowerCase() === owner && slug !== undefined && /^[a-z\d][a-z\d_-]{0,99}$/i.test(slug) && extra === undefined
+    }).map(team => team.split("/")[1])
+    if (!reviewers.length && !teams.length) throw new GitHubError("bad-input", "Enter a GitHub username or a team in this repository’s organization.")
+    await send(`${pull}/requested_reviewers`, "POST", { reviewers, ...(teams.length && { team_reviewers: teams }) })
   } else if (change.kind === "review") {
     const review = change.review
     if (!review || !["COMMENT", "APPROVE", "REQUEST_CHANGES"].includes(review.event) || !Array.isArray(review.comments) || review.comments.length > 40) throw new GitHubError("bad-input", "Enter a valid pull request review.")

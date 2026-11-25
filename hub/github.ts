@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { gitHubRepository, type GitHubAction, type GitHubRequest, type GitHubResult } from "../src/shared/github.ts"
-import { githubChecks, githubCommits, githubDetail, githubFiles, githubSearch, type RemoteRepo } from "./githubReads.ts"
+import { githubChecks, githubCommit, githubCommits, githubDetail, githubFiles, githubSearch, type RemoteRepo } from "./githubReads.ts"
 import { githubWatchSnapshot } from "./githubWatchSnapshot.ts"
 import { githubCheckout, githubConnection, GitHubError } from "./githubTransport.ts"
 import { githubKind, githubNumber, githubWriteKey, writeGitHub } from "./githubWrites.ts"
@@ -17,7 +17,7 @@ export class GitHub {
     )`)
   }
 
-  async request(directory: string, input: Pick<GitHubRequest, "scope" | "action">): Promise<GitHubResult<unknown>> {
+  async request(directory: string, input: Pick<GitHubRequest, "scope" | "action" | "refresh">): Promise<GitHubResult<unknown>> {
     try { return { data: await this.handle(directory, input) } }
     catch (error) { return this.error(error) }
   }
@@ -26,14 +26,14 @@ export class GitHub {
     return { error: error instanceof GitHubError ? { code: error.code, message: error.message, operationId: error.operationId } : { code: "unavailable", message: "Could not read GitHub for this checkout. Check the repository and its connection." } }
   }
 
-  private async handle(directory: string, { action, scope }: Pick<GitHubRequest, "scope" | "action">) {
+  private async handle(directory: string, { action, scope, refresh }: Pick<GitHubRequest, "scope" | "action" | "refresh">) {
     if (!action || typeof action.kind !== "string") throw new GitHubError("bad-input", "Choose a GitHub action.")
     const checkout = await githubCheckout(directory)
     if (!checkout.remotes.length) throw new GitHubError("no-remote", "Choose a Git checkout with a GitHub remote.")
-    if (action.kind === "context") return { ...checkout, account: (await githubConnection()).account }
+    if (action.kind === "context") return { ...checkout, account: (await githubConnection(undefined, refresh === true)).account }
     if (!scope || !gitHubRepository.test(scope.repo) || !Number.isSafeInteger(scope.accountId) || scope.accountId < 1 ||
       !checkout.remotes.some(remote => remote.name === scope.remote && remote.repo === scope.repo)) throw new GitHubError("changed", "The GitHub repository selection changed. Reload the connection.")
-    const connection = await githubConnection(scope.accountId, action.kind === "write" || action.kind === "reconcile")
+    const connection = await githubConnection(scope.accountId, refresh === true || action.kind === "write" || action.kind === "reconcile", refresh === true)
     const endpoint = `/repos/${scope.repo}`
     const repo = await connection.get<RemoteRepo>(endpoint, action.kind === "write")
     const owner = `${connection.account.id}:${repo.id}`
@@ -51,6 +51,7 @@ export class GitHub {
       return githubSearch(connection, scope.repo, githubKind(action.item), action.filter, Math.min(33, githubNumber(action.page)))
     }
     const number = githubNumber(action.number)
+    if (action.kind === "commit") return githubCommit(connection, scope.repo, number, action.sha, Math.min(100, githubNumber(action.page)))
     if (action.kind === "detail") return githubDetail(connection, repo, githubKind(action.item), number)
     if (action.kind === "files") return githubFiles(connection, scope.repo, number, Math.min(100, githubNumber(action.page)), action.head, action.base)
     if (action.kind === "commits") return githubCommits(connection, `${endpoint}/pulls/${number}`, Math.min(100, githubNumber(action.page)), action.head, action.base)
