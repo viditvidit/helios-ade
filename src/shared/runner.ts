@@ -32,6 +32,7 @@ export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] }
 export interface WorkspaceRunner {
   usage?: import("./usage.js").UsageSource
   lastCheckout?: (threadId: string, computerId: string, folders: readonly string[]) => string | undefined
+  recentFileChanges?: (threadId: string) => import("./projectReference.js").ProjectReference[]
   lastChatRun?: (id: string) => { access?: import("./hosts.js").WorkspaceAccess; device: string; directory?: string; branch?: string; model?: string; provider?: import("./runtime.js").ProviderKind } | undefined
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computerName?: (id: string) => string | undefined

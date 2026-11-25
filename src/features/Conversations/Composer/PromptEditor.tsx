@@ -126,7 +126,7 @@ function placeCaret(editor: HTMLElement, offset: number) {
   else if (caret.bottom > bottom) editor.scrollTop += caret.bottom - bottom
 }
 
-type Props = Pick<ComponentProps<"div">, "aria-label" | "aria-controls" | "aria-activedescendant" | "onKeyDown"> & {
+type Props = Pick<ComponentProps<"div">, "aria-label" | "aria-controls" | "aria-activedescendant" | "onBlur" | "onKeyDown"> & {
   field: RefObject<HTMLDivElement | null>
   nextCaret: RefObject<number | null>
   value: string
@@ -139,7 +139,7 @@ type Props = Pick<ComponentProps<"div">, "aria-label" | "aria-controls" | "aria-
   onPasteFiles?: (files: File[]) => void
 }
 
-export function PromptEditor({ field, nextCaret, value, change, track, computerName, placeholder, autoFocus, readOnly, onKeyDown, onPasteFiles, ...props }: Props) {
+export function PromptEditor({ field, nextCaret, value, change, track, computerName, placeholder, autoFocus, readOnly, onBlur, onKeyDown, onPasteFiles, ...props }: Props) {
   const [chips, setChips] = useState<{ host: HTMLSpanElement; mention: PromptToken }[]>([])
   const [inputRepair, setInputRepair] = useState(0)
   const repairArrow = useRef<ArrowKey>(undefined)
@@ -216,11 +216,13 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
     if (caret === undefined || document.activeElement !== editor) return
     placeCaret(editor, Math.min(caret, value.length))
     if (arrow && !leaveCode(editor, arrow)) moveCaret(editor, arrow)
+    reportSelection(editor)
   }, [field, inputRepair, nextCaret, value])
 
   function reportSelection(editor: HTMLDivElement) {
     const current = editorSelection(editor)
-    track(current?.selection.isCollapsed && current.lastToken?.end !== current.caret && !inCodeFence(current.beforeCaret, current.caret) ? current.caret : undefined)
+    if (!current) return
+    track(current.selection.isCollapsed && current.lastToken?.end !== current.caret && !inCodeFence(current.beforeCaret, current.caret) ? current.caret : undefined)
   }
   const trackSelection = useEffectEvent(() => {
     const editor = field.current
@@ -480,7 +482,7 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
       onCompositionEnd={event => { composing.current = false; input(event.currentTarget) }}
       onPointerDown={() => { history.current.lastTyping = 0 }}
       onKeyDown={keyDown}
-      onBlur={() => track()}
+      onBlur={onBlur}
       onPaste={event => {
         event.preventDefault()
         if (readOnly) return

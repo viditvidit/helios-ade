@@ -12,6 +12,7 @@ import { desktopForStorage, projectKey, type DesktopState } from "@/features/Ses
 import type { HubSnapshot, ProjectFolderListing, SavedProject } from "@/shared/hub"
 import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
 import { HubUsage } from "./usage"
+import { projectRelativePath, type ProjectReference } from "@/shared/projectReference"
 
 class ChatDeletionBusy extends Error {}
 class DuplicateProjectFolders extends Error {}
@@ -73,6 +74,20 @@ export class HubClient implements WorkspaceRunner {
       folders.includes(run.executionDirectory ?? run.projectDirectory ?? ""))
     return run?.executionDirectory ?? run?.projectDirectory
   }
+  recentFileChanges = (threadId: string): ProjectReference[] => this.runtime.runs
+    .filter(run => run.threadId === threadId && run.state === "completed" && run.turn.fileChanges?.length)
+    .sort((a, b) => (b.turn.finishedAt ?? 0) - (a.turn.finishedAt ?? 0))
+    .slice(0, 5)
+    .flatMap(run => {
+      const directory = run.executionDirectory ?? run.projectDirectory
+      if (!directory) return []
+      const prefix = directory.endsWith("/") ? directory : directory + "/"
+      const hostId = run.runtimeHostId ?? run.hostId ?? "local"
+      return (run.turn.fileChanges ?? []).flatMap(file => {
+        const path = file.path.startsWith(prefix) ? file.path.slice(prefix.length) : file.path
+        return path && projectRelativePath(path) ? [{ hostId, directory, path }] : []
+      })
+    })
   lastChatRun = (id: string) => {
     const run = this.runtime.runs.filter(run => run.threadId === id && (run.modelId || run.nativeTurnId || run.state === "completed")).at(-1)
     if (!run) return
