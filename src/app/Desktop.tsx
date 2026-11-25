@@ -1,7 +1,7 @@
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import { GitMenu } from "@/features/Workbench"
-import { closeShell, useTerminalTabs } from "@/features/Terminal"
+import { closeShell, useTerminalTabs, type SavedTerminalTab } from "@/features/Terminal"
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
@@ -69,7 +69,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
-  settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId?: string, initialProjectId?: string) => SettingsPanels
+  settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId: string | undefined, initialProjectId: string | undefined, terminals: SavedTerminalTab[]) => SettingsPanels
   runtimeRequests?: (thread: Pick<Session, "id" | "title">, hiddenDelegations: readonly DelegationView[]) => RuntimeComposerPanels
   readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
@@ -221,7 +221,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [activeId, chatVisibility, updatePreferences])
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
-  const { chats: chatTerminals, edit: editTerminalTabs, forget: forgetTerminals } = useTerminalTabs(activeId, setStorageError)
+  const { chats: chatTerminals, edit: editTerminalTabs, forget: forgetTerminals, reveal: revealTerminal } = useTerminalTabs(activeId, setStorageError)
   const terminalTabs = activeId ? chatTerminals[activeId] : undefined
   const terminal = Boolean(terminalTabs?.visible)
   const inheritedWorkspace = useWorkspaceAccess()
@@ -529,6 +529,29 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         openInWorkbench ? openChat(current, id, delegations) : openSession(current, id)))
     }
     setSettingsOpen(false)
+  }
+
+  function settingsTerminalTabs(): SavedTerminalTab[] {
+    return desktop.projects.flatMap(project => {
+      const id = projectKey(project)
+      const draft = desktop.newDrafts?.[id]
+      const chats = project.sessions.filter(chat => chatVisible(chat, showAgentNativeThreads))
+      return (draft ? [...chats, draft] : chats).flatMap(chat =>
+        (chatTerminals[chat.id]?.shells ?? []).filter(shell => shell.owner && shell.root.computerId !== "local").map(shell => ({
+          sessionId: shell.id,
+          computerId: shell.root.computerId,
+          directory: shell.root.directory,
+          project: projectName(project),
+          chat: chat.title || "New session",
+          open: () => {
+            revealTerminal(chat.id, shell.id)
+            if (chat === draft) {
+              setDesktop(state => ({ ...state, projectId: id, draftProjectId: id }))
+              closeSettings()
+            } else selectSession(chat.id, project)
+          },
+        })))
+    })
   }
 
   function selectSideComputer(chatId: string, hostId?: string) {
@@ -956,7 +979,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         </ResizableGroup>
         {settingsOpen && <main ref={mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {workspaceAlerts}
-          <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId)} />
+          <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" ? settingsTerminalTabs() : [])} />
         </main>}
       </div>
       <SessionSearch project={chatProject} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setSettingsOpen(false); selectSession(id) }} openSettings={section => {

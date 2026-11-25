@@ -79,14 +79,15 @@ async function stopHostRuns(hostId: string) {
 const delegations = new Delegations(store, runtime, directory)
 function deviceUpdateBlockers() {
   const blockers: string[] = []
-  const terminals = deviceTerminals.openCount
+  const openTerminals = deviceTerminals.openTerminals()
+  const terminals = openTerminals.length
   if (terminals) blockers.push(`Close ${terminals} open Helios terminal${terminals === 1 ? "" : "s"} on this device.`)
   const protectedWork = deviceService.busy() || projectCommandRunner.busy()
   if (protectedWork) blockers.push("Finish or reconcile pending workspace operations.")
   if (runtime.signingIn) blockers.push("Finish agent sign-in or installation.")
   const runs = runtime.view().runs.filter(run => activeRun(run.state))
   if (runs.length) blockers.push("Finish or reconcile active agent runs.")
-  return { blockers, canStopForUpdate: !protectedWork && !runtime.signingIn && !runs.some(run => run.state === "uncertain") }
+  return { blockers, openTerminals, canStopForUpdate: !protectedWork && !runtime.signingIn && !runs.some(run => run.state === "uncertain") }
 }
 const hostCatalog = () => {
   const catalog = hosts.catalog()
@@ -156,8 +157,8 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost")
     let result: unknown
     if (request.method === "GET" && url.pathname === "/device/health") {
-      const { blockers, canStopForUpdate } = deviceUpdateBlockers()
-      result = { deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: blockers.length > 0, blockers, canStopForUpdate }
+      const update = deviceUpdateBlockers()
+      result = { ...update, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0 }
     }
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
     else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check(url.searchParams.get("hostId") ?? undefined) : devices.catalog()

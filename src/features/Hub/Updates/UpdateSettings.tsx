@@ -2,16 +2,18 @@ import { useEffect, useEffectEvent, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { SettingRow } from "@/features/Settings"
-import type { DeviceCatalog } from "@/shared/devices"
+import type { SavedTerminalTab } from "@/features/Terminal"
+import { isTerminalUpdateBlocker, type DeviceCatalog } from "@/shared/devices"
 import type { HubClient } from "../client"
 import type { Controls } from "../Agents/RuntimeControls"
 import { AntigravityUpdate } from "./AntigravityUpdate"
+import { TerminalUpdateBlockers } from "./TerminalUpdateBlockers"
 
-export function UpdateSettings({ client, controls }: { client: HubClient; controls: Controls }) {
+export function UpdateSettings({ client, controls, terminals }: { client: HubClient; controls: Controls; terminals: SavedTerminalTab[] }) {
   type Update = { id: string; name: string; kind: "runtime" | "codex" }
   const [confirmation, setConfirmation] = useState<Update>()
   const [busy, setBusy] = useState("")
-  const [error, setError] = useState("")
+  const [error, setError] = useState<{ message: string; hostId?: string }>()
   const [revision, setRevision] = useState(0)
   const { devices, refresh, setDevices } = controls
 
@@ -20,14 +22,14 @@ export function UpdateSettings({ client, controls }: { client: HubClient; contro
     setDevices(await client.api<DeviceCatalog>("/devices?check=1", undefined, AbortSignal.timeout(120_000)))
   }
 
-  async function perform(operation: string, action?: () => Promise<unknown>) {
-    setBusy(operation); setError("")
+  async function perform(operation: string, action?: () => Promise<unknown>, hostId?: string) {
+    setBusy(operation); setError(undefined)
     try {
       if (action) await action()
       await check()
       setRevision(value => value + 1)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError({ hostId, message: cause instanceof Error ? cause.message : String(cause) })
       if (action) await check().catch(() => {})
     }
     finally { setBusy("") }
@@ -37,7 +39,7 @@ export function UpdateSettings({ client, controls }: { client: HubClient; contro
     setConfirmation(undefined)
     const codex = target.kind === "codex"
     void perform(target.id + "/" + target.kind, () => client.api(codex ? "/hosts/update" : "/devices/update",
-      { ...(codex ? { id: target.id } : { hostId: target.id }), stopProcesses }, AbortSignal.timeout(200_000)))
+      { ...(codex ? { id: target.id } : { hostId: target.id }), stopProcesses }, AbortSignal.timeout(200_000)), target.id)
   }
 
   const checkOnOpen = useEffectEvent(() => { void perform("check") })
@@ -47,7 +49,7 @@ export function UpdateSettings({ client, controls }: { client: HubClient; contro
   return <div className="space-y-4">
     <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void perform("check")}>{busy === "check" ? "Checking…" : "Check for updates"}</Button>
     {!devices.expectedCatalogVersion && !busy && <p className="text-sm text-muted-foreground">Restart the hub from the current local build to enable device update checks.</p>}
-    {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p>}
+    {error && !error.hostId && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error.message}</p>}
     {computers.map(({ id, name }) => {
       const local = id === "local"
       const device = devices.devices.find(item => item.hostId === id)
@@ -57,9 +59,10 @@ export function UpdateSettings({ client, controls }: { client: HubClient; contro
       const deviceCheck = devices.checks?.find(check => check.hostId === id)
       const pending = deviceCheck?.state === "checking"
       const recover = Boolean(devices.expectedCatalogVersion && device && !online && runtime !== "newer")
-      const blockers = online ? device?.updateBlockers?.join(" ") : undefined
-      const canStop = Boolean(blockers && device?.canStopForUpdate !== false)
-      const disabled = Boolean(busy || pending || (blockers && !canStop))
+      const blockers = online ? device?.updateBlockers ?? [] : []
+      const otherBlockers = blockers.filter(blocker => !isTerminalUpdateBlocker(blocker))
+      const canStop = blockers.length > 0 && device?.canStopForUpdate !== false
+      const disabled = Boolean(busy || pending || (blockers.length > 0 && !canStop))
       function update(kind: Update["kind"]) {
         const target = { id, name, kind }
         if (canStop) setConfirmation(target)
@@ -81,7 +84,11 @@ export function UpdateSettings({ client, controls }: { client: HubClient; contro
           {!local && detection && <SettingRow title="Codex" description={online ? [detection.codexVersion && `Installed ${detection.codexVersion}`, detection.codexUpdate && `Available ${detection.codexUpdate}`].filter(Boolean).join(" · ") || detection.error || "Version unavailable" : "Device unavailable"}>
             {online && detection.codexUpdate && <Button size="sm" variant="outline" disabled={disabled || runtime !== "current"} onClick={() => update("codex")}>{busy === id + "/codex" ? "Updating…" : canStop ? "Stop processes and update…" : "Install " + detection.codexUpdate}</Button>}
           </SettingRow>}
-          {online && blockers && (runtime === "available" || detection?.codexUpdate) && <p className="p-3 text-sm text-muted-foreground">{blockers}</p>}
+          {error?.hostId === id && <p role="alert" className="wrap-anywhere p-3 text-sm text-destructive">{error.message}</p>}
+          {online && device && (runtime === "available" || detection?.codexUpdate) && <>
+            <TerminalUpdateBlockers device={device} savedTabs={terminals} />
+            {otherBlockers.length > 0 && <p className="p-3 text-sm text-muted-foreground">{otherBlockers.join(" ")}</p>}
+          </>}
           {devices.expectedCatalogVersion && (local || (online && runtime === "current")) && <AntigravityUpdate client={client} hostId={id} revision={revision} disabled={Boolean(busy || pending)} refresh={refresh} />}
         </div>
       </section>
