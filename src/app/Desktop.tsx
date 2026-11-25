@@ -670,7 +670,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     await run(chat, prompt, undefined, target, undefined, true, turn.attachments, turnId)
   }
 
-  async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ChatOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string) {
+  async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ChatOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string, resumeOf?: string) {
     const executionTrees = session.id === activeId ? trees : session.id === paneChat?.id ? paneTrees : []
     if (!projectId || !directory || !runner || executionTrees.some(tree => tree.updatingFiles) || inflight.current.has(session.id) || running.has(session.id)) {
       if (replacesTurnId) throw new Error("Wait for the chat and checkout to finish their current work.")
@@ -681,7 +681,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const resume = firstSourceTurn ? runner.resumeSource : undefined
     if (firstSourceTurn && !resume) return
     const prompt = input.trim()
-    if (!prompt && !attachments?.length) return
+    if (!prompt && !attachments?.length && !resumeOf) return
 
     const selected = runner.models?.find(model => model.id === session.modelId)
     const isAcp = selected?.providerKind === "cursor" || selected?.providerKind === "antigravity"
@@ -690,7 +690,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const permission = !isAcp && mode === "build" && !operation ? session.permission : undefined
     const id = session.id
     const ownerId = projectId
-    const turn: Turn = { id: uid(), replacesTurnId, prompt, attachments, parts: [], startedAt: Date.now(), pendingAdmission: true }
+    const turn: Turn = { id: uid(), replacesTurnId, continuationOf: resumeOf, prompt, attachments, parts: [], startedAt: Date.now(), pendingAdmission: true }
     const firstMessage = draft?.id === id
     const controller = new AbortController()
     inflight.current.set(id, controller)
@@ -772,13 +772,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       if (executionComputer?.available === false) throw new Error(`${executionComputer.name} is unavailable. Reconnect it to continue.`)
       const computerId = executionComputer?.id ?? (modelId ? accountDevice(modelId.split("/")[0])?.hostId ?? "local" : session.importInfo?.sourceHost === "local" ? "local" : undefined)
       const projectFolder = executionComputer?.projectFolder ?? (binding ? session.importInfo?.sourceDirectory : undefined)
-      await runner.run({ directory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, replacesTurnId, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
+      await runner.run({ directory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, replacesTurnId, resumeOf, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
     } catch (error) {
-      if (replacesTurnId && !admitted) throw error
+      if ((replacesTurnId || resumeOf) && !admitted) throw error
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, pendingAdmission: undefined, error: error instanceof Error ? error.message : String(error) }))
     } finally {
       if (inflight.current.get(id) === controller) {
-        if (replacesTurnId && !admitted) updateSession(ownerId, id, current => ({ ...current, turns: current.turns.filter(entry => entry.id !== turn.id) }))
+        if ((replacesTurnId || resumeOf) && !admitted) updateSession(ownerId, id, current => ({ ...current, turns: current.turns.filter(entry => entry.id !== turn.id) }))
         else updateTurn((turn) => !turn.pendingAdmission && !controller.signal.aborted ? turn : {
           ...turn, pendingAdmission: undefined, stopped: controller.signal.aborted ? true : turn.stopped,
         })
@@ -910,8 +910,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                         runtimeRequests={runtimeRequests?.(chat, hiddenDelegations.filter(task => task.parentThreadId === chat.id))}
                         changeCount={chat.files.length} reviewChanges={() => { setReviewChatId(chat.id); updateSession(projectId, session.id, current => openWorkbenchTab(current, { kind: "panel", id: "changes" })) }}
                          edit={update => updateSession(projectId, chat.id, current => ({ ...current, ...(typeof update === "function" ? update(current) : update) }))}
-                        send={async (prompt, mode, operation, keepDraft, attachments) => {
-                          if (paneComputer?.available) await run(chat, prompt, mode, paneComputer, operation, keepDraft, attachments)
+                        send={async (prompt, mode, operation, keepDraft, attachments, resumeOf) => {
+                          if (paneComputer?.available) await run(chat, prompt, mode, paneComputer, operation, keepDraft, attachments, undefined, resumeOf)
                         }}
                         editFrom={paneComputer?.available ? (turnId, prompt) => editFrom(chat, turnId, prompt, paneComputer) : undefined} stop={() => stop(chat)} />}
                       routeControls={routeControls}
@@ -919,7 +919,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       onLastWorkbenchTabClose={() => rightSidebarToggle.current?.focus({ preventScroll: true })}
                       onBrowserCloseError={() => setCleanupError(true)}
                       edit={editCurrent}
-                      send={(prompt, mode, operation, keepDraft, attachments) => run(session, prompt, mode, computer, operation, keepDraft, attachments)} editFrom={(turnId, prompt) => editFrom(session, turnId, prompt, computer)} stop={() => {
+                      send={(prompt, mode, operation, keepDraft, attachments, resumeOf) => run(session, prompt, mode, computer, operation, keepDraft, attachments, undefined, resumeOf)} editFrom={(turnId, prompt) => editFrom(session, turnId, prompt, computer)} stop={() => {
                         if (session.queued) updateSession(projectId, session.id, current => ({ ...current, queued: current.queued && { ...current.queued, held: true } }))
                         stop(session)
                       }}

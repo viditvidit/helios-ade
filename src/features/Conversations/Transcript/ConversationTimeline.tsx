@@ -165,8 +165,10 @@ export function ConversationTimeline({ turns, models, running, approvalActivity,
         const elapsed = Math.max(1, Math.round(duration))
         const activityLabel = active ? "Working" : duration ? `Worked for ${elapsed >= 60 ? Math.floor(elapsed / 60) + "m " : ""}${elapsed % 60}s` : "Activity"
         const cards = segments.map(segment => <Fragment key={segment.id}>{delegationsFor?.(segment.id)}</Fragment>)
-        const parts = segments.flatMap(segment => segment === response && !waitingForChild ? segment.parts
-          : segment.parts.map(part => part.type === "text" ? { ...part, phase: "reasoning" as const } : part))
+        const parts = segments.flatMap(segment => {
+          if (segment === response ? !waitingForChild : segment.stopped) return segment.parts
+          return segment.parts.map(part => part.type === "text" ? { ...part, phase: "reasoning" as const } : part)
+        })
         const responseText = parts.flatMap(part => part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? [part.text] : []).join("\n\n")
         const hasResponse = delegations.some(task => segments.some(segment => task.parentRunId === segment.id)) ||
           parts.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || request || response.stopped || response.error
