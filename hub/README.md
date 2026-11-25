@@ -60,7 +60,7 @@ Helios detects an installed Antigravity CLI and can reuse an ACP-verified native
 
 Device-owned SSH hosts run the same adapters locally. For browser OAuth loopback redirects, the coordinator temporarily forwards the provider’s callback port over the existing SSH connection. The device keeps the resulting login. Apply device service updates in **Settings → Updates**.
 
-**Settings → Updates** installs a verified Helios-managed executable on the device when a maintained build is offered. The existing installation and account homes stay in place. Resolve active or uncertain work and finish sign-in before updating.
+**Settings → Updates** installs a verified Helios-managed executable on the device when a maintained build is offered. The existing installation and account homes stay in place. Device health reports open terminal IDs and starting folders. For older runtimes that report a terminal count, the coordinator inspects the paired service’s recognized terminal bridges over SSH. Terminal shutdown checks signal permissions before hanging up a shell and reports the folder and denied process when Linux blocks it. Resolve active or uncertain work and finish sign-in before updating.
 
 ## Runs, participants, and recovery
 

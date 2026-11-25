@@ -1,9 +1,12 @@
 # Executed on a paired Linux device by the SSH installer. Also supports releases
 # that predate the terminal shutdown protocol.
+import base64
+import json
 import pathlib
 import sys
 
-release, data = map(pathlib.Path, sys.argv[1:])
+release, data = map(pathlib.Path, sys.argv[1:3])
+list_only = sys.argv[3:] == ["--list"]
 server_args = [str(release / "hub/server.js"), "--data-dir", str(data)]
 bridge_source = (release / "hub/remote_terminal.py").read_text()
 helpers = release / "hub/terminal_processes.py"
@@ -33,11 +36,22 @@ services = [int(pid) for pid in os.listdir("/proc") if pid.isdecimal()
 if len(services) != 1:
     raise RuntimeError("Could not identify this device's Helios service.")
 service, = services
+terminals = []
 for bridge in children(service):
     command = args(bridge)
-    if command[1:4] != ["-u", "-c", bridge_source]:
+    if len(command) != 5 or command[1:4] != ["-u", "-c", bridge_source]:
         continue
+    directory = json.loads(base64.b64decode(command[4]))["directory"]
     for shell in children(bridge):
-        info = process_info(shell)
-        if info and info[1:3] == (bridge, shell):
-            stop_terminal_session(shell)
+        try:
+            info = process_info(shell)
+            if not info or info[1:3] != (bridge, shell):
+                continue
+            if list_only:
+                terminals.append({"directory": directory})
+            else:
+                stop_terminal_session(shell)
+        except (RuntimeError, PermissionError) as error:
+            sys.exit(f"Terminal opened in {json.dumps(directory, ensure_ascii=False)}. {error}")
+if list_only:
+    print(json.dumps(terminals))

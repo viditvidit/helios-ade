@@ -78,7 +78,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
         change: input => client.changeQueuedFollowUp(input),
       },
     }) : undefined}
-    settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId) => ({
+    settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId, terminals) => ({
       project: <ProjectsSettings initialProjectId={initialProjectId} projects={state.projects} computerNames={project => {
         const hosts = new Set([
           project.hostId ?? "local",
@@ -114,7 +114,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
       </div>
       </>,
       agent: client ? <RuntimeSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage coding agents.</p>,
-      updates: client ? <UpdateSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">Connect the hub in Connections to check for updates.</p>,
+      updates: client ? <UpdateSettings client={client} controls={controls} terminals={terminals} /> : <p className="text-sm text-muted-foreground">Connect the hub in Connections to check for updates.</p>,
       devices: client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage remote devices.</p>,
       imports: client ? <>
         <ImportSettings client={client} accounts={controls.catalog.accounts.filter(account => account.identity && !account.error)} state={state} restore={restore} lock={setBusy} />

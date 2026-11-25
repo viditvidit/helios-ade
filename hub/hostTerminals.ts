@@ -62,6 +62,8 @@ export class HostTerminals {
     if(s.ended)throw new Error("Terminal ended; commands were not replayed")
     s.process.stdin.write(JSON.stringify(input.action)+'\n')
   }
-  get openCount() { return [...this.sessions.values()].filter(session => !session.ended).length }
+  openTerminals() {
+    return [...this.sessions].flatMap(([sessionId, session]) => session.ended ? [] : [{ sessionId, directory: session.directory }])
+  }
   close(){for(const s of this.sessions.values())s.process.kill()}
 }

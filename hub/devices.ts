@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import type { Store } from './store.ts'
 import type { Hosts } from './hosts.ts'
 import { hubServiceFiles } from './remotePackage.ts'
-import { remoteRuntime } from './remoteRuntime.ts'
-import { DEVICE_PROTOCOL, accountDevice, deviceAccount } from '../src/shared/devices.ts'
-import type { DeviceCatalog, DeviceConnection, DeviceHealth } from '../src/shared/devices.ts'
+import { quote, remoteRuntime } from './remoteRuntime.ts'
+import { DEVICE_PROTOCOL, accountDevice, deviceAccount, isTerminalUpdateBlocker } from '../src/shared/devices.ts'
+import type { DeviceCatalog, DeviceConnection, DeviceHealth, OpenDeviceTerminal } from '../src/shared/devices.ts'
 import { CODEX_VERSION } from './codex.ts'
 import type { Catalog } from '../src/shared/runtime.ts'
 import { CATALOG_VERSION } from '../src/shared/runtime.ts'
@@ -49,7 +50,7 @@ export class Devices {
       .map(async device => {
         try {
           const health = await this.call<DeviceHealth>(device.hostId, '/device/health')
-          this.recordHealth(device.hostId, health)
+          await this.recordHealth(device.hostId, health)
           this.failures.delete(device.hostId)
         } catch (error) {
           this.failures.set(device.hostId, error instanceof Error ? error.message : String(error))
@@ -124,16 +125,28 @@ export class Devices {
     this.connecting.set(hostId, pending)
     try { return await pending } finally { this.connecting.delete(hostId) }
   }
-  private recordHealth(hostId: string, health: DeviceHealth, binary?: string) {
-    const device = this.connection(hostId)
+  private async recordHealth(hostId: string, health: DeviceHealth, binary?: string) {
     const host = this.hosts.host(hostId)
     const bundle = this.bundle ??= packageDevice()
+    let openTerminals = health.openTerminals
+    // Older runtimes report only a terminal count.
+    if (!openTerminals && health.release && /^[a-f0-9]{64}$/.test(health.release) && health.blockers?.some(isTerminalUpdateBlocker)) {
+      const root = `"$HOME"/${quote(`.helios/devices/${this.store.hubId}`)}`
+      const script = ['hub/terminal_processes.py', 'hub/stop_device_terminals.py'].map(path => bundle.files[path]).join('\n')
+      const command = `python3 -c ${quote(script)} ${root}/releases/${health.release} ${root}/data --list`
+      try {
+        const ssh = this.hosts.ssh(host)
+        const { stdout } = await promisify(execFile)('ssh', [...ssh.args, command], { env: ssh.env, timeout: 8000, maxBuffer: 65_536 })
+        openTerminals = (JSON.parse(stdout) as OpenDeviceTerminal[]).filter(terminal => typeof terminal.directory === 'string')
+      } catch { /* Keep the device's blocker if its terminal paths are unavailable. */ }
+    }
+    const device = this.connection(hostId)
     const version = health.catalogVersion ?? device.catalog?.version
     const runtimeUpdate = version !== undefined && version > CATALOG_VERSION ? 'newer'
       : version !== CATALOG_VERSION || health.release !== bundle.release || health.codex !== (binary ?? host.deviceCodex ?? host.codex ?? '') ? 'available' : 'current'
     const updateBlockers = health.active ? health.blockers?.length ? health.blockers
       : ['Close open terminals and finish or reconcile work on this computer.'] : undefined
-    this.save({ ...device, runtimeUpdate, updateBlockers, canStopForUpdate: health.canStopForUpdate })
+    this.save({ ...device, runtimeUpdate, updateBlockers, openTerminals, canStopForUpdate: health.canStopForUpdate })
     return runtimeUpdate
   }
   private async install(hostId: string, binary?: string, expectedVersion?: string, detectOnly = false, stopProcesses = false) {
@@ -159,7 +172,7 @@ export class Devices {
     if (old && old.deviceId !== result.deviceId) throw new Error('Device identity changed; its original sessions must be recovered before reconnecting')
     this.save({ ...old, hostId, deviceId: result.deviceId, port: result.port, token: result.token, status: 'connected', accounts: old?.accounts ?? [] })
     const catalog = await this.refresh(hostId)
-    const releaseStatus = this.recordHealth(hostId, result.health, binary)
+    const releaseStatus = await this.recordHealth(hostId, result.health, binary)
     if (!detectOnly && releaseStatus !== 'current') throw new Error('The device started a different runtime than this hub expected. Check for updates again.')
     if (expectedVersion && catalog.detection?.codexVersion !== expectedVersion) throw new Error("The device could not start with the updated Codex executable")
     return this.catalog()

@@ -2,8 +2,10 @@ import type { AccountView, Catalog, RunRequest, RuntimeView } from './runtime.js
 
 export type DeviceKind = 'laptop' | 'computer' | 'server'
 export const DEVICE_PROTOCOL = 1
-export type Device = { kind?: DeviceKind; hostId: string; deviceId: string; status: 'connected' | 'unavailable'; error?: string; detection?: Catalog['detection']; accounts: AccountView[]; catalogVersion?: number; runtimeUpdate?: 'available' | 'current' | 'newer'; canStopForUpdate?: boolean; updateBlockers?: string[] }
-export type DeviceHealth = { release?: string; codex?: string; catalogVersion?: number; active: boolean; canStopForUpdate?: boolean; blockers?: string[] }
+export type OpenDeviceTerminal = { sessionId?: string; directory: string }
+export type Device = { kind?: DeviceKind; hostId: string; deviceId: string; status: 'connected' | 'unavailable'; error?: string; detection?: Catalog['detection']; accounts: AccountView[]; catalogVersion?: number; runtimeUpdate?: 'available' | 'current' | 'newer'; canStopForUpdate?: boolean; updateBlockers?: string[]; openTerminals?: OpenDeviceTerminal[] }
+export type DeviceHealth = { release?: string; codex?: string; catalogVersion?: number; active: boolean; canStopForUpdate?: boolean; blockers?: string[]; openTerminals?: OpenDeviceTerminal[] }
+export const isTerminalUpdateBlocker = (message: string) => /^Close \d+ open Helios terminals? on this device\.$/.test(message)
 export type DeviceWorkspace = { projectId: string; hostId: string; directory: string }
 export type DeviceCatalog = { expectedCatalogVersion?: number; checks?: { hostId: string; state: 'checking' | 'failed'; error?: string }[]; devices: Device[]; workspaces: DeviceWorkspace[] }
 export type DeviceRun = { workspaceRoots?: string[]; parentRunId?: string; parentThreadId?: string; continuationOf?: string; coordinatorId: string; sharedProjectId?: string; projectHostId?: string; request: RunRequest; attachmentData?: string[]; participantName: string; context: string; nativeId?: string; sourceHome?: string; sideChat?: true }
