@@ -7,6 +7,13 @@ import type { Store } from "./store.ts"
 type QueueTarget = { request: RunRequest; checkout: string; originRunId?: string; originalPrompt?: string }
 type Queued = QueuedRun & QueueTarget & { afterRunId: string }
 
+function readQueueTarget(value: unknown): QueueTarget {
+  const target = JSON.parse(String(value)) as QueueTarget
+  // Older queue entries copied the source turn's continuation marker.
+  delete target.request.resumeOf
+  return target
+}
+
 function canSteerInto(row: Queued, run?: StoredRun) {
   return run?.state === "running" && !run.stopRequested && !run.assignmentId &&
     row.state !== "held" && !row.prompt.trimStart().startsWith("/") && row.threadId === run.threadId &&
@@ -23,7 +30,7 @@ export class QueuedRuns {
 
   private rows(): Queued[] {
     return this.store.db.prepare("SELECT * FROM orchestration_queue WHERE state IN ('waiting','ready','held') ORDER BY sequence").all().map(row => {
-      const target = JSON.parse(String(row.request)) as QueueTarget
+      const target = readQueueTarget(row.request)
       return { ...target, id: String(row.id), threadId: String(row.thread_id), afterRunId: String(row.after_run_id), prompt: target.request.prompt,
         state: row.state as Queued["state"], reason: row.reason ? String(row.reason) : undefined }
     })
@@ -43,7 +50,7 @@ export class QueuedRuns {
   }
 
   add(id: string, prompt: string, previous: StoredRun) {
-    const { id: _id, prompt: _prompt, operation: _operation, ...target } = previous.request
+    const { id: _id, prompt: _prompt, operation: _operation, resumeOf: _resumeOf, ...target } = previous.request
     const request: RunRequest = { ...target, replacesTurnId: undefined, attachments: undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
     const checkout = previous.executionDirectory ?? realpathSync(previous.request.directory)
     const encode = () => JSON.stringify({ request, checkout, originRunId: previous.id })
@@ -52,7 +59,7 @@ export class QueuedRuns {
     try {
       const existing = db.prepare("SELECT request FROM orchestration_queue WHERE id=?").get(id)
       if (existing) {
-        const { originalPrompt, ...saved } = JSON.parse(String(existing.request)) as QueueTarget
+        const { originalPrompt, ...saved } = readQueueTarget(existing.request)
         if (originalPrompt !== undefined) saved.request.prompt = originalPrompt
         if (previous.turn.implementationPlanId) request.agentMode = saved.request.agentMode
         if (JSON.stringify(saved) !== encode()) throw new Error("Queued follow-up identity reused")
