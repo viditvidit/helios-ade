@@ -1,5 +1,4 @@
 import type { HubClient } from "../client"
-import { OpenUpdates } from "@/features/Settings"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import type { DeviceCatalog } from "@/shared/devices"
 import { DeviceGithubSettings, useDeviceGithub } from "./DeviceGithubSettings"
@@ -40,7 +39,6 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
     <CollapsibleContent className="px-3 pb-3">
       <div className="flex flex-col gap-3">
         {device?.detection && <p className="text-sm">Codex {device.detection.codexVersion ?? 'unavailable'}</p>}
-        {(device?.runtimeUpdate === 'available' || device?.runtimeUpdate === 'newer' || device?.detection?.codexUpdate) && <div><OpenUpdates /></div>}
         {host.error&&<Alert variant="destructive"><AlertDescription>{host.error}</AlertDescription></Alert>}
         {host.passwordSaved && !changingPassword ? <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span className="text-muted-foreground">Password saved</span>

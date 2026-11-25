@@ -7,6 +7,6 @@ export function SettingRow({ id, title, description, children }: { id?: string; 
       {id ? <FieldLabel htmlFor={id}>{title}</FieldLabel> : <FieldTitle>{title}</FieldTitle>}
       {description && <FieldDescription className="max-w-[42ch]">{description}</FieldDescription>}
     </FieldContent>
-    <div className="flex max-w-[49%] shrink-0 justify-end @max-[440px]:max-w-full @max-[440px]:justify-start">{children}</div>
+    <div className="flex max-w-[49%] shrink-0 items-center justify-end self-center @max-[440px]:max-w-full @max-[440px]:justify-start @max-[440px]:self-start">{children}</div>
   </Field>
 }
