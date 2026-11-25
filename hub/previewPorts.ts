@@ -77,10 +77,12 @@ export class PreviewPorts {
     this.validate(projectId, computerId, directory, port)
     if (computerId === "local") return url.href
     const key = keyFor(computerId, port)
-    const automatic = this.discovered.get(computerId)?.find(listener => listener.port === port &&
+    const forwardedAddress = this.forwards.get(key)?.address
+    const listeners = this.discovered.get(computerId)?.filter(listener => listener.port === port &&
       normalize(listener.directory) === normalize(directory) && this.belongsToProject(projectId, computerId, listener))
+    const automatic = listeners?.find(listener => listener.address === forwardedAddress) ?? listeners?.[0]
     const manual = this.manual.get(key)?.find(entry => entry.projectId === projectId && entry.directory === directory)
-    const address = this.forwards.get(key)?.address ?? automatic?.address ?? manual?.address ??
+    const address = automatic?.address ?? forwardedAddress ?? manual?.address ??
       (["[::1]", "[::]"].includes(url.hostname) ? "::1" : "127.0.0.1")
     if (!automatic && !manual) this.addManual({ projectId, computerId, directory, port, address })
     url.hostname = "127.0.0.1"
@@ -93,8 +95,7 @@ export class PreviewPorts {
     const key = keyFor(computerId, port)
     let forward = this.forwards.get(key)
     if (!forward || forward.address !== address) {
-      forward?.close()
-      forward = new PreviewForward(this.hosts, computerId, port, address)
+      forward = new PreviewForward(this.hosts, computerId, port, address, forward?.close())
       this.forwards.set(key, forward)
     }
     return forward.open()
@@ -127,20 +128,21 @@ export class PreviewPorts {
   private async reconcile(projects: string[], unreachable: Set<string>) {
     if (this.closed) return
     const desired = new Map<string, { computerId: string; port: number; address: string }>()
+    for (const [computerId, ports] of this.discovered) {
+      for (const listener of ports) {
+        const key = keyFor(computerId, listener.port)
+        if (desired.has(key) && this.forwards.get(key)?.address !== listener.address) continue
+        if (projects.some(project => this.belongsToProject(project, computerId, listener))) {
+          desired.set(key, { computerId, port: listener.port, address: listener.address })
+        }
+      }
+    }
     for (const [key, ports] of this.manual) {
       const existing = ports.filter(port => this.store.registeredProjectId(port.projectId))
       if (!existing.length) this.manual.delete(key)
       else {
         this.manual.set(key, existing)
-        if (existing[0].computerId !== "local") desired.set(key, existing[0])
-      }
-    }
-    for (const [computerId, ports] of this.discovered) {
-      for (const listener of ports) {
-        const key = keyFor(computerId, listener.port)
-        if (!desired.has(key) && projects.some(project => this.belongsToProject(project, computerId, listener))) {
-          desired.set(key, { computerId, port: listener.port, address: listener.address })
-        }
+        if (!desired.has(key) && existing[0].computerId !== "local") desired.set(key, existing[0])
       }
     }
     for (const [key, forward] of this.forwards) if (!desired.has(key)) {

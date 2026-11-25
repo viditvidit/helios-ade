@@ -12,13 +12,15 @@ export class PreviewForward {
   private hosts: Hosts
   private hostId: string
   private remotePort: number
+  private priorRelease?: Promise<void>
   readonly address: string
 
-  constructor(hosts: Hosts, hostId: string, remotePort: number, address: string) {
+  constructor(hosts: Hosts, hostId: string, remotePort: number, address: string, priorRelease?: Promise<void>) {
     this.hosts = hosts
     this.hostId = hostId
     this.remotePort = remotePort
     this.address = address
+    this.priorRelease = priorRelease
   }
 
   open() {
@@ -30,10 +32,15 @@ export class PreviewForward {
   close() {
     this.closed = true
     this.port = undefined
-    this.child?.kill()
+    const child = this.child
+    if (!child) return this.priorRelease
+    const released = new Promise<void>(resolve => child.once("close", () => resolve()))
+    child.kill()
+    return released
   }
 
   private async start() {
+    await this.priorRelease
     try { return await this.bind(this.remotePort) }
     catch (error) {
       if (!(error instanceof UnavailableLocalPort)) throw error

@@ -125,7 +125,7 @@ See [Work on a project across computers](../docs/device-workspaces.md) for setup
 
 ## Project preview tunnels
 
-Paired Linux devices [discover TCP listeners](previewDiscovery.ts) owned by Helios terminals or agent runs. The coordinator polls paired project computers and starts one loopback-bound [SSH preview forward](previewForward.ts) per device and port. It prefers the original port, releases automatic forwards when their listeners disappear, and recovers after SSH reconnects. Opening a remote localhost URL can also create a forward on demand.
+Paired Linux devices [discover TCP listeners](previewDiscovery.ts) owned by Helios terminals or agent runs. The coordinator polls paired project computers and starts one loopback-bound [SSH preview forward](previewForward.ts) per device and port. It prefers the original port, releases automatic forwards when their listeners disappear, and recovers after SSH reconnects. Opening a remote localhost URL can also create a forward on demand. Discovery can correct the remote loopback address of an existing forward, including when the server listens only on IPv6.
 
 Explicit preview sharing is configured separately. The coordinator owns session-scoped port watches for mapped devices. A project watch connects a selected development port to a loopback port on the other computer over SSH. Local-to-device watches use remote stream-local forwarding and a device-side Node listener. Closing the settings panel leaves watches running. Stopping a watch or stopping the hub releases its SSH process. [Usage and examples](../features.md#preview-tunnels-for-cross-device-testing)
 
