@@ -117,6 +117,7 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
 
   const closeFromShortcut = useEffectEvent((event: Event) => {
     const previewFocused = (event as CustomEvent<boolean>).detail
+    if (event.defaultPrevented || (!previewFocused && document.activeElement?.closest('[data-slot="session-bottom-pane"]'))) return
     if (!activeTab || !(inWorkbench.current || previewFocused && activeTab.kind === "browser")) return
     event.preventDefault()
     close(activeTab, true)

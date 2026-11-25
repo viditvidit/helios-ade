@@ -360,6 +360,16 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     setWorkbenchVisible(!sidePane)
   }, [editCurrent, hasWorkbenchTabs, setWorkbenchVisible, sidePane])
 
+  const openWorkbenchBrowser = useCallback(() => {
+    if (!activeId || connecting || settingsOpen || searchOpen || chatDialog || opening) return false
+    if (document.querySelector('[data-slot="dialog-content"][data-state="open"], [role="listbox"][data-state="open"]')) return false
+    const tab = { id: uid(), kind: "browser" } as const
+    editCurrent(current => openWorkbenchTab(current, tab))
+    setWorkbenchVisible(true)
+    requestAnimationFrame(() => mainRef.current?.querySelector<HTMLButtonElement>('[data-slot="workbench"] [role="tab"][data-state="active"]')?.focus({ preventScroll: true }))
+    return true
+  }, [activeId, chatDialog, connecting, editCurrent, opening, searchOpen, settingsOpen, setWorkbenchVisible])
+
   const toggleTerminal = useCallback(() => {
     if (!activeId) return
     if (projectId && draft) setDesktop(state => state.newDrafts?.[projectId] ? state :
@@ -492,6 +502,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       else if (event.shiftKey && key === "o") {
         event.preventDefault()
         void browse()
+      } else if (command && !event.shiftKey && key === "t") {
+        if (openWorkbenchBrowser()) event.preventDefault()
       } else if (key === "tab" && event.ctrlKey && !event.metaKey && sidePane && projectId && activeId) {
         event.preventDefault()
         updateSession(projectId, activeId, current => {
@@ -513,9 +525,16 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         newSession()
       }
     }
+    function onNewWorkbenchTab(event: Event) {
+      if (openWorkbenchBrowser()) event.preventDefault()
+    }
     window.addEventListener("keydown", onShortcut)
-    return () => window.removeEventListener("keydown", onShortcut)
-  }, [activeId, browse, chatDialog, closeSettings, connecting, projectId, mac, newSession, openSearch, openSettings, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
+    window.addEventListener("helios-new-workbench-tab", onNewWorkbenchTab)
+    return () => {
+      window.removeEventListener("keydown", onShortcut)
+      window.removeEventListener("helios-new-workbench-tab", onNewWorkbenchTab)
+    }
+  }, [activeId, browse, chatDialog, closeSettings, connecting, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
 
   function selectSession(id: string, target = project) {
     if (target) {

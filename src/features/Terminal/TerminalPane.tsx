@@ -7,7 +7,7 @@ import { Terminal } from "@xterm/xterm"
 import type { ITheme } from "@xterm/xterm"
 import { Alert02Icon, Cancel01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
-import { useContext, useEffect, useEffectEvent, useRef, useState } from "react"
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/IconButton"
@@ -74,6 +74,8 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
   const accessFor = (tab: ShellTab) => options.find(option => sameFileRoot(tab.root, option.root))?.source?.access
   const attachments = useRef(new Map<string, Promise<number>>())
   const closingTab = useRef<string>(undefined)
+  const pane = useRef<HTMLDivElement>(null)
+  const focusSelectedTab = useRef(false)
   const activeAccess = active && accessFor(active)
   useEffect(() => {
     if (tabs.shells?.length || !initialSource) return
@@ -90,7 +92,8 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
       shells: current.shells.map(tab => tab.id === id && (patch.owner === undefined || patch.owner >= (tab.owner ?? 0)) ? { ...tab, ...patch } : tab),
     } : current)
   }
-  async function close(tab: ShellTab) {
+  async function close(tab: ShellTab, restoreFocus = false) {
+    if (closingTab.current) return
     closingTab.current = tab.id
     setClosing(true)
     setError("")
@@ -98,6 +101,7 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
       const owner = await attachments.current.get(tab.id) ?? tab.owner
       await closeShell({ ...tab, owner }, closeAccess(tab.root))
       attachments.current.delete(tab.id)
+      focusSelectedTab.current = restoreFocus && Boolean(pane.current?.contains(document.activeElement))
       edit(current => {
         const previous = current.shells ?? []
         const remaining = previous.filter(shell => shell.id !== tab.id)
@@ -108,7 +112,47 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
     finally { setClosing(false); closingTab.current = undefined }
   }
 
-  return <Tabs className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-sidebar gap-0" data-slot="session-bottom-pane" aria-label="Terminal pane" value={active?.id ?? ""}
+  useLayoutEffect(() => {
+    if (!focusSelectedTab.current) return
+    focusSelectedTab.current = false
+    pane.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus()
+  }, [active?.id])
+
+  const closeFromMenu = useEffectEvent((event: Event) => {
+    if (event.defaultPrevented || (event as CustomEvent<boolean>).detail || !pane.current?.contains(document.activeElement)) return
+    event.preventDefault()
+    if (active) void close(active, true)
+    else hide()
+  })
+  useEffect(() => {
+    window.addEventListener("helios-close-workbench", closeFromMenu)
+    return () => window.removeEventListener("helios-close-workbench", closeFromMenu)
+  }, [])
+
+  function shortcut(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.altKey || event.nativeEvent.isComposing || !event.currentTarget.contains(event.target as Node)) return
+    const key = event.key.toLowerCase()
+    const control = event.ctrlKey && !event.metaKey
+    const command = event.metaKey && !event.ctrlKey
+    const cycle = control && key === "tab"
+    const closeActive = !event.shiftKey && (control && key === "d" || command && key === "w")
+    if (!cycle && !closeActive) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.repeat || closingTab.current) return
+    if (closeActive) {
+      if (active) void close(active, true)
+      else hide()
+    } else if (active && shells.length > 1) {
+      const index = shells.indexOf(active)
+      const offset = event.shiftKey ? -1 : 1
+      focusSelectedTab.current = true
+      edit(current => ({ ...current, active: shells[(index + offset + shells.length) % shells.length].id }))
+    }
+  }
+
+  return <Tabs ref={pane} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-sidebar gap-0" data-slot="session-bottom-pane" aria-label="Terminal pane" value={active?.id ?? ""}
+    onKeyDownCapture={shortcut}
     onValueChange={id => { if (!closing) edit(current => ({ ...current, active: id })) }}>
     <header className="flex min-h-(--header-height) shrink-0 items-center justify-between gap-[7px] px-2">
       <div className="flex min-w-0 items-center gap-1">

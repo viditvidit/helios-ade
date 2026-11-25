@@ -1,7 +1,8 @@
 import type { Terminal } from "@xterm/xterm"
 
 const optionKeys: Record<string, string> = {
-  Backspace: "\x1b\x7f",
+  // Ctrl+W deletes a word in both Emacs and vi insert mode.
+  Backspace: "\x17",
   Delete: "\x1bd",
   ArrowLeft: "\x1bb",
   ArrowRight: "\x1bf",
