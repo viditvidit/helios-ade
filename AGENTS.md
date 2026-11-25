@@ -79,6 +79,9 @@ Keep runtime recovery available for paired devices whose service is down. Bundle
 
 ## UI rules
 
+- Keep input surfaces and borders steady on focus. Use keyboard underlines, selected fills, or control-specific cues for other controls.
+- Open GitHub across registered projects and route each item through its verified checkout and account. Put Inbox settings beside the sidebar when there is room. Anchor review forms to their controls and start loading Changes when a PR opens. Confirm merges against the displayed head and target branch. [GitHub workflow](src/features/GitHub/README.md)
+
 - Show the files changed by a completed turn in a separate card beneath its reply. Show aggregate additions and deletions in the collapsed header and omit dividers between the header and file rows. Label partial counts when some file totals are unavailable. Place each delegation between its originating turn’s model details and response. Fade the single-line message when it overflows. Vertically center status, elapsed time, and available line totals. Highlight the entire card on hover and align Stop to the right of the agent and computer row. Open the child in the right-hand workbench on its recorded checkout for details. Use recorded turn changes or provider edit records. Keep checkout-wide Git status in Changes.
 
 - Reuse Helios's components, theme tokens, and patterns, including established uses of gradients, shadows, and borders. Check that new UI works in light and dark themes and that focused, active, and disabled controls are distinguishable.
