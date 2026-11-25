@@ -5,6 +5,7 @@ import {
   MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon,
 } from "@hugeicons/core-free-icons"
 import { ChatHoverDetails } from "./ChatHoverDetails"
+import type { TerminalTabs } from "@/features/Terminal"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { DropdownMenu } from "radix-ui"
 import { useContext, useId, useRef, useState } from "react"
@@ -54,6 +55,7 @@ function ProjectMenu({ project, onAction, newSession }: { project: Project; onAc
 }
 
 type SidebarProps = {
+  chatTerminals: Record<string, TerminalTabs>
   lastChatRun?: WorkspaceRunner["lastChatRun"]
   projects: Project[]
   project?: Project
@@ -72,7 +74,7 @@ type SidebarProps = {
   openSettings: () => void
 }
 
-export function ProjectSidebar({ lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings }: SidebarProps) {
+export function ProjectSidebar({ chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences: { expandedProjects, pinnedChats, archivedChats, expiresAt }, update } = usePreferences()
@@ -112,7 +114,7 @@ export function ProjectSidebar({ lastChatRun, projects, project, drafting, openi
       : waitingSideChatParents.has(session.id) ? "Side chat waiting for a response" : undefined
     const status = sessionStatus(session, chatRunning)
     const togglePin = () => update({ pinnedChats: pinned ? pinnedChats.filter(id => id !== session.id) : [...pinnedChats, session.id] })
-    return <ChatHoverDetails key={session.id} project={item} session={session} lastChatRun={lastChatRun}
+    return <ChatHoverDetails key={session.id} project={item} session={session} lastChatRun={lastChatRun} chatTerminals={chatTerminals}
       open={previewChat === session.id} onOpenChange={open => {
         setPreviewChat(current => open ? session.id : current === session.id ? null : current)
       }}><li id={`${id}-chat-${session.id}`} className={cn(
