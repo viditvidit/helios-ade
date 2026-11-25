@@ -70,7 +70,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
   settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId?: string, initialProjectId?: string) => SettingsPanels
-  runtimeRequests?: (threadId: string) => ReactNode
+  runtimeRequests?: (thread: Pick<Session, "id" | "title">, hiddenDelegations: readonly DelegationView[]) => ReactNode
   readSource?: import("@/shared/imports").ReadSourceChat
   connecting?: boolean
 }) {
@@ -226,6 +226,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const activeTab = session && activeWorkbenchTab(session, tabs)
   const activeView = tabs.find(tab => tab.id === activeTab)
   const visibleSideChatId = sidePane && activeView?.kind === "side-chat" ? activeView.chatId : undefined
+  const hiddenDelegations = delegations.filter(task => task.child.id !== visibleSideChatId && relatedChats.some(chat => chat.id === task.child.id))
   const paneChat = sidePane ? relatedChats.find(chat => chat.id === visibleSideChatId ||
     (activeTab === "changes" && chat.id === reviewChatId)) : undefined
   const paneDelegation = delegations.find(task => task.child.id === paneChat?.id)
@@ -896,7 +897,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                           draft => ({ ...draft, title: session.title, turns }))))
                       } : undefined}
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
-                      runtimeRequests={draft ? undefined : runtimeRequests?.(session.id)}
+                      runtimeRequests={draft ? undefined : runtimeRequests?.(session, hiddenDelegations.filter(task => task.parentThreadId !== visibleSideChatId))}
                       loading={connecting || opening || source.loading}
                       sidePane={sidePane} terminal={terminal} terminalTabs={terminalTabs ?? {}} editTerminalTabs={editTerminalTabs} trees={trees}
                       reviewFiles={reviewChat?.files} reviewTrees={reviewChat ? paneTrees : undefined}
@@ -905,7 +906,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} runner={runner} computer={paneComputer}
                         access={paneRoute.access} workingTrees={paneTrees} delegation={paneDelegation} routeControls={paneControls} openDelegation={selectSession}
                         targetPending={!paneComputer?.available} targetError={paneRoute.error} retryTarget={paneRoute.error ? paneRoute.retry : undefined}
-                        running={running.has(chat.id) || inflight.current.has(chat.id)} updatingFiles={paneTrees.some(tree => tree.updatingFiles)} runtimeRequests={runtimeRequests?.(chat.id)}
+                        running={running.has(chat.id) || inflight.current.has(chat.id)} updatingFiles={paneTrees.some(tree => tree.updatingFiles)}
+                        runtimeRequests={runtimeRequests?.(chat, hiddenDelegations.filter(task => task.parentThreadId === chat.id))}
                         changeCount={chat.files.length} reviewChanges={() => { setReviewChatId(chat.id); updateSession(projectId, session.id, current => openWorkbenchTab(current, { kind: "panel", id: "changes" })) }}
                          edit={update => updateSession(projectId, chat.id, current => ({ ...current, ...(typeof update === "function" ? update(current) : update) }))}
                         send={async (prompt, mode, operation, keepDraft, attachments) => {

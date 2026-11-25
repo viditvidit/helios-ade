@@ -3,11 +3,10 @@ import { participantLabel } from "@/shared/runtime"
 import hljs from "highlight.js/lib/core"
 import bash from "highlight.js/lib/languages/bash"
 import { cn } from "cn"
-import { useState } from "react"
+import type { ReactNode } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
 import { acpPermissionSummary, approvalFields, isAcpPermission } from "@/shared/approvalDetails"
 import type { Approval, ApprovalAnswer } from "@/shared/runtime"
 
@@ -17,9 +16,7 @@ export function CommandPreview({ command }: { command: string }) {
   return <pre tabIndex={0} aria-label="Requested command" className={`bg-(--terminal-surface) ${syntax.syntax} max-h-[min(24dvh,9rem)] min-h-0 overflow-auto overscroll-contain rounded-md p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text`}><code dangerouslySetInnerHTML={{ __html: hljs.highlight(command, { language: "bash" }).value }} /></pre>
 }
 
-export function AcpApprovalCard({ approval, answer }: { approval: Approval; answer: (body: ApprovalAnswer) => Promise<void> }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
+export function AcpApprovalCard({ approval, answer, error, sourceDetails }: { approval: Approval; answer: (body: ApprovalAnswer) => void; error?: string; sourceDetails: ReactNode }) {
   const fields = approvalFields(approval.details)
   const permission = isAcpPermission(approval)
   const summary = permission ? acpPermissionSummary(approval, fields) : undefined
@@ -31,18 +28,16 @@ export function AcpApprovalCard({ approval, answer }: { approval: Approval; answ
   const title = approval.method === "cursor/create_plan" ? "Review Cursor’s plan" : execution ? "Run this command?" : edit ? "Allow file changes?" : "Allow this action?"
   const actionDescribed = summary?.action && (approval.providerKind !== "antigravity" || typeof fields.title === "string")
   const expandDetails = !command && (execution || !(reason || actionDescribed || summary?.paths.length))
-  async function submit(decision: string) {
-    if (busy) return
-    setBusy(true); setError("")
-    try { await answer({ id: approval.id, decision }) }
-    catch (error) { setError(error instanceof Error ? error.message : String(error)); setBusy(false) }
-  }
-  return <section aria-labelledby={`approval-${approval.id}`} aria-busy={busy} className={cn("flex min-w-0 flex-col gap-3 border bg-card p-4 text-sm", permission ? `shadow-[0_8px_24px_rgb(0_0_0/.15)] max-h-[min(60dvh,26rem)] min-h-0 rounded-2xl border-border/30 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring` : "rounded-xl")}>
-    <div className="flex shrink-0 flex-wrap items-center gap-2">
-      <AgentIcon agent={approval.providerKind ?? "codex"} compact />
-      <span className="min-w-0 flex-1 truncate font-medium">{participantLabel(approval.participantName, approval.providerKind)}</span>
-      <Badge variant="waiting">Approval needed</Badge>
-    </div>
+  const submit = (decision: string) => answer({ id: approval.id, decision })
+  return <section aria-labelledby={`approval-${approval.id}`} className={cn("flex min-w-0 flex-col gap-3 border bg-card p-4 text-sm", permission ? `shadow-[0_8px_24px_rgb(0_0_0/.15)] max-h-[min(60dvh,26rem)] min-h-0 rounded-2xl border-border/30 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring` : "rounded-xl")}>
+    <header className="flex shrink-0 flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <AgentIcon agent={approval.providerKind ?? "codex"} compact />
+        <span className="min-w-0 flex-1 truncate font-medium">{participantLabel(approval.participantName, approval.providerKind)}</span>
+        <Badge variant="waiting">Approval needed</Badge>
+      </div>
+      {sourceDetails}
+    </header>
     <div className={cn("flex min-h-0 min-w-0 flex-col gap-3", permission && !command && "overflow-y-auto overscroll-contain")}>
       <div className="flex min-w-0 flex-col gap-1">
         <h3 id={`approval-${approval.id}`} className="font-medium" role="status">{title}</h3>
@@ -63,11 +58,10 @@ export function AcpApprovalCard({ approval, answer }: { approval: Approval; answ
       </details>
     </div>
     <div className={cn("flex shrink-0 flex-wrap items-center justify-end gap-2", !permission && "border-t pt-3")}>
-      {busy && <span role="status" className="me-auto flex items-center gap-2 text-xs text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Sending response…</span>}
-      <Button type="button" disabled={busy} size="sm" variant="ghost" onClick={() => void submit("cancel")}>Cancel request</Button>
-      {approval.options ? approval.options.map(option => <Button key={option.id} type="button" disabled={busy} size="sm" variant={permission ? "secondary" : "outline"} onClick={() => void submit(option.id)}>{option.label}</Button>) : <>
-        <Button type="button" disabled={busy} size="sm" variant="outline" onClick={() => void submit("decline")}>Decline</Button>
-        <Button type="button" disabled={busy} size="sm" onClick={() => void submit("accept")}>Allow once</Button>
+      <Button type="button" size="sm" variant="ghost" onClick={() => submit("cancel")}>Cancel request</Button>
+      {approval.options ? approval.options.map(option => <Button key={option.id} type="button" size="sm" variant={permission ? "secondary" : "outline"} onClick={() => submit(option.id)}>{option.label}</Button>) : <>
+        <Button type="button" size="sm" variant="outline" onClick={() => submit("decline")}>Decline</Button>
+        <Button type="button" size="sm" onClick={() => submit("accept")}>Allow once</Button>
       </>}
     </div>
     {error && <p role="alert" className="wrap-anywhere text-xs text-destructive">{error}</p>}

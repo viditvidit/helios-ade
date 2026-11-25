@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react"
-import { ArrowUpRight01Icon, ComputerIcon } from "@hugeicons/core-free-icons"
+import { useContext, useEffect, useState } from "react"
+import { ArrowUpRight01Icon, ComputerIcon, HelpCircleIcon } from "@hugeicons/core-free-icons"
 import { AgentIcon } from "@/components/AgentIcon"
 import { FadingText } from "@/components/FadingText"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
+import { PendingApprovals } from "@/features/Hub"
 import type { DelegationAccess, DelegationAction, DelegationView } from "@/shared/delegation"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { participantLabel } from "@/shared/runtime"
@@ -22,7 +23,7 @@ function Elapsed({ task }: { task: DelegationView }) {
   const end = task.finishedAt ?? (live ? now : undefined)
   if (!start || end === undefined) return null
   const seconds = Math.max(0, Math.floor((end - start) / 1000))
-  return <span className="tabular-nums">{seconds >= 60 && `${Math.floor(seconds / 60)}m `}{seconds % 60}s</span>
+  return <span className="shrink-0 whitespace-nowrap tabular-nums">{seconds >= 60 && `${Math.floor(seconds / 60)}m `}{seconds % 60}s</span>
 }
 
 export function DelegationResults({ access, tasks, open, models, computerName }: {
@@ -32,6 +33,7 @@ export function DelegationResults({ access, tasks, open, models, computerName }:
   models: WorkspaceRunner["models"]
   computerName?: (id: string) => string | undefined
 }) {
+  const pendingApprovals = useContext(PendingApprovals)
   const [busy, setBusy] = useState<string>()
   const [actionError, setActionError] = useState<{ id: string; text: string }>()
   async function act(id: string, action: DelegationAction) {
@@ -48,10 +50,13 @@ export function DelegationResults({ access, tasks, open, models, computerName }:
     const message = task.prompt ?? run?.turn.prompt ?? task.child.title
     const computer = computerName?.(task.computerId) ?? (task.computerId === "local" ? "This computer" : task.computerId)
     const canStop = ["queued", "starting", "running"].includes(task.state)
+    const request = pendingApprovals.get(task.child.id)
+    const waiting = request && !request.sending
+    const statusId = `${task.id}-status`
     return <section key={task.id} className="min-w-0 overflow-hidden rounded-lg border bg-card text-card-foreground hover:bg-muted/50" aria-label={`Delegated task: ${task.child.title}`}>
       <div className="relative">
-        <button type="button" className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2 text-left focus-visible:outline-ring focus-visible:-outline-offset-2"
-          data-stoppable={canStop || undefined} onClick={() => open(task.child.id)} aria-label={`Open delegated chat in the side pane: ${task.child.title}`}>
+        <button type="button" className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2 text-left focus-visible:outline-ring focus-visible:-outline-offset-2 data-[waiting]:grid-cols-[minmax(0,1fr)_fit-content(60%)]"
+          data-stoppable={canStop || undefined} data-waiting={waiting || undefined} onClick={() => open(task.child.id)} aria-label={`Open delegated chat in the side pane: ${task.child.title}`} aria-describedby={statusId}>
           <span className="flex min-w-0 flex-col gap-1">
             <FadingText className="text-sm font-medium">{message}</FadingText>
             <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground group-data-[stoppable]:flex-nowrap group-data-[stoppable]:overflow-hidden group-data-[stoppable]:whitespace-nowrap">
@@ -61,10 +66,13 @@ export function DelegationResults({ access, tasks, open, models, computerName }:
             </span>
           </span>
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground group-data-[stoppable]:self-start group-data-[stoppable]:leading-5">
-            <span className={task.state === "failed" ? "capitalize text-destructive" : "capitalize"}>{task.state}</span>
+            <span id={statusId} aria-live="polite" className="flex items-center gap-1.5 leading-tight">
+              {waiting ? <><Icon icon={HelpCircleIcon} size={14} className="shrink-0" /><span>Agent is asking a question</span></>
+                : <span className={task.state === "failed" ? "capitalize text-destructive" : "capitalize"}>{task.state}</span>}
+            </span>
             <Elapsed task={task} />
             {run?.state === "completed" && <TurnChangeCounts turn={run.turn} checkout={task.directory} />}
-            <Icon icon={ArrowUpRight01Icon} size={14} />
+            <Icon icon={ArrowUpRight01Icon} size={14} className="shrink-0" />
           </span>
         </button>
         {canStop && <span className="absolute end-2 bottom-1 inline-flex">

@@ -1360,8 +1360,9 @@ export class Runtime {
   }
   acceptDevice(hostId: string, update: RuntimeView) {
     const affected = new Set<string>()
+    const staleApprovals = new Set<string>()
     for (const [id, approval] of this.approvals) if (approval.method !== "helios/projectCommand" && accountDevice(approval.accountId)?.hostId === hostId) {
-      this.approvals.delete(id)
+      staleApprovals.add(id)
       affected.add(approval.runId)
     }
     for (const approval of update.approvals) {
@@ -1369,9 +1370,11 @@ export class Runtime {
       if (run?.runtimeHostId !== hostId) continue
       const id = `${hostId}:${approval.id}`
       if (this.store.db.prepare("SELECT 1 FROM orchestration_requests WHERE id=? AND status='answered'").get(id)) continue
+      staleApprovals.delete(id)
       this.approvals.set(id, { ...approval, id, rpcId: approval.id, accountId: run.accountId, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName })
       affected.add(run.id)
     }
+    for (const id of staleApprovals) this.approvals.delete(id)
     for (const incoming of update.runs) {
       const run = this.runs.get(incoming.id)
       if (!run || run.runtimeHostId !== hostId || incoming.sequence < (run.deviceSequence ?? 0)) continue

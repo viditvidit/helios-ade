@@ -17,8 +17,10 @@ import { HostSettings } from "./Devices/HostSettings"
 import { RemoteImportSettings } from "./Imports/RemoteImportSettings"
 import { ImportSettings } from "./Imports/ImportSettings"
 import { HubClient } from "./client"
-import { RuntimeRequests, RuntimeSettings, useRuntimeControls } from "./Agents/RuntimeControls"
+import { RuntimeSettings, useRuntimeControls } from "./Agents/RuntimeControls"
 import { PendingApprovals } from "./Approvals/pendingApprovals"
+import { RuntimeRequests } from "./Approvals/RuntimeRequests"
+import { useApprovalDrafts } from "./Approvals/useApprovalDrafts"
 
 const managedHubPort = 1422
 
@@ -39,6 +41,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [error, setError] = useState("")
   const [, hostChanged] = useState(0)
   const controls = useRuntimeControls(client)
+  const approvalDrafts = useApprovalDrafts(controls.view.approvals)
 
   useEffect(() => {
     if (!automaticHub) return
@@ -64,7 +67,8 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
 
   const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
-    runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
+    runtimeRequests={client ? (thread, hiddenDelegations) => <RuntimeRequests key={thread.id} client={client} view={controls.view}
+      approvalDrafts={approvalDrafts} thread={thread} hiddenDelegations={hiddenDelegations} /> : undefined}
     settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId) => ({
       project: <ProjectsSettings initialProjectId={initialProjectId} projects={state.projects} computerNames={project => {
         const hosts = new Set([
