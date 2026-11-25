@@ -38,7 +38,7 @@ Select a computer to use the chat’s last valid checkout there, or the project�
 
 The working checkout supplies previews and the first shell. Use **New terminal tab** to choose any available project folder. Local and SSH tabs share the dock. Each chat remembers its tabs, selected shell and dock visibility across desktop restarts. Hiding the dock or quitting Helios leaves shell jobs running. Closing a terminal tab ends its shell and jobs. If the computer or runtime restarted and the shell ended, choose **Restart** to open a new one. A named computer also sets the execution target for the next turn, using an account configured for that device. An existing run keeps its original account and location. Workspace-view choices last for the current app session, and project mappings persist. The Files tree shows all registered roots and the active worktree.
 
-Side chats follow their parent chat's selected computer for new turns and can run alongside the parent on the same checkout. A running side chat keeps the computer and folder recorded when it started. When Helios reports an incompatible device service, open **Settings → Updates** and choose **Update runtime** under that computer.
+A new side chat starts with its parent’s computer. Use the side chat’s composer dock to choose a computer for its follow-ups independently. A side chat can run alongside its parent on the same checkout or on a different computer. A running side chat keeps the computer and folder recorded when it started. When Helios reports an incompatible device service, open **Settings → Updates** and choose **Update runtime** under that computer.
 
 ## Work in both folders from the same chat
 

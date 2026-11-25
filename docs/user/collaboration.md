@@ -1,6 +1,6 @@
 # Delegate and review work
 
-Switch agents in the composer when you want to continue the same chat. Ask the current agent to delegate when a task needs its own chat, status, and execution location. Use `/side` for a separate conversation on the parent’s computer that you drive directly.
+Switch agents in the composer when you want to continue the same chat. Ask the current agent to delegate when a task needs its own chat, status, and execution location. Use `/side` for a separate conversation that you drive directly. Choose its computer in the side chat’s composer dock.
 
 ## Delegate a task
 

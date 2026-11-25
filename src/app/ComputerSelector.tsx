@@ -17,7 +17,7 @@ export function ComputerSelector({ projectId, label, unavailable, selected, list
   projectId: string
   label: string
   unavailable: boolean
-  selected?: WorkspaceComputer
+  selected?: Pick<WorkspaceComputer, "id" | "name">
   canFollow: boolean
   list?: (projectId: string) => Promise<WorkspaceComputer[]>
   workspaceFor?: WorkspaceRunner["workspaceFor"]

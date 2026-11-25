@@ -12,6 +12,7 @@ export type Preferences = {
   archivedChats: string[]
   pinnedChats: string[]
   chatContextVisible?: Record<string, boolean>
+  sideChatComputers?: Record<string, string>
   contextVisible: boolean
   showAgentNativeThreads: boolean
   sendOn: "ctrlEnter" | "enter"
