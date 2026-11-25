@@ -4,7 +4,7 @@ Tauri hosts the React renderer and exposes native commands for local workspace o
 
 The main window passes file drops to the renderer so the composer can accept attachments through the webview.
 
-On macOS, the [workspace menu](src/workspace_menu.rs) routes Command+W through the workbench, including when a native browser preview has focus. The command closes the window when the workbench does not handle it.
+On macOS, the [workspace menu](src/workspace_menu.rs) routes Command+T to the right sidebar and Command+W to the focused terminal or workbench. These commands also work when a native browser preview has focus. Command+W falls back to closing the window when neither pane handles it.
 
 [`project.rs`](src/project.rs) and its Git module handle local file previews, search, diffs, branches, and Git actions when the desktop runs without the hub. [`terminal.rs`](src/terminal.rs) manages PTYs and bounded output replay. On macOS, a [detached terminal worker](src/terminal_worker.rs) owns each shell. The desktop reconnects through a private per-user socket on relaunch. Closing the tab terminates the POSIX terminal session and removes the socket. [`browser.rs`](src/browser.rs) manages preview webviews, controls page history, and opens external links. It reads the title and a small PNG favicon from the preview context for the active tab. The connected desktop routes Git mutations and remote operations through the [hub](../hub/README.md).
 
