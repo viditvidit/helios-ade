@@ -8,8 +8,10 @@ import type { Approval, NativeItem, RunRequest, RunView } from "../src/shared/ru
 export type StoredRun = RunView & {
   workspaceRoots?: string[]
   request: RunRequest; items: NativeItem[]; injectedContext?: string; deviceSequence?: number
+  resumeInput?: Pick<RunRequest, "prompt" | "attachments">
   context?: ContextPacket; runtimePid?: number; dispatched?: boolean; goalStatus?: string; goalTurnActive?: boolean
   parentRunId?: string; sideChatRootId?: string; stopRequested?: boolean; projectHostId?: string
+  projectScope?: readonly [coordinatorId: string, projectId: string]
 }
 
 export function isProviderChild(item: NativeItem) {
@@ -208,6 +210,10 @@ export class OrchestrationStore {
     const encoded = JSON.stringify(metadata)
     const old = this.db.prepare("SELECT thread_id,run_id,data,ordinal FROM orchestration_turns WHERE turn_id=?").get(turn.id)
     if (old && (old.thread_id !== threadId || old.run_id !== runId)) throw new Error("Turn identity belongs to another conversation record")
+    if (runId && turn.implementationPlanId && old?.data !== encoded && (!old || json<SavedTurn>(old.data).implementationPlanId !== turn.implementationPlanId)) {
+      this.db.prepare("UPDATE threads SET data=json_set(data,'$.agentMode','agent','$.mode','build') WHERE id=? AND selected_model_id=?")
+        .run(threadId, turn.modelId ?? null)
+    }
     const oldParts = old ? this.parts(turn.id) : []
     const oldPrompt = this.db.prepare("SELECT body FROM orchestration_messages WHERE turn_id=? AND position=-1").get(turn.id)?.body
     if (!old || old.data !== encoded || old.ordinal !== ordinal) this.db.prepare(`INSERT INTO orchestration_turns VALUES (?,?,?,?,?)
@@ -240,6 +246,12 @@ export class OrchestrationStore {
     const existing = new Set(previous.map(row => String(row.id)))
     for (const approval of pending) if (!existing.has(approval.id)) this.request(approval)
     for (const row of previous) if (!ids.has(String(row.id))) this.request(json<Approval>(row.data), "closed")
+  }
+
+  lastRequest(runId: string, method: string, status: "closed" | "answered") {
+    const latest = this.db.prepare(`SELECT status,data FROM orchestration_requests WHERE run_id=? AND json_extract(data,'$.method')=?
+      ORDER BY rowid DESC LIMIT 1`).get(runId, method)
+    return latest?.status === status ? json<Approval & { decision?: string }>(latest.data) : undefined
   }
 
   recordDecision(run: StoredRun, id: string, decision: string) {

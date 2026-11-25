@@ -15,22 +15,28 @@ export type AgentCommand = { name: string; description: string }
 export const antigravityPlanCommand = { name: "plan", description: "Draft an implementation plan with Antigravity" } satisfies AgentCommand
 export type ProviderCapabilities = { autoReview?: boolean; readOnlyPlan?: boolean; nativeChatOperations?: boolean; skills?: boolean; modes: AgentMode[]; commands?: AgentCommand[]; steer?: boolean; images?: boolean; audio?: boolean; embeddedContext?: boolean }
 export type SteerRequest = { id: string; runId: string; prompt: string }
-export type RunSteer = { id: string; prompt: string; state: "sending" | "accepted" | "uncertain" }
+export type RunSteer = { id: string; prompt: string; state: "sending" | "accepted" | "uncertain"; position?: { part: number; offset: number } }
+
+export function steerPosition(parts: TranscriptPart[]): NonNullable<RunSteer["position"]> {
+  const last = parts.at(-1)
+  return last?.type === "text" ? { part: parts.length - 1, offset: last.text.length } : { part: parts.length, offset: 0 }
+}
 export type ApprovalAnswer = { id: string; decision?: string; answers?: Record<string, { answers: string[] }> }
 export const codexPermissionRequest = "item/permissions/requestApproval"
+export const cursorPlanRequest = "cursor/create_plan"
 
-export type RunRequest = { id: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
+export type RunRequest = { id: string; replacesTurnId?: string; resumeOf?: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
 export type RunState = "starting" | "running" | "completed" | "interrupted" | "failed" | "uncertain"
-export type RunView = { projectDirectory?: string; modelId?: string; branch?: string; runtimeHostId?: string; hostId?: string; executionDirectory?: string; assignmentId?: string; sideChat?: true; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; agentMode?: string; state: RunState; turn: SavedTurn; sequence: number }
+export type RunView = { projectDirectory?: string; modelId?: string; branch?: string; runtimeHostId?: string; hostId?: string; executionDirectory?: string; assignmentId?: string; sideChat?: true; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; agentMode?: string; state: RunState; stoppedBeforeDispatch?: true; turn: SavedTurn; sequence: number }
 export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; providerKind?: ProviderKind; options?: { id: string; label: string }[]; questions?: { id: string; question: string; isSecret?: boolean; multiple?: boolean; options?: { id?: string; label: string; description?: string }[] | null }[] }
-export type QueuedRun = { id: string; threadId: string; prompt: string; state: "waiting" | "ready" | "held"; reason?: string }
-export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { id: string; action: "edit"; prompt: string }
+export type QueuedRun = { id: string; threadId: string; prompt: string; state: "waiting" | "ready" | "held"; reason?: string; steerRunId?: string }
+export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { id: string; action: "edit"; prompt: string } | { id: string; action: "steer"; runId: string }
 export type RuntimeView = { runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[] }
 export type AgentLogin = { verificationUrl?: string; userCode?: string; needsCode?: boolean; loopback?: boolean }
 export type LoginStatus = { state: "pending" | "connected" | "ended" }
 
 export type AccountView = { providerKind?: ProviderKind; capabilities?: ProviderCapabilities; binary?: string; authMethod?: string; cloudProject?: string; cloudLocation?: string; keySaved?: boolean; hostId?: string; hostName?: string; id: string; name: string; home: string; source: "detected" | "managed"; identity?: string; usageAccountKey?: string; authRequired?: boolean; plan?: string; error?: string }
-export const CATALOG_VERSION = 11
+export const CATALOG_VERSION = 12
 export type Catalog = { deviceKind?: DeviceKind; version?: number; removedAccounts?: AccountView[]; accounts: AccountView[]; models: Model[]; detection?: { binary: string; codexVersion?: string; codexUpdate?: string; antigravity?: boolean; error?: string; homeFound: boolean } }
 export const activeRun = (state: RunState) => state === "starting" || state === "running" || state === "uncertain"
 export function delegationHoldsChat(task: Pick<import("./delegation.js").DelegationView, "state" | "continuation">) {
@@ -38,6 +44,7 @@ export function delegationHoldsChat(task: Pick<import("./delegation.js").Delegat
 }
 
 export type NativeItem = { editedPaths?: string[]; childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; exitCode?: number | null; aggregatedOutput?: string | null; error?: { message: string } | null; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; query?: string | null }[] }
+export const proposedPlanTag = /<proposed_plan>([\s\S]*?)<\/proposed_plan>/g
 export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
 
 function activityTitle(item: NativeItem): string {

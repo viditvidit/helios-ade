@@ -7,7 +7,7 @@ export type CodexPermission = typeof codexPermissions[number]
 export type Model = { id: string; name: string; provider?: string; providerKind?: import("./runtime.js").ProviderKind; capabilities?: import("./runtime.js").ProviderCapabilities; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }
 export type Skill = { name: string; description: string }
 export type ChatOperation = { kind: "compact" | "goal" } | { kind: "review"; baseBranch?: string }
-export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation, keepDraft?: boolean, attachments?: ChatAttachment[]) => Promise<void>
+export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation, keepDraft?: boolean, attachments?: ChatAttachment[], resumeOf?: string) => Promise<void>
 
 export function resolveReasoningEffort(model?: Model, preferred?: string) {
   return preferred && model?.reasoningEfforts?.includes(preferred) ? preferred : model?.defaultReasoningEffort
@@ -32,6 +32,7 @@ export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] }
 export interface WorkspaceRunner {
   usage?: import("./usage.js").UsageSource
   lastCheckout?: (threadId: string, computerId: string, folders: readonly string[]) => string | undefined
+  recentFileChanges?: (threadId: string) => import("./projectReference.js").ProjectReference[]
   lastChatRun?: (id: string) => { access?: import("./hosts.js").WorkspaceAccess; device: string; directory?: string; branch?: string; model?: string; provider?: import("./runtime.js").ProviderKind } | undefined
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computerName?: (id: string) => string | undefined
@@ -40,7 +41,6 @@ export interface WorkspaceRunner {
   computerFor?: (directory: string, threadId: string, participantId?: string, modelId?: string) => Promise<import("./hosts.js").WorkspaceComputer>
   workspaceFor?: (threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./hosts.js").WorkspaceAccess
   delegations?: import("./delegation.js").DelegationAccess
-  team?: import("./team.js").TeamAccess
   resumeSource?: (threadId: string, modelId?: string) => Promise<import("./imports.js").SourceContinuation>
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
   queueFollowUp?: (id: string, runId: string, prompt: string) => Promise<void>
@@ -53,7 +53,7 @@ export interface WorkspaceRunner {
   modelCatalogReady?: boolean
   models?: readonly Model[]
   run(
-    request: { computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
+    request: { computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; replacesTurnId?: string; resumeOf?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }

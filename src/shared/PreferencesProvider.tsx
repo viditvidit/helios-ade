@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState } from "react"
 import type { PropsWithChildren } from "react"
 import type { Mode } from "./runner"
 
@@ -12,9 +12,11 @@ export type Preferences = {
   archivedChats: string[]
   pinnedChats: string[]
   chatContextVisible?: Record<string, boolean>
+  sideChatComputers?: Record<string, string>
   contextVisible: boolean
   showAgentNativeThreads: boolean
   sendOn: "ctrlEnter" | "enter"
+  runningMessageAction: "queue" | "steer"
   defaultMode: Mode
   defaultModel?: string
   terminalFont: number
@@ -36,6 +38,7 @@ const defaults: Preferences = {
   contextVisible: true,
   showAgentNativeThreads: false,
   sendOn: "ctrlEnter",
+  runningMessageAction: "queue",
   defaultMode: "plan",
   terminalFont: 12,
   terminalScrollback: 3000,
@@ -75,6 +78,12 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
   const [systemDark, setSystemDark] = useState(() => window.matchMedia(colorQuery).matches)
   const [storageError, setStorageError] = useState(false)
   const dark = preferences.theme === "dark" || (preferences.theme === "system" && systemDark)
+  const update = useCallback((patch: Partial<Preferences> | ((current: Preferences) => Partial<Preferences>)) => {
+    setPreferences(current => {
+      const next = typeof patch === "function" ? patch(current) : patch
+      return next === current ? current : { ...current, ...next }
+    })
+  }, [])
 
   useLayoutEffect(() => {
     const root = document.documentElement
@@ -101,7 +110,7 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
   return (
     <PreferencesContext.Provider value={{
       preferences, dark, storageError,
-      update: (patch) => setPreferences((current) => ({ ...current, ...(typeof patch === "function" ? patch(current) : patch) })),
+      update,
       reset: () => setPreferences(defaults),
     }}>{children}</PreferencesContext.Provider>
   )

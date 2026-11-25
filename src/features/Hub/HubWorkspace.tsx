@@ -6,24 +6,26 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
-import { desktopForStorage, editProject, loadDesktop, projectKey } from "../Sessions/workspaceState"
-import type { DesktopState } from "../Sessions/workspaceState"
+import { editProject, loadDesktop, projectKey } from "@/features/Sessions"
+import type { DesktopState } from "@/features/Sessions"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { WorkspaceAccessContext } from "./workspaceAccess"
-import { ProjectsSettings } from "@/features/Settings/ProjectsSettings"
-import { ProjectSettings } from "./ProjectSettings"
-import { UpdateSettings } from "./UpdateSettings"
-import { HostSettings } from "./HostSettings"
-import { RemoteImportSettings } from "./RemoteImportSettings"
-import { ImportSettings } from "./ImportSettings"
+import { WorkspaceAccessContext } from "./Workspace/workspaceAccess"
+import { ProjectsSettings, SettingRow } from "@/features/Settings"
+import { ProjectSettings } from "./Projects/ProjectSettings"
+import { UpdateSettings } from "./Updates/UpdateSettings"
+import { HostSettings } from "./Devices/HostSettings"
+import { RemoteImportSettings } from "./Imports/RemoteImportSettings"
+import { ImportSettings } from "./Imports/ImportSettings"
 import { HubClient } from "./client"
-import { RuntimeRequests, RuntimeSettings, useRuntimeControls } from "./RuntimeControls"
-import { PendingApprovals } from "./pendingApprovals"
+import { RuntimeSettings, useRuntimeControls } from "./Agents/RuntimeControls"
+import { PendingApprovals } from "./Approvals/pendingApprovals"
+import { RuntimeRequests } from "./Approvals/RuntimeRequests"
+import { PlanApprovalActions } from "./Approvals/ApprovalCard"
+import { useApprovalDrafts } from "./Approvals/useApprovalDrafts"
 
 const managedHubPort = 1422
 
 async function connectHub(token: string, state: DesktopState, port?: number) {
-  if (!localStorage.getItem("helios.workspace.pre-hub")) localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(desktopForStorage(state)))
   const client = new HubClient(token, port)
   return { client, state: await client.connect(state) }
 }
@@ -40,6 +42,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [error, setError] = useState("")
   const [, hostChanged] = useState(0)
   const controls = useRuntimeControls(client)
+  const approvalDrafts = useApprovalDrafts(controls.view.approvals)
 
   useEffect(() => {
     if (!automaticHub) return
@@ -65,8 +68,17 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
 
   const desktop = <Desktop initialState={initialState} runner={runner ?? client} persistence={client} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
-    runtimeRequests={client ? threadId => <RuntimeRequests key={threadId} client={client} controls={controls} threadId={threadId} /> : undefined}
-    settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId) => ({
+    runtimeRequests={client ? (thread, hiddenDelegations) => ({
+      requests: inlinePlanId => <RuntimeRequests key={thread.id} client={client} view={controls.view} inlinePlanId={inlinePlanId}
+        approvalDrafts={approvalDrafts} thread={thread} hiddenDelegations={hiddenDelegations} />,
+      planActions: approval => <PlanApprovalActions key={approval.id} approval={approval}
+        answer={body => void approvalDrafts.answer(client, body)} error={approvalDrafts.drafts.get(approval.id)?.error} />,
+      queuedFollowUps: {
+        items: controls.view.queued?.filter(item => item.threadId === thread.id) ?? [],
+        change: input => client.changeQueuedFollowUp(input),
+      },
+    }) : undefined}
+    settingsPanels={(state, restore, saveFolders, browse, hostId, initialProjectId, terminals) => ({
       project: <ProjectsSettings initialProjectId={initialProjectId} projects={state.projects} computerNames={project => {
         const hosts = new Set([
           project.hostId ?? "local",
@@ -86,10 +98,11 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
             else restore(current => editProject(current, projectKey(project), target => ({ ...target, ...changes })))
           }} />} />,
       connections: <>
-      <div className="settings-card min-w-0 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Helios hub</h3><HubConnectionStatus client={client} /></div>
-        <p className="mt-1 text-sm text-muted-foreground">{client ? "Projects and conversations are saved in the hub on this computer." : "Connect to detect coding agents and save conversations in your hub. Your local conversations will be imported, with a recovery copy kept on this device."}</p>
-        {!client && <form className="mt-4 flex flex-col gap-3" onSubmit={event => { event.preventDefault(); void connect(state, restore) }}>
+      <div className="min-w-0 rounded-lg border bg-(--settings-surface)">
+        <SettingRow title="Helios hub" description={client ? "Projects and conversations are saved in the hub on this computer." : "Connect to detect coding agents and save conversations in your hub. Your local conversations will be imported."}>
+          <HubConnectionStatus client={client} />
+        </SettingRow>
+        {!client && <form className="flex flex-col gap-3 px-4 pb-4" onSubmit={event => { event.preventDefault(); void connect(state, restore) }}>
           {automaticHub && <Button className="self-start" type="button" variant="outline" disabled={busy} onClick={() => void connect(state, restore, true)}>Retry local hub</Button>}
           <Label htmlFor="hub-token">Standalone hub access token</Label>
           <div className="flex flex-wrap gap-2">
@@ -102,7 +115,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
       </div>
       </>,
       agent: client ? <RuntimeSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage coding agents.</p>,
-      updates: client ? <UpdateSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">Connect the hub in Connections to check for updates.</p>,
+      updates: client ? <UpdateSettings client={client} controls={controls} terminals={terminals} /> : <p className="text-sm text-muted-foreground">Connect the hub in Connections to check for updates.</p>,
       devices: client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage remote devices.</p>,
       imports: client ? <>
         <ImportSettings client={client} accounts={controls.catalog.accounts.filter(account => account.identity && !account.error)} state={state} restore={restore} lock={setBusy} />

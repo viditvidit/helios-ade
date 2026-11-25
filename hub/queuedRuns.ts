@@ -7,6 +7,21 @@ import type { Store } from "./store.ts"
 type QueueTarget = { request: RunRequest; checkout: string; originRunId?: string; originalPrompt?: string }
 type Queued = QueuedRun & QueueTarget & { afterRunId: string }
 
+function readQueueTarget(value: unknown): QueueTarget {
+  const target = JSON.parse(String(value)) as QueueTarget
+  // Older queue entries copied the source turn's continuation marker.
+  delete target.request.resumeOf
+  return target
+}
+
+function canSteerInto(row: Queued, run?: StoredRun) {
+  return run?.state === "running" && !run.stopRequested && !run.assignmentId &&
+    row.state !== "held" && !row.prompt.trimStart().startsWith("/") && row.threadId === run.threadId &&
+    row.request.participantId === run.participantId && row.request.modelId === run.request.modelId &&
+    row.request.computerId === (run.hostId ?? "local") &&
+    (row.originRunId === run.id || row.checkout === (run.executionDirectory ?? run.request.directory))
+}
+
 export class AdmissionBusyError extends Error {}
 
 export class QueuedRuns {
@@ -15,29 +30,39 @@ export class QueuedRuns {
 
   private rows(): Queued[] {
     return this.store.db.prepare("SELECT * FROM orchestration_queue WHERE state IN ('waiting','ready','held') ORDER BY sequence").all().map(row => {
-      const target = JSON.parse(String(row.request)) as QueueTarget
+      const target = readQueueTarget(row.request)
       return { ...target, id: String(row.id), threadId: String(row.thread_id), afterRunId: String(row.after_run_id), prompt: target.request.prompt,
         state: row.state as Queued["state"], reason: row.reason ? String(row.reason) : undefined }
     })
   }
 
-  view(): QueuedRun[] {
-    return this.rows().map(({ id, threadId, prompt, state, reason }) => ({ id, threadId, prompt, state, reason }))
+  view(runs?: Iterable<StoredRun>): QueuedRun[] {
+    const rows = this.rows()
+    const active = new Map<string, StoredRun>()
+    if (rows.length && runs) for (const run of runs) {
+      if (run.state === "running" && !run.assignmentId) active.set(run.threadId, run)
+    }
+    return rows.map(row => {
+      const { id, threadId, prompt, state, reason } = row
+      const run = active.get(threadId)
+      return { id, threadId, prompt, state, reason, steerRunId: canSteerInto(row, run) ? run?.id : undefined }
+    })
   }
 
   add(id: string, prompt: string, previous: StoredRun) {
-    const { id: _id, prompt: _prompt, operation: _operation, ...target } = previous.request
-    const request: RunRequest = { ...target, attachments: undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
+    const { id: _id, prompt: _prompt, operation: _operation, resumeOf: _resumeOf, ...target } = previous.request
+    const request: RunRequest = { ...target, replacesTurnId: undefined, attachments: undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
     const checkout = previous.executionDirectory ?? realpathSync(previous.request.directory)
-    const encoded = JSON.stringify({ request, checkout, originRunId: previous.id })
+    const encode = () => JSON.stringify({ request, checkout, originRunId: previous.id })
     const db = this.store.db
     db.exec("BEGIN IMMEDIATE")
     try {
       const existing = db.prepare("SELECT request FROM orchestration_queue WHERE id=?").get(id)
       if (existing) {
-        const { originalPrompt, ...saved } = JSON.parse(String(existing.request)) as QueueTarget
+        const { originalPrompt, ...saved } = readQueueTarget(existing.request)
         if (originalPrompt !== undefined) saved.request.prompt = originalPrompt
-        if (JSON.stringify(saved) !== encoded) throw new Error("Queued follow-up identity reused")
+        if (previous.turn.implementationPlanId) request.agentMode = saved.request.agentMode
+        if (JSON.stringify(saved) !== encode()) throw new Error("Queued follow-up identity reused")
       } else {
         if (db.prepare("SELECT 1 FROM runs WHERE id=?").get(id)) throw new Error("Run identity already exists")
         const count = db.prepare("SELECT count(*) AS count FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held')").get(previous.threadId)
@@ -45,8 +70,9 @@ export class QueuedRuns {
         const last = db.prepare("SELECT id,state FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held') ORDER BY sequence DESC LIMIT 1").get(previous.threadId)
         const after = last ? String(last.id) : previous.id
         const held = previous.stopRequested || last?.state === "held"
+        if (previous.turn.implementationPlanId) request.agentMode = previous.agentMode
         db.prepare("INSERT INTO orchestration_queue(id,thread_id,after_run_id,request,state,reason) VALUES (?,?,?,?,?,?)")
-          .run(id, previous.threadId, after, encoded, held ? "held" : "waiting", held ? "Previous work is on hold." : null)
+          .run(id, previous.threadId, after, encode(), held ? "held" : "waiting", held ? "Previous work is on hold." : null)
         this.store.orchestration.append(previous.threadId, previous.id, "queue.added", { request, checkout, after })
       }
       db.exec("COMMIT")
@@ -59,7 +85,20 @@ export class QueuedRuns {
     this.store.orchestration.append(row.threadId, row.afterRunId, "queue." + state, { id: row.id, reason })
   }
 
-  change(input: QueuedRunAction) {
+  private remove(row: Queued, state: "discarded" | "steered") {
+    this.set(row, state)
+    this.store.db.prepare("UPDATE orchestration_queue SET after_run_id=? WHERE after_run_id=? AND thread_id=? AND state IN ('waiting','ready','held')")
+      .run(row.afterRunId, row.id, row.threadId)
+  }
+
+  prepareSteer(id: string, run?: StoredRun) {
+    const row = this.rows().find(row => row.id === id)
+    if (!row && run?.turn.steers?.some(steer => steer.id === id)) return
+    if (!row || !canSteerInto(row, run)) throw new Error("This queued message can no longer steer that turn.")
+    return { prompt: row.prompt, consume: () => this.remove(row, "steered") }
+  }
+
+  change(input: Exclude<QueuedRunAction, { action: "steer" }>) {
     const { id, action } = input
     this.transaction(() => {
       const row = this.rows().find(row => row.id === id)
@@ -72,11 +111,7 @@ export class QueuedRuns {
           checkout: row.checkout, originRunId: row.originRunId, originalPrompt: row.originalPrompt ?? row.prompt }
         this.store.db.prepare("UPDATE orchestration_queue SET request=? WHERE id=?").run(JSON.stringify(target), id)
         this.store.orchestration.append(row.threadId, row.afterRunId, "queue.edited", { id })
-      } else {
-        this.set(row, "discarded")
-        this.store.db.prepare("UPDATE orchestration_queue SET after_run_id=? WHERE after_run_id=? AND thread_id=? AND state IN ('waiting','ready','held')")
-          .run(row.afterRunId, id, row.threadId)
-      }
+      } else this.remove(row, "discarded")
     })
   }
 

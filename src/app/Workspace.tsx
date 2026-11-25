@@ -1,25 +1,27 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react"
 import type { ReactNode } from "react"
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
-import { ResizableGroup, ResizablePanel, ResizeHandle } from "@/components/ui/resizable"
+import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
+import { WorkspaceDivider } from "./WorkspaceDivider"
 import { Spinner } from "@/components/ui/spinner"
-import { AssistantWorkspace } from "@/features/Conversations"
-import { checkoutAccess, useWorkspaceAccess } from "@/features/Hub/workspaceAccess"
+import { AssistantWorkspace, type RuntimeComposerPanels } from "@/features/Conversations"
+import { checkoutAccess, useWorkspaceAccess } from "@/features/Hub"
 import { Workbench } from "@/features/Workbench"
-import { workingTreeChangeCount, type WorkingTree } from "@/features/Workbench/projectGit"
+import { workingTreeChangeCount, type WorkingTree } from "@/features/Workbench"
 import type { SendPrompt, WorkspaceRunner } from "@/shared/runner"
 import { SessionRouteFrame } from "@/components/SessionFrame"
 import { uid } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
-import type { FileRoot } from "@/features/Sessions/workspaceState"
+import type { FileRoot } from "@/features/Sessions"
 import type { ProjectFolder } from "@/shared/hub"
-import { openWorkbenchTab, selectWorkbenchTab, workbenchTabs } from "@/features/Sessions/workspaceState"
-import { fileRootKey, ProjectRoots, sameFileRoot } from "@/features/Workbench/projectRoots"
-import { OpenPlan, OpenedPlans } from "@/features/Conversations/planContext"
-import { MessageFiles } from "@/features/Conversations/MessageText"
+import { openWorkbenchTab, workbenchTabs } from "@/features/Sessions"
+import { fileRootKey, ProjectRoots, sameFileRoot } from "@/features/Workbench"
+import { OpenPlan, OpenedPlans } from "@/features/Conversations"
+import { MessageFiles } from "@/features/Conversations"
 
-import type { TerminalTabs } from "@/features/Terminal/terminalTabs"
+import type { TerminalTabs } from "@/features/Terminal"
 
+const DEFAULT_WORKBENCH_WIDTH = 494
 const TerminalPane = lazy(() => import("@/features/Terminal/TerminalPane"))
 
 type WorkspaceProps = {
@@ -32,6 +34,7 @@ type WorkspaceProps = {
   projectId: string
   projectComputers?: import("@/shared/hosts").WorkspaceComputer[]
   projectSelector?: ReactNode
+  routeControls?: ReactNode
   session: Session
   runner?: WorkspaceRunner
   running: boolean
@@ -43,26 +46,29 @@ type WorkspaceProps = {
   sourceError?: string
   sourceLoading?: boolean
   retrySource?: () => void
-  runtimeRequests?: ReactNode
+  runtimeRequests?: RuntimeComposerPanels
   sidePane: boolean
   sideChats: Session[]
   createSideChat?: (modelId?: string) => void
   renderSideChat: (chat: Session) => ReactNode
   showWorkbench: () => void
+  onLastWorkbenchTabClose: () => void
+  onBrowserCloseError: () => void
   terminal: boolean
   editTerminalTabs: (edit: (current: TerminalTabs) => TerminalTabs) => void
   terminalTabs: TerminalTabs
   trees: WorkingTree[]
   reviewFiles?: Session["files"]
+  reviewTrees?: WorkingTree[]
   edit: (update: SessionEdit) => void
   send: SendPrompt
-  editFrom: (turnId: string) => void
+  editFrom: (turnId: string, prompt: string) => Promise<void>
   stop: () => void
   closeTerminal: () => void
   showChanges: () => void
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, terminal, terminalTabs, editTerminalTabs, trees, reviewFiles, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, createSideChat, renderSideChat, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewFiles, reviewTrees, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
@@ -94,12 +100,12 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const changeCount = trees.reduce((sum, tree, index) => sum + workingTreeChangeCount(tree.data, index === 0 ? session.files : []), 0)
   function openPlan(markdown: string) {
     const id = uid()
-    edit(current => openWorkbenchTab(current, { id, kind: "plan", markdown }, changeCount > 0))
+    edit(current => openWorkbenchTab(current, { id, kind: "plan", markdown }))
     showWorkbench()
   }
   function openFile(path: string, fileDirectory?: string, root?: FileRoot) {
     const id = uid()
-    edit(current => openWorkbenchTab(current, { id, kind: "file", path, directory: fileDirectory, root }, changeCount > 0))
+    edit(current => openWorkbenchTab(current, { id, kind: "file", path, directory: fileDirectory, root }))
     showWorkbench()
   }
   const openedPlans = useMemo(() => new Set(workbenchTabs(session).flatMap(tab => tab.kind === "plan" ? [tab.markdown] : [])), [session])
@@ -108,7 +114,6 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const [width, setWidth] = useState(() => {
     try { return Number(localStorage.getItem(widthKey)) || undefined } catch { return undefined }
   })
-  const legacyLayout = useDefaultLayout({ id: "helios:context", panelIds: sidePane ? ["chat", "context"] : ["chat"] })
   useLayoutEffect(() => {
     const panel = contextPanel.current
     if (!sidePane || !width || !panel) return
@@ -119,23 +124,25 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   }, [sidePane, contextPanel, width])
   const terminalLayout = useDefaultLayout({ id: "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
 
-  return <ProjectRoots.Provider value={{ roots, accessFor, nameFor, open: (root, path) => openFile(path, undefined, root), offline: root => projectComputers?.find(target => target.id === root.computerId)?.available === false, reveal(root, path) {
+  return <ProjectRoots.Provider value={{ roots, workingTrees: trees, accessFor, nameFor, open: (root, path) => openFile(path, undefined, root), offline: root => projectComputers?.find(target => target.id === root.computerId)?.available === false, reveal(root, path) {
     setRevealedFolder({ root, path })
-    edit(current => selectWorkbenchTab(current, "files", changeCount > 0))
+    edit(current => openWorkbenchTab(current, { kind: "panel", id: "files" }))
     showWorkbench()
   } }}><MessageFiles.Provider value={{ directory: computer?.directory || commandComputer?.directory || directory, open: openFile }}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={terminalLayout.onLayoutChanged}>
       <ResizablePanel id="workspace" minSize={terminal ? "38%" : 0}>
-        <ResizableGroup orientation="horizontal" defaultLayout={width ? undefined : legacyLayout.defaultLayout} onLayoutChanged={(_, { isUserInteraction }) => {
-          if (!isUserInteraction || !contextPanel.current) return
-          const pixels = contextPanel.current.getSize().inPixels
+        <ResizableGroup orientation="horizontal" onLayoutChanged={(layout, { isUserInteraction }) => {
+          const panel = contextPanel.current
+          if (!isUserInteraction || !panel) return
+          if (Math.abs(layout.context - 50) < 2.5) panel.resize("50%")
+          const pixels = panel.getSize().inPixels
           if (pixels <= 0) return
           setWidth(pixels)
           try { localStorage.setItem(widthKey, String(pixels)) } catch { /* Keep the in-memory width. */ }
-        }} className="workspace-page">
-          <ResizablePanel id="chat" minSize={sidePane ? "38%" : 0}>
-            <div className="chat-pane">
-              <AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
+        }}>
+          <ResizablePanel id="chat" minSize={sidePane ? "25%" : 0}>
+            <div className="@container flex h-full min-h-0 min-w-0 flex-col">
+              <AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
                 openAgentSettings={openAgentSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
@@ -143,19 +150,23 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
             </div>
           </ResizablePanel>
           {sidePane && <>
-            <ResizeHandle aria-label="Resize workbench" />
-            <ResizablePanel id="context" panelRef={contextPanel} defaultSize={width ?? 494} minSize="168px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
-              <aside className="side-pane" aria-label="Workbench">
-                <Workbench directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={reviewFiles ? { ...session, files: reviewFiles } : session} edit={edit} trees={trees} sideChats={sideChats} renderSideChat={renderSideChat} />
+            <WorkspaceDivider aria-label="Resize right sidebar" onDoubleClick={() => {
+              contextPanel.current?.resize(DEFAULT_WORKBENCH_WIDTH)
+              setWidth(undefined)
+              try { localStorage.removeItem(widthKey) } catch { /* Keep the default in this view. */ }
+            }} />
+            <ResizablePanel id="context" panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize="75%" groupResizeBehavior="preserve-pixel-size">
+              <aside className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar" aria-label="Right sidebar">
+                <Workbench directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={reviewFiles ? { ...session, files: reviewFiles } : session} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} renderSideChat={renderSideChat} createSideChat={createSideChat} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} />
               </aside>
             </ResizablePanel>
           </>}
         </ResizableGroup>
       </ResizablePanel>
       {terminal && <>
-        <ResizeHandle aria-label="Resize terminal" />
+        <WorkspaceDivider aria-label="Resize terminal" />
         <ResizablePanel id="terminal" defaultSize="190px" minSize="105px" maxSize="60%" groupResizeBehavior="preserve-pixel-size">
-          <Suspense fallback={<section className="terminal-pane" aria-label="Terminal pane"><div className="pane-heading terminal-heading" /><div className="terminal-host terminal-loading" role="status"><Spinner />Opening terminal…</div></section>}>
+          <Suspense fallback={<section className="flex h-full min-h-0 min-w-0 flex-col bg-(--terminal-surface)" aria-label="Terminal pane"><div className="h-(--header-height) shrink-0" /><div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground" role="status"><Spinner />Opening terminal…</div></section>}>
             <TerminalPane key={session.id} edit={editTerminalTabs} closeAccess={root => checkoutAccess(runner, root, directory, projectId)} activeRoot={activeRoot} activeAvailable={viewed?.available !== false} hide={closeTerminal} tabs={terminalTabs} />
           </Suspense>
         </ResizablePanel>

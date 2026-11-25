@@ -1,8 +1,11 @@
+import { visibleConversationTurns } from "@/shared/conversationHistory"
 import type { Change, CodexPermission, Mode, TranscriptPart } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 
 export type Turn = {
+  replacesTurnId?: string
   continuationOf?: string
+  implementationPlanId?: string
   fileChanges?: import("@/shared/runner").TurnFileChange[]
   modelId?: string
   reasoningEffort?: string
@@ -21,6 +24,7 @@ export type Turn = {
   images?: string[]
   attachments?: ChatAttachment[]
   startedAt?: number
+  finishedAt?: number
   error?: string
   stopped?: true
 }
@@ -30,6 +34,7 @@ export type SidePanel = "changes" | "files" | "browser"
 export type FileRoot = { computerId: string; directory: string }
 
 export type WorkbenchTab =
+  | { id: "changes" | "files"; kind: "panel" }
   | { id: string; kind: "file"; path: string; directory?: string; root?: FileRoot; staged?: true; fragment?: string }
   | { id: string; kind: "browser"; url?: string }
   | { id: string; kind: "side-chat"; chatId: string }
@@ -55,8 +60,6 @@ export type Session = {
   turns: Turn[]
   files: Change[]
   updatedAt?: number
-  sidePanel?: SidePanel
-  browserUrl?: string
   workbenchTabs?: WorkbenchTab[]
   activeWorkbenchTab?: string
   workbenchHistory?: string[]
@@ -81,51 +84,45 @@ export function recentSessions(sessions: Session[]) {
 }
 
 export function workbenchTabs(session: Session, visibleSideChats?: readonly Session[]): WorkbenchTab[] {
-  const tabs = session.workbenchTabs ?? (session.browserUrl ? [{ kind: "browser" as const, id: session.id, url: session.browserUrl }] : [])
-  return tabs.filter(tab => !(tab.kind === "browser" && tab.id === session.id && !tab.url) &&
-    (tab.kind !== "side-chat" || !visibleSideChats || visibleSideChats.some(chat => chat.id === tab.chatId)))
+  const tabs: WorkbenchTab[] = session.workbenchTabs ?? (session.activeWorkbenchTab === "" ? [] : [{ kind: "browser", id: `new-tab-${session.id}` }])
+  return visibleSideChats ? tabs.filter(tab => tab.kind !== "side-chat" || visibleSideChats.some(chat => chat.id === tab.chatId)) : tabs
 }
 
-export function openWorkbenchTab(session: Session, tab: WorkbenchTab, hasChanges: boolean): Session {
+export function openWorkbenchTab(session: Session, tab: WorkbenchTab): Session {
   const tabs = workbenchTabs(session)
   const existing = tabs.find(entry => entry.id === tab.id ||
     (entry.kind === "file" && tab.kind === "file" && entry.path === tab.path && entry.directory === tab.directory &&
       entry.root?.computerId === tab.root?.computerId && entry.root?.directory === tab.root?.directory) ||
     (entry.kind === "plan" && tab.kind === "plan" && entry.markdown === tab.markdown))
+  const updated = existing && tab.kind !== "panel" ? { ...tab, id: existing.id } : tab
   return {
-    ...selectWorkbenchTab(session, existing?.id ?? tab.id, hasChanges),
-    workbenchTabs: existing ? tabs.map(entry => entry.id === existing.id ? { ...tab, id: existing.id } : entry) : [...tabs, tab],
+    ...selectWorkbenchTab(session, updated.id),
+    workbenchTabs: existing ? tabs.map(entry => entry.id === existing.id ? updated : entry) : [...tabs, updated],
   }
 }
 
-export function workbenchTabOrder(tabs: WorkbenchTab[], hasChanges: boolean) {
-  return [...(hasChanges ? ["changes"] : []), "files", ...tabs.map(tab => tab.id)]
-}
-
-export function selectWorkbenchTab(session: Session, id: string, hasChanges: boolean): Session {
-  const previous = activeWorkbenchTab(session, workbenchTabs(session), hasChanges)
+export function selectWorkbenchTab(session: Session, id: string): Session {
+  const tabs = workbenchTabs(session)
+  const previous = activeWorkbenchTab(session, tabs)
   if (previous === id) return session
-  return { ...session, activeWorkbenchTab: id,
-    workbenchHistory: [previous, ...(session.workbenchHistory ?? []).filter(entry => entry !== previous && entry !== id)] }
+  return { ...session, activeWorkbenchTab: id, workbenchTabs: tabs,
+    workbenchHistory: [previous, ...(session.workbenchHistory ?? []).filter(entry => entry !== previous)].filter(entry => entry && entry !== id) }
 }
 
-export function closeWorkbenchTab(session: Session, id: string, hasChanges: boolean): Session {
+export function closeWorkbenchTab(session: Session, id: string, visibleSideChats?: readonly Session[]): Session {
   const tabs = workbenchTabs(session)
   const remaining = tabs.filter(tab => tab.id !== id)
-  const available = workbenchTabOrder(remaining, hasChanges)
-  const history = (session.workbenchHistory ?? []).filter(entry => available.includes(entry))
-  const active = activeWorkbenchTab(session, tabs, hasChanges)
-  const next = active === id ? history.shift() ?? available[0] : active
+  const visible = workbenchTabs({ ...session, activeWorkbenchTab: "", workbenchTabs: remaining }, visibleSideChats)
+  const history = (session.workbenchHistory ?? []).filter(entry => visible.some(tab => tab.id === entry))
+  const active = activeWorkbenchTab(session, workbenchTabs(session, visibleSideChats))
+  const next = active === id ? history.shift() ?? visible[0]?.id ?? "" : active
   return { ...session, workbenchTabs: remaining, activeWorkbenchTab: next, workbenchHistory: history }
 }
 
-export function activeWorkbenchTab(session: Session, tabs: WorkbenchTab[], hasChanges: boolean) {
+export function activeWorkbenchTab(session: Session, tabs: WorkbenchTab[]) {
   const active = session.activeWorkbenchTab
-  if (active === "changes") return hasChanges ? "changes" : "files"
-  if (active && (active === "files" || tabs.some((tab) => tab.id === active))) return active
-  return session.sidePanel === "browser" && tabs[0]?.kind === "browser"
-    ? tabs[0].id
-    : hasChanges && session.sidePanel !== "files" ? "changes" : "files"
+  if (active && tabs.some(tab => tab.id === active)) return active
+  return tabs[0]?.id ?? ""
 }
 
 export type Project = import("@/shared/hub").ProjectPreferences & {
@@ -154,15 +151,39 @@ export function sideChatParent(project: Project | undefined, chat: Session | und
 
 const storageKey = "helios.workspace.v1"
 
+type OldSession = Session & { sidePanel?: SidePanel; browserUrl?: string }
+type SavedDesktop = DesktopState & { layoutVersion?: 2; directory?: string; draftDirectory?: string }
+
+function upgradeSession({ sidePanel, browserUrl, ...session }: OldSession): Session {
+  if (session.activeWorkbenchTab === "") return session
+  const tabs: WorkbenchTab[] = (session.workbenchTabs ?? (browserUrl ? [{ kind: "browser", id: session.id, url: browserUrl }] : []))
+    .filter(tab => tab.kind !== "browser" || tab.id !== session.id || Boolean(tab.url))
+  const panel = session.activeWorkbenchTab ?? sidePanel
+  if ((panel === "changes" || panel === "files") && !tabs.some(tab => tab.id === panel)) tabs.unshift({ kind: "panel", id: panel })
+  if (panel === "home" || (!tabs.length && (panel === undefined || panel === "browser"))) {
+    tabs.unshift({ kind: "browser", id: `new-tab-${session.id}` })
+  }
+  const active = panel === "home" ? tabs[0]?.id : panel
+  return { ...session, workbenchTabs: tabs, activeWorkbenchTab: activeWorkbenchTab({ ...session, activeWorkbenchTab: active }, tabs) }
+}
+
 export function loadDesktop(): DesktopState {
   try {
-    const saved: (DesktopState & { directory?: string; draftDirectory?: string }) | null = JSON.parse(localStorage.getItem(storageKey) ?? "null")
+    const saved: SavedDesktop | null = JSON.parse(localStorage.getItem(storageKey) ?? "null")
     if (saved && Array.isArray(saved.projects)) {
-      const { directory, draftDirectory, ...state } = saved
+      const { directory, draftDirectory, layoutVersion, ...state } = saved
+      if (layoutVersion === 2) return state
       const fromPath = (path?: string) => state.projects.find(project => (project.hostId ?? "local") === "local" && project.directory === path)
       const keyForPath = (path?: string) => { const project = fromPath(path); return project && projectKey(project) }
-      return { ...state, projectId: state.projectId ?? keyForPath(directory), draftProjectId: state.draftProjectId ?? keyForPath(draftDirectory),
-        newDrafts: state.newDrafts && Object.fromEntries(Object.entries(state.newDrafts).map(([key, draft]) => [keyForPath(key) ?? key, draft])) }
+      const projects = state.projects.map(project => {
+        const next = { ...project, sessions: project.sessions.map(upgradeSession) }
+        const selected = next.sessions.find(session => session.id === next.active)
+        const parent = sideChatParent(next, selected)
+        return selected && parent ? editSession(openSession(closeSession(next, selected.id), parent.id), parent.id,
+          session => openWorkbenchTab(session, { kind: "side-chat", id: `side-chat:${selected.id}`, chatId: selected.id })) : next
+      })
+      return { ...state, projects, projectId: state.projectId ?? keyForPath(directory), draftProjectId: state.draftProjectId ?? keyForPath(draftDirectory),
+        newDrafts: state.newDrafts && Object.fromEntries(Object.entries(state.newDrafts).map(([key, draft]) => [keyForPath(key) ?? key, upgradeSession(draft)])) }
     }
   } catch {
     // A fresh workspace is still usable if local storage is unavailable.
@@ -179,14 +200,14 @@ export function desktopForStorage(state: DesktopState, hubConnected = false): De
       return { ...session, ...(hubConnected ? { turns: [], files: [] } : {}),
         workbenchTabs: session.workbenchTabs?.filter(tab => tab.kind !== "plan"),
         workbenchHistory: history,
-        activeWorkbenchTab: plans.has(session.activeWorkbenchTab ?? "") ? history?.[0] : session.activeWorkbenchTab,
+        activeWorkbenchTab: plans.has(session.activeWorkbenchTab ?? "") ? history?.[0] ?? "" : session.activeWorkbenchTab,
       }
     }),
   })) }
 }
 
 export function saveDesktop(state: DesktopState, hubConnected = false) {
-  localStorage.setItem(storageKey, JSON.stringify(desktopForStorage(state, hubConnected)))
+  localStorage.setItem(storageKey, JSON.stringify({ ...desktopForStorage(state, hubConnected), layoutVersion: 2 }))
 }
 
 export function uid() {
@@ -194,8 +215,9 @@ export function uid() {
 }
 
 export function copyTurns(turns: Turn[]) {
-  const ids = new Map(turns.map(turn => [turn.id, uid()]))
-  return turns.map(turn => ({ ...turn, id: ids.get(turn.id)!, participantId: undefined,
+  const visible = visibleConversationTurns(turns)
+  const ids = new Map(visible.map(turn => [turn.id, uid()]))
+  return visible.map(turn => ({ ...turn, id: ids.get(turn.id)!, replacesTurnId: undefined, participantId: undefined,
     continuationOf: turn.continuationOf ? ids.get(turn.continuationOf) ?? turn.continuationOf : undefined }))
 }
 
@@ -233,7 +255,7 @@ export function deleteSession(project: Project, id: string): Project {
   const sessions = project.sessions.filter(session => session.id !== id).map(session => {
     if (session.parentThreadId === id) return { ...session, parentThreadId: undefined }
     if (session.id === parent?.id && workbenchTabs(session).some(tab => tab.kind === "side-chat" && tab.chatId === id)) {
-      return closeWorkbenchTab(session, `side-chat:${id}`, session.files.length > 0)
+      return closeWorkbenchTab(session, `side-chat:${id}`)
     }
     return session
   })

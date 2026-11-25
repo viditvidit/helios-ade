@@ -6,15 +6,20 @@ import { OrchestrationStore } from "./orchestrationStore.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
 import { itemParts } from "../src/shared/runtime.ts"
 import type { SavedThread } from "../src/shared/hub.ts"
+import { assertLegacyWorkspaceIdle, retireLegacyWorkspace } from "./legacyWorkspaceUpgrade.ts"
 
 export function openOrchestrationDatabase(directory: string, artifact: (bytes: Buffer) => string) {
   const owner = new DatabaseSync(join(directory, "runtime-owner.sqlite"))
   try {
     owner.exec("CREATE TABLE IF NOT EXISTS owner(id INTEGER); BEGIN EXCLUSIVE;")
     const current = join(directory, "state-v2.sqlite")
+    const existing = existsSync(current) || existsSync(join(directory, "state.sqlite"))
     if (!existsSync(current)) migrate(directory, current, artifact)
     const db = new DatabaseSync(current)
-    return { owner, db }
+    try {
+      retireLegacyWorkspace(db, current, existing)
+      return { owner, db }
+    } catch (error) { db.close(); throw error }
   } catch (error) { owner.close(); throw error }
 }
 
@@ -26,6 +31,7 @@ function migrate(directory: string, current: string, artifact: (bytes: Buffer) =
     if (existsSync(legacy)) sqliteSnapshot(legacy, path)
     const db = new DatabaseSync(path)
     try {
+      if (existsSync(legacy)) assertLegacyWorkspaceIdle(db)
       db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;")
       const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => String(row.name)))
       const preserved = ["projects", "threads", "runs", "participants", "imports", "device_admissions", "device_operations", "receipts"]

@@ -1,0 +1,131 @@
+import { useEffect, useState } from "react"
+import { settingsSections, type SettingsSection } from "@/features/Settings"
+import { Analytics01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, CheckmarkCircle02Icon, ComputerIcon, Download04Icon, Folder01Icon, GlobalIcon, Link01Icon, Moon02Icon, Search01Icon, Settings01Icon, Sun01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Command as CommandPrimitive, defaultFilter } from "cmdk"
+import { Icon } from "@/components/ui/icon"
+import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandList } from "@/components/ui/command"
+import { usePreferences } from "@/shared/PreferencesProvider"
+import { projectName, recentSessions, sessionStatus } from "../workspaceState"
+import type { Project, Session } from "../workspaceState"
+
+const clockTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", hour12: true })
+
+const sessionTimeClass = "shrink-0 text-[length:11px] text-muted-foreground tabular-nums data-sidebar:@max-[185px]:hidden data-sidebar:group-hover/chat:hidden data-sidebar:[@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden data-sidebar:group-has-[[data-thread-menu-open]]/chat:hidden"
+const sessionStatusClass = "group/status inline-flex min-w-0 shrink-0 items-center gap-1.5 text-[length:12px] font-medium text-muted-foreground data-[tone=success]:text-(--success) data-[tone=running]:text-(--running) data-[tone=error]:text-destructive"
+const statusDotClass = "size-1.5 shrink-0 rounded-full bg-current group-data-[tone=running]/status:bg-[#eab308] group-data-[tone=neutral]/status:opacity-65"
+const spotlightResultClass = "flex min-h-[38px] cursor-default items-center gap-2 rounded-xl px-1.5 py-1 text-[length:13px] outline-hidden select-none data-selected:bg-muted data-selected:text-foreground"
+
+export function SessionTime({ timestamp, trailing = false, absolute = false, sidebar = false }: { timestamp?: number; trailing?: boolean; absolute?: boolean; sidebar?: boolean }) {
+  if (timestamp == null || !Number.isFinite(timestamp)) return null
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return null
+  if (absolute) return <time data-sidebar={sidebar || undefined} className={sessionTimeClass} dateTime={date.toISOString()} title={date.toLocaleString()}>{clockTime.format(date)}</time>
+
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000))
+  const age = minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
+  return <time data-sidebar={sidebar || undefined} className={sessionTimeClass} dateTime={date.toISOString()}>{age}{trailing && age !== "Now" ? " ago" : ""}</time>
+}
+
+export function SessionExpiry({ timestamp }: { timestamp: number }) {
+  const [now, setNow] = useState(Date.now)
+  const date = new Date(timestamp)
+  const valid = Number.isFinite(date.getTime())
+  const remaining = timestamp - now
+  const expired = remaining <= 0
+  useEffect(() => {
+    if (!valid || expired) return
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000)
+    return () => window.clearInterval(timer)
+  }, [valid, expired])
+
+  if (!valid) return null
+  const minutes = Math.floor(remaining / 60_000)
+  const label = expired ? "Expired" : minutes < 1 ? "<1m" : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h`
+  return <time data-sidebar className={sessionTimeClass} dateTime={date.toISOString()}
+    aria-label={expired ? label : `${label} until expiry`} title={`Expires ${date.toLocaleString()}`}>{label}</time>
+}
+
+export function SessionIndicator({ connected }: { connected: boolean }) {
+  return <span className={sessionStatusClass} data-tone={connected ? "success" : "neutral"} aria-hidden="true">
+    <span className={statusDotClass} />
+  </span>
+}
+
+export function SessionStatus({ session, running, dotOnly = false }: { session: Session; running: boolean; dotOnly?: boolean }) {
+  const { label, tone } = sessionStatus(session, running)
+  return <span className={sessionStatusClass} data-tone={tone}>
+    {!dotOnly && label === "Complete" ? <Icon icon={CheckmarkCircle02Icon} size={15} /> : <span className={statusDotClass} aria-hidden="true" />}
+    <span className={dotOnly ? "sr-only" : undefined}>{label}</span>
+  </span>
+}
+
+const settingsIcons = { general: Settings01Icon, agent: ArtificialIntelligence04Icon, devices: ComputerIcon,
+  connections: Link01Icon, imports: Download04Icon, browser: GlobalIcon, project: Folder01Icon, usage: Analytics01Icon, updates: Download04Icon }
+const themeIcons = { light: Sun01Icon, dark: Moon02Icon, system: ComputerIcon }
+
+// cmdk ranks groups by their best match, so reserve the upper half for commands.
+function spotlightFilter(value: string, search: string, keywords?: string[]) {
+  const command = value.startsWith("command:")
+  const score = defaultFilter(command ? value.slice(8) : value, search, keywords)
+  return score ? score / 2 + (command ? 0.5 : 0) : 0
+}
+
+export function SessionSearch({ project, open, onOpenChange, select, restoreFocus, openSettings }: {
+  project?: Project
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  select: (id: string) => void
+  restoreFocus: () => void
+  openSettings: (section: SettingsSection) => void
+}) {
+  const { update } = usePreferences()
+  const [query, setQuery] = useState("")
+  useEffect(() => { if (!open) setQuery("") }, [open])
+  function close() { setQuery(""); onOpenChange(false) }
+
+  const commands = <CommandGroup heading="Commands">
+    {settingsSections.filter(section => query.trim() || section.id === "general" || section.id === "project").map(section =>
+      <CommandPrimitive.Item key={section.id} value={section.id === "general" ? "command:Open Settings" : "command:Open " + section.title}
+        className={spotlightResultClass} keywords={["settings", section.title]} onSelect={() => { close(); openSettings(section.id) }}>
+        <span className="grid size-[26px] shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"><Icon icon={settingsIcons[section.id]} /></span>
+        <span className="min-w-0 flex-1 wrap-anywhere">{section.id === "general" ? "Open Settings" : "Open " + section.title}</span>
+        <span className="max-w-[30%] text-end text-[length:12px] wrap-anywhere text-muted-foreground">{section.id === "general" ? "General" : "Settings"}</span>
+      </CommandPrimitive.Item>)}
+    {query.trim() && (["light", "dark", "system"] as const).map(theme =>
+      <CommandPrimitive.Item key={theme} value={`command:Switch to ${theme} mode`} keywords={["theme", "appearance"]} className={spotlightResultClass}
+        onSelect={() => { update({ theme }); close() }}><span className="grid size-[26px] shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"><Icon icon={themeIcons[theme]} /></span>Switch to {theme} mode</CommandPrimitive.Item>)}
+  </CommandGroup>
+  const chats = <CommandGroup heading="Chats" className="p-0 **:[[cmdk-group-heading]]:px-3 **:[[cmdk-group-heading]]:pt-1 **:[[cmdk-group-heading]]:pb-2 **:[[cmdk-group-heading]]:font-normal">
+    {recentSessions(project?.sessions ?? []).map((session) => <CommandPrimitive.Item key={session.id}
+      value={session.id} keywords={[session.title]} className={spotlightResultClass}
+      onSelect={() => { select(session.id); close() }}>
+      <span className="grid size-[26px] shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"><Icon icon={BubbleChatIcon} /></span>
+      <span className="min-w-0 flex-1 wrap-anywhere">{session.title}</span>
+      {project && <span className="max-w-[30%] text-end text-[length:12px] wrap-anywhere text-muted-foreground">{projectName(project)}</span>}
+      {project?.active === session.id && <span className="text-muted-foreground"><Icon icon={Tick02Icon} size={14} /><span className="sr-only">Current session</span></span>}
+    </CommandPrimitive.Item>)}
+  </CommandGroup>
+
+  return <CommandDialog open={open} onOpenChange={open => { if (!open) setQuery(""); onOpenChange(open) }}
+    title="Command palette"
+    description={project ? `Find a session in ${projectName(project)} or run a command.` : "Open a Settings page or run a command."}
+    className="top-1/2 w-[min(594px,calc(100%-2rem))] max-w-none -translate-1/2 rounded-[20px]! border bg-popover px-2 py-1.5 shadow-[0_14px_40px_rgb(0_0_0/.2)] sm:max-w-none motion-reduce:animate-none"
+    overlayClassName="bg-black/60 supports-backdrop-filter:backdrop-blur-none motion-reduce:animate-none"
+    onCloseAutoFocus={(event) => {
+      event.preventDefault()
+      restoreFocus()
+    }}>
+    <Command className="min-w-0 bg-transparent p-0" filter={spotlightFilter}>
+      <div className="flex items-center gap-2 px-1 text-[length:13px]">
+        <Icon icon={Search01Icon} size={16} className="shrink-0 text-muted-foreground" />
+        <CommandPrimitive.Input data-slot="command-input" aria-label="Search commands and chats" placeholder="Search commands and chats…" value={query} onValueChange={setQuery}
+          className="h-10 min-w-0 flex-1 bg-transparent outline-hidden placeholder:text-muted-foreground" />
+      </div>
+      <CommandList className="max-h-[min(30rem,calc(100dvh-8rem))] py-0.5 [&_[cmdk-group]]:p-0 [&_[cmdk-group]+[cmdk-group]]:mt-1 [&_[cmdk-group-heading]]:px-1.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-[length:12px] scroll-py-2 overscroll-contain">
+        <CommandEmpty className="text-muted-foreground">No matching commands or chats.</CommandEmpty>
+        {commands}
+        {chats}
+      </CommandList>
+    </Command>
+  </CommandDialog>
+}
