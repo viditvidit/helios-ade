@@ -39,7 +39,7 @@ import type { CodexAccountRead, Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
 import type { UsageAccount } from "../src/shared/usage.ts"
 import { antigravityUsageLimits, codexUsageAccountKey, codexUsageLimits, supportsAntigravityUsage } from "./usageLimits.ts"
-import { activeRun, antigravityPlanCommand, itemParts, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { activeRun, antigravityPlanCommand, itemParts, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
 import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
@@ -482,7 +482,7 @@ export class Runtime {
         account.error = `Codex ${rpc.version} can be inspected but managed turns require ${MIN_CODEX_TURN_VERSION} or later`
         return available
       }
-      if (!codexAtLeast(rpc.version, CODEX_VERSION)) account.capabilities = { ...account.capabilities, nativeChatOperations: false }
+      if (!codexAtLeast(rpc.version, CODEX_VERSION)) account.capabilities = { ...account.capabilities, nativeChatOperations: false, steer: false }
       account.plan = typeof auth.account.planType === "string" ? auth.account.planType : undefined
       let cursor: string | null = null
       const cursors = new Set<string>()
@@ -777,11 +777,11 @@ export class Runtime {
       if (!allowFolderSwitch || operation || source || typeof input.replacesTurnId !== "string") throw new Error("Only managed chat messages can be replaced")
       if (this.store.threadBusy(input.threadId) || this.followUps.view().some(queued => queued.threadId === input.threadId) ||
         [...this.runs.values()].some(run => activeRun(run.state) && (run.sideChatRootId ?? run.threadId) === sideChatRootId)) {
-        throw new AdmissionBusyError("Finish active and queued work before editing a message")
+        throw new AdmissionBusyError("Finish active and queued work before resending a message")
       }
       const history = visibleConversationTurns([...this.store.orchestration.history(input.threadId), ...chatRuns.map(run => run.turn)])
       const original = history.find(turn => turn.id === input.replacesTurnId)
-      if (!original || original.continuationOf || original.senderName || !original.prompt) throw new Error("This message is no longer editable")
+      if (!original || original.continuationOf || original.senderName || (!original.prompt && !original.attachments?.length)) throw new Error("This message can no longer be resent")
     }
     const accountId = input.modelId.split("/")[0]
     if (this.changingCodexHomes.has(accountId)) throw new AdmissionBusyError("Wait for the Codex home update to finish")
@@ -1286,20 +1286,24 @@ export class Runtime {
       if (existing.prompt !== input.prompt) throw new Error("Follow-up identity reused")
       return this.view()
     }
-    if (!run || run.state !== "running" || run.turn.providerKind !== "antigravity") throw new Error("This turn is not accepting live follow-ups")
+    if (!run || run.state !== "running" || run.stopRequested) throw new Error("This turn is not accepting live follow-ups")
+    const providerSteer = this.adapter(run.turn.providerKind).steer
+    if (!providerSteer && run.turn.providerKind !== "antigravity") throw new Error("This turn is not accepting live follow-ups")
+    if (providerSteer && (!run.nativeTurnId || (run.goalStatus && !run.goalTurnActive))) throw new Error("This turn is not accepting live follow-ups")
+    if (run.turn.steers?.some(steer => steer.state === "sending")) throw new Error("Wait for the previous live follow-up")
     if (run.runtimeHostId) {
       const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/control", { id: run.id, action: "steer", steer: input })
       this.acceptDevice(run.runtimeHostId, result)
       return this.view()
     }
     const agent = this.acpRuns.get(run.id)
-    if (!agent?.capabilities.steer || this.stoppingAcp.has(run.id)) throw new Error("This turn is not accepting live follow-ups")
-    if (run.turn.steers?.some(steer => steer.state === "sending")) throw new Error("Wait for the previous live follow-up")
-    const steer: RunSteer = { id: input.id, prompt: input.prompt, state: "sending" }
+    if (!providerSteer && (!agent?.capabilities.steer || this.stoppingAcp.has(run.id))) throw new Error("This turn is not accepting live follow-ups")
+    const steer: RunSteer = { id: input.id, prompt: input.prompt, state: "sending", position: steerPosition(run.turn.parts) }
     const steers = run.turn.steers ??= []
     steers.push(steer)
     this.persist(run)
-    void agent.steer(agentProjectPrompt(steer.prompt)).then(
+    const prompt = agentProjectPrompt(steer.prompt)
+    void (providerSteer ? providerSteer(run, { ...input, prompt }) : agent!.steer(prompt)).then(
       () => { steer.state = "accepted"; this.persist(run) },
       () => { steer.state = "uncertain"; this.persist(run) },
     )
@@ -1397,7 +1401,9 @@ export class Runtime {
       run.agentMode = incoming.agentMode
       if (incoming.branch && run.context) run.context.branch = incoming.branch
       run.deviceSequence = incoming.sequence; run.state = incoming.state; run.contextStatus = run.request.operation ? undefined : incoming.contextStatus
-      run.turn = { ...incoming.turn, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      const steers = incoming.turn.steers?.map(steer => steer.position ? steer : { ...steer,
+        position: run.turn.steers?.find(previous => previous.id === steer.id)?.position ?? steerPosition(incoming.turn.parts) })
+      run.turn = { ...incoming.turn, steers, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
       this.persist(run)
       affected.delete(run.id)

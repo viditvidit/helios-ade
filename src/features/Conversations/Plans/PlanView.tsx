@@ -6,10 +6,10 @@ import { Icon } from "@/components/ui/icon"
 import { Textarea } from "@/components/ui/textarea"
 import { OpenPlan, OpenedPlans } from "./planContext"
 import { MessageText } from "../Transcript/MessageText"
+import { proposedPlanTag } from "@/shared/runtime"
 
 export const planTitle = (markdown: string) => markdown.match(/^#\s+(.+)$/m)?.[1] || "Plan"
-const planTag = /<proposed_plan>([\s\S]*?)<\/proposed_plan>/g
-export const proposedPlans = (text: string) => [...text.matchAll(planTag)].map(match => match[1].trim())
+export const proposedPlans = (text: string) => [...text.matchAll(proposedPlanTag)].map(match => match[1].trim())
 
 export function PlanMessage({ text, decision }: { text: string; decision?: (markdown: string) => ReactNode }) {
   const open = useContext(OpenPlan)

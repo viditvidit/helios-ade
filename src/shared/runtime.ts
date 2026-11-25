@@ -15,7 +15,12 @@ export type AgentCommand = { name: string; description: string }
 export const antigravityPlanCommand = { name: "plan", description: "Draft an implementation plan with Antigravity" } satisfies AgentCommand
 export type ProviderCapabilities = { autoReview?: boolean; readOnlyPlan?: boolean; nativeChatOperations?: boolean; skills?: boolean; modes: AgentMode[]; commands?: AgentCommand[]; steer?: boolean; images?: boolean; audio?: boolean; embeddedContext?: boolean }
 export type SteerRequest = { id: string; runId: string; prompt: string }
-export type RunSteer = { id: string; prompt: string; state: "sending" | "accepted" | "uncertain" }
+export type RunSteer = { id: string; prompt: string; state: "sending" | "accepted" | "uncertain"; position?: { part: number; offset: number } }
+
+export function steerPosition(parts: TranscriptPart[]): NonNullable<RunSteer["position"]> {
+  const last = parts.at(-1)
+  return last?.type === "text" ? { part: parts.length - 1, offset: last.text.length } : { part: parts.length, offset: 0 }
+}
 export type ApprovalAnswer = { id: string; decision?: string; answers?: Record<string, { answers: string[] }> }
 export const codexPermissionRequest = "item/permissions/requestApproval"
 
@@ -38,6 +43,7 @@ export function delegationHoldsChat(task: Pick<import("./delegation.js").Delegat
 }
 
 export type NativeItem = { editedPaths?: string[]; childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; exitCode?: number | null; aggregatedOutput?: string | null; error?: { message: string } | null; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; query?: string | null }[] }
+export const proposedPlanTag = /<proposed_plan>([\s\S]*?)<\/proposed_plan>/g
 export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
 
 function activityTitle(item: NativeItem): string {

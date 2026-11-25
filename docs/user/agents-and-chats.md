@@ -57,13 +57,15 @@ Type `@` to find project files, folders, and other computers. Type `/` at the st
 
 Use the pause button to interrupt a response. With an empty composer, select the play icon to continue beneath the original prompt. Type a follow-up to bring back the send arrow.
 
-Send a message while a turn is running to queue it for that turn’s participant, model, computer, and checkout. The message appears above the composer with edit and delete actions. The hub sends queued messages in order after successful work, even if you reload the desktop. When Antigravity advertises live steering, **Send live** delivers text to the current run.
+In **Settings → General → Follow-ups during a run**, choose **Queue** (the default) or **Steer**. While the agent works, Enter and the send button use that choice. Command+Enter on macOS or Ctrl+Enter elsewhere uses the opposite choice. A steer appears as a user message bubble where you sent it. The agent continues beneath it in the same turn. When the turn cannot accept steering, the primary action queues the message. An explicit steering shortcut keeps the draft and shows an explanation if steering is unavailable.
+
+Queued follow-ups appear as one-line previews in the computer and branch dock. Select **Edit** to pull a message out of the queue and back into an empty composer. Select **Delete** to remove it. The hub sends messages still in the queue in order after successful work on their saved participant, model, computer, and checkout, even if you reload the desktop.
 
 For example, while an agent repairs login, queue “Summarize the files you changed and any remaining edge cases.” If you choose **Stop**, the follow-up becomes **Held**. Use **Resume** when you are ready to send it to its saved target, or use the delete icon to remove it. Failed and uncertain turns can also leave a follow-up held. A model selected later in the composer does not change a queued message's target. [Run recovery](../operations/hub-and-recovery.md#recover-a-run)
 
 ## Edit a sent message
 
-In an idle managed chat, click the pencil on a user message. Edit it in the bubble and choose **Save and resend**. Helios keeps the earlier messages and replaces the conversation from the edited prompt onward. The selected agent starts a fresh native session with the earlier messages as context. Files and Git state stay as they are.
+In an idle managed chat, hover over a sent message or focus its actions. Choose **Retry message** (the circular arrow) to resend the original prompt and attachments. To change the wording first, choose the pencil, edit the text in the bubble, and choose **Save and resend**. Both actions replace the visible conversation from that message onward and keep the earlier messages. The selected agent starts a fresh native session with the earlier messages as context. Files and Git state stay as they are.
 
 For example, you can try a new prompt after a design discussion while keeping the original implementation chat. The two chats still use the same project checkout when you run both there. Any edits already on disk are visible to the new chat. Inspect **Changes** first if the original turn modified files.
 
