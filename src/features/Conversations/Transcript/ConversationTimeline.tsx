@@ -43,8 +43,8 @@ function startupStatus({ contextStatus, parts, providerKind, runState }: Turn) {
 type PlanAction = (markdown: string) => ReactNode
 
 type RoutedPart = ResponsePart & { runId: string }
-function ResponseParts({ parts, planDecision, activeRunId, status, needsInput, loading, monochrome, durationMs, runningSince, delegationStatus, renderDelegation }: {
-  parts: RoutedPart[]; activeRunId?: string; planDecision?: PlanAction; status?: string; needsInput: boolean
+function ResponseParts({ parts, responseId, planDecision, activeRunId, status, needsInput, loading, monochrome, durationMs, runningSince, delegationStatus, renderDelegation }: {
+  parts: RoutedPart[]; responseId: string; activeRunId?: string; planDecision?: PlanAction; status?: string; needsInput: boolean
   loading: boolean; monochrome: boolean; durationMs?: number; runningSince?: number
   delegationStatus?: string; renderDelegation?: (task: DelegationView) => ReactNode
 }) {
@@ -54,7 +54,7 @@ function ResponseParts({ parts, planDecision, activeRunId, status, needsInput, l
   const elapsed = durationMs !== undefined || runningSince !== undefined
   const timeLabel = elapsed ? <>{activeRunId ? "Working" : "Worked"} for <ElapsedTime durationMs={durationMs} runningSince={runningSince} /></> : undefined
   const header = delegationStatus ?? timeLabel ?? (activeRunId ? "Working" : "Work details")
-  const decisionPart = planDecision && latestProposedPlan(parts)?.part
+  const decisionPart = planDecision && latestProposedPlan(parts.filter(part => part.runId === responseId))?.part
   const rows: ReactNode[] = []
   let tools: ToolPart[] = []
   let toolRunId = ""
@@ -238,7 +238,7 @@ export function ConversationTimeline({ turns, delegatedTurnId, models, running, 
                 {model && <span className="truncate text-xs">{model}{effort && ` · ${effort}`}</span>}
               </span></div>
               {headerTasks.map(task => <Fragment key={task.id}>{renderDelegation?.(task)}</Fragment>)}
-              <ResponseParts parts={parts} renderDelegation={renderDelegation} delegationStatus={delegationStatus} activeRunId={active ? response.id : undefined} status={status} needsInput={Boolean(waiting)} loading={active || waitingForChild || Boolean(request?.sending)}
+              <ResponseParts parts={parts} responseId={response.id} renderDelegation={renderDelegation} delegationStatus={delegationStatus} activeRunId={active ? response.id : undefined} status={status} needsInput={Boolean(waiting)} loading={active || waitingForChild || Boolean(request?.sending)}
                 monochrome={monochrome} durationMs={durationMs} runningSince={active && !response.finishedAt ? response.startedAt : undefined} planDecision={latest && !delegationStatus ? planDecision : undefined} />
               {!delegationStatus && !active && segments.map(segment => !segment.error && !segment.stopped && (!segment.runState || segment.runState === "completed") &&
                 <TurnFiles key={segment.id} turn={segment} readPatch={readPatch} />)}
