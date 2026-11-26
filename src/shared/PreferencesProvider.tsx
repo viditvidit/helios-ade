@@ -5,6 +5,8 @@ import type { Mode } from "./runner"
 export type Preferences = {
   theme: "system" | "light" | "dark"
   density: "comfortable" | "compact"
+  sidebarView: "project" | "activity"
+  collapsedActivityGroups: string[]
   sidebarVisible: boolean
   expandedProjects: string[]
   temporaryHours: "1" | "3" | "5"
@@ -31,6 +33,8 @@ export type Preferences = {
 const defaults: Preferences = {
   theme: "system",
   density: "comfortable",
+  sidebarView: "project",
+  collapsedActivityGroups: [],
   sidebarVisible: true,
   expandedProjects: [],
   temporaryHours: "1", expiresAt: {}, archivedChats: [],
