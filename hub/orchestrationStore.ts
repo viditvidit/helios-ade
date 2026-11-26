@@ -211,7 +211,7 @@ export class OrchestrationStore {
     const old = this.db.prepare("SELECT thread_id,run_id,data,ordinal FROM orchestration_turns WHERE turn_id=?").get(turn.id)
     if (old && (old.thread_id !== threadId || old.run_id !== runId)) throw new Error("Turn identity belongs to another conversation record")
     if (runId && turn.implementationPlanId && old?.data !== encoded && (!old || json<SavedTurn>(old.data).implementationPlanId !== turn.implementationPlanId)) {
-      this.db.prepare("UPDATE threads SET data=json_set(data,'$.agentMode','agent','$.mode','build') WHERE id=? AND selected_model_id=?")
+      this.db.prepare("UPDATE threads SET data=json_set(data,'$.agentMode','agent','$.mode','build') WHERE id=? AND selected_model_id=? AND coalesce(json_extract(data,'$.agentMode'),'plan')='plan'")
         .run(threadId, turn.modelId ?? null)
     }
     const oldParts = old ? this.parts(turn.id) : []

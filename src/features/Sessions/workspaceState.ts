@@ -3,6 +3,7 @@ import type { Change, CodexPermission, Mode, TranscriptPart } from "@/shared/run
 import type { ChatAttachment } from "@/shared/chatAttachments"
 
 export type Turn = {
+  skillNames?: string[]
   replacesTurnId?: string
   continuationOf?: string
   implementationPlanId?: string
@@ -55,7 +56,7 @@ export type Session = {
   modelId?: string
   reasoningEffort?: string
   agentMode?: string
-  queued?: { prompt: string; afterTurn: string; modelId: string; computerId?: string; participantId?: string; agentMode?: string; held?: boolean }
+  queued?: { prompt: string; afterTurn: string; modelId: string; computerId?: string; participantId?: string; agentMode?: string; settings?: import("@/shared/runtime").QueuedTurnSettings; held?: boolean }
   fast?: boolean
   turns: Turn[]
   files: Change[]

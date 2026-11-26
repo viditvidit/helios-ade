@@ -2,6 +2,7 @@ import { setupProject } from './projectSetup.ts'
 import { writeFileSync, renameSync } from "node:fs"
 import { DeviceWorkbench } from "./deviceWorkbench.ts"
 import { DeviceService } from "./deviceService.ts"
+import { WorktreePreparationRejected } from "./gitWorktree.ts"
 import { DeviceRuns } from "./deviceRuns.ts"
 import { Devices } from "./devices.ts"
 import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
@@ -62,12 +63,6 @@ const deviceService = new DeviceService(store, runtime, directory)
 const projectAccess = new ProjectAccess(store, hosts, devices)
 const projectCommandRunner = new ProjectCommandRunner(store, runtime, directory)
 const projectOperations = new ProjectOperations(store, runtime, projectAccess, projectCommandRunner, devices, hosts)
-const projectLock = runtime.projectWorkspaceLock
-runtime.projectWorkspaceLock = (folder, hostId) => {
-  const project = projectLock(folder, hostId)
-  const git = hostId === "local" ? hosts.localGitLock(folder) : undefined
-  return project === "uncertain" || git === "uncertain" ? "uncertain" : project ?? git
-}
 runtime.projectContext = run => projectAccess.describe(run)
 const deviceRuns = new DeviceRuns(devices, runtime)
 async function stopHostRuns(hostId: string) {
@@ -106,18 +101,22 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
     return delegations.tool({ ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.tool>[0], caller.id)
   }
   if (input.tool === "helios_delegation_status") {
+    if (input.args?.waitForTaskId !== undefined) {
+      if (typeof input.args.waitForTaskId !== "string") throw new Error("Choose a delegated task to wait for")
+      return delegations.observe(input.args.waitForTaskId, caller.id)
+    }
     const project = store.db.prepare("SELECT p.id,p.agent_defaults FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(caller.threadId)
     const projectId = String(project?.id ?? "")
     const defaults = JSON.parse(String(project?.agent_defaults ?? "{}")) as Record<string, string>
     const catalog = await runtime.catalog()
     const hosts = [...new Set(store.projectRoots(projectId).map(folder => folder.hostId))]
-    return { delegations: delegations.list(caller.threadId), targets: hosts.map(id => {
+    return { delegations: delegations.list(caller.threadId, caller.id), targets: hosts.map(id => {
       const online = projectAccess.available(id)
       const reason = online && id !== "local" ? devices.compatibilityIssue(id) : undefined
       return {
         id, name: projectAccess.name(id), available: online && !reason, reason, folders: store.projectFolders(projectId, id),
         defaultModelId: defaults[id], models: catalog.models.filter(model => modelRunsOn(model.id, id))
-          .map(model => ({ id: model.id, name: model.name, account: model.provider, provider: model.providerKind ?? "codex", readOnly: model.capabilities?.readOnlyPlan === true })),
+          .map(model => ({ id: model.id, name: model.name, reasoningEfforts: model.reasoningEfforts, defaultReasoningEffort: model.defaultReasoningEffort, account: model.provider, provider: model.providerKind ?? "codex", readOnly: model.capabilities?.readOnlyPlan === true })),
       }
     }) }
   }
@@ -348,6 +347,7 @@ const server = createServer(async (request, response) => {
   } catch (error) {
     response.writeHead(error instanceof Conflict ? 409 : 400, { "Content-Type": "application/json" })
     response.end(JSON.stringify({ error: error instanceof Error ? error.message : "Hub request failed",
+      ...(error instanceof WorktreePreparationRejected ? { code: "worktree_preparation_rejected" } : {}),
       ...(error instanceof ChatDeletionBusy ? { code: "chat_deletion_busy" } : {}),
       ...(error instanceof DuplicateProjectFolders ? { code: "duplicate_project_folders" } : {}) }))
   } finally { if (devicePost) deviceRequests-- }

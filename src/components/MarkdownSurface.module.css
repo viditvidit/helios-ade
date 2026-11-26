@@ -1,5 +1,10 @@
-.markdown {
+.markdown,
+.markdown :is(p, li, th, td) button {
+  -webkit-user-select: text;
   user-select: text;
+}
+
+.markdown {
   overflow-wrap: anywhere;
   line-height: 1.62;
 }
@@ -61,13 +66,14 @@
   border-collapse: collapse;
 }
 
-.markdown :is(td, th) {
-  border: 1px solid var(--border);
-  padding: 4px 6px;
+.markdown :is(hr, th, td) {
+  border-color: color-mix(in oklab, var(--border) 30%, transparent);
 }
 
 .markdown :is(th, td) {
   min-width: 100px;
+  border-width: 1px;
+  padding: 4px 6px;
   overflow-wrap: normal;
   word-break: normal;
 }
@@ -92,7 +98,6 @@
 
 .markdown[data-document] :is(th, td) {
   padding: 4px 8px;
-  border: 1px solid var(--border);
 }
 
 .markdown[data-document] pre {
