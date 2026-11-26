@@ -6,6 +6,14 @@ A Helios chat is the conversation you see. A participant is an agent in that cha
 
 Use **New session** to start another chat in the same project while an agent is working. Chats on the same computer and checkout see the same files and edits. The hub allows up to three active or uncertain runs at a time.
 
+## Follow a turn
+
+A turn starts with one collapsed activity row. Its timer shows **Working for 24s** and updates as the turn runs. Actions such as **Reading InstallationForm.tsx** appear beneath the relevant paragraphs. Expand the header to see the full activity history. Running tasks show the animated Helios mark. Finished tasks show their action icon, such as a pencil for edits or a terminal for commands. Select a task or group to inspect its full paths, commands, and recorded output. After the turn finishes, **Worked for 24s** reopens the same history in main, side, and delegated chats.
+
+An open plan card says **Currently open**. Select it to return to that plan’s tab.
+
+In a Codex prompt, you can type several skill names, such as `/better-colors` and `/better-layout`. Names recognized on the selected account and checkout appear with a purple cube in the sent message.
+
 ## Switch agents in the same chat
 
 Open the composer model picker and select a different model or account. The left rail shows providers. The right pane lists models under each account on the selected computer. Codex reuses the most recently used compatible thread for that account and computer, including when the folder or reasoning level changes. Each reply shows the model and effort recorded for that turn.
