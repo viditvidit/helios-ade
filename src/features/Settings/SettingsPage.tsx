@@ -149,6 +149,9 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 <p className="text-muted-foreground">{description}</p>
               </header>}
               {id === "general" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
+                <SettingRow id="sidebar-view" title="Sidebar view" description="Browse chats by project or see activity across projects.">
+                  <PreferenceSelect id="sidebar-view" value={prefs.sidebarView} options={[["project", "Project"], ["activity", "Activity"]]} onChange={sidebarView => update({ sidebarView })} />
+                </SettingRow>
                 <SettingRow id="temporary-hours" title="Temporary chat lifetime" description="Starts when you send the first message.">
                   <PreferenceSelect id="temporary-hours" value={prefs.temporaryHours} options={[["1", "1 hour"], ["3", "3 hours"], ["5", "5 hours"]]} onChange={temporaryHours => update({ temporaryHours })} />
                 </SettingRow>

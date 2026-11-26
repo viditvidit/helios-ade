@@ -31,7 +31,7 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { modelTurnSettings, type CodexPermission, type Mode, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
-import { projectName, sessionStatus } from "@/features/Sessions"
+import { pausedThisSession, projectName, sessionStatus, setSessionPause } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
 import { ChatAttachments } from "./Attachments/ChatAttachments"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
@@ -211,14 +211,20 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const roots = responseTurnRoots(session.turns, childTasks)
   const heldTask = lastTurn && childTasks.find(task => task.continuation === "held" && task.result !== undefined &&
     roots.get(task.parentRunId) === roots.get(lastTurn.id))
-  const resumableTask = showResume ? heldTask : undefined
-  const resumableTurnId = showResume && !resumableTask && lastTurn?.stopped ? lastTurn.id : undefined
+  const resumableTask = showResume && pausedThisSession(heldTask?.id) ? heldTask : undefined
+  const resumableTurnId = showResume && !resumableTask && lastTurn?.stopped && pausedThisSession(lastTurn.id) ? lastTurn.id : undefined
   async function controlDelegation(task: DelegationView, action: "pause" | "resume") {
     if (changingDelegation || !runner?.delegations) return
     setChangingDelegation(true)
     setComposerNotice(undefined)
-    try { await runner.delegations.action(task.id, action) }
-    catch (error) { setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }) }
+    if (action === "pause") setSessionPause(task.id, true)
+    try {
+      await runner.delegations.action(task.id, action)
+      if (action === "resume") setSessionPause(task.id, false)
+    } catch (error) {
+      if (action === "pause") setSessionPause(task.id, false)
+      setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
+    }
     finally { setChangingDelegation(false) }
   }
   function resumeResponse(turnId: string) {

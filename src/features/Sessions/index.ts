@@ -1,3 +1,4 @@
+export { desktopStartedAt, pausedThisSession, setSessionPause } from "./sessionPauses"
 export { SessionExpiry, SessionSearch, SessionStatus, SessionTime, SessionIndicator } from "./components/SessionList"
 export { ThreadMenu } from "./components/ThreadMenu"
 export type { ThreadAction } from "./components/ThreadMenu"
