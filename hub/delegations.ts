@@ -7,7 +7,7 @@ import { delegationContinuationId, delegationWait, responseTurnRoots, type Deleg
 import { ensureDelegationSchema } from "./delegationSchema.ts"
 import { AdmissionBusyError } from "./queuedRuns.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
-import { prepareWorkspace } from "./gitWorktree.ts"
+import { prepareWorkspace, WorktreePreparationRejected } from "./gitWorktree.ts"
 import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
 
@@ -241,6 +241,7 @@ export class Delegations {
       if (this.checkout(task.parentThreadId, task.computerId, task.projectFolder) !== task.checkout) throw new Error("The target checkout changed")
       if (task.worktree && task.directory === task.checkout) {
         const host = task.computerId === "local" ? undefined : task.computerId
+        this.runtime.requireProjectWorkspaceIdle(task.checkout, task.computerId)
         if (this.runtime.workspaceActive(task.checkout, false, host)) return
         task.state = "preparing"
         this.save(task)
@@ -257,7 +258,7 @@ export class Delegations {
     } catch (error) {
       if (error instanceof AdmissionBusyError) return
       task.error = error instanceof Error ? error.message : String(error)
-      if (task.state === "preparing") {
+      if (task.state === "preparing" && !(error instanceof WorktreePreparationRejected)) {
         task.state = "uncertain"
         this.save(task)
       } else {

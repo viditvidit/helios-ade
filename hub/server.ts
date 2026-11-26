@@ -2,6 +2,7 @@ import { setupProject } from './projectSetup.ts'
 import { writeFileSync, renameSync } from "node:fs"
 import { DeviceWorkbench } from "./deviceWorkbench.ts"
 import { DeviceService } from "./deviceService.ts"
+import { WorktreePreparationRejected } from "./gitWorktree.ts"
 import { DeviceRuns } from "./deviceRuns.ts"
 import { Devices } from "./devices.ts"
 import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
@@ -62,12 +63,6 @@ const deviceService = new DeviceService(store, runtime, directory)
 const projectAccess = new ProjectAccess(store, hosts, devices)
 const projectCommandRunner = new ProjectCommandRunner(store, runtime, directory)
 const projectOperations = new ProjectOperations(store, runtime, projectAccess, projectCommandRunner, devices, hosts)
-const projectLock = runtime.projectWorkspaceLock
-runtime.projectWorkspaceLock = (folder, hostId) => {
-  const project = projectLock(folder, hostId)
-  const git = hostId === "local" ? hosts.localGitLock(folder) : undefined
-  return project === "uncertain" || git === "uncertain" ? "uncertain" : project ?? git
-}
 runtime.projectContext = run => projectAccess.describe(run)
 const deviceRuns = new DeviceRuns(devices, runtime)
 async function stopHostRuns(hostId: string) {
@@ -352,6 +347,7 @@ const server = createServer(async (request, response) => {
   } catch (error) {
     response.writeHead(error instanceof Conflict ? 409 : 400, { "Content-Type": "application/json" })
     response.end(JSON.stringify({ error: error instanceof Error ? error.message : "Hub request failed",
+      ...(error instanceof WorktreePreparationRejected ? { code: "worktree_preparation_rejected" } : {}),
       ...(error instanceof ChatDeletionBusy ? { code: "chat_deletion_busy" } : {}),
       ...(error instanceof DuplicateProjectFolders ? { code: "duplicate_project_folders" } : {}) }))
   } finally { if (devicePost) deviceRequests-- }

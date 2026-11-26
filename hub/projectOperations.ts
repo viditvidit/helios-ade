@@ -30,7 +30,6 @@ export class ProjectOperations {
   private access: ProjectAccess
   private runner: ProjectCommandRunner
   private devices: Devices
-  private hosts: Hosts
   private dispatched = new Set<string>()
   private stopping = new Set<string>()
   private pending = new Map<string, Operation>()
@@ -41,7 +40,6 @@ export class ProjectOperations {
     this.access = access
     this.runner = runner
     this.devices = devices
-    this.hosts = hosts
     store.db.exec("CREATE TABLE IF NOT EXISTS project_operations(id TEXT PRIMARY KEY, run_id TEXT NOT NULL, data TEXT NOT NULL)")
     for (const operation of this.rows()) {
       if (operation.state === "approval") this.finish(operation, { state: "cancelled", error: "The approval expired when the hub restarted." })
@@ -50,8 +48,9 @@ export class ProjectOperations {
     }
     runtime.projectWorkspaceLock = (directory, hostId) => {
       const matching = [...this.pending.values()].filter(op => op.hostId === hostId && overlappingDirectories(op.directory, directory))
-      if (matching.some(op => op.state === "uncertain")) return "uncertain"
-      if (matching.some(op => op.state === "running")) return "busy"
+      const git = hosts.gitLock(directory, hostId)
+      if (git === "uncertain" || matching.some(op => op.state === "uncertain")) return "uncertain"
+      if (git === "busy" || matching.some(op => op.state === "running")) return "busy"
     }
     runtime.answerProjectCommand = (id, decision) => {
       const op = this.pending.get(id)
@@ -130,8 +129,7 @@ export class ProjectOperations {
       this.access.target(run, operation, true)
       const { id, hostId, directory, cwd, command } = operation
       const conflicts = this.runtime.projectWorkspaceLock(directory, hostId) || this.runtime.activeProjectWriter(directory, hostId) ||
-        (hostId === "local" && (this.runtime.workspaceLocked(directory) || this.runtime.workspaceActive(directory))) ||
-        this.hosts.pending().some(p => (p.hostId ?? "local") === hostId && overlappingDirectories(p.directory, directory))
+        (hostId === "local" && (this.runtime.workspaceLocked(directory) || this.runtime.workspaceActive(directory)))
       if (conflicts) throw new Error("Resolve active or uncertain work in the target checkout")
       if (hostId !== "local") this.devices.requireCurrentCatalog(hostId)
       const cmd = { id, directory, cwd, command }

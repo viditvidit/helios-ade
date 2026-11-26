@@ -17,6 +17,15 @@ import { remoteRuntime, quote } from "./remoteRuntime.ts"
 import { activeRun } from "../src/shared/runtime.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
 import { git } from "./gitWorktree.ts"
+
+type GitReply = { result: null } | { error: string }
+
+function gitOutcome(reply: GitReply | null) {
+  // Older remote receipts stored a successful Git action as null.
+  if (reply && "error" in reply) throw new Error(reply.error)
+  return null
+}
+
 const execute = promisify(execFile)
 export { quote } from "./remoteRuntime.ts"
 export const sshArgs = (target: string) => ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", target]
@@ -24,7 +33,7 @@ const script = readFileSync(new URL("./remoteWorkspace.mjs", import.meta.url), "
 const updateScript = readFileSync(new URL("./remoteUpdate.mjs", import.meta.url), "utf8")
 export class Hosts {
   private updating = new Set<string>()
-  private localGitRunning = new Set<string>()
+  private runningGit = new Set<string>()
   private savedPasswords: SshPasswords
   private passwords = new Map<string,string>()
   private askpassDirectory?: string
@@ -37,7 +46,7 @@ export class Hosts {
     this.savedPasswords = new SshPasswords(store.hubId)
     store.db.exec("CREATE TABLE IF NOT EXISTS hosts(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS host_commands(id TEXT PRIMARY KEY,directory TEXT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,result TEXT)")
   }
-  catalog() { return { hosts: this.hosts(), pending: this.pending().filter(op => !this.localGitRunning.has(op.id)) } }
+  catalog() { return { hosts: this.hosts(), pending: this.pending().filter(op => !this.runningGit.has(op.id)) } }
   hosts(): Host[] { return this.store.db.prepare("SELECT data FROM hosts ORDER BY rowid").all().map(row => JSON.parse(String(row.data))) }
   private ownsWorkspaces(hostId: string) {
     return Boolean(this.store.db.prepare("SELECT 1 FROM projects p WHERE p.host_id=? OR EXISTS(SELECT 1 FROM device_workspaces w WHERE w.project_id=p.id AND w.host_id=?) OR EXISTS(SELECT 1 FROM json_each(p.folders) f WHERE json_extract(f.value, '$.hostId')=?) LIMIT 1").get(hostId, hostId, hostId))
@@ -80,6 +89,11 @@ export class Hosts {
   private persist(host: Host) { this.store.db.prepare("INSERT INTO hosts VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(host.id,JSON.stringify(host)) }
   async call<T>(hostId: string, input: Record<string,unknown>, body?: Readable): Promise<T> {
     const host=this.host(hostId)
+    const reply = await this.remoteReply<T>(host, input, body)
+    if ("error" in reply) throw new Error(`SSH ${host.name}: ${reply.error}`)
+    return reply.result
+  }
+  private async remoteReply<T>(host: Host, input: Record<string, unknown>, body?: Readable): Promise<{ result: T } | { error: string }> {
     try {
       const command=remoteRuntime(host.node,["--input-type=module","-e",input.command==="setupProject"?readFileSync(new URL("./remoteProjectSetup.mjs",import.meta.url),"utf8"):input.command==="update"?updateScript:script,Buffer.from(JSON.stringify(input)).toString("base64")])
       const ssh=this.ssh(host)
@@ -89,7 +103,9 @@ export class Hosts {
         if (error.code !== "EPIPE" && error.code !== "ERR_STREAM_PREMATURE_CLOSE") { request.child.kill(); throw error }
       })
       const [{ stdout }] = await Promise.all([request, upload])
-      const result=JSON.parse(stdout); if(result.error)throw new Error(result.error); return result.result as T
+      const reply = JSON.parse(stdout)
+      if (typeof reply?.error === "string" || (reply && Object.hasOwn(reply, "result"))) return reply
+      throw new Error("The remote helper did not return an operation result")
     } catch(error) {
       const failure=error as {stdout?:string;stderr?:string;message?:string}
       let reason="Connection or operation failed"
@@ -101,14 +117,17 @@ export class Hosts {
     return this.store.db.prepare("SELECT id,directory,json_extract(result,'$.hostId') AS host_id FROM host_commands WHERE state='pending'").all()
       .map(row => ({ id: String(row.id), directory: String(row.directory), hostId: typeof row.host_id === "string" ? row.host_id : undefined }))
   }
-  async at(location: {hostId: string; directory: string}, input: {id?:string;directory:string;command:string;[key:string]:unknown}) {
+  async at(location: {hostId: string; directory: string}, input: {id?:string;directory:string;command:string;[key:string]:unknown}, checkGit?: () => void) {
     if(!["project_file","project_files","project_search","project_changes","project_branches","project_branch_prs","project_diff","project_git_action","chat_image"].includes(input.command))throw new Error("Unsupported workspace operation")
-    const call = () => this.call(location.hostId, {...input, directory: location.directory})
-    return input.command === 'project_git_action' ? this.write(location, input, call) : call()
+    const request = { ...input, directory: location.directory }
+    if (input.command === "project_git_action") {
+      return this.write(location, input, () => this.remoteReply<null>(this.host(location.hostId), request), checkGit)
+    }
+    return this.call(location.hostId, request)
   }
-  localGitLock(directory: string) {
-    const operations = this.pending().filter(op => op.hostId === "local" && overlappingDirectories(op.directory, directory))
-    if (operations.some(op => !this.localGitRunning.has(op.id))) return "uncertain"
+  gitLock(directory: string, hostId: string) {
+    const operations = this.pending().filter(op => (op.hostId ?? "local") === hostId && overlappingDirectories(op.directory, directory))
+    if (operations.some(op => !this.runningGit.has(op.id))) return "uncertain"
     if (operations.length) return "busy"
   }
   async localGit(input: {id: string;directory: string;action: unknown}, check: (checkout: string) => void) {
@@ -116,7 +135,7 @@ export class Hosts {
     const directory = await realpath(input.directory)
     const checkout = await realpath((await git(directory, ["rev-parse", "--show-toplevel"])).replace(/\n$/, ""))
     const request = { id: input.id, directory, command: "project_git_action", action: input.action }
-    const result = await this.write<{ error?: string }>({ hostId: "local", directory: checkout }, request, async () => {
+    return this.write({ hostId: "local", directory: checkout }, request, async () => {
       const env = { ...process.env }
       delete env.HELIOS_HUB_TOKEN
       const path = fileURLToPath(new URL("./remoteWorkspace.mjs", import.meta.url))
@@ -124,35 +143,33 @@ export class Hosts {
         { env, maxBuffer: 8 * 1024 * 1024 })
       return JSON.parse(stdout)
     }, () => check(checkout))
-    if (result?.error) throw new Error(result.error)
-    return null
   }
-  private async write<T>(location: { hostId: string; directory: string }, input: { id?: string },
-    call: () => Promise<T>, check?: () => void): Promise<T> {
+  private async write(location: { hostId: string; directory: string }, input: { id?: string },
+    call: () => Promise<GitReply>, check?: () => void) {
     const id = input.id
     if (typeof id !== 'string' || !/^[-\w]{1,120}$/.test(id)) throw new Error("Missing operation identity")
     const digest=createHash('sha256').update(JSON.stringify({location,input})).digest('hex')
     const old=this.store.db.prepare("SELECT * FROM host_commands WHERE id=?").get(id)
     if (old) {
       if (old.digest !== digest) throw new Error("Operation identity reused")
-      if (old.state === 'pending') throw new Error("Workspace operation is active or uncertain. Inspect uncertain work in Settings.")
-      return JSON.parse(String(old.result))
+      if (old.state === 'pending') throw new Error(this.runningGit.has(id) ? "This Git action is still running." : "Review this Git action in Settings → Devices.")
+      return gitOutcome(JSON.parse(String(old.result)))
     }
+    const lock = this.gitLock(location.directory, location.hostId)
+    if (lock === "busy") throw new Error("Wait for the active Git action to finish.")
+    if (lock === "uncertain") throw new Error("Review the previous Git action in Settings → Devices.")
     check?.()
-    if (this.pending().some(p => p.hostId === location.hostId && p.directory === location.directory)) {
-      throw new Error("Reconcile the previous workspace operation in Settings first")
-    }
     this.store.db.prepare("INSERT INTO host_commands VALUES (?,?,?,'pending',?)").run(id, location.directory, digest, JSON.stringify({ hostId: location.hostId }))
-    if (location.hostId === "local") this.localGitRunning.add(id)
+    this.runningGit.add(id)
     try {
       const result = await call()
-      this.store.db.prepare("UPDATE host_commands SET state='complete',result=? WHERE id=?").run(JSON.stringify(result ?? null), id)
-      return result
+      this.store.db.prepare("UPDATE host_commands SET state='complete',result=? WHERE id=?").run(JSON.stringify(result), id)
+      return gitOutcome(result)
     } finally {
-      this.localGitRunning.delete(id)
+      this.runningGit.delete(id)
     }
   }
-  reconcile(id:string) { if (this.localGitRunning.has(id)) throw new Error("Wait for the Git action to finish"); const old=this.store.db.prepare("SELECT directory FROM host_commands WHERE id=? AND state='pending'").get(id);if(!old)throw new Error("Operation is not awaiting reconciliation");this.store.db.prepare("UPDATE host_commands SET state='reconciled',result='null' WHERE id=?").run(id);return this.catalog() }
+  reconcile(id:string) { if (this.runningGit.has(id)) throw new Error("Wait for the Git action to finish"); const old=this.store.db.prepare("SELECT directory FROM host_commands WHERE id=? AND state='pending'").get(id);if(!old)throw new Error("Operation is not awaiting reconciliation");this.store.db.prepare("UPDATE host_commands SET state='reconciled',result='null' WHERE id=?").run(id);return this.catalog() }
   async probe(id: string) {
     const host=this.host(id)
     try { await this.call(id, { command: "health" }); host.status = "connected"; host.error = undefined }
