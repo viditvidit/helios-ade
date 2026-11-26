@@ -1,10 +1,21 @@
-import { ComputerIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { useContext } from "react"
+import { ChatMentionCatalog } from "./chatMentionCatalog"
+import { BubbleChatIcon, ComputerIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench"
 import type { PromptToken } from "./promptTokens"
 
-export function PromptTokenLabel({ mention, computerName }: { mention: PromptToken; computerName?: (id: string) => string | undefined }) {
+function ChatLabel({ id, interactive }: { id: string; interactive?: boolean }) {
+  const chat = useContext(ChatMentionCatalog)().get(id)
+  const label = <><Icon icon={BubbleChatIcon} size={14} className="me-1 inline-block align-[-0.125em]" />{chat?.title ?? "Unavailable chat"}</>
+  return interactive && chat
+    ? <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline" onClick={chat.open} title={chat.detail}>{label}</button>
+    : <span className="text-(--file-mention)" title={chat?.detail ?? id}>{label}</span>
+}
+
+export function PromptTokenLabel({ mention, computerName, interactive }: { mention: PromptToken; computerName?: (id: string) => string | undefined; interactive?: boolean }) {
   const { kind, name } = mention
+  if (kind === "chat") return <ChatLabel id={name} interactive={interactive} />
   const label = kind === "skill" ? name.split(":").at(-1) : kind === "device" ? computerName?.(name) ?? name : name.split("/").at(-1)
   const icon = kind === "device" ? ComputerIcon : kind === "skill" ? CubeIcon : Folder01Icon
   const location = mention.root && (mention.root.hostId === "local" ? "This computer" : computerName?.(mention.root.hostId) ?? mention.root.hostId)
