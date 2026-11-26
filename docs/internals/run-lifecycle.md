@@ -61,7 +61,7 @@ For example, if a Cursor turn on **Dev Linux** asks for permission, changing the
 
 ## Queued follow-ups and child work
 
-A queued follow-up saves the original participant, model, computer, and checkout. The hub checks those again when the preceding work completes. It waits when run capacity is full or a conflicting active run occupies the workspace. Acknowledging the queue entry and admitting its run happen in the same transaction. Stop, failure, uncertainty, or an unavailable original target can hold the follow-up for manual action. Live steering sends to the active run only when the provider and route expose that capability.
+A queued follow-up saves the model, agent settings, computer, and checkout chosen at submission. It keeps the preceding participant on the same account and checkout. When the target changes, normal run admission resolves a compatible participant. The hub checks the saved route again when preceding work completes and waits for capacity or a conflicting run. Acknowledging the queue entry and admitting its run happen in the same transaction. Stop, failure, uncertainty, or an unavailable target can hold the follow-up for manual action. Steering a queued message also requires its settings to match the active run.
 
 Provider-reported child activity is part of the parent run. On normal completion, ACP waits while reported children are still active, so finishing the response text alone does not release the checkout. A delegated child has a separate chat, run, and bound route. Its known outcome becomes an attributed result and schedules a parent follow-up. [Queue implementation](../../hub/queuedRuns.ts)
 

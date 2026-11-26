@@ -1,9 +1,12 @@
+import { previewLoopback, type PreviewRoute } from "@/shared/previewPorts"
+import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
+import type { FileRoot } from "@/features/Sessions"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { resolveBrowserAddress } from "./browserAddress"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
-import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Globe02Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Globe02Icon, LinkSquare01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { useEffect, useRef, useState } from "react"
@@ -63,7 +66,11 @@ function paneBounds(element: HTMLElement): Bounds | null {
 }
 
 export type BrowserPage = { url: string; title: string; favicon: string | null }
-type BrowserProps = { tabId: string; url?: string; directory: string; onUrl: (url: string) => void; onPage: (page: BrowserPage) => void; launcher?: ReactNode }
+type BrowserProps = {
+  tabId: string; url?: string; directory: string; root?: FileRoot; preview?: PreviewRoute
+  resolvePreview?: (route: PreviewRoute) => Promise<string>
+  onUrl: (url: string, preview?: PreviewRoute) => void; onPage: (page: BrowserPage) => void; launcher?: ReactNode
+}
 
 function scopedBrowserTab(id: string, scope: string) {
   let scopes = computerTabs.get(id)
@@ -95,21 +102,30 @@ function BrowserAddress({ address, setAddress, navigate, onHistory, input }: {
 
 export function BrowserPane(props: BrowserProps) {
   const workspace = useWorkspaceAccess()
-  const tabId = scopedBrowserTab(props.tabId, workspace.id ?? workspace.label(props.directory))
+  const tabId = scopedBrowserTab(props.tabId, props.root ? JSON.stringify([props.root.computerId, props.root.directory]) : workspace.id ?? workspace.label(props.directory))
   return <BrowserView key={tabId} {...props} tabId={tabId} />
 }
 
-function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: BrowserProps) {
-  const workspace = useWorkspaceAccess()
+function BrowserView({ tabId, url, root, preview, resolvePreview, onUrl, onPage, launcher }: BrowserProps) {
   const { preferences } = usePreferences()
+  const { enabled: externalLocal } = useExternalPreviewPreference()
+  const proxy = useRef<{ actual: string; route: PreviewRoute }>(undefined)
+  const initialRoute = useRef(preview)
+  const routeNeeded = useWorkspaceAccess().remote(root?.directory ?? "") && !root
+  const resolve = useRef(resolvePreview)
+  useEffect(() => { resolve.current = resolvePreview }, [resolvePreview])
   const host = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const initial = useRef(liveAddresses.get(tabId) || (workspace.remote(directory) ? "" : (preferences.browserRemember && url) || preferences.browserHome))
+  const initial = useRef(preview?.url || liveAddresses.get(tabId) || (preferences.browserRemember && url) || preferences.browserHome)
   const [address, setAddress] = useState(initial.current)
   const [error, setError] = useState("")
+  const [connectionError, setConnectionError] = useState("")
   const [ready, setReady] = useState(false)
+  const [pageUrl, setPageUrl] = useState("")
   const [requested, setRequested] = useState(Boolean(initial.current))
-  const openUrl = useRef<(url: string) => void>(undefined)
+  const openUrl = useRef<(url: string, replace?: boolean) => void>(undefined)
+  const pendingRoute = useRef<PreviewRoute>(undefined)
+  const requestVersion = useRef(0)
   const saveUrl = useRef(onUrl)
   const savePage = useRef(onPage)
   useEffect(() => {
@@ -126,7 +142,7 @@ function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: Browser
     let attached = false
     let attaching = false
     let busy = false
-    let desired = initial.current
+    let desired = ""
     let requestedByUser = false
     let loaded = ""
     let failed = ""
@@ -143,9 +159,23 @@ function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: Browser
     function remember(current: string) {
       if (current === loaded) return
       loaded = current
+      setPageUrl(current)
       liveAddresses.set(tabId, current)
+      const active = proxy.current
+      const page = new URL(current)
+      if (active && page.origin === new URL(active.actual).origin) {
+        const logical = new URL(active.route.url)
+        logical.pathname = page.pathname
+        logical.search = page.search
+        logical.hash = page.hash
+        active.route = { ...active.route, url: logical.href }
+        saveUrl.current(logical.href, active.route)
+        if (document.activeElement !== input.current) setAddress(logical.href)
+        return
+      }
+      // Keep the original route available for navigation back to the preview.
       if (document.activeElement !== input.current) setAddress(current)
-      if (!workspace.remote(directory)) saveUrl.current(current)
+      if (!active) saveUrl.current(current)
     }
 
     function report(error: unknown) {
@@ -164,7 +194,7 @@ function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: Browser
             if (stopped) return
             attached = true
             setReady(true)
-            if (requestedByUser) remember(target)
+            if (desired === target && requestedByUser) remember(target)
             geometry = ""
             locate()
             schedule()
@@ -193,13 +223,13 @@ function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: Browser
         .finally(() => { busy = false })
     }
 
-    openUrl.current = (url) => {
+    openUrl.current = (url, replace = true) => {
       desired = url
-      requestedByUser = true
+      requestedByUser = replace
       failed = ""
       if (attached) {
         void browser(tabId, { kind: "navigate", url })
-          .then(() => { if (!stopped) remember(url) })
+          .then(() => { if (!stopped && desired === url) remember(url) })
           .catch(report)
       } else {
         schedule()
@@ -218,6 +248,51 @@ function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: Browser
     window.addEventListener("scroll", schedule, true)
     document.addEventListener("visibilitychange", schedule)
     const watch = window.setInterval(locate, 750)
+    let resolving = false
+    let connectionLost = false
+    async function restore() {
+      if (!initial.current) return
+      const version = requestVersion.current
+      resolving = true
+      try {
+        const page = new URL(initial.current)
+        const route = initialRoute.current ?? routeFor(page)
+        pendingRoute.current = route
+        const actual = await target(page.href, route)
+        if (stopped || version !== requestVersion.current) return
+        proxy.current = route ? { actual, route } : undefined
+        const last = liveAddresses.get(tabId)
+        openUrl.current?.(actual, !last || new URL(last).origin !== new URL(actual).origin)
+      } catch (error) {
+        if (!stopped && version === requestVersion.current) {
+          connectionLost = Boolean(pendingRoute.current)
+          setConnectionError(String(error))
+        }
+      } finally { resolving = false }
+    }
+    void restore()
+    const reconnect = window.setInterval(() => {
+      const active = proxy.current
+      const route = active?.route ?? pendingRoute.current
+      if (resolving || !route || route.computerId === "local" || !resolve.current || document.hidden) return
+      const version = requestVersion.current
+      resolving = true
+      void resolve.current(route).then(actual => {
+        if (stopped || version !== requestVersion.current) return
+        setConnectionError("")
+        const previousOrigin = active && new URL(active.actual).origin
+        const viewingPreview = !loaded || new URL(loaded).origin === previousOrigin
+        if (!active) proxy.current = { actual, route }
+        else active.actual = actual
+        if (viewingPreview && (connectionLost || previousOrigin !== new URL(actual).origin)) openUrl.current?.(actual)
+        connectionLost = false
+      }).catch(error => {
+        if (!stopped && version === requestVersion.current) {
+          connectionLost = true
+          setConnectionError(String(error))
+        }
+      }).finally(() => { resolving = false })
+    }, 5000)
     schedule()
 
     return () => {
@@ -226,6 +301,7 @@ function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: Browser
       openUrl.current = undefined
       cancelAnimationFrame(frame)
       window.clearInterval(watch)
+      window.clearInterval(reconnect)
       size.disconnect()
       dialogs.disconnect()
       window.removeEventListener("resize", schedule)
@@ -235,19 +311,36 @@ function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: Browser
     }
   }, [tabId])
 
+  function routeFor(url: URL): PreviewRoute | undefined {
+    if (!previewLoopback(url)) return
+    if (root) return { computerId: root.computerId, directory: root.directory, url: url.href }
+    if (routeNeeded) throw new Error("The preview’s computer or checkout is unavailable.")
+  }
+
+  function target(url: string, route?: PreviewRoute) {
+    if (!route || route.computerId === "local") return Promise.resolve(url)
+    if (resolve.current) return resolve.current(route)
+    return Promise.reject(new Error("Connect the hub to open this preview on its original computer."))
+  }
+
   async function navigate() {
     setError("")
+    setConnectionError("")
+    const version = ++requestVersion.current
     try {
       const resolved = resolveBrowserAddress(address, preferences.browserSearch)
-      const url = await workspace.preview(resolved, directory)
-      if (!openUrl.current) return
-      if (workspace.remote(directory)) saveUrl.current(resolved)
-      setAddress(url)
+      const route = routeFor(new URL(resolved))
+      const url = await target(resolved, route)
+      if (!openUrl.current || version !== requestVersion.current) return
+      proxy.current = route ? { actual: url, route } : undefined
+      pendingRoute.current = route
+      saveUrl.current(resolved, route)
+      setAddress(resolved)
       setRequested(true)
       input.current?.blur()
       openUrl.current(url)
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error))
+      if (openUrl.current && version === requestVersion.current) setError(error instanceof Error ? error.message : String(error))
     }
   }
 
@@ -258,17 +351,23 @@ function BrowserView({ tabId, url, directory, onUrl, onPage, launcher }: Browser
   }
 
   const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={navigate} onHistory={ready ? navigateHistory : undefined} />
-  const browserError = error && <Alert variant="destructive" className="mx-1.5 my-1 w-auto"><Icon icon={Alert02Icon} /><AlertTitle>Browser error</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
+  const isLocal = URL.canParse(pageUrl) && previewLoopback(new URL(pageUrl))
+  const external = ready && pageUrl && (!isLocal || externalLocal) && <IconButton size="icon-xs" title="Open in external browser"
+    label="Open in external browser" onClick={() => void browser(tabId, { kind: "openExternal" }).catch(error => setError(String(error)))}>
+    <Icon icon={LinkSquare01Icon} />
+  </IconButton>
+  const browserError = (error || connectionError) && <Alert variant="destructive" className="mx-1.5 my-1 w-auto"><Icon icon={Alert02Icon} /><AlertTitle>Browser error</AlertTitle><AlertDescription>{error || connectionError}</AlertDescription></Alert>
 
   return (
     <div className="flex min-h-full min-w-0 flex-[1_0_auto] flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)]" data-slot="browser-pane" data-start={!requested || undefined}>
-      {requested ? <>{addressBar}{browserError}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
+      {requested ? <><div className="flex items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{external}</div>
+        {browserError}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
         {browserError}
         {launcher}
       </div>}
       <div className="min-h-[60px] flex-1 overflow-hidden bg-background data-open:border-t data-open:border-border/30" ref={host} hidden={!requested} data-open={ready || undefined}>
-        {!ready && requested && !error && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening page…</p>}
+        {!ready && requested && !error && !connectionError && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening page…</p>}
       </div>
     </div>
   )

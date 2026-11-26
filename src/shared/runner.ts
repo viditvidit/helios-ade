@@ -13,6 +13,12 @@ export function resolveReasoningEffort(model?: Model, preferred?: string) {
   return preferred && model?.reasoningEfforts?.includes(preferred) ? preferred : model?.defaultReasoningEffort
 }
 
+export function modelTurnSettings(model: Model | undefined, selection: { reasoningEffort?: string; fast?: boolean }) {
+  const serviceTier: "priority" | "default" | undefined = model?.supportsFast && selection.fast !== undefined
+    ? (selection.fast ? "priority" : "default") : undefined
+  return { reasoningEffort: resolveReasoningEffort(model, selection.reasoningEffort), serviceTier }
+}
+
 export type Change = {
   file: string
   patch: string
@@ -23,16 +29,23 @@ export type Change = {
 
 export type TurnFileChange = { path: string; additions?: number; deletions?: number; patch?: { runId: string; hash: string } }
 
+export const toolActionKinds = ["read", "edit", "delete", "move", "execute", "list", "search", "fetch"] as const
+export type ToolAction = { kind: typeof toolActionKinds[number]; targets: string[] }
+export type ToolPart = { type: "tool"; name: string; status: string; output: string; activity?: string; editedPaths?: string[]; toolCallId?: string; locations?: string[]; action?: ToolAction }
+
 export type TranscriptPart =
   | { type: "text"; text: string; phase?: "commentary" | "reasoning" }
-  | { type: "tool"; name: string; status: string; output: string; activity?: string; editedPaths?: string[] }
+  | ToolPart
 
 export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }
 
 export interface WorkspaceRunner {
+  checkoutInUse?: (computerId: string, directory: string) => boolean
   usage?: import("./usage.js").UsageSource
   lastCheckout?: (threadId: string, computerId: string, folders: readonly string[]) => string | undefined
   recentFileChanges?: (threadId: string) => import("./projectReference.js").ProjectReference[]
+  resolvePreview?: (projectId: string, route: import("./previewPorts.js").PreviewRoute) => Promise<string>
+  previewRunRoot?: (chatId: string, runId: string) => { computerId: string; directory: string } | undefined
   lastChatRun?: (id: string) => { access?: import("./hosts.js").WorkspaceAccess; device: string; computerId?: string; directory?: string; branch?: string; model?: string; provider?: import("./runtime.js").ProviderKind } | undefined
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computerName?: (id: string) => string | undefined
@@ -43,7 +56,7 @@ export interface WorkspaceRunner {
   delegations?: import("./delegation.js").DelegationAccess
   resumeSource?: (threadId: string, modelId?: string) => Promise<import("./imports.js").SourceContinuation>
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
-  queueFollowUp?: (id: string, runId: string, prompt: string) => Promise<void>
+  queueFollowUp?: (id: string, runId: string, prompt: string, settings?: import("./runtime.js").QueuedTurnSettings) => Promise<void>
   steer?: (request: import("./runtime.js").SteerRequest) => Promise<void>
   stop?: (threadId: string) => Promise<void>
   skills?: (threadId: string, modelId: string, computerId?: string, projectFolder?: string, projectId?: string) => Promise<Skill[]>

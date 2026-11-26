@@ -25,7 +25,8 @@ export function localFolderAccess(base: WorkspaceAccess, project: string, folder
 }
 
 export function checkoutAccess(runner: WorkspaceRunner | undefined, root: FileRoot, projectDirectory: string, projectId?: string) {
-  if (root.computerId === "local") return localWorkspaceAccess
+  if (root.computerId === "local" && !runner?.workspaceFor) return localWorkspaceAccess
   return runner?.workspaceFor?.("", undefined, undefined, { id: root.computerId, name: root.computerId,
-    directory: root.directory, projectDirectory, projectId, projectFolder: root.directory, kind: "device", available: true })
+    directory: root.directory, projectDirectory, projectId, projectFolder: root.directory,
+    kind: root.computerId === "local" ? "local" : "device", available: true })
 }

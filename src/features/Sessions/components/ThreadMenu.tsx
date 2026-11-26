@@ -7,10 +7,11 @@ import { Icon } from "@/components/ui/icon"
 
 export type ThreadAction = "rename" | "delete" | "close" | "archive"
 
-export function ThreadMenu({ children, closeable, pin, archived, onAction }: {
+export function ThreadMenu({ children, closeable, pin, archived, deletable = true, onAction }: {
   children: ReactElement
   archived?: boolean
   closeable: boolean
+  deletable?: boolean
   pin?: { pinned: boolean; toggle: () => void }
   onAction: (action: ThreadAction, trigger: HTMLElement) => void
 }) {
@@ -40,7 +41,7 @@ export function ThreadMenu({ children, closeable, pin, archived, onAction }: {
         <DropdownMenu.Item onSelect={() => choose("rename")}><Icon icon={Edit03Icon} />Rename</DropdownMenu.Item>
         {pin && <DropdownMenu.Item onSelect={() => choose("archive")}><Icon icon={archived ? ArchiveRestoreIcon : Archive02Icon} />{archived ? "Unarchive chat" : "Archive chat"}</DropdownMenu.Item>}
         {closeable && <DropdownMenu.Item onSelect={() => choose("close")}><Icon icon={Cancel01Icon} />Close session</DropdownMenu.Item>}
-        <DropdownMenu.Item onSelect={() => choose("delete")} className="text-destructive"><Icon icon={Delete02Icon} />Delete session…</DropdownMenu.Item>
+        {deletable && <DropdownMenu.Item onSelect={() => choose("delete")} className="text-destructive"><Icon icon={Delete02Icon} />Delete session…</DropdownMenu.Item>}
       </WorkspaceMenu>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>

@@ -31,13 +31,14 @@ const remoteActions = [
 
 type GitForm = { kind: "commit" } | { kind: "rename" | "delete"; name: string }
 
-export function GitMenu({ trees, running, createPullRequest }: { trees: WorkingTree[]; running: boolean; createPullRequest?: (root: WorkingTree["root"]) => void }) {
+export function GitMenu({ trees, checkoutInUse, createPullRequest }: { trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean; createPullRequest?: (root: WorkingTree["root"]) => void }) {
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
   const only = repositories.length === 1 && trees.every(tree => tree.data) ? repositories[0] : undefined
   const selected = open ? repositories.find(tree => fileRootKey(tree.root) === target) : only
   const directory = selected?.root.directory
+  const running = selected && checkoutInUse?.(selected.root.computerId, selected.root.directory)
   const [query, setQuery] = useState("")
   const [form, setForm] = useState<GitForm>()
   const [input, setInput] = useState("")
@@ -204,7 +205,7 @@ export function GitMenu({ trees, running, createPullRequest }: { trees: WorkingT
             </CommandGroup>)}
           </CommandList>
         </Command>
-        {running && <p className={noteClass}>Branch changes are paused while a session runs.</p>}
+        {running && <p className={noteClass}>Branch changes are available when the run on this checkout finishes or is reconciled.</p>}
         {branches.data?.has_remote && createPullRequest && <Button size="xs" type="button" variant="ghost" className="w-full justify-start" disabled={detached}
           onClick={() => createPullRequest(selected.root)}>Create pull request</Button>}
         <div className="flex flex-wrap gap-1 p-1" role="group" aria-label="Git actions">

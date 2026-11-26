@@ -1,9 +1,10 @@
 import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
+import { responseTurnRoots, type DelegationView } from "../src/shared/delegation.ts"
 import { codexPermissionRequest, cursorPlanRequest, participantLabel } from "../src/shared/runtime.ts"
 import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivity.ts"
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
-import { accountDevice, deviceAccount } from "../src/shared/devices.ts"
+import { accountDevice, deviceAccount, modelRunsOn } from "../src/shared/devices.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
 import { createHash } from "node:crypto"
 import { providerRuns } from "./providerRuns.ts"
@@ -40,12 +41,22 @@ import type { Store } from "./store.ts"
 import type { UsageAccount } from "../src/shared/usage.ts"
 import { antigravityUsageLimits, codexUsageAccountKey, codexUsageLimits, supportsAntigravityUsage } from "./usageLimits.ts"
 import { activeRun, antigravityPlanCommand, itemParts, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
-import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
+import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
 function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
+}
+
+function validateTurnSettings(input: Pick<RunRequest, "mode" | "modelId" | "permission" | "operation" | "agentMode" | "reasoningEffort" | "serviceTier" | "projectFolder">) {
+  if (!["plan", "build"].includes(input.mode) || typeof input.modelId !== "string") throw new Error("Invalid run request")
+  if (input.permission !== undefined && (!codexPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid Codex permission")
+  if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
+  if (input.agentMode !== undefined && (typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
+  if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
+  if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) throw new Error("Invalid project folder")
 }
 
 const resumePrompt = "Continue the interrupted response from where you left off."
@@ -69,11 +80,15 @@ export class Runtime {
   githubWorkspace: (threadId: string) => { directory: string; source: string; hostId: string; projectId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
   delegationEvidence: (runId: string) => string | undefined = () => undefined
+  delegationTasks: (threadId: string) => DelegationView[] = () => []
+  delegationBarrier: (threadId: string, afterRunId?: string) => "waiting" | "held" | undefined = () => undefined
   processDelegations: () => void = () => {}
   recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
   watchOrigin(threadId: string) {
     return [...this.runs.values()].findLast(run => run.threadId === threadId && run.dispatched && !run.assignmentId && !run.request.operation)
   }
+  recordedTurns(threadId: string) { return [...this.runs.values()].filter(run => run.threadId === threadId && !run.assignmentId).map(run => run.turn) }
+  get hasRunCapacity() { return [...this.runs.values()].filter(run => activeRun(run.state)).length < 3 }
 
   workspaceLockState: (directory: string) => "busy" | "uncertain" | undefined = () => undefined
   workspaceLocked(directory: string) { return this.workspaceLockState(directory) !== undefined }
@@ -89,6 +104,7 @@ export class Runtime {
   private queueTimer: ReturnType<typeof setInterval>
   private logins = new Map<string, { timer: ReturnType<typeof setTimeout>; loginId?: string; close?: () => void; ended?: boolean }>()
   private processes = new Map<string, Promise<Codex>>()
+  private previewRuns = new WeakSet<StoredRun>()
   private adapter = providerRuns({
     startCodex: ({ run, member, importedNativeId }) => this.launchCodex(run, member, importedNativeId),
     startAcp: (run, account) => this.launchAcp(run, account),
@@ -107,6 +123,7 @@ export class Runtime {
   readonly agentSetup: AgentSetup
   private approvals = new Map<string, PendingApproval>()
   private runs = new Map<string, StoredRun>()
+  catalogModels: Catalog["models"] = []
   private directory: string
   private store: Store
   private binary = process.env.HELIOS_CODEX_BIN ?? "codex"
@@ -125,7 +142,7 @@ export class Runtime {
   }
   constructor(store: Store, directory: string, hosts?: Hosts, devices?: Devices) {
     this.agentSetup = new AgentSetup(store, directory)
-    this.followUps = new QueuedRuns(store)
+    this.followUps = new QueuedRuns(store, threadId => responseTurnRoots(this.recordedTurns(threadId), this.delegationTasks(threadId)))
     this.store = store; this.directory = directory; this.devices = devices; this.executionHosts = hosts
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
@@ -180,16 +197,18 @@ export class Runtime {
       try {
         this.followUps.tick(this.runs, queued => {
           const { request, checkout } = queued
+          const delegation = this.delegationBarrier(request.threadId, queued.afterRunId)
+          if (delegation === "waiting") return
+          if (delegation === "held" && queued.state === "waiting") throw new Error("The preceding delegated work needs attention.")
           if (request.computerId !== "local") {
             const device = accountDevice(request.modelId.split("/")[0])
             if (!device) throw new Error("This follow-up used a retired executor route. Send it again with an account on the destination computer.")
             if (this.devices!.connection(device.hostId).status !== "connected") throw new Error("The original computer is unavailable.")
           }
-          const directory = this.delegatedWorkspace(request.threadId)?.directory ?? this.githubWorkspace(request.threadId)?.directory ?? (request.computerId === "local" ? realpathSync(this.store.threadFolder(request.threadId, "local", request.projectFolder)) :
-            this.devices!.location(request.threadId, request.computerId!, request.projectFolder).directory)
+          const directory = this.followUpCheckout(request.threadId, request.computerId!, request.projectFolder)
           if (directory !== checkout) throw new Error("The original checkout changed. Send a new follow-up to the selected workspace.")
-          const participant = this.participants.list(request.threadId).find(member => member.id === request.participantId)
-          if (!participant || participant.accountId !== request.modelId.split("/")[0]) throw new Error("The original participant is unavailable.")
+          if (request.participantId && !this.participants.list(request.threadId).some(member =>
+            member.id === request.participantId && member.accountId === request.modelId.split("/")[0])) throw new Error("The original participant is unavailable.")
           this.start(request)
         })
         this.processDelegations()
@@ -238,8 +257,18 @@ export class Runtime {
       this.store.db.exec("COMMIT")
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
   }
-  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, resumeInput: _resumeInput, items: _items, workspaceRoots: _roots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
-    ...run, branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
+  previewProcesses() {
+    const recent = Date.now() - 15_000
+    return [...this.runs.values()].flatMap(run => run.runtimePid && this.previewRuns.has(run) &&
+      (run.state === "starting" || run.state === "running" || (run.turn.finishedAt ?? 0) >= recent)
+      ? (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).map(directory => ({
+        pid: run.runtimePid!, directory, runId: run.id,
+      })) : [])
+  }
+
+  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, resumeInput: _resumeInput, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+    ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
+    branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
   })), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
   usageAccounts(): UsageAccount[] {
@@ -587,7 +616,8 @@ export class Runtime {
     const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account) : this.accountModels(account)))).flat()
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
-    return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)], detection,
+    this.catalogModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
+    return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
       removedAccounts: [...this.accounts(true).filter(a => !enabled.has(a.id)), ...catalogs.flatMap(c => c.removedAccounts)] }
   }
   get signingIn() { return this.logins.size > 0 || this.agentSetup.active() }
@@ -710,13 +740,16 @@ export class Runtime {
     }
     return (models.find(model => model.id === `${account.id}/${thread.model}`) ?? models[0]).id
   }
+  requireProjectWorkspaceIdle(directory: string, hostId: string) {
+    const lock = this.projectWorkspaceLock(directory, hostId)
+    if (lock === "uncertain") throw new Error(`A workspace operation in ${directory} has an unknown outcome. Inspect the checkout and review the operation in Settings → Devices.`)
+    if (lock === "busy") throw new AdmissionBusyError(`A workspace operation is running in ${directory}. Wait for it to finish.`)
+  }
   workspaceActive(directory: string, readOnly = false, hostId?: string) {
     if (this.projectWorkspaceLock(directory, hostId ?? "local")) return true
     if (this.delegationPreparation(directory, hostId ?? "local")) return true
-    if (hostId) return [...this.runs.values()].some(run => activeRun(run.state) && run.hostId === hostId &&
-      runOverlaps(run, directory) && (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
-    const checkout = realpathSync(directory)
-    return [...this.runs.values()].some(run => activeRun(run.state) && !run.hostId &&
+    const checkout = hostId ? directory : realpathSync(directory)
+    return [...this.runs.values()].some(run => activeRun(run.state) && (run.hostId ?? "local") === (hostId ?? "local") &&
       runOverlaps(run, checkout) &&
       (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
   }
@@ -768,14 +801,11 @@ export class Runtime {
     injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean; projectHostId?: string; projectScope?: StoredRun["projectScope"]; directory?: string; workspaceRoots?: string[] }
     parentRunId?: string; allowFolderSwitch?: boolean; continuationOf?: string
   } = {}) {
-    if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
+    if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || typeof input.directory !== "string") throw new Error("Invalid run request")
+    validateTurnSettings(input)
     if (input.attachments !== undefined) validateChatAttachments(input.attachments)
     const resumeOf = input.resumeOf
     if (!input.prompt.trim() && !input.attachments?.length && resumeOf === undefined) throw new Error("Enter a prompt or attach a file")
-    if (input.permission !== undefined && (!codexPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid Codex permission")
-    if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
-    if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
-    if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) throw new Error("Invalid project folder")
     const operation = input.operation
     if (operation !== undefined && (!operation || !["compact", "review", "goal"].includes(operation.kind))) throw new Error("Invalid chat command")
     if (resumeOf !== undefined && (typeof resumeOf !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(resumeOf) ||
@@ -788,7 +818,12 @@ export class Runtime {
     if (this.shuttingDown) throw new Error("Hub is shutting down")
     const previous = this.runs.get(input.id)
     if (previous) { if (this.store.orchestration.receipt(input.id) !== this.runDigest(input)) throw new Error("Run identity reused"); return this.view() }
-    if ([...this.runs.values()].filter(r => activeRun(r.state)).length >= 3) throw new AdmissionBusyError("Three runs are already active or awaiting reconciliation")
+    if (!continuationOf && !resumeOf && !deviceChat) {
+      const delegation = this.delegationBarrier(input.threadId)
+      if (delegation === "waiting") throw new AdmissionBusyError("Waiting for delegated work. Queue your follow-up in this chat.")
+      if (delegation === "held") throw new Error("Reconcile the uncertain delegated task before starting another turn.")
+    }
+    if (!this.hasRunCapacity) throw new AdmissionBusyError("Three runs are already active or awaiting reconciliation")
     const thread = this.store.db.prepare("SELECT p.directory,p.host_id,t.project_id,t.data FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || (thread.directory !== input.directory && (thread.host_id !== "local" || realpathSync(String(thread.directory)) !== realpathSync(input.directory)))) throw new Error("Save this thread in its project before running")
     const { parentThreadId } = JSON.parse(String(thread.data)) as { parentThreadId?: string }
@@ -854,7 +889,6 @@ export class Runtime {
     const workspaceRoots = codex && !delegated && !github
       ? [...new Set([physicalDirectory, ...folders.map(folder => device ? folder : realpathSync(folder))])]
       : [physicalDirectory]
-    if (this.executionHosts?.pending().some(p => p.hostId === execution?.hostId && workspaceRoots.some(root => overlappingDirectories(root, p.directory)))) throw new Error("Reconcile the remote workspace operation before starting another turn")
     if (device && (projectScope || codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
     const preparations = workspaceRoots.map(root => this.delegationPreparation(root, hostId))
     if (preparations.includes("uncertain")) throw new Error("Reconcile the worktree preparation before starting another turn")
@@ -875,14 +909,14 @@ export class Runtime {
       thread.host_id === "local" ? this.workspaceLockState(input.directory) : undefined,
       ...(!execution ? workspaceRoots.map(root => this.workspaceLockState(root)) : []),
     ]
-    locks.push(...workspaceRoots.map(root => this.projectWorkspaceLock(root, hostId)))
     if (locks.includes("uncertain") || conflicts.some(run => run.state === "uncertain")) throw new Error("This workspace has uncertain work; reconcile it first")
+    for (const root of workspaceRoots) this.requireProjectWorkspaceIdle(root, hostId)
     if (locks.includes("busy") || conflicts.length) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
     if (this.logins.has(accountId)) throw new Error("Finish signing in to this account before starting work")
     if (input.permission && isAcp(account)) throw new Error("Choose a permission mode supported by this agent")
     if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")
     if (input.mode === "plan" && !this.adapter(account.providerKind).capabilities.readOnlyPlan) throw new Error("This agent does not support Helios read-only Plan. Select a native mode instead.")
-    if (input.agentMode !== undefined && (!isAcp(account) || typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
+    if (input.agentMode !== undefined && !isAcp(account)) throw new Error("Invalid native agent mode")
     if ((operation || input.serviceTier) && !this.adapter(account.providerKind).capabilities.nativeChatOperations) throw new Error("This command is unavailable for the selected agent")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
     // Native bindings from before an edit may contain the superseded messages.
@@ -938,8 +972,16 @@ export class Runtime {
     else if (run.sideChat) run.context.text = `Answer the request in this side chat. Use the parent transcript as reference. Change files, Git state, or other workspace state only when explicitly asked in the side chat. Keep those changes scoped to the request and avoid disrupting work in the parent chat.\n\n${run.context.text}`
     const evidence = this.delegationEvidence(run.id)
     if (evidence) {
-      const origin = run.turn.continuationOf && this.runs.get(run.turn.continuationOf)
-      run.context.text += `\nOriginal request (quoted): ${JSON.stringify(origin ? origin.request.prompt.slice(0, 12_000) : "")}\nDelegated result (quoted evidence): ${JSON.stringify(evidence)}`
+      let origin = this.runs.get(run.turn.continuationOf ?? "")
+      const steering: string[] = []
+      while (origin) {
+        steering.unshift(...(origin.turn.steers ?? []).filter(item => item.state === "accepted").map(item => item.prompt))
+        if (!origin.turn.continuationOf) break
+        origin = this.runs.get(origin.turn.continuationOf)
+      }
+      run.context.text += `\nOriginal request (quoted): ${JSON.stringify(origin?.request.prompt.slice(0, 12_000) ?? "")}`
+      if (steering.length) run.context.text += `\nUser steering for that request, in order (quoted): ${JSON.stringify(steering.join("\n").slice(-12_000))}`
+      run.context.text += `\nDelegated result (quoted evidence): ${JSON.stringify(evidence)}`
     }
     if (run.state !== "starting") return
     run.contextStatus = "ready"; this.persist(run)
@@ -972,7 +1014,9 @@ export class Runtime {
     if (!modern && (run.request.operation || run.request.serviceTier)) throw new Error("This Codex version does not support the selected command or speed setting")
     if (importedNativeId) await this.readResumableThread(rpc, importedNativeId, directory)
     if (run.state !== "starting") return
-    run.runtimePid = rpc.pid; this.persist(run)
+    run.runtimePid = rpc.pid
+    this.previewRuns.add(run)
+    this.persist(run)
     const model = run.request.modelId.slice(run.accountId.length + 1)
     // Loaded native sessions retain their MCP process across turns. Keep its scoped token stable.
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
@@ -993,7 +1037,7 @@ export class Runtime {
       ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
       approvalPolicy, approvalsReviewer: reviewer, sandbox }
-    const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null } }>(
+    const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null }; reasoningEffort?: string | null }>(
       run.nativeThreadId ? "thread/resume" : "thread/start",
       run.nativeThreadId ? { ...settings, threadId: run.nativeThreadId, excludeTurns: true } : { ...settings, ephemeral: false },
     )
@@ -1001,11 +1045,20 @@ export class Runtime {
     if (operation && result.thread.status?.type === "active") throw new Error("The native Codex session is active. Wait for it to finish before using this command.")
     if (importedNativeId && result.thread.canAcceptDirectInput === false) throw new Error("This Codex thread cannot accept new prompts")
     run.nativeThreadId = result.thread.id
+    const effort = run.request.reasoningEffort ?? result.reasoningEffort ?? undefined
+    run.turn.reasoningEffort = effort
     context.nativeId = run.nativeThreadId
     this.persist(run)
-    const tags = operation || run.hostId ? [] : [...input.prompt.matchAll(/(?:^|\s)\$([\w.:-]+)/g)].map(match => match[1])
-    const skillInputs = tags.length ? [...new Map((await this.skillCatalog(run.accountId, directory)).filter(skill => tags.includes(skill.name)).reverse()
-      .map(({ name, path }) => [name, { type: "skill", name, path }])).values()] : []
+    const mentions = operation || run.hostId ? [] : skillMentions(input.prompt)
+    const names = new Set(mentions.map(mention => mention.name))
+    const catalog = names.size ? await this.skillCatalog(run.accountId, directory).catch(error => {
+      // Ordinary slash words also appear in prose. Only an explicit skill needs discovery to succeed.
+      if (mentions.some(mention => mention.token.startsWith("$"))) throw error
+      return []
+    }) : []
+    const skillInputs = [...new Map(catalog.filter(skill => names.has(skill.name)).reverse()
+      .map(({ name, path }) => [name, { type: "skill", name, path }])).values()]
+    if (skillInputs.length) run.turn.skillNames = skillInputs.map(skill => skill.name)
     if (run.state !== "starting") return
     if (operation) {
       await this.launchOperation(rpc, run, operation)
@@ -1014,12 +1067,12 @@ export class Runtime {
     run.state = "running"; run.dispatched = true; this.persist(run)
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
       cwd: directory,
-      ...(modern ? { runtimeWorkspaceRoots: roots, environments: [{ environmentId: "local", cwd: directory, runtimeWorkspaceRoots: roots }] } : { effort: run.request.reasoningEffort }),
+      ...(modern ? { runtimeWorkspaceRoots: roots, environments: [{ environmentId: "local", cwd: directory, runtimeWorkspaceRoots: roots }] } : { effort }),
       threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [...(context.text ? [{ type: "text", text: context.text }] : []), { type: "text", text: providerPrompt(run) }, ...attachments, ...skillInputs], model,
       serviceTierForTurn: run.request.serviceTier,
       approvalPolicy, approvalsReviewer: reviewer,
       sandboxPolicy: plan ? { type: "readOnly", networkAccess: false } : full ? { type: "dangerFullAccess" } : { type: "workspaceWrite", writableRoots: roots, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
-      ...(modern && { collaborationMode: { mode: plan ? "plan" : "default", settings: { model, reasoning_effort: run.request.reasoningEffort, developer_instructions: null } } }),
+      ...(modern && { collaborationMode: { mode: plan ? "plan" : "default", settings: { model, reasoning_effort: effort, developer_instructions: null } } }),
     })
     run.nativeTurnId = turn.turn.id
     context.delivery = "acknowledged"; run.contextStatus = "delivered"
@@ -1032,6 +1085,7 @@ export class Runtime {
     const agent = new AcpAgent(account, binary, cwd, env, message => this.receiveAcp(run, agent, message))
     this.acpRuns.set(run.id, agent)
     run.runtimePid = agent.rpc.pid
+    this.previewRuns.add(run)
     const token = randomUUID() + randomUUID()
     this.contextTokens.set(token, run.participantId!)
     const mcp = { name: "helios_context", command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
@@ -1048,7 +1102,9 @@ export class Runtime {
       run.context!.nativeId = sessionId
       run.turn.commands = agent.commands
       this.persist(run)
-      run.agentMode = await agent.configure(run.request.modelId.slice(run.accountId.length + 1), run.request.reasoningEffort, run.request.agentMode)
+      const model = run.request.modelId.slice(run.accountId.length + 1)
+      run.agentMode = await agent.configure(model, run.request.reasoningEffort, run.request.agentMode)
+      run.turn.reasoningEffort = run.request.reasoningEffort ?? agent.models.find(entry => entry.id === model)?.defaultReasoningEffort
       run.turn.commands = agent.commands
       const input = run.resumeInput ?? run.request
       const commandName = /^\/([\w-]+)(?:\s|$)/.exec(input.prompt)?.[1]
@@ -1144,7 +1200,7 @@ export class Runtime {
     }
     const item = cursor && message.method === "cursor/update_todos"
       ? cursorTodos(record(message.params), run.items.find(item => item.id === "cursor-todos"))
-      : acpItem(message, run.items.at(-1), cursor)
+      : acpItem(message, run.items, cursor)
     if (item) {
       item.id ||= randomUUID()
       const index = run.items.findIndex(previous => previous.id === item.id)
@@ -1252,8 +1308,11 @@ export class Runtime {
       const index = run.items.findIndex(i => i.id === item.id)
       if (index < 0) run.items.push(item)
       else {
-        item.aggregatedOutput ??= run.items[index].aggregatedOutput
-        run.items[index] = item
+        const previous = run.items[index]
+        item.aggregatedOutput ??= previous.aggregatedOutput
+        if (!item.commandActions?.length && previous.commandActions?.length) item.commandActions = previous.commandActions
+        if (Array.isArray(item.changes) && !item.changes.length && previous.changes) item.changes = previous.changes
+        run.items[index] = { ...previous, ...item }
       }
     } else if (frame.method === "turn/completed") {
       const turn = p.turn as { id: string; status: string; error?: { message: string } }
@@ -1382,19 +1441,47 @@ export class Runtime {
       }
       return this.view()
     }
-    const prompt = agentProjectPrompt(steer.prompt)
+    const prompt = "User follow-up during the current turn. Continue the original request with this guidance unless the user changes the task.\n\n" + agentProjectPrompt(steer.prompt)
     void (providerSteer ? providerSteer(run, { ...input, prompt }) : agent!.steer(prompt)).then(
       () => { steer.state = "accepted"; this.persist(run) },
       () => { steer.state = "uncertain"; this.persist(run) },
     )
     return this.view()
   }
-  queueFollowUp(input: { id: string; runId: string; prompt: string }) {
+  private followUpCheckout(threadId: string, computerId: string, projectFolder?: string) {
+    const delegated = this.delegatedWorkspace(threadId)
+    if (delegated) {
+      if (delegated.computerId !== computerId) throw new Error("This delegated chat is bound to its original computer")
+      return delegated.directory
+    }
+    const github = this.githubWorkspace(threadId)
+    if (github) {
+      if (github.hostId !== computerId || (projectFolder && projectFolder !== github.source)) throw new Error("This GitHub chat is bound to its worktree")
+      return github.directory
+    }
+    const folder = this.store.threadFolder(threadId, computerId, projectFolder)
+    return computerId === "local" ? realpathSync(folder) : folder
+  }
+
+  queueFollowUp(input: { id: string; runId: string; prompt: string; settings?: QueuedTurnSettings }) {
     if (!input || ![input.id, input.runId].every(id => typeof id === "string" && /^[\w-]{1,120}$/.test(id)) ||
       typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000) throw new Error("Enter a valid follow-up")
     const run = this.runs.get(input.runId)
     if (!run || run.assignmentId || !run.participantId) throw new Error("Select a chat turn to queue a follow-up")
-    this.followUps.add(input.id, input.prompt, run)
+    const settings = input.settings
+    if (settings === undefined) this.followUps.add(input.id, input.prompt, run)
+    else {
+      if (!settings || typeof settings !== "object") throw new Error("Invalid follow-up settings")
+      validateTurnSettings(settings)
+      const { computerId, modelId, mode, permission, agentMode, reasoningEffort, serviceTier } = settings
+      if (!/^[^/]+\/.+/.test(modelId) || !modelRunsOn(modelId, computerId)) throw new Error("Choose a model on the selected computer")
+      const projectFolder = this.delegatedWorkspace(run.threadId) ? run.request.projectFolder :
+        settings.projectFolder ?? this.store.threadFolder(run.threadId, computerId)
+      this.followUps.add(input.id, input.prompt, run, {
+        settings: { computerId, projectFolder, modelId, mode, permission, agentMode, reasoningEffort, serviceTier },
+        checkout: this.followUpCheckout(run.threadId, computerId, projectFolder),
+      })
+    }
     return this.view()
   }
   changeFollowUp(input: QueuedRunAction) {
@@ -1408,10 +1495,11 @@ export class Runtime {
     this.followUps.change(input)
     return this.view()
   }
+  holdFollowUps(threadId: string) { this.followUps.hold(threadId, "Stop was requested.") }
   async stop(threadId: string, runId?: string) {
     const run = [...this.runs.values()].find(r => r.threadId === threadId && (runId ? r.id === runId : !r.assignmentId) && activeRun(r.state))
     if (!run) return this.view()
-    if (!run.assignmentId) this.followUps.hold(run.threadId, "Stop was requested.")
+    if (!run.assignmentId) this.holdFollowUps(run.threadId)
     if (!run.stopRequested) { run.stopRequested = true; this.persist(run) }
     if (run.runtimeHostId) {
       if (!run.dispatched) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run); return this.view() }
@@ -1505,7 +1593,7 @@ export class Runtime {
       for (const pending of run.turn.steers ?? []) {
         if (pending.state !== "accepted" && !steers?.some(steer => steer.id === pending.id)) (steers ??= []).push(pending)
       }
-      run.turn = { ...incoming.turn, steers, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      run.turn = { ...incoming.turn, steers, modelId: run.request.modelId, reasoningEffort: incoming.turn.reasoningEffort ?? run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
       this.persist(run)
       affected.delete(run.id)

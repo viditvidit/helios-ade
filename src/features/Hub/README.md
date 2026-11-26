@@ -2,7 +2,7 @@
 
 The client and desktop connection sit at the feature root. [Agents](Agents) owns account controls, [Approvals](Approvals) owns requests and questions, [Chats](Chats) owns side-chat and source-transcript views, and [Workspace](Workspace) owns local and device checkout access. Settings panels live with [Devices](Devices), [Imports](Imports), [Projects](Projects), and [Updates](Updates).
 
-[HubWorkspace](HubWorkspace.tsx) wraps the desktop shell and connects it to the loopback hub. The client implements the shared workspace runner and supplies snapshots, runs, source chats, and device operations. The packaged macOS app starts its bundled hub and connects over authenticated loopback. Connections also accepts a standalone hub token for a custom data directory. The desktop can open projects and save drafts before connecting.
+[HubWorkspace](HubWorkspace.tsx) wraps the desktop shell and connects it to the loopback hub. The client implements the shared workspace runner and supplies snapshots, runs, source chats, and device operations. The runtime poll adds turns in hub admission order. Partial action replies can update existing live turns. The client tracks a parent response across provider runs using the delegation receipts and continuation IDs, including while the parent waits for a child. The packaged macOS app starts its bundled hub and connects over authenticated loopback. Connections also accepts a standalone hub token for a custom data directory. The desktop can open projects and save drafts before connecting.
 
 [UpdateSettings](Updates/UpdateSettings.tsx) groups the device runtime, managed device Codex, and managed Antigravity by computer. It checks device health before displaying restart blockers and refreshes the catalog after installation. Terminal blockers show the device folder and link to matching saved chat tabs. Update failures appear on the affected device’s card.
 
@@ -30,7 +30,7 @@ The project dialog shows the selected folder list only when the selection spans 
 
 The device workspace carries the registered project identity for new-session drafts, so files, Git, terminals, and previews resolve the selected remote folder before the first turn creates a chat.
 
-Local Git mutations use the hub when connected so they share checkout locks with agent commands. If the hub rejects a duplicate project folder set, the dialog can show the error and accept a correction while subsequent saves remain available. A busy-chat conflict also defers automatic expiry and leaves the workspace save queue available.
+Local Git mutations use the hub when connected so they share checkout locks with agent commands. The branch menu checks the selected computer and folder against each active or uncertain run’s workspace roots. If the hub rejects a duplicate project folder set, the dialog can show the error and accept a correction while subsequent saves remain available. A busy-chat conflict also defers automatic expiry and leaves the workspace save queue available.
 
 The model catalog loads independently of saved chats. The composer checks model availability after the hub returns its first compatible catalog.
 

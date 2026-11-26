@@ -6,6 +6,14 @@ A Helios chat is the conversation you see. A participant is an agent in that cha
 
 Use **New session** to start another chat in the same project while an agent is working. Chats on the same computer and checkout see the same files and edits. The hub allows up to three active or uncertain runs at a time.
 
+## Follow a turn
+
+A turn starts with one collapsed activity row. Its timer shows **Working for 24s** and updates as the turn runs. Actions such as **Reading InstallationForm.tsx** appear beneath the relevant paragraphs. Expand the header to see the full activity history. Running tasks show the animated Helios mark. Finished tasks show their action icon, such as a pencil for edits or a terminal for commands. Select a task or group to inspect its full paths, commands, and recorded output. After the turn finishes, **Worked for 24s** reopens the same history in main, side, and delegated chats.
+
+An open plan card says **Currently open**. Select it to return to that plan’s tab.
+
+In a Codex prompt, you can type several skill names, such as `/better-colors` and `/better-layout`. Names recognized on the selected account and checkout appear with a purple cube in the sent message.
+
 ## Switch agents in the same chat
 
 Open the composer model picker and select a different model or account. The left rail shows providers. The right pane lists models under each account on the selected computer. Codex reuses the most recently used compatible thread for that account and computer, including when the folder or reasoning level changes. Each reply shows the model and effort recorded for that turn.
@@ -57,11 +65,13 @@ Type `@` to find project files, folders, and other computers. Type `/` at the st
 
 ## Send a follow-up while work runs
 
-Use the pause button to interrupt a response. With an empty composer, select the play icon to continue beneath the original prompt. If the turn stopped before reaching the agent, Play sends the original message and attachments. Type a follow-up to bring back the send arrow.
+While a response runs, typing a sendable follow-up replaces Pause with the follow-up action. Clear the draft to bring back Pause and interrupt the response. With an empty composer, select the play icon to continue beneath the original prompt. If the turn stopped before reaching the agent, Play sends the original message and attachments. Type a follow-up to bring back the send arrow.
 
-In **Settings → General → Follow-ups during a run**, choose **Queue** (the default) or **Steer**. While the agent works, Enter and the send button use that choice. Command+Enter on macOS or Ctrl+Enter elsewhere uses the opposite choice. A steer appears as a user message bubble where you sent it. The agent continues beneath it in the same turn. When the turn cannot accept steering, the primary action queues the message. An explicit steering shortcut keeps the draft and shows an explanation if steering is unavailable.
+In **Settings → General → Follow-ups during a run**, choose **Queue** (the default) or **Steer**. While the agent works, Enter and the send button use that choice. Command+Enter on macOS or Ctrl+Enter elsewhere uses the opposite choice. A steer appears as a user message bubble where you sent it. The agent continues beneath it in the same turn. Its replies and any delegation cards appear in order beneath the steer. While the agent waits on a delegated task, the composer shows its model, computer, and message. Open the row to see the child chat, or type a question to queue it. Helios continues your original request when the result arrives. To interrupt the displayed task, use **Pause** in the empty parent composer. Once the task settles, **Play** lets the parent continue with its result. When the turn cannot accept steering, the primary action queues the message. An explicit steering shortcut keeps the draft and shows an explanation if steering is unavailable.
 
-Queued follow-ups appear as one-line previews in the computer and branch dock. Choose **Steer** beside a queued message to send it to the active turn immediately. This action appears for text the running agent can accept on the saved route. The message leaves the queue and appears in the transcript. Other messages keep their queue order, and your composer draft stays in place. Select **Edit** to pull a message out of the queue and back into an empty composer. Select **Delete** to remove it. The hub sends messages still in the queue in order after successful work on their saved participant, model, computer, and checkout, even if you reload the desktop.
+You can change mode, permissions, model, or effort while the agent works. **Queue** saves your choices with the message. **Steer** sends the message to the agent already responding, using that turn’s settings.
+
+Queued follow-ups appear as one-line previews in the computer and branch dock. Choose **Steer** beside a queued message to send it to the active turn immediately. This action appears for text the running agent can accept on the saved route. The message leaves the queue and appears in the transcript. Other messages keep their queue order, and your composer draft stays in place. Select **Edit** to pull a message out of the queue and back into an empty composer. Select **Delete** to remove it. The hub sends messages still in the queue in order after the parent has handled its delegated results, using the settings, account, computer, and checkout selected when each message was queued, even if you reload the desktop.
 
 For example, while an agent repairs login, queue “Summarize the files you changed and any remaining edge cases.” If you choose **Stop**, the follow-up becomes **Held**. Use **Resume** when you are ready to send it to its saved target, or use the delete icon to remove it. Failed and uncertain turns can also leave a follow-up held. A model selected later in the composer does not change a queued message's target. [Run recovery](../operations/hub-and-recovery.md#recover-a-run)
 
