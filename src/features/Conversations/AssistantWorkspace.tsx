@@ -31,7 +31,7 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { modelTurnSettings, type CodexPermission, type Mode, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
-import { pausedThisSession, projectName, sessionStatus, setSessionPause } from "@/features/Sessions"
+import { pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
 import { ChatAttachments } from "./Attachments/ChatAttachments"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
@@ -89,7 +89,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const approvalActivity = approvals.get(session.id)
   const waitingForApproval = approvalActivity && !approvalActivity.sending
   const workspaceAccess = useWorkspaceAccess()
-  const { preferences } = usePreferences()
+  const { preferences, update: updatePreferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
   const [selector, setSelector] = useState<"mode" | "permission" | "model">()
   const toggleSelector = (id: NonNullable<typeof selector>) => (open: boolean) => setSelector(current => open ? id : current === id ? undefined : current)
@@ -128,6 +128,22 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const parentExecuting = nativeRunning && (lastTurn?.pendingAdmission || lastTurn?.runState === "starting" || lastTurn?.runState === "running")
   const parked = Boolean(pendingTask && !parentExecuting)
   const running = nativeRunning || Boolean(pendingTask)
+  const unreadCompletion = !running && unreadReplyAt(session.id, lastTurn, preferences)
+  useEffect(() => {
+    if (!unreadCompletion || !atLatest || loading) return
+    const markViewed = () => {
+      if (document.hidden || !document.hasFocus() || !scroller.current?.getClientRects().length) return
+      updatePreferences(current => (current.readReplies[session.id] ?? current.reviewStartedAt) >= unreadCompletion
+        ? current : { readReplies: { ...current.readReplies, [session.id]: unreadCompletion } })
+    }
+    markViewed()
+    window.addEventListener("focus", markViewed)
+    document.addEventListener("visibilitychange", markViewed)
+    return () => {
+      window.removeEventListener("focus", markViewed)
+      document.removeEventListener("visibilitychange", markViewed)
+    }
+  }, [atLatest, loading, unreadCompletion, session.id, scroller, updatePreferences])
   function changeSettings(settings: Partial<Session>) {
     edit(settings)
     if (running) setComposerNotice({ text: "These settings apply to your next turn. Steer uses the current turn’s settings." })

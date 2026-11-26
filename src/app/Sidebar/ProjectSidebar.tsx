@@ -116,7 +116,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
     }
   }
 
-  const activityRows = sidebarView === "activity" ? activityGroups(projects, archived, running, pendingApprovals, delegations, queue) : undefined
+  const activityRows = sidebarView === "activity" ? activityGroups(projects, archived, running, pendingApprovals, delegations, queue, preferences) : undefined
 
   function chatRow(item: Project, session: Session, entry?: ActivityRow) {
     const host = !entry && remoteHost(item, session)
@@ -166,11 +166,11 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
           onClick={() => selectSession(entry?.source.id ?? session.id, item)}>
           {entry ? <span className={pinBesideStatus ? "contents" : "flex min-w-0 flex-1 items-center gap-1.5"}>
             <ActivityRowText title={session.title} project={projectName(item)} message={entry.action}
-              messageClassName={entry.stopped ? "text-(--stopped)" : entry.status === "Needs Input" ? "text-(--attention)" : undefined}
+              messageClassName={entry.stopped ? "text-(--stopped)" : entry.status === "Needs Attention" ? "text-(--attention)" : undefined}
               device={<span role="img" aria-label={deviceLabel} title={deviceLabel} className="inline-flex shrink-0"><DeviceIcon computerId={activityDeviceId} kind={activityHost ? "server" : "computer"} size={12} className="size-3" /></span>} />
             <span className={cn("flex shrink-0 items-center gap-1.5", pinBesideStatus && "col-start-3 ms-1.5 empty:hidden")}>
               {prIndicator}
-              {entry.status === "Needs Input" && <Icon icon={HelpCircleIcon} size={14} className="size-3.5 shrink-0 text-(--attention)" />}
+              {entry.status === "Needs Attention" && <Icon icon={HelpCircleIcon} size={14} className="size-3.5 shrink-0 text-(--attention)" />}
               {entry.status === "Working" && <span className="grid size-3.5 shrink-0 place-content-center"><HeliosMark size={28} cubesOnly decorative loading /></span>}
               {entry.status === "Completed" && <span className="min-w-5 text-end @max-[185px]:invisible [@media(hover:hover)]:group-hover/chat:invisible [@media(hover:hover)]:group-has-[:focus-visible]/chat:invisible [@media(hover:hover)]:group-has-[[data-thread-menu-open]]/chat:invisible">
                 <SessionTime timestamp={entry.updatedAt || undefined} />

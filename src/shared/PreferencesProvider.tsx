@@ -8,6 +8,8 @@ export type Preferences = {
   density: "comfortable" | "compact"
   sidebarView: "project" | "activity"
   deviceIcons: Record<string, DeviceKind>
+  reviewStartedAt: number
+  readReplies: Record<string, number>
   collapsedActivityGroups: string[]
   sidebarVisible: boolean
   expandedProjects: string[]
@@ -37,6 +39,8 @@ const defaults: Preferences = {
   density: "comfortable",
   sidebarView: "project",
   deviceIcons: {},
+  reviewStartedAt: Date.now(),
+  readReplies: {},
   collapsedActivityGroups: [],
   sidebarVisible: true,
   expandedProjects: [],
@@ -64,6 +68,10 @@ function readPreferences(): Preferences {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null")
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
       const { palette: _previousPalette, ...preferences } = saved
+      const groups = preferences.collapsedActivityGroups
+      if (Array.isArray(groups) && groups.includes("Needs Input")) {
+        preferences.collapsedActivityGroups = groups.map(group => group === "Needs Input" ? "Needs Attention" : group)
+      }
       return { ...defaults, ...preferences }
     }
   } catch {
@@ -118,7 +126,7 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
     <PreferencesContext.Provider value={{
       preferences, dark, storageError,
       update,
-      reset: () => setPreferences(defaults),
+      reset: () => setPreferences(current => ({ ...defaults, reviewStartedAt: current.reviewStartedAt, readReplies: current.readReplies })),
     }}>{children}</PreferencesContext.Provider>
   )
 }
