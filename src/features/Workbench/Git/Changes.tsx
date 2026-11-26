@@ -80,7 +80,7 @@ function ExpandedDiff({ id, directory, entry, refreshKey }: {
   return <motion.div id={id} data-diff-reveal className="flex max-h-[min(340px,48dvh)] flex-col overflow-hidden rounded-b-[calc(var(--radius-lg)-1px)]" inert={!present} aria-hidden={!present || undefined}
     initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }}
     exit={{ height: 0, opacity: 0 }} transition={transition}>
-    <div className="min-h-0 overflow-auto overscroll-contain border-t pb-1" role="region" aria-label={"Diff for " + entry.path}>
+    <div className="min-h-0 overflow-auto overscroll-contain border-t border-border/30 pb-1" role="region" aria-label={"Diff for " + entry.path}>
       <FileDiff key={refreshKey} directory={directory} path={entry.path} revision={entry.revision} />
     </div>
   </motion.div>
@@ -96,7 +96,7 @@ function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile, s
   const folder = entry.path.slice(0, entry.path.length - name.length)
   const pathHint = entry.revision.previousPath ? entry.revision.previousPath + " → " + entry.path : entry.path
   const staged = entry.revision.stage === "staged"
-  return <li className="group/change-card my-0.5 rounded-lg border border-transparent data-expanded:mb-1.5 data-expanded:border-border data-expanded:bg-card has-[[data-diff-reveal]]:mb-1.5 has-[[data-diff-reveal]]:border-border has-[[data-diff-reveal]]:bg-card" data-expanded={expanded || undefined}>
+  return <li className="group/change-card my-0.5 rounded-lg border border-transparent data-expanded:mb-1.5 data-expanded:border-border/30 data-expanded:bg-card has-[[data-diff-reveal]]:mb-1.5 has-[[data-diff-reveal]]:border-border/30 has-[[data-diff-reveal]]:bg-card" data-expanded={expanded || undefined}>
     <div className="group/change-row relative isolate flex min-h-7 items-center gap-[3px] rounded-[calc(var(--radius-lg)-1px)] px-2.5 group-data-expanded/change-card:rounded-b-none has-[[data-change-action]:hover]:bg-accent">
       <button type="button" data-change-action className="absolute inset-0 cursor-pointer rounded-[inherit]" aria-labelledby={id + "-name"} aria-description={pathHint}
         aria-expanded={expanded} aria-controls={expanded ? id : undefined} onClick={toggle} />

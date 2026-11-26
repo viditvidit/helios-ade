@@ -40,7 +40,7 @@ export function ChatAttachments({ files, read, remove }: {
 }) {
   if (!files.length) return null
   return <ul aria-label="Attachments" className={`flex flex-wrap items-center gap-2 ${remove ? "px-3 pt-2" : "justify-end"}`}>
-    {files.map((file, index) => <li key={file.hash + ":" + index} className="relative flex min-w-0 max-w-full items-center rounded-lg border bg-card">
+    {files.map((file, index) => <li key={file.hash + ":" + index} className="relative flex min-w-0 max-w-full items-center rounded-lg border border-border/30 bg-card">
       {file.mimeType === "text/plain" ? <TextAttachment file={file} read={read} />
         : <div className="grid h-18 w-24 max-w-full place-items-center">
           <ChatImage source={file.hash} alt={file.name} attachment={file.mimeType} readAttachment={read} thumbnail expandable />
