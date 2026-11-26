@@ -735,10 +735,8 @@ export class Runtime {
   workspaceActive(directory: string, readOnly = false, hostId?: string) {
     if (this.projectWorkspaceLock(directory, hostId ?? "local")) return true
     if (this.delegationPreparation(directory, hostId ?? "local")) return true
-    if (hostId) return [...this.runs.values()].some(run => activeRun(run.state) && run.hostId === hostId &&
-      runOverlaps(run, directory) && (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
-    const checkout = realpathSync(directory)
-    return [...this.runs.values()].some(run => activeRun(run.state) && !run.hostId &&
+    const checkout = hostId ? directory : realpathSync(directory)
+    return [...this.runs.values()].some(run => activeRun(run.state) && (run.hostId ?? "local") === (hostId ?? "local") &&
       runOverlaps(run, checkout) &&
       (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
   }
