@@ -2,7 +2,7 @@ import { AcpApprovalCard, CommandPreview } from "./AcpApprovalCard"
 import { QuestionCard } from "./QuestionCard"
 import { cn } from "cn"
 import { useContext, type ReactNode } from "react"
-import { OpenPlan, PlanDecisionButtons, planTitle } from "@/features/Conversations"
+import { OpenPlan, OpenedPlans, PlanDecisionButtons, planTitle } from "@/features/Conversations"
 import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -31,12 +31,13 @@ export function PlanApprovalActions({ approval, answer, error, sourceDetails }: 
   approval: Approval; answer: (body: ApprovalAnswer) => void; error?: string; sourceDetails?: ReactNode
 }) {
   const open = useContext(OpenPlan)
+  const planOpen = useContext(OpenedPlans).has(approval.details.trim())
   const respond = (decision: string) => answer({ id: approval.id, decision })
   return <div className="flex min-w-0 flex-col gap-2">
     {sourceDetails && <>
       {sourceDetails}
       <Button type="button" variant="ghost" size="xs" className="max-w-full self-start" disabled={!open}
-        onClick={() => open?.(approval.details.trim())}><span className="truncate">Open plan · {planTitle(approval.details)}</span></Button>
+        onClick={() => open?.(approval.details.trim())}><span className="truncate">{planOpen ? "Currently open" : "Open plan"} · {planTitle(approval.details)}</span></Button>
     </>}
     <PlanDecisionButtons approve={() => respond("accept")} decline={() => respond("decline")} cancel={() => respond("cancel")} />
     {error && <p role="alert" className="wrap-anywhere text-xs text-destructive">{error}</p>}
