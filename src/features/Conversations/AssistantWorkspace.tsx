@@ -2,7 +2,7 @@ import { ChatPreviewLinks, PreviewLinks } from "@/shared/previewLinks"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
-import { antigravityPlanCommand, cursorPlanRequest, type Approval } from "@/shared/runtime"
+import { antigravityPlanCommand, cursorPlanRequest, sameAgentSettings, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
@@ -28,7 +28,7 @@ import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import type { CodexPermission, Mode, SendPrompt, WorkspaceRunner } from "@/shared/runner"
+import { modelTurnSettings, type CodexPermission, type Mode, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
 import { projectName, sessionStatus } from "@/features/Sessions"
@@ -114,7 +114,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const participantReady = !historyOnlyAcp && (originalSelected ? originalAvailable : !runner?.models || Boolean(memberModel))
   function chooseModel(modelId: string) {
     const target = accountOf(modelId)
-    edit({ modelId, ...(target !== account ?
+    changeSettings({ modelId, ...(target !== account ?
       { participantId: undefined, agentMode: undefined, permission: undefined, reasoningEffort: undefined, fast: undefined } : {}) })
   }
   const native = selectedModel?.providerKind === "cursor" || selectedModel?.providerKind === "antigravity"
@@ -128,6 +128,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const parentExecuting = nativeRunning && (lastTurn?.pendingAdmission || lastTurn?.runState === "starting" || lastTurn?.runState === "running")
   const parked = Boolean(pendingTask && !parentExecuting)
   const running = nativeRunning || Boolean(pendingTask)
+  function changeSettings(settings: Partial<Session>) {
+    edit(settings)
+    if (running) setComposerNotice({ text: "These settings apply to your next turn. Steer uses the current turn’s settings." })
+  }
   const returnedTask = nativeRunning && lastTurn && (lastTurn.runState === "starting" || lastTurn.runState === "running")
     ? childTasks.filter(task => delegationContinuationId(task.id) === lastTurn.id || task.parentRunId === lastTurn.id && task.inlineResult).at(-1) : undefined
   const visibleTask = pendingTask ?? returnedTask
@@ -151,7 +155,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const picker = useRef<HTMLInputElement>(null)
   const dragDepth = useRef(0)
   const [dragging, setDragging] = useState(false)
-  const currentComputerId = commandComputer?.id ?? accountDevice(account ?? "")?.hostId ?? "local"
+  const currentComputerId = commandComputer?.id ?? accountDevice(accountOf(commandModel?.id) ?? account ?? "")?.hostId ?? "local"
   const prompt = nativeCommandPrompt(session.draft)
   const sideCommand = createSideChat && !files.length && !attachments.busy ? {
     name: "side", description: "Open a side chat", select: () => {
@@ -180,11 +184,16 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const availableCommands = native ? providerCommands.map(command => ({ ...command, native: true })) : providerCommands
   const menuCommands = sideCommand ? [sideCommand, ...availableCommands.filter(command => command.name.toLowerCase() !== "side")] : availableCommands
   const queued = session.queued
+  const queueSettings: QueuedTurnSettings | undefined = commandModel && (commandComputer || !runner?.computerFor) && modelRunsOn(commandModel.id, currentComputerId) ? {
+    computerId: currentComputerId, projectFolder: commandComputer?.projectFolder, modelId: commandModel.id,
+    mode: native ? "build" : session.mode, agentMode: native ? agentMode : undefined,
+    permission: native || session.mode === "plan" ? undefined : session.permission, ...modelTurnSettings(commandModel, session),
+  } : undefined
   const followUp = prompt.trim()
   const activeModel = lastTurn?.modelId ? runner?.models?.find(model => model.id === lastTurn.modelId) : selectedModel
   const canFollowUp = running && !sendingFollowUp && !attachments.busy && !attachmentBlock && !files.length && Boolean(followUp)
   const queueRunId = parked ? pendingTask?.parentRunId : lastTurn?.id
-  const canQueue = canFollowUp && (parked || lastTurn?.runState === "running" || lastTurn?.runState === "starting") &&
+  const canQueue = canFollowUp && Boolean(queueSettings) && (parked || lastTurn?.runState === "running" || lastTurn?.runState === "starting") &&
     Boolean(runner?.queueFollowUp || (native && memberModel && !queued))
   const activeSteerRunId = nativeRunning && !parked && !sendingFollowUp && lastTurn?.runState === "running" && runner?.steer && activeModel?.capabilities?.steer &&
     !lastTurn.steers?.some(steer => steer.state === "sending") ? lastTurn.id : undefined
@@ -220,7 +229,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   }
   const resume = resumableTurnId ? () => resumeResponse(resumableTurnId) : resumableTask ? () => void controlDelegation(resumableTask, "resume") : undefined
   const sameTarget = queued?.modelId === memberModel && queued?.computerId === computer?.id &&
-    queued?.participantId === selectedId && queued?.agentMode === agentMode
+    queued?.participantId === selectedId && queued?.agentMode === agentMode && (!queued?.settings || Boolean(queueSettings &&
+      queued.settings.computerId === queueSettings.computerId && queued.settings.projectFolder === queueSettings.projectFolder && sameAgentSettings(queued.settings, queueSettings)))
   useEffect(() => {
     if (runner?.queueFollowUp || !queued || queued.held || !sameTarget || !participantReady || updatingFiles || running || lastTurn?.id !== queued.afterTurn || lastTurn.runState !== "completed") return
     edit({ queued: undefined })
@@ -234,7 +244,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     }
     setComposerNotice(undefined)
     if (action === "queue" && !runner?.queueFollowUp) {
-      edit({ draft: "", queued: { prompt: followUp, afterTurn: lastTurn.id, modelId: memberModel!, computerId: computer?.id, participantId: selectedId, agentMode } })
+      edit({ draft: "", queued: { prompt: followUp, afterTurn: lastTurn.id, modelId: memberModel!, computerId: computer?.id, participantId: selectedId, agentMode, settings: queueSettings } })
       return
     }
     const draft = session.draft
@@ -242,7 +252,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     setSendingFollowUp(true)
     try {
       if (action === "steer") await runner!.steer!({ id, runId: lastTurn.id, prompt: followUp })
-      else await runner!.queueFollowUp!(id, queueRunId!, followUp)
+      else await runner!.queueFollowUp!(id, queueRunId!, followUp, queueSettings)
       edit(current => current.draft === draft ? { draft: "" } : {})
     } catch (error) {
       setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
@@ -267,7 +277,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
 
   const composerSelectClass = "min-w-0 rounded-full border-transparent bg-transparent px-1.5 font-normal hover:enabled:bg-secondary data-[state=open]:enabled:bg-secondary disabled:bg-transparent disabled:text-muted-foreground"
   const composerPosition = empty ? "mx-auto w-full shrink-0" : [
-    "mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] shrink-0 px-(--thread-gutter) pt-1.5 pb-5 *:pointer-events-auto",
+    "mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] shrink-0 px-[max(8px,calc(var(--thread-gutter)-12px))] pt-1.5 pb-5 *:pointer-events-auto",
     "has-[>[data-floating-agent-requests]]:flex has-[>[data-floating-agent-requests]]:min-h-0 has-[>[data-floating-agent-requests]]:flex-[0_1_auto] has-[>[data-floating-agent-requests]]:flex-col",
     "[&:has(>[data-floating-agent-requests])>:not([data-floating-agent-requests])]:shrink-0",
   ].join(" ")
@@ -292,7 +302,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   </div> : <div className={composerPosition} data-composer-position>
     {runtimeRequests?.requests(inlinePlan?.id)}
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
-    <div className="mx-2.5 -mb-2 flex min-w-0 flex-col gap-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] empty:hidden">
+    <div className="mx-2.5 -mb-2 flex min-w-0 flex-col gap-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] shadow-[0_2px_8px_rgb(0_0_0/.08)] empty:hidden">
       {routeControls && <div className="flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} role="group" aria-label="Execution computer and branch">{routeControls}</div>}
       {visibleTask && <button type="button" className="flex min-w-0 items-center gap-1.5 rounded px-1 py-1 text-start hover:enabled:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         disabled={!openDelegation} onClick={() => openDelegation?.(visibleTask.child.id)} title={delegationStatus}>
@@ -366,7 +376,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           commands={menuCommands} loadSkills={commandModel && commandModel?.capabilities?.skills && discoverSkills && skillModel ? loadSkills : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
-            visibleTask ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}
+            running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}
           value={session.draft} readOnly={sendingFollowUp}
           onPasteFiles={canAttach ? incoming => { void attachments.add(incoming, true) } : undefined}
           change={draft => { setComposerNotice(undefined); edit({ draft }) }}
@@ -390,19 +400,19 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         <InputGroupAddon align="block-end" className="flex min-w-0 items-center gap-1.5 px-[7px] pt-0.5 pb-1.5" role="group" aria-label="Prompt controls">
           <InputGroupButton type="button" className="shrink-0 rounded-full text-muted-foreground" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
             aria-label="Attach files" onClick={() => picker.current?.click()}><Icon icon={PlusSignIcon} /></InputGroupButton>
-          {native ? nativeModes.length > 0 && <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={agentMode} disabled={running}
-            onValueChange={value => edit({ mode: "build", agentMode: value })}>
+          {native ? nativeModes.length > 0 && <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={agentMode}
+            onValueChange={value => changeSettings({ mode: "build", agentMode: value })}>
             <SelectTrigger size="sm" className={composerSelectClass} aria-label="Native mode and permissions"><SelectValue /></SelectTrigger>
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup>
               {nativeModes.map(mode => <SelectItem key={mode.id} value={mode.id}>{mode.name}</SelectItem>)}
             </SelectGroup>
             </SelectContent>
-          </Select> : <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={commandModel ? session.mode : ""} disabled={running || !commandModel} onValueChange={mode => edit({ mode: mode as Mode, agentMode: undefined })}>
+          </Select> : <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={commandModel ? session.mode : ""} disabled={!commandModel} onValueChange={mode => changeSettings({ mode: mode as Mode, agentMode: undefined })}>
             <SelectTrigger size="sm" className={composerSelectClass} aria-label="Agent mode"><SelectValue placeholder="Mode" /></SelectTrigger>
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>}
-          {!native && <Select open={selector === "permission"} onOpenChange={toggleSelector("permission")} value={commandModel ? session.mode === "plan" ? "ask" : session.permission ?? "ask" : ""} disabled={running || session.mode === "plan" || !commandModel}
-            onValueChange={permission => edit({ permission: permission as CodexPermission })}>
+          {!native && <Select open={selector === "permission"} onOpenChange={toggleSelector("permission")} value={commandModel ? session.mode === "plan" ? "ask" : session.permission ?? "ask" : ""} disabled={session.mode === "plan" || !commandModel}
+            onValueChange={permission => changeSettings({ permission: permission as CodexPermission })}>
             <SelectTrigger size="sm" className={composerSelectClass} aria-label="Codex permissions" aria-description={commandModel && session.mode === "plan" ? "Read-only Plan uses Ask permissions" : undefined}>
               <SelectValue placeholder="Permissions" />
             </SelectTrigger>
@@ -414,9 +424,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             </SelectGroup></SelectContent>
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
-          <ModelPicker expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel} disabled={running}
+          <ModelPicker expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
-            label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
+            label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }} />
           {showPause ? <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" type="button"
             disabled={changingDelegation || Boolean(pauseUnavailable)} aria-label={pauseTask ? "Pause delegated work" : "Pause response"}
             title={pauseUnavailable ?? (pauseTask ? "Pause delegated work" : "Interrupt the current turn")}
@@ -444,7 +454,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
   const ready = !heldTask && sessionStatus(session, running).tone === "success"
   return <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
-    <div className="relative flex min-h-0 flex-1 data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:bg-linear-to-b data-fade-top:before:from-background data-fade-top:before:to-transparent" data-fade-top={!atTop || undefined}>
+    <div className="relative flex min-h-0 flex-1 data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade" data-fade-top={!atTop || undefined}>
     <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-none scroll-pt-6 scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] px-(--thread-gutter) pt-6 pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
@@ -474,7 +484,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             </Collapsible>
           </div>
         </MessageContent></Message>}
-        {ready && changeCount > 0 && !(childTask && isSideChat) && <div className="mt-5 flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2.5">
+        {ready && changeCount > 0 && !(childTask && isSideChat) && <div className="mt-5 flex flex-wrap items-center gap-2 rounded-md border border-border/30 bg-card px-3 py-2.5">
           <Icon icon={GitPullRequestIcon} />
           <div className="min-w-0 flex-[1_1_110px]"><strong className="font-medium">Changes ready to review</strong><p className="text-[length:12px] text-muted-foreground">{changeCount} {changeCount === 1 ? "file" : "files"} changed</p></div>
           <Button size="sm" variant="outline" onClick={reviewChanges}>View changes</Button>
@@ -485,7 +495,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <div ref={footer} className={[
       "pointer-events-none absolute inset-x-0 bottom-0 isolate z-2",
       "before:absolute before:inset-x-0 before:bottom-0 before:top-[calc(-1*var(--conversation-bottom-fade))] before:-z-1 before:bg-background",
-      "before:[mask-image:linear-gradient(transparent,rgb(0_0_0/.16)_24%,rgb(0_0_0/.48)_52%,rgb(0_0_0/.84)_78%,#000)]",
+      "before:transcript-fade",
       "has-[>[data-composer-position]>[data-floating-agent-requests]]:flex has-[>[data-composer-position]>[data-floating-agent-requests]]:max-h-full has-[>[data-composer-position]>[data-floating-agent-requests]]:flex-col",
     ].join(" ")}>
     <div className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 data-at-latest:pointer-events-none data-at-latest:opacity-0 data-at-latest:has-focus-visible:pointer-events-auto data-at-latest:has-focus-visible:opacity-100" data-at-latest={atLatest || undefined}>

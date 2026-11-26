@@ -4,7 +4,7 @@ import { codexPermissionRequest, cursorPlanRequest, participantLabel } from "../
 import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivity.ts"
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
-import { accountDevice, deviceAccount } from "../src/shared/devices.ts"
+import { accountDevice, deviceAccount, modelRunsOn } from "../src/shared/devices.ts"
 import type { DeviceRun } from "../src/shared/devices.ts"
 import { createHash } from "node:crypto"
 import { providerRuns } from "./providerRuns.ts"
@@ -44,10 +44,19 @@ import { activeRun, antigravityPlanCommand, itemParts, steerPosition, CATALOG_VE
 import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
-import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
+import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
 function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
+}
+
+function validateTurnSettings(input: Pick<RunRequest, "mode" | "modelId" | "permission" | "operation" | "agentMode" | "reasoningEffort" | "serviceTier" | "projectFolder">) {
+  if (!["plan", "build"].includes(input.mode) || typeof input.modelId !== "string") throw new Error("Invalid run request")
+  if (input.permission !== undefined && (!codexPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid Codex permission")
+  if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
+  if (input.agentMode !== undefined && (typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
+  if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
+  if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) throw new Error("Invalid project folder")
 }
 
 const resumePrompt = "Continue the interrupted response from where you left off."
@@ -192,11 +201,10 @@ export class Runtime {
             if (!device) throw new Error("This follow-up used a retired executor route. Send it again with an account on the destination computer.")
             if (this.devices!.connection(device.hostId).status !== "connected") throw new Error("The original computer is unavailable.")
           }
-          const directory = this.delegatedWorkspace(request.threadId)?.directory ?? (request.computerId === "local" ? realpathSync(this.store.threadFolder(request.threadId, "local", request.projectFolder)) :
-            this.devices!.location(request.threadId, request.computerId!, request.projectFolder).directory)
+          const directory = this.followUpCheckout(request.threadId, request.computerId!, request.projectFolder)
           if (directory !== checkout) throw new Error("The original checkout changed. Send a new follow-up to the selected workspace.")
-          const participant = this.participants.list(request.threadId).find(member => member.id === request.participantId)
-          if (!participant || participant.accountId !== request.modelId.split("/")[0]) throw new Error("The original participant is unavailable.")
+          if (request.participantId && !this.participants.list(request.threadId).some(member =>
+            member.id === request.participantId && member.accountId === request.modelId.split("/")[0])) throw new Error("The original participant is unavailable.")
           this.start(request)
         })
         this.processDelegations()
@@ -254,8 +262,9 @@ export class Runtime {
       })) : [])
   }
 
-  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, resumeInput: _resumeInput, items: _items, workspaceRoots: _roots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
-    ...run, branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
+  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, resumeInput: _resumeInput, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+    ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
+    branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
   })), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
   usageAccounts(): UsageAccount[] {
@@ -783,14 +792,11 @@ export class Runtime {
     injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean; projectHostId?: string; projectScope?: StoredRun["projectScope"]; directory?: string; workspaceRoots?: string[] }
     parentRunId?: string; allowFolderSwitch?: boolean; continuationOf?: string
   } = {}) {
-    if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || !["plan", "build"].includes(input.mode) || typeof input.modelId !== "string" || typeof input.directory !== "string") throw new Error("Invalid run request")
+    if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || typeof input.directory !== "string") throw new Error("Invalid run request")
+    validateTurnSettings(input)
     if (input.attachments !== undefined) validateChatAttachments(input.attachments)
     const resumeOf = input.resumeOf
     if (!input.prompt.trim() && !input.attachments?.length && resumeOf === undefined) throw new Error("Enter a prompt or attach a file")
-    if (input.permission !== undefined && (!codexPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid Codex permission")
-    if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
-    if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
-    if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) throw new Error("Invalid project folder")
     const operation = input.operation
     if (operation !== undefined && (!operation || !["compact", "review", "goal"].includes(operation.kind))) throw new Error("Invalid chat command")
     if (resumeOf !== undefined && (typeof resumeOf !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(resumeOf) ||
@@ -897,7 +903,7 @@ export class Runtime {
     if (input.permission && isAcp(account)) throw new Error("Choose a permission mode supported by this agent")
     if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")
     if (input.mode === "plan" && !this.adapter(account.providerKind).capabilities.readOnlyPlan) throw new Error("This agent does not support Helios read-only Plan. Select a native mode instead.")
-    if (input.agentMode !== undefined && (!isAcp(account) || typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
+    if (input.agentMode !== undefined && !isAcp(account)) throw new Error("Invalid native agent mode")
     if ((operation || input.serviceTier) && !this.adapter(account.providerKind).capabilities.nativeChatOperations) throw new Error("This command is unavailable for the selected agent")
     if (input.participantId !== undefined && (typeof input.participantId !== "string" || input.participantId.length > 160)) throw new Error("Invalid participant")
     // Native bindings from before an edit may contain the superseded messages.
@@ -1429,12 +1435,35 @@ export class Runtime {
     )
     return this.view()
   }
-  queueFollowUp(input: { id: string; runId: string; prompt: string }) {
+  private followUpCheckout(threadId: string, computerId: string, projectFolder?: string) {
+    const delegated = this.delegatedWorkspace(threadId)
+    if (delegated) {
+      if (delegated.computerId !== computerId) throw new Error("This delegated chat is bound to its original computer")
+      return delegated.directory
+    }
+    const folder = this.store.threadFolder(threadId, computerId, projectFolder)
+    return computerId === "local" ? realpathSync(folder) : folder
+  }
+
+  queueFollowUp(input: { id: string; runId: string; prompt: string; settings?: QueuedTurnSettings }) {
     if (!input || ![input.id, input.runId].every(id => typeof id === "string" && /^[\w-]{1,120}$/.test(id)) ||
       typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000) throw new Error("Enter a valid follow-up")
     const run = this.runs.get(input.runId)
     if (!run || run.assignmentId || !run.participantId) throw new Error("Select a chat turn to queue a follow-up")
-    this.followUps.add(input.id, input.prompt, run)
+    const settings = input.settings
+    if (settings === undefined) this.followUps.add(input.id, input.prompt, run)
+    else {
+      if (!settings || typeof settings !== "object") throw new Error("Invalid follow-up settings")
+      validateTurnSettings(settings)
+      const { computerId, modelId, mode, permission, agentMode, reasoningEffort, serviceTier } = settings
+      if (!/^[^/]+\/.+/.test(modelId) || !modelRunsOn(modelId, computerId)) throw new Error("Choose a model on the selected computer")
+      const projectFolder = this.delegatedWorkspace(run.threadId) ? run.request.projectFolder :
+        settings.projectFolder ?? this.store.threadFolder(run.threadId, computerId)
+      this.followUps.add(input.id, input.prompt, run, {
+        settings: { computerId, projectFolder, modelId, mode, permission, agentMode, reasoningEffort, serviceTier },
+        checkout: this.followUpCheckout(run.threadId, computerId, projectFolder),
+      })
+    }
     return this.view()
   }
   changeFollowUp(input: QueuedRunAction) {

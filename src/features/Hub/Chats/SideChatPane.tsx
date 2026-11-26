@@ -56,10 +56,10 @@ export function SideChatPane({ session, read, delegation, access, workingTrees, 
   const delegatedName = delegation && (workspace.computer?.name ?? (delegation.computerId === "local" ? "This computer"
     : workspace.runner?.computerName?.(delegation.computerId) ?? delegation.computerId))
   const dock = delegation ? <>
-    <span className="inline-flex h-[26px] min-w-0 flex-[0_1_auto] items-center gap-1.5 px-2 text-[12px] text-muted-foreground" title={delegation.directory}>
+    <span className="inline-flex h-[26px] min-w-0 flex-[0_1_auto] items-center gap-1.5 px-2 text-[12px] text-muted-foreground" title={`This delegated task uses its recorded checkout in ${delegation.directory}`}>
       <Icon icon={ComputerIcon} size={14} className="shrink-0" /><span className="min-w-0 truncate">{delegatedName}</span>
     </span>
-    {branch && <span className="inline-flex h-[26px] min-w-0 flex-[0_1_auto] items-center gap-1.5 px-2 text-[12px] text-muted-foreground" title={branch}><WorkspaceBranch variant="detail" branch={branch} /></span>}
+    {branch && <span className="inline-flex h-[26px] min-w-0 flex-[0_1_auto] items-center gap-1.5 px-2 text-[12px] text-muted-foreground" title={`Branch recorded for this delegated task · ${branch}`}><WorkspaceBranch variant="detail" branch={branch} /></span>}
   </> : routeControls
   return <section className="@container flex h-full min-h-0 min-w-0 shrink-0 flex-col" aria-label={`${delegation ? "Delegated" : "Side"} chat: ${session.title}`}>
     {targetError && <div className="p-3 text-sm text-destructive"><p role="alert">{targetError}</p>

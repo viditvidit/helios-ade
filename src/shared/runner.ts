@@ -13,6 +13,12 @@ export function resolveReasoningEffort(model?: Model, preferred?: string) {
   return preferred && model?.reasoningEfforts?.includes(preferred) ? preferred : model?.defaultReasoningEffort
 }
 
+export function modelTurnSettings(model: Model | undefined, selection: { reasoningEffort?: string; fast?: boolean }) {
+  const serviceTier: "priority" | "default" | undefined = model?.supportsFast && selection.fast !== undefined
+    ? (selection.fast ? "priority" : "default") : undefined
+  return { reasoningEffort: resolveReasoningEffort(model, selection.reasoningEffort), serviceTier }
+}
+
 export type Change = {
   file: string
   patch: string
@@ -34,6 +40,7 @@ export type TranscriptPart =
 export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }
 
 export interface WorkspaceRunner {
+  checkoutInUse?: (computerId: string, directory: string) => boolean
   usage?: import("./usage.js").UsageSource
   lastCheckout?: (threadId: string, computerId: string, folders: readonly string[]) => string | undefined
   recentFileChanges?: (threadId: string) => import("./projectReference.js").ProjectReference[]
@@ -49,7 +56,7 @@ export interface WorkspaceRunner {
   delegations?: import("./delegation.js").DelegationAccess
   resumeSource?: (threadId: string, modelId?: string) => Promise<import("./imports.js").SourceContinuation>
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
-  queueFollowUp?: (id: string, runId: string, prompt: string) => Promise<void>
+  queueFollowUp?: (id: string, runId: string, prompt: string, settings?: import("./runtime.js").QueuedTurnSettings) => Promise<void>
   steer?: (request: import("./runtime.js").SteerRequest) => Promise<void>
   stop?: (threadId: string) => Promise<void>
   skills?: (threadId: string, modelId: string, computerId?: string, projectFolder?: string, projectId?: string) => Promise<Skill[]>

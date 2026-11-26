@@ -125,9 +125,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           const latest = updates.at(-1)
           const planId = latest?.turn.implementationPlanId
           const lastTurn: Turn | undefined = session.turns.at(-1)
-          const enterAgent = planId && latest.modelId === session.modelId && session.agentMode !== "agent" &&
-            !lastTurn?.pendingAdmission &&
-            (latest.state === "running" || session.turns.find(turn => turn.id === latest.id)?.implementationPlanId !== planId)
+          const enterAgent = planId && latest.modelId === session.modelId && (!session.agentMode || session.agentMode === "plan") &&
+            !lastTurn?.pendingAdmission && session.turns.find(turn => turn.id === latest.id)?.implementationPlanId !== planId
           if (!enterAgent && JSON.stringify(turns) === JSON.stringify(session.turns)) return session
           changed = true
           return enterAgent ? { ...session, turns, mode: "build" as const, agentMode: "agent" } : { ...session, turns }
@@ -817,7 +816,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         binding = await resume(id, session.modelId)
         const { participantId, modelId } = binding
         updateSession(ownerId, id, current => current.importInfo ? {
-          ...current, importInfo: { ...current.importInfo, continuation: "resumed" }, participantId, modelId,
+          ...current, importInfo: { ...current.importInfo, continuation: "resumed" },
+          ...(current.modelId === session.modelId && { participantId, modelId }),
         } : current)
       }
       if (controller.signal.aborted) return
@@ -862,14 +862,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     <ComputerSelector projectId={projectId ?? ""} label={mainComputer?.name ?? followedHost ?? "This computer"}
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
       workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />
-    {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} running={project?.sessions.some(chat => running.has(chat.id)) ?? false} />}
+    {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse} />}
   </>
   const paneControls = paneChat && !paneDelegation && <>
     <ComputerSelector projectId={projectId ?? ""} label={paneComputer?.name ?? "Follow active agent"}
       unavailable={Boolean(paneRoute.error)} selected={paneHost ? { id: paneHost, name: paneComputer?.name ?? computerName(paneHost) } : undefined}
       list={listComputers} workspaceFor={runner?.workspaceFor} canFollow={true} onSelect={target => selectSideComputer(paneChat.id, target?.id)} />
-    {paneTrees.some(tree => tree.data?.repository) && <GitMenu key={paneComputer?.id} trees={paneTrees}
-      running={running.has(paneChat.id) || Boolean(activeId && running.has(activeId) && paneTrees.some(tree => trees.includes(tree)))} />}
+    {paneTrees.some(tree => tree.data?.repository) && <GitMenu key={paneComputer?.id} trees={paneTrees} checkoutInUse={runner?.checkoutInUse} />}
   </>
 
   function isChatWorking(chat: Session) {
@@ -899,7 +898,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       }
     }}>
       {!settingsOpen && <Titlebar newSession={newSession} project={project} session={session} sidebar={sidebar} sidePane={sidePane}
-        sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} openSideChat={id => selectSession(id)}
+        sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} visibleSideChatId={visibleSideChatId} openSideChat={id => selectSession(id)}
         trees={trees}
         processing={project?.sessions.some(isChatWorking) ?? false}
         loading={connecting || opening || source.loading}
