@@ -958,7 +958,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       loading={connecting || opening || source.loading}
                       sidePane={sidePane} terminal={terminal} terminalTabs={terminalTabs ?? {}} editTerminalTabs={editTerminalTabs} trees={trees}
                       reviewFiles={reviewChat?.files} reviewTrees={reviewChat ? paneTrees : undefined}
-                      sideChats={relatedChats} isChatWorking={isChatWorking}
+                      sideChats={relatedChats} deleteSideChat={(id, trigger) => chatAction(id, "delete", trigger, chatProject)} isChatWorking={isChatWorking}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
                       renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} runner={runner} computer={paneComputer}
                         access={paneRoute.access} workingTrees={paneTrees} delegation={paneDelegation} routeControls={paneControls} openDelegation={selectSession}
