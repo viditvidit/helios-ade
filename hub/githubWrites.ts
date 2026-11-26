@@ -32,7 +32,7 @@ const ref = (value: unknown) => {
 
 export function githubWriteKey(change: GitHubWrite) {
   if (change.kind === "create") return `create:${text(change.headRepo, 140)}:${ref(change.headRef)}:${ref(change.baseRef)}`
-  return `${change.kind === "issue" || change.kind === "comment" && change.item === "issue" ? "issue" : "pull"}:${githubNumber(change.number)}`
+  return `${change.kind === "issue" || ("item" in change && change.item === "issue") ? "issue" : "pull"}:${githubNumber(change.number)}`
 }
 
 export async function writeGitHub(connection: GitHubConnection, directory: string, repo: RemoteRepo, change: GitHubWrite) {
@@ -61,9 +61,37 @@ export async function writeGitHub(connection: GitHubConnection, directory: strin
   const number = githubNumber(change.number)
   const issue = `${endpoint}/issues/${number}`
   const pull = `${endpoint}/pulls/${number}`
-  if (change.kind === "comment") {
+  if (change.kind === "edit-body" || change.kind === "reply") {
+    const itemKind = change.kind === "reply" ? "pull" : githubKind(change.item)
+    const itemPath = itemKind === "pull" ? pull : issue
+    const comment = change.kind === "reply" ? { kind: "inline", id: change.commentId } : change.comment
+    let path = itemPath
+    if (comment) {
+      const id = githubNumber(comment.id)
+      if (comment.kind === "comment") path = `${endpoint}/issues/comments/${id}`
+      else if (comment.kind === "inline" && itemKind === "pull") path = `${endpoint}/pulls/comments/${id}`
+      else if (comment.kind === "review" && itemKind === "pull") path = `${pull}/reviews/${id}`
+      else throw new GitHubError("bad-input", "Choose a comment on this GitHub item.")
+    }
+    const current = await connection.get<{ body?: string | null; title?: string; issue_url?: string; pull_request_url?: string; in_reply_to_id?: number; pull_request?: unknown }>(path, true)
+    if (comment?.kind === "comment" && current.issue_url?.toLowerCase() !== `https://api.github.com${issue}` ||
+      comment?.kind === "inline" && current.pull_request_url?.toLowerCase() !== `https://api.github.com${pull}` ||
+      !comment && itemKind === "issue" && current.pull_request) throw new GitHubError("changed", "Reload the item and choose its comment again.")
+    const body = change.body
+    if (typeof body !== "string" || body.length > 65_536 || (comment && !body.trim())) throw new GitHubError("bad-input", "Enter valid Markdown within the field limit.")
+    if (change.kind === "reply") {
+      const root = githubNumber(current.in_reply_to_id ?? change.commentId)
+      await send(`${pull}/comments/${root}/replies`, "POST", { body })
+    } else {
+      if ((current.body ?? "") !== change.previousBody || (change.title !== undefined && current.title !== change.previousTitle)) {
+        throw new GitHubError("changed", "This text changed on GitHub. Copy your draft, cancel the edit, and reopen the latest version.")
+      }
+      const title = !comment && change.title !== undefined ? text(change.title, 256) : undefined
+      await send(path, comment?.kind === "review" ? "PUT" : "PATCH", { body, title })
+    }
+  } else if (change.kind === "comment") {
     await connection.get(githubKind(change.item) === "pull" ? pull : issue, true)
-    await send(`${issue}/comments`, "POST", { body: text(change.body, 32_000) })
+    await send(`${issue}/comments`, "POST", { body: text(change.body, 65_536) })
   } else if (change.kind === "issue") {
     const item = await connection.get<RemoteItem>(issue, true)
     if (item.pull_request) throw new GitHubError("bad-input", "Open this item in Pull requests.")

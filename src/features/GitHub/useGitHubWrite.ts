@@ -13,7 +13,7 @@ export function useGitHubWrite(gateway: GitHubGateway, target: GitHubTarget, sco
     try { saveGitHubState(storage, id) } catch { /* The owning hub still retains the operation receipt. */ }
   }
 
-  async function write<T = object>(change: GitHubWrite) {
+  async function write<T = object>(change: GitHubWrite, onError?: (message: string) => void) {
     if (busy || pending) return
     setBusy(true); setError("")
     const id = crypto.randomUUID()
@@ -30,7 +30,9 @@ export function useGitHubWrite(gateway: GitHubGateway, target: GitHubTarget, sco
         if (error.issue.code === "changed") refresh()
       }
       else retain(error instanceof GitHubFeedback ? error.issue.operationId ?? id : id)
-      setError(error instanceof Error ? error.message : String(error))
+      const message = error instanceof Error ? error.message : String(error)
+      setError(message)
+      onError?.(message)
       return undefined
     } finally { setBusy(false) }
   }

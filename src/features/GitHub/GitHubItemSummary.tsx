@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react"
 import { ArrowRight01Icon, CheckmarkCircle02Icon, GitPullRequestIcon, Message01Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
-import type { GitHubDetail as ItemDetail, GitHubWrite } from "@/shared/github"
+import type { GitHubDetail as ItemDetail } from "@/shared/github"
 import { GitHubMarkdown, GitHubStateIcon, GitHubStatus, GitHubTime } from "./GitHubControls"
 
-export type SendGitHubWrite = (change: GitHubWrite) => Promise<unknown>
+import { GitHubActivityActions } from "./GitHubActivityActions"
+import type { SendGitHubWrite } from "./GitHubBodyEditor"
 
 function Comment({ detail, disabled, send }: { detail: ItemDetail; disabled: boolean; send: SendGitHubWrite }) {
   const [body, setBody] = useState("")
@@ -45,6 +46,7 @@ export function GitHubActivity({ detail, anchor, send, disabled }: { detail: Ite
           </p>
           {entry.path && <p className="wrap-anywhere font-mono text-xs text-muted-foreground">{entry.path}{entry.line ? ` · ${entry.line}` : ""}</p>}
           {entry.body && <div className="rounded-md border bg-muted/45 px-3 py-2"><GitHubMarkdown text={entry.body} /></div>}
+          <GitHubActivityActions detail={detail} entry={entry} send={send} disabled={disabled} controls="both" />
         </li>
       })}
     </ol>

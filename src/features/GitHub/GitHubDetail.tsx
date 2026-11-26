@@ -8,8 +8,9 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { Button } from "@/components/ui/button"
 import { openExternalWebLink, WebLink } from "@/components/WebLink"
 import { gitHubItemUrl, type GitHubDetail as ItemDetail, type GitHubDiffLine, type GitHubItem, type GitHubLink, type GitHubScope, type GitHubTarget } from "@/shared/github"
-import { GitHubErrorMessage, GitHubInput, GitHubMarkdown } from "./GitHubControls"
-import { GitHubActivity, GitHubItemHeader, type SendGitHubWrite } from "./GitHubItemSummary"
+import { GitHubErrorMessage, GitHubInput } from "./GitHubControls"
+import { GitHubDescription, type SendGitHubWrite } from "./GitHubBodyEditor"
+import { GitHubActivity, GitHubItemHeader } from "./GitHubItemSummary"
 import { GitHubPullReview } from "./GitHubPullReview"
 import { GitHubWatch, type GitHubWatchControl } from "./GitHubWatch"
 import { useGitHubRead, type GitHubGateway } from "./githubClient"
@@ -132,7 +133,7 @@ export function GitHubDetail({ gateway, target, scope, item, actions, select, re
       <div className="min-h-0 overflow-auto">
         <div className="mx-auto max-w-3xl space-y-5 px-5 py-6">
           {errors}<GitHubItemHeader detail={detail} />
-          {detail.body ? <GitHubMarkdown text={detail.body} /> : <p className="text-sm text-muted-foreground">No description.</p>}
+          <GitHubDescription detail={detail} disabled={disabled} send={feedback.write} />
           <IssueFields key={JSON.stringify([detail.assignees, detail.labels])} detail={detail} disabled={disabled} send={feedback.write} />
           {detail.linked.length > 0 && <div className="space-y-1 text-sm"><h3 className="font-medium">Linked pull requests</h3>
             {detail.linked.map(pr => <Button key={pr.number} className="block h-auto max-w-full wrap-anywhere whitespace-normal text-start" size="xs" variant="link" onClick={() => select(pr)}>#{pr.number} {pr.title}</Button>)}</div>}
