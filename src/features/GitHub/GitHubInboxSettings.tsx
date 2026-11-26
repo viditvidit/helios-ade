@@ -17,8 +17,8 @@ function FilterRow({ label, value, options, change }: { label: string; value: st
   return <div className="flex min-w-0 items-center justify-between gap-3 px-2 py-1">
     <label htmlFor={id} className="text-sm text-muted-foreground">{label}</label>
     <Select value={value} onValueChange={change}>
-      <SelectTrigger id={id} size="sm" className="max-w-[58%] border-transparent bg-transparent shadow-none"><SelectValue /></SelectTrigger>
-      <SelectContent position="popper" align="end">{options.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+      <SelectTrigger id={id} size="sm" className="max-w-[58%] border-border/30 focus-visible:bg-muted data-open:bg-muted"><SelectValue /></SelectTrigger>
+      <SelectContent align="end" className="max-w-(--radix-select-content-available-width) border border-border/30 ring-0">{options.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
     </Select>
   </div>
 }
@@ -55,9 +55,9 @@ export function GitHubInboxSettings({ children, kind, filter, project, choices, 
     <Popover.Anchor ref={anchor} className="pointer-events-none absolute end-0 top-3 h-8 w-px" />
     <Popover.Portal><Popover.Content side={side} align={side === "right" ? "start" : "end"} sideOffset={8} collisionPadding={12} aria-label="Inbox settings"
       onOpenAutoFocus={event => event.preventDefault()}
-      className="z-50 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border bg-popover p-2 text-popover-foreground shadow-lg">
+      className="z-50 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border/30 bg-popover p-2 text-popover-foreground shadow-lg">
       <h2 className="px-2 pt-1 pb-2 text-sm font-semibold">Inbox settings</h2>
-      <div className="divide-y">
+      <div className="divide-y divide-border/30">
         <div className="pb-1">
           <FilterRow label="Projects" value={project || "all"} options={[["all", "All projects"], ...new Map(choices.map(choice => [choice.projectId, choice.project]))]}
             change={value => apply(filter, value === "all" ? "" : value)} />
@@ -84,7 +84,7 @@ export function GitHubInboxSettings({ children, kind, filter, project, choices, 
             const view = { id: selected || crypto.randomUUID(), name: name.trim(), filter, project }
             if (save([...saved.filter(existing => existing.id !== view.id), view])) { select(view.id); setEditing(false) }
           }}>
-            <Input value={name} onChange={event => setName(event.target.value)} aria-label="Filter name" placeholder="Filter name" className="h-7" maxLength={80} />
+            <Input value={name} onChange={event => setName(event.target.value)} aria-label="Filter name" placeholder="Filter name" className="h-7 border-border/30" maxLength={80} />
             <Button type="submit" size="xs" disabled={!name.trim()}>Save</Button>
           </form> : <div className="flex items-center gap-1">
             <Button size="xs" variant="ghost" className={`flex-1 ${action}`} onClick={() => setEditing(true)}>{selected ? "Update saved filter" : "Save current filters"}</Button>

@@ -27,7 +27,7 @@ function CheckList({ gateway, target, scope, detail, revision, expanded }: { gat
       <summary className="cursor-pointer rounded-sm text-xs leading-5">
         {passed === checks.value.length ? <span className="text-(--success)">{passed} passed</span> : `${passed} of ${checks.value.length} passed`}
       </summary>
-      <ul className="mt-1 divide-y">{checks.value.map(check => <li key={check.id} className="flex flex-wrap items-center justify-between gap-2 p-2 text-sm">
+      <ul className="mt-1 divide-y divide-border/30">{checks.value.map(check => <li key={check.id} className="flex flex-wrap items-center justify-between gap-2 p-2 text-sm">
       {check.url && /^https?:\/\//i.test(check.url) ? <WebLink href={check.url} external>{check.name}</WebLink> : <span>{check.name}</span>}
       <span className={`text-xs capitalize ${check.state === "success" ? "text-(--success)" : check.state === "failure" ? "text-destructive" : "text-muted-foreground"}`}>{check.state.replaceAll("_", " ")}</span>
     </li>)}</ul></details> : checks.value && <p className="text-xs text-muted-foreground">No checks reported</p>}
@@ -64,8 +64,8 @@ export function GitHubPullReview({ gateway, target, scope, detail, anchor, send,
     if (next !== "files") review.setMoving(undefined)
   }
   return <>
-    <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
-      <nav aria-label="Pull request sections" className="inline-flex items-center rounded-lg border bg-muted/50 p-0.5">
+    <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-border/30 px-4 py-2">
+      <nav aria-label="Pull request sections" className="inline-flex items-center rounded-lg border border-border/30 bg-muted/50 p-0.5">
         <Button size="xs" variant={tab === "summary" ? "secondary" : "ghost"} aria-pressed={tab === "summary"} onClick={() => changeTab("summary")}>Summary</Button>
         <Button size="xs" variant={tab !== "summary" ? "secondary" : "ghost"} aria-pressed={tab !== "summary"} onClick={() => changeTab(lastChanges.current)}>
           Changes
@@ -79,11 +79,11 @@ export function GitHubPullReview({ gateway, target, scope, detail, anchor, send,
         {detail.state === "open" && <>
           <Popover.Root open={reviewOpen} onOpenChange={setReviewOpen}>
             <Popover.Trigger asChild>
-              <Button size="sm" className="rounded-full" variant="outline" disabled={disabled && !draft}>{draft ? "Review draft" : "Review"}</Button>
+              <Button size="sm" className="border-border/30 rounded-full" variant="outline" disabled={disabled && !draft}>{draft ? "Review draft" : "Review"}</Button>
             </Popover.Trigger>
             <Popover.Portal><Popover.Content side="bottom" align="end" sideOffset={8} collisionPadding={12}
               aria-label="Review pull request"
-              className="z-50 max-h-(--radix-popover-content-available-height) w-[460px] max-w-[calc(100vw-1.5rem)] space-y-3 overflow-auto rounded-xl border bg-popover p-4 text-popover-foreground shadow-lg">
+              className="z-50 max-h-(--radix-popover-content-available-height) w-[460px] max-w-[calc(100vw-1.5rem)] space-y-3 overflow-auto rounded-xl border border-border/30 bg-popover p-4 text-popover-foreground shadow-lg">
               <div>
                 <h3 className="text-sm font-semibold">Review pull request</h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">#{detail.number} · <code>{pull.head.slice(0, 8)}</code></p>
@@ -112,7 +112,7 @@ export function GitHubPullReview({ gateway, target, scope, detail, anchor, send,
             </section>
             <GitHubActivity detail={detail} anchor={anchor} send={send} disabled={disabled} />
           </div>
-          <aside className="min-w-0 divide-y text-sm" aria-label="Pull request details">
+          <aside className="min-w-0 divide-y divide-border/30 text-sm" aria-label="Pull request details">
             <section className="space-y-2 pb-3">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-muted-foreground">Reviewers</h3>
@@ -136,12 +136,12 @@ export function GitHubPullReview({ gateway, target, scope, detail, anchor, send,
                 <Button size="sm" className="w-full justify-start" variant="ghost" onClick={openLinkedChat} disabled={!openLinkedChat}>
                   <Icon icon={Message01Icon} /><span className="min-w-0 flex-1 truncate text-start" title={linkedChatTitle}>{linkedChatTitle}</span><Icon icon={ArrowRight01Icon} />
                 </Button></>}
-              <Button size="sm" className="w-full justify-start" variant="outline" onClick={ask}><Icon icon={Message01Icon} />Ask about this PR</Button>
+              <Button size="sm" className="border-border/30 w-full justify-start" variant="outline" onClick={ask}><Icon icon={Message01Icon} />Ask about this PR</Button>
             </section>
           </aside>
         </div></div></div>}
         <div hidden={tab === "summary"} className="min-w-0 space-y-3">
-          <nav aria-label="Changes sections" className="flex flex-wrap items-center gap-1.5 border-b pb-2">
+          <nav aria-label="Changes sections" className="flex flex-wrap items-center gap-1.5 border-b border-border/30 pb-2">
             <Button size="xs" variant={tab === "files" ? "secondary" : "ghost"} aria-pressed={tab === "files"} onClick={() => changeTab("files")}>Files · {pull.changes}</Button>
             <Button size="xs" variant={tab === "commits" ? "secondary" : "ghost"} aria-pressed={tab === "commits"} onClick={() => changeTab("commits")}>Commits · {pull.commits}</Button>
             <span title={detail.title} className="ms-auto min-w-0 truncate text-xs text-muted-foreground">{detail.repo.split("/")[1]} #{detail.number}</span>
@@ -161,9 +161,9 @@ export function GitHubPullReview({ gateway, target, scope, detail, anchor, send,
           <DialogDescription>Merge #{detail.number} into {confirm?.baseRef}.</DialogDescription>
         </DialogHeader>
         {confirm && <>
-          <GitHubSelect label="Merge method" value={confirm.method} disabled={busy || changed} onChange={event => setConfirm({ ...confirm, method: event.target.value as GitHubMergeMethod })}>
-            {pull.mergeMethods.map(value => <option value={value} key={value}>{mergeLabels[value]}</option>)}
-          </GitHubSelect>
+          <GitHubSelect label="Merge method" value={confirm.method} disabled={busy || changed}
+            options={pull.mergeMethods.map(method => [method, mergeLabels[method]])}
+            onChange={method => setConfirm({ ...confirm, method })} />
           <p className="wrap-anywhere text-xs text-muted-foreground">Commit <code>{confirm.head.slice(0, 8)}</code> · {detail.repo}</p>
           {changed && <p role="alert" className="text-sm text-destructive">The pull request changed. Review the latest commits and confirm again.</p>}
           <DialogFooter>

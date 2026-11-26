@@ -37,8 +37,8 @@ function PreferenceSelect<T extends string>({ id, value, options, onChange }: {
 }) {
   return (
     <Select value={value} onValueChange={(next) => onChange(next as T)}>
-      <SelectTrigger id={id}><SelectValue /></SelectTrigger>
-      <SelectContent position="popper">
+      <SelectTrigger id={id} className="max-w-full border-border/30 focus-visible:bg-muted data-open:bg-muted"><SelectValue /></SelectTrigger>
+      <SelectContent align="end" className="max-w-(--radix-select-content-available-width) border border-border/30 ring-0">
         <SelectGroup>{options.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup>
       </SelectContent>
     </Select>
@@ -206,7 +206,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 <ExternalPreviewSetting />
                 <BrowserHomeField key={prefs.browserHome} browserHome={prefs.browserHome} save={(browserHome) => update({ browserHome })} />
               </FieldGroup>}
-              {id === "git" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
+              {id === "git" && <FieldGroup className="gap-0 rounded-lg border border-border/30 bg-(--settings-surface) [&>[data-setting-row]]:border-border/30">
                 <SettingRow id="preference-pull-request-view" title="Pull request view" description="Choose how the Code review sidebar groups pull requests.">
                   <PreferenceSelect id="preference-pull-request-view" value={prefs.pullRequestView}
                     options={gitHubInboxViews.map(view => [view.value, view.label] as const)} onChange={pullRequestView => update({ pullRequestView })} />

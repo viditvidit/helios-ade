@@ -41,7 +41,7 @@ export function GitHubInbox({ rows, kind, view, sort, selected, open }: {
       const state = row.draft && row.state === "open" ? "Draft" : row.state
       return <li key={`${row.repo}:${row.number}`}>
         <button type="button" aria-current={active ? "true" : undefined} onClick={() => open(row)}
-          className="flex w-full items-center gap-2 rounded-lg border border-transparent px-2.5 py-1.5 text-start outline-none hover:bg-muted focus-visible:bg-muted aria-[current=true]:border-border aria-[current=true]:bg-accent">
+          className="flex w-full items-center gap-2 rounded-lg border border-transparent px-2.5 py-1.5 text-start outline-none hover:bg-muted focus-visible:bg-muted aria-[current=true]:border-border/30 aria-[current=true]:bg-accent">
           <GitHubStateIcon item={row} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm leading-5" title={row.title}>{row.title}</span>
