@@ -1,5 +1,6 @@
+import { DeviceIcon } from "@/components/DeviceIcon"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
-import { AlertCircleIcon, ArrowDown01Icon, ComputerIcon, Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowDown01Icon, Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { DropdownMenu } from "radix-ui"
 import { useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -13,9 +14,10 @@ import type { WorkspaceRunner } from "@/shared/runner"
 
 type CheckoutStatus = Pick<GitChanges, "branch" | "detached" | "totals">
 
-export function ComputerSelector({ projectId, label, unavailable, selected, list, workspaceFor, canFollow, onSelect }: {
+export function ComputerSelector({ projectId, label, computerId, unavailable, selected, list, workspaceFor, canFollow, onSelect }: {
   projectId: string
   label: string
+  computerId?: string
   unavailable: boolean
   selected?: Pick<WorkspaceComputer, "id" | "name">
   canFollow: boolean
@@ -59,7 +61,7 @@ export function ComputerSelector({ projectId, label, unavailable, selected, list
   return <DropdownMenu.Root modal={false} onOpenChange={open => void refresh(open)}>
     <DropdownMenu.Trigger asChild>
       <Button variant="ghost" size="sm" className="h-[26px] min-w-0 max-w-[180px] flex-[0_1_auto] rounded-full px-2 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]" aria-label={`Computer: ${selectedLabel}${unavailable ? ", unavailable" : ""}`}>
-        <Icon icon={unavailable ? AlertCircleIcon : ComputerIcon} /><span className="truncate">{selectedLabel}</span><Icon icon={ArrowDown01Icon} size={14} />
+        {unavailable ? <Icon icon={AlertCircleIcon} /> : <DeviceIcon computerId={computerId} />}<span className="truncate">{selectedLabel}</span><Icon icon={ArrowDown01Icon} size={14} />
       </Button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal><WorkspaceMenu variant="computer" side="top" align="start" sideOffset={5}>
@@ -69,7 +71,7 @@ export function ComputerSelector({ projectId, label, unavailable, selected, list
         {computers.map(computer => {
           const folders = [...new Set(computer.folders ?? (computer.directory ? [computer.directory] : []))]
           return <DropdownMenu.RadioItem key={computer.id} value={computer.id} disabled={pending || !folders.length}>
-            <Icon icon={ComputerIcon} />
+            <DeviceIcon computerId={computer.id} />
             <span className="flex min-w-0 flex-col wrap-anywhere [&>small]:truncate"><span>{computer.name}</span>
               {!folders.length ? <small>Project not added</small> : !computer.available ? <small>Unavailable</small> : folders.map(folder => {
                 const status = branches[value({ ...computer, projectFolder: folder })]

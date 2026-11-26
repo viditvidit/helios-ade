@@ -1,3 +1,4 @@
+import { DeviceIconPicker } from "./DeviceIconPicker"
 import type { HubClient } from "../client"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import type { DeviceCatalog } from "@/shared/devices"
@@ -26,7 +27,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
   const status=working?'Connecting':device?.status==='unavailable'?'Device unavailable':host.status==='connected'?'SSH connected':host.status==='unchecked'?'Not checked':'Needs attention'
   return <Collapsible className="min-w-0">
     <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-3 text-left">
-      <DeviceIcon kind={device?.kind} className="size-4 shrink-0 text-muted-foreground" />
+      <DeviceIcon computerId={host.id} kind={device?.kind} className="size-4 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5"><span className="truncate text-sm font-medium">{host.name}</span><span className="truncate text-xs text-muted-foreground">{host.target}</span>
         <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {device?.runtimeUpdate === 'available' ? 'Runtime update available' : checking ? <><Spinner /><span>Checking agents…</span></> : check?.state === 'failed' ? <span className="text-destructive">Agent check failed</span> : device?.accounts.length ? <><span>{device.accounts.length} {device.accounts.length === 1 ? 'account' : 'accounts'}{device.status === 'unavailable' ? ' · Unavailable' : ''}</span></> : device?.status === 'unavailable' ? 'Agents unavailable' : device ? 'No agent accounts found' : 'Agents not checked'}
@@ -38,6 +39,7 @@ export function HostDeviceRow({host,busy,pending,action,edit,client,changed,devi
     </CollapsibleTrigger>
     <CollapsibleContent className="px-3 pb-3">
       <div className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2 text-sm"><span>Device icon</span><DeviceIconPicker computerId={host.id} name={host.name} /></div>
         {device?.detection && <p className="text-sm">Codex {device.detection.codexVersion ?? 'unavailable'}</p>}
         {host.error&&<Alert variant="destructive"><AlertDescription>{host.error}</AlertDescription></Alert>}
         {host.passwordSaved && !changingPassword ? <div className="flex flex-wrap items-center justify-between gap-2 text-sm">

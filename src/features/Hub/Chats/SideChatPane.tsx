@@ -1,3 +1,4 @@
+import { DeviceIcon } from "@/components/DeviceIcon"
 import { AssistantWorkspace } from "@/features/Conversations"
 import { useContext, useState, type ComponentProps } from "react"
 import { MessageFiles } from "@/features/Conversations"
@@ -6,8 +7,6 @@ import type { FileRoot } from "@/features/Sessions"
 import { WorkspaceAccessContext } from "../Workspace/workspaceAccess"
 import type { DelegationView } from "@/shared/delegation"
 import type { WorkspaceAccess } from "@/shared/hosts"
-import { ComputerIcon } from "@hugeicons/core-free-icons"
-import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { useSourceChat } from "./useSourceChat"
 import { Button } from "@/components/ui/button"
@@ -57,7 +56,7 @@ export function SideChatPane({ session, read, delegation, access, workingTrees, 
     : workspace.runner?.computerName?.(delegation.computerId) ?? delegation.computerId))
   const dock = delegation ? <>
     <span className="inline-flex h-[26px] min-w-0 flex-[0_1_auto] items-center gap-1.5 px-2 text-[12px] text-muted-foreground" title={`This delegated task uses its recorded checkout in ${delegation.directory}`}>
-      <Icon icon={ComputerIcon} size={14} className="shrink-0" /><span className="min-w-0 truncate">{delegatedName}</span>
+      <DeviceIcon computerId={delegation.computerId} size={14} className="shrink-0" /><span className="min-w-0 truncate">{delegatedName}</span>
     </span>
     {branch && <span className="inline-flex h-[26px] min-w-0 flex-[0_1_auto] items-center gap-1.5 px-2 text-[12px] text-muted-foreground" title={`Branch recorded for this delegated task · ${branch}`}><WorkspaceBranch variant="detail" branch={branch} /></span>}
   </> : routeControls

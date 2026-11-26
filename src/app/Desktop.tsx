@@ -865,13 +865,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const listComputers = runner?.computers ?? (async () => checkoutComputer ? [checkoutComputer] : [])
   const computerName = (id: string) => id === "local" ? "This computer" : runner?.computerName?.(id) ?? id
   const routeControls = <>
-    <ComputerSelector projectId={projectId ?? ""} label={mainComputer?.name ?? followedHost ?? "This computer"}
+    <ComputerSelector projectId={projectId ?? ""} computerId={mainComputer?.id ?? (followedHost ? undefined : "local")} label={mainComputer?.name ?? followedHost ?? "This computer"}
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
       workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />
     {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse} />}
   </>
   const paneControls = paneChat && !paneDelegation && <>
-    <ComputerSelector projectId={projectId ?? ""} label={paneComputer?.name ?? "Follow active agent"}
+    <ComputerSelector projectId={projectId ?? ""} computerId={paneComputer?.id} label={paneComputer?.name ?? "Follow active agent"}
       unavailable={Boolean(paneRoute.error)} selected={paneHost ? { id: paneHost, name: paneComputer?.name ?? computerName(paneHost) } : undefined}
       list={listComputers} workspaceFor={runner?.workspaceFor} canFollow={true} onSelect={target => selectSideComputer(paneChat.id, target?.id)} />
     {paneTrees.some(tree => tree.data?.repository) && <GitMenu key={paneComputer?.id} trees={paneTrees} checkoutInUse={runner?.checkoutInUse} />}

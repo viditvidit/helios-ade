@@ -13,6 +13,7 @@ import { WorkspaceAccessContext } from "./Workspace/workspaceAccess"
 import { ProjectsSettings, SettingRow } from "@/features/Settings"
 import { ProjectSettings } from "./Projects/ProjectSettings"
 import { UpdateSettings } from "./Updates/UpdateSettings"
+import { DeviceIconPicker } from "./Devices/DeviceIconPicker"
 import { HostSettings } from "./Devices/HostSettings"
 import { RemoteImportSettings } from "./Imports/RemoteImportSettings"
 import { ImportSettings } from "./Imports/ImportSettings"
@@ -116,7 +117,10 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
       </>,
       agent: client ? <RuntimeSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage coding agents.</p>,
       updates: client ? <UpdateSettings client={client} controls={controls} terminals={terminals} /> : <p className="text-sm text-muted-foreground">Connect the hub in Connections to check for updates.</p>,
-      devices: client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage remote devices.</p>,
+      devices: <>
+        <div className="rounded-lg border bg-(--settings-surface)"><SettingRow title="This computer" description="Choose the icon for this device."><DeviceIconPicker computerId="local" name="This computer" /></SettingRow></div>
+        {client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage remote devices.</p>}
+      </>,
       imports: client ? <>
         <ImportSettings client={client} accounts={controls.catalog.accounts.filter(account => account.identity && !account.error)} state={state} restore={restore} lock={setBusy} />
         <RemoteImportSettings client={client} state={state} restore={restore} lock={setBusy} />

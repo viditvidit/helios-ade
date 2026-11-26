@@ -58,7 +58,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
             const computer = computers.find(row => row.id === id)
             return <li key={id} className="space-y-2 px-4 py-3">
               <div className="flex items-center gap-2.5">
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"><DeviceIcon kind={id === "local" ? "computer" : "server"} className="size-4" /></span>
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"><DeviceIcon computerId={id} kind={id === "local" ? "computer" : "server"} className="size-4" /></span>
                 <span className="min-w-0 font-medium wrap-anywhere">{computer?.name ?? id}</span>
                 {!computer?.available && <Badge>Unavailable</Badge>}
               </div>

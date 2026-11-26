@@ -54,7 +54,7 @@ export function ProjectAgentDefaults({ computers, hostId, models, defaults, mode
       <SettingRow id="project-agent-computer" title="Computer" description={computer.available ? computer.directory : "This computer is unavailable."}>
         <Select value={computer.id} disabled={busy} onValueChange={id => { setSelectedComputer(id); setDraftAccount(undefined) }}>
           <SelectTrigger id="project-agent-computer"><SelectValue /></SelectTrigger>
-          <SelectContent>{computers.map(row => <SelectItem key={row.id} value={row.id}><DeviceIcon kind={row.kind === "local" ? "computer" : "server"} />{row.name}</SelectItem>)}</SelectContent>
+          <SelectContent>{computers.map(row => <SelectItem key={row.id} value={row.id}><DeviceIcon computerId={row.id} kind={row.kind === "local" ? "computer" : "server"} />{row.name}</SelectItem>)}</SelectContent>
         </Select>
       </SettingRow>
       <SettingRow id="project-agent-account" title="Agent account" description="Use the app default or choose an account on this computer.">
