@@ -106,12 +106,16 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
     return delegations.tool({ ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.tool>[0], caller.id)
   }
   if (input.tool === "helios_delegation_status") {
+    if (input.args?.waitForTaskId !== undefined) {
+      if (typeof input.args.waitForTaskId !== "string") throw new Error("Choose a delegated task to wait for")
+      return delegations.observe(input.args.waitForTaskId, caller.id)
+    }
     const project = store.db.prepare("SELECT p.id,p.agent_defaults FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(caller.threadId)
     const projectId = String(project?.id ?? "")
     const defaults = JSON.parse(String(project?.agent_defaults ?? "{}")) as Record<string, string>
     const catalog = await runtime.catalog()
     const hosts = [...new Set(store.projectRoots(projectId).map(folder => folder.hostId))]
-    return { delegations: delegations.list(caller.threadId), targets: hosts.map(id => {
+    return { delegations: delegations.list(caller.threadId, caller.id), targets: hosts.map(id => {
       const online = projectAccess.available(id)
       const reason = online && id !== "local" ? devices.compatibilityIssue(id) : undefined
       return {

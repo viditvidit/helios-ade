@@ -69,8 +69,11 @@ export class Runtime {
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
   delegationEvidence: (runId: string) => string | undefined = () => undefined
+  delegationBarrier: (threadId: string, afterRunId?: string) => "waiting" | "held" | undefined = () => undefined
   processDelegations: () => void = () => {}
   recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
+  recordedTurns(threadId: string) { return [...this.runs.values()].filter(run => run.threadId === threadId && !run.assignmentId).map(run => run.turn) }
+  get hasRunCapacity() { return [...this.runs.values()].filter(run => activeRun(run.state)).length < 3 }
 
   workspaceLockState: (directory: string) => "busy" | "uncertain" | undefined = () => undefined
   workspaceLocked(directory: string) { return this.workspaceLockState(directory) !== undefined }
@@ -179,6 +182,9 @@ export class Runtime {
       try {
         this.followUps.tick(this.runs, queued => {
           const { request, checkout } = queued
+          const delegation = this.delegationBarrier(request.threadId, queued.afterRunId)
+          if (delegation === "waiting") return
+          if (delegation === "held" && queued.state === "waiting") throw new Error("The preceding delegated work needs attention.")
           if (request.computerId !== "local") {
             const device = accountDevice(request.modelId.split("/")[0])
             if (!device) throw new Error("This follow-up used a retired executor route. Send it again with an account on the destination computer.")
@@ -792,7 +798,12 @@ export class Runtime {
     if (this.shuttingDown) throw new Error("Hub is shutting down")
     const previous = this.runs.get(input.id)
     if (previous) { if (this.store.orchestration.receipt(input.id) !== this.runDigest(input)) throw new Error("Run identity reused"); return this.view() }
-    if ([...this.runs.values()].filter(r => activeRun(r.state)).length >= 3) throw new AdmissionBusyError("Three runs are already active or awaiting reconciliation")
+    if (!continuationOf && !resumeOf && !deviceChat) {
+      const delegation = this.delegationBarrier(input.threadId)
+      if (delegation === "waiting") throw new AdmissionBusyError("Waiting for delegated work. Queue your follow-up in this chat.")
+      if (delegation === "held") throw new Error("Reconcile the uncertain delegated task before starting another turn.")
+    }
+    if (!this.hasRunCapacity) throw new AdmissionBusyError("Three runs are already active or awaiting reconciliation")
     const thread = this.store.db.prepare("SELECT p.directory,p.host_id,t.project_id,t.data FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || (thread.directory !== input.directory && (thread.host_id !== "local" || realpathSync(String(thread.directory)) !== realpathSync(input.directory)))) throw new Error("Save this thread in its project before running")
     const { parentThreadId } = JSON.parse(String(thread.data)) as { parentThreadId?: string }
@@ -938,8 +949,16 @@ export class Runtime {
     else if (run.sideChat) run.context.text = `Answer the request in this side chat. Use the parent transcript as reference. Change files, Git state, or other workspace state only when explicitly asked in the side chat. Keep those changes scoped to the request and avoid disrupting work in the parent chat.\n\n${run.context.text}`
     const evidence = this.delegationEvidence(run.id)
     if (evidence) {
-      const origin = run.turn.continuationOf && this.runs.get(run.turn.continuationOf)
-      run.context.text += `\nOriginal request (quoted): ${JSON.stringify(origin ? origin.request.prompt.slice(0, 12_000) : "")}\nDelegated result (quoted evidence): ${JSON.stringify(evidence)}`
+      let origin = this.runs.get(run.turn.continuationOf ?? "")
+      const steering: string[] = []
+      while (origin) {
+        steering.unshift(...(origin.turn.steers ?? []).filter(item => item.state === "accepted").map(item => item.prompt))
+        if (!origin.turn.continuationOf) break
+        origin = this.runs.get(origin.turn.continuationOf)
+      }
+      run.context.text += `\nOriginal request (quoted): ${JSON.stringify(origin?.request.prompt.slice(0, 12_000) ?? "")}`
+      if (steering.length) run.context.text += `\nUser steering for that request, in order (quoted): ${JSON.stringify(steering.join("\n").slice(-12_000))}`
+      run.context.text += `\nDelegated result (quoted evidence): ${JSON.stringify(evidence)}`
     }
     if (run.state !== "starting") return
     run.contextStatus = "ready"; this.persist(run)
@@ -1399,7 +1418,7 @@ export class Runtime {
       }
       return this.view()
     }
-    const prompt = agentProjectPrompt(steer.prompt)
+    const prompt = "User follow-up during the current turn. Continue the original request with this guidance unless the user changes the task.\n\n" + agentProjectPrompt(steer.prompt)
     void (providerSteer ? providerSteer(run, { ...input, prompt }) : agent!.steer(prompt)).then(
       () => { steer.state = "accepted"; this.persist(run) },
       () => { steer.state = "uncertain"; this.persist(run) },
@@ -1425,10 +1444,11 @@ export class Runtime {
     this.followUps.change(input)
     return this.view()
   }
+  holdFollowUps(threadId: string) { this.followUps.hold(threadId, "Stop was requested.") }
   async stop(threadId: string, runId?: string) {
     const run = [...this.runs.values()].find(r => r.threadId === threadId && (runId ? r.id === runId : !r.assignmentId) && activeRun(r.state))
     if (!run) return this.view()
-    if (!run.assignmentId) this.followUps.hold(run.threadId, "Stop was requested.")
+    if (!run.assignmentId) this.holdFollowUps(run.threadId)
     if (!run.stopRequested) { run.stopRequested = true; this.persist(run) }
     if (run.runtimeHostId) {
       if (!run.dispatched) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run); return this.view() }

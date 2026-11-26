@@ -68,7 +68,9 @@ export class QueuedRuns {
         const count = db.prepare("SELECT count(*) AS count FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held')").get(previous.threadId)
         if (Number(count?.count) >= 10) throw new Error("This chat already has ten queued follow-ups")
         const last = db.prepare("SELECT id,state FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held') ORDER BY sequence DESC LIMIT 1").get(previous.threadId)
-        const after = last ? String(last.id) : previous.id
+        // A delegated continuation may already have started since the composer last refreshed.
+        const predecessor = last ?? db.prepare("SELECT id FROM runs WHERE thread_id=? ORDER BY ordinal DESC LIMIT 1").get(previous.threadId)
+        const after = String(predecessor?.id ?? previous.id)
         const held = previous.stopRequested || last?.state === "held"
         if (previous.turn.implementationPlanId) request.agentMode = previous.agentMode
         db.prepare("INSERT INTO orchestration_queue(id,thread_id,after_run_id,request,state,reason) VALUES (?,?,?,?,?,?)")
@@ -122,6 +124,12 @@ export class QueuedRuns {
 
   dispatched(run: StoredRun) {
     // Called inside the run-admission transaction, before native work can start.
+    if (run.turn.continuationOf && !run.request.resumeOf) {
+      // The continuation completes the pending request. Keep queued successors behind its actual outcome.
+      this.store.db.prepare(`UPDATE orchestration_queue SET after_run_id=?,state='waiting'
+        WHERE thread_id=? AND state IN ('waiting','ready') AND after_run_id IN (SELECT id FROM runs WHERE thread_id=?)`)
+        .run(run.id, run.threadId, run.threadId)
+    }
     const row = this.rows().find(row => row.id === run.id)
     if (!row) return
     if (JSON.stringify(row.request) !== JSON.stringify(run.request)) throw new Error("Run identity belongs to a queued follow-up")

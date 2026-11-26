@@ -1,6 +1,7 @@
 import type { ImportInfo } from "@/shared/imports"
 import { localFolderAccess } from "./Workspace/workspaceAccess"
 import { accountDevice } from "@/shared/devices"
+import { delegatedResponseInProgress } from "@/shared/delegation"
 import { deviceWorkspace } from "./Workspace/deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
 import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
@@ -208,6 +209,7 @@ export class HubClient implements WorkspaceRunner {
   private listeners = new Set<(runs: RunView[]) => void>()
   private poll?: ReturnType<typeof setInterval>
   private polling = false
+  private runtimeCursor = 0
   private queueRemovalRevision = 0
   runtime: RuntimeView = { runs: [], approvals: [] }
   connectionError = ""
@@ -277,22 +279,24 @@ export class HubClient implements WorkspaceRunner {
     if (this.polling) return
     this.polling = true
     try {
-      const cursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
       const queueRemovalRevision = this.queueRemovalRevision
-      const update = await this.api<RuntimeView>(`/runtime?after=${cursor}`)
+      const update = await this.api<RuntimeView>(`/runtime?after=${this.runtimeCursor}`)
       if (queueRemovalRevision !== this.queueRemovalRevision) delete update.queued
       for (const [id, state] of this.approvalResponses) {
         if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
       }
-      this.applyRuntime(update)
+      this.applyRuntime(update, true)
       this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
     finally { this.polling = false; this.notifyRuntimeListeners() }
   }
-  private applyRuntime(update: Pick<RuntimeView, "runs"> & Partial<RuntimeView>) {
+  private applyRuntime(update: Pick<RuntimeView, "runs"> & Partial<RuntimeView>, snapshot = false) {
     const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
     const completedAccounts = new Set<string>()
     for (const run of update.runs) {
+      // Only a poll observes all intervening runs and their delegation receipts together.
+      if (snapshot) this.runtimeCursor = Math.max(this.runtimeCursor, run.sequence)
+      else if (run.state !== "starting" && run.state !== "running") continue
       const previous = runs.get(run.id)
       if (previous && previous.sequence >= run.sequence) continue
       runs.set(run.id, run)
@@ -359,11 +363,16 @@ export class HubClient implements WorkspaceRunner {
     const view = await this.api<RuntimeView>("/runs", input)
     this.applyRuntime({ runs: view.runs })
     return new Promise<void>((resolve, reject) => {
+      let lastSequence: number | undefined
       const receive = (runs: RunView[]) => {
         const run = runs.find(r => r.id === input.id)
         if (!run) return
-        options.onUpdate({ type: "turn", turn: run.turn })
+        if (run.sequence !== lastSequence) {
+          lastSequence = run.sequence
+          options.onUpdate({ type: "turn", turn: run.turn })
+        }
         if (!activeRun(run.state) || run.state === "uncertain") {
+          if (delegatedResponseInProgress(run, runs, this.delegations.views())) return
           unsubscribe(); options.signal.removeEventListener("abort", stop)
           if (run.turn.error) reject(new Error(run.turn.error)); else resolve()
         }
@@ -472,6 +481,7 @@ export class HubClient implements WorkspaceRunner {
     }
     await this.refreshHosts()
     this.runtime = await this.api<RuntimeView>("/runtime")
+    this.runtimeCursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
     localStorage.setItem(importKey, "complete")
     return this.restore(snapshot, local)
   }
