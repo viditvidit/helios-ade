@@ -1,4 +1,4 @@
-import type { UsageAccount, UsageSnapshot, UsageSource } from "@/shared/usage"
+import type { CursorUsageAction, UsageAccount, UsageSnapshot, UsageSource } from "@/shared/usage"
 import type { AccountView } from "@/shared/runtime"
 
 export class HubUsage implements UsageSource {
@@ -11,7 +11,7 @@ export class HubUsage implements UsageSource {
   private profilesReady = false
   private pendingCatalog?: AccountView[]
 
-  constructor(private read: (path: string, timeout: number) => Promise<UsageAccount[]>) {}
+  constructor(private read: (path: string, timeout: number) => Promise<UsageAccount[]>, readonly cursorLogin: CursorUsageAction) {}
 
   getSnapshot = () => this.snapshot
   subscribe = (listener: () => void) => {
@@ -43,9 +43,9 @@ export class HubUsage implements UsageSource {
         return { ...previous, name: account.name, computer: account.hostName ?? "This computer" }
       }
       const provider = account.providerKind ?? "codex"
-      if (provider !== "cursor") this.queued.add(account.id)
+      this.queued.add(account.id)
       return { id: account.id, name: account.name, provider, computer: account.hostName ?? "This computer",
-        accountKey: account.usageAccountKey, status: provider === "cursor" ? "dashboard" as const : "checking" as const, limits: [] }
+        accountKey: account.usageAccountKey, status: "checking" as const, limits: [] }
     })
     for (const id of this.queued) if (!profiles.has(id)) this.queued.delete(id)
     this.profiles = profiles
@@ -59,6 +59,8 @@ export class HubUsage implements UsageSource {
     this.fullPending = true
     this.flush()
   }
+
+  refreshAccount = (id: string) => { this.afterResponses(new Set([id])) }
 
   afterResponses(accounts: ReadonlySet<string>) {
     for (const id of accounts) if (!this.profilesReady || this.profiles.has(id)) this.queued.add(id)
@@ -96,7 +98,7 @@ export class HubUsage implements UsageSource {
         const visible = initial.map(account => {
           if (account.status === "ready") return { ...account, checkedAt }
           const cached = accounts.get(account.id)
-          if (account.status !== "checking" || cached?.status !== "ready" || (account.accountKey && cached.accountKey !== account.accountKey)) return account
+          if (account.status !== "checking" || (cached?.status !== "ready" && cached?.status !== "read-error" && cached?.status !== "usage-auth") || (account.accountKey && cached.accountKey !== account.accountKey)) return account
           return { ...cached, name: account.name, computer: account.computer }
         })
         accounts.clear()
@@ -106,14 +108,19 @@ export class HubUsage implements UsageSource {
       }
       await Promise.all(accountIds.map(async id => {
         try {
-          const result = await this.read(`/usage/limits?${new URLSearchParams({ accountId: id })}`, 25_000)
+          const timeout = accounts.get(id)?.provider === "cursor" ? 55_000 : 25_000
+          const result = await this.read(`/usage/limits?${new URLSearchParams({ accountId: id })}`, timeout)
           checked = true
           const account = result.find(item => item.id === id)
-          if (account) accounts.set(id, { ...account, checkedAt: Date.now() })
+          const cached = accounts.get(id)
+          if (account?.status === "read-error" && cached?.checkedAt && cached.accountKey === account.accountKey) {
+            accounts.set(id, { ...cached, status: "read-error" })
+          } else if (account) accounts.set(id, { ...account, checkedAt: account.status === "ready" ? Date.now() : undefined })
           else accounts.delete(id)
         } catch {
           const account = accounts.get(id)
-          if (account?.status === "checking") accounts.set(id, { ...account, status: "unavailable" })
+          if (account?.provider === "cursor") accounts.set(id, { ...account, status: "read-error" })
+          else if (account?.status === "checking") accounts.set(id, { ...account, status: "unavailable" })
         }
         this.publish({ accounts: [...accounts.values()] })
       }))

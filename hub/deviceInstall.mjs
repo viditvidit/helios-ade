@@ -14,7 +14,7 @@ const lock = join(root, 'install.lock')
 await mkdir(lock).catch(() => { throw new Error('Device setup is already running. If interrupted, inspect the retained install.lock before removing it.') })
 try {
   if (createHash('sha256').update(JSON.stringify(input.files)).digest('hex') !== input.release) throw new Error('Device package hash mismatch')
-  const validPath = /^(?:package\.json|(?:hub|src\/shared)\/[\w.-]+|node_modules\/diff\/(?:package\.json|LICENSE|libesm\/(?:[\w-]+\/)*[\w-]+\.js))$/
+  const validPath = /^(?:package\.json|(?:hub|src\/shared)\/[\w.-]+|node_modules\/diff\/(?:package\.json|LICENSE|libesm\/(?:[\w-]+\/)*[\w-]+\.js)|node_modules\/@cursor\/sdk\/(?:package\.json|LICENSE\.md|dist\/esm\/[\w-]+\.js(?:\.LICENSE\.txt)?)|node_modules\/zod\/(?:[\w-]+\/)*(?:[\w-]+\.js|package\.json|LICENSE))$/
   for (const path of Object.keys(input.files)) {
     if (!validPath.test(path) || path.endsWith('/.') || path.endsWith('/..')) throw new Error('Invalid package path')
   }
