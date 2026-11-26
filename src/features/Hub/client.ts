@@ -294,10 +294,10 @@ export class HubClient implements WorkspaceRunner {
     const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
     const completedAccounts = new Set<string>()
     for (const run of update.runs) {
-      // Only a poll observes all intervening runs and their delegation receipts together.
-      if (snapshot) this.runtimeCursor = Math.max(this.runtimeCursor, run.sequence)
-      else if (run.state !== "starting" && run.state !== "running") continue
       const previous = runs.get(run.id)
+      // Only the poll can insert unseen runs in admission order with their delegation receipts.
+      if (snapshot) this.runtimeCursor = Math.max(this.runtimeCursor, run.sequence)
+      else if (!previous || (run.state !== "starting" && run.state !== "running")) continue
       if (previous && previous.sequence >= run.sequence) continue
       runs.set(run.id, run)
       if (run.state === "completed" && previous?.state !== "completed" && run.turn.providerKind !== "cursor") {
@@ -360,8 +360,8 @@ export class HubClient implements WorkspaceRunner {
     const reasoningEffort = resolveReasoningEffort(model, request.reasoningEffort)
     const serviceTier = model?.supportsFast && request.fast !== undefined ? request.fast ? "priority" : "default" : undefined
     const input = { id: request.turnId, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
-    const view = await this.api<RuntimeView>("/runs", input)
-    this.applyRuntime({ runs: view.runs })
+    await this.api("/runs", input)
+    void this.refreshRuntime()
     return new Promise<void>((resolve, reject) => {
       let lastSequence: number | undefined
       const receive = (runs: RunView[]) => {
