@@ -24,9 +24,23 @@ function canSteerInto(row: Queued, run?: StoredRun) {
 
 export class AdmissionBusyError extends Error {}
 
+function needsHold(run: StoredRun | undefined) {
+  return !run || run.stopRequested || run.state === "uncertain" || (!activeRun(run.state) && run.state !== "completed")
+}
+
 export class QueuedRuns {
   private store: Store
-  constructor(store: Store) { this.store = store }
+  private responseRoots: (threadId: string) => Map<string, string>
+  constructor(store: Store, responseRoots: (threadId: string) => Map<string, string>) {
+    this.store = store
+    this.responseRoots = responseRoots
+  }
+
+  private responseRunIds(threadId: string, runId: string) {
+    const roots = this.responseRoots(threadId)
+    const origin = roots.get(runId) ?? runId
+    return [...roots].filter(([, root]) => root === origin).map(([id]) => id)
+  }
 
   private rows(): Queued[] {
     return this.store.db.prepare("SELECT * FROM orchestration_queue WHERE state IN ('waiting','ready','held') ORDER BY sequence").all().map(row => {
@@ -69,9 +83,8 @@ export class QueuedRuns {
         if (Number(count?.count) >= 10) throw new Error("This chat already has ten queued follow-ups")
         const last = db.prepare("SELECT id,state FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held') ORDER BY sequence DESC LIMIT 1").get(previous.threadId)
         // A delegated continuation may already have started since the composer last refreshed.
-        const predecessor = last ?? db.prepare("SELECT id FROM runs WHERE thread_id=? ORDER BY ordinal DESC LIMIT 1").get(previous.threadId)
-        const after = String(predecessor?.id ?? previous.id)
-        const held = previous.stopRequested || last?.state === "held"
+        const after = String(last?.id ?? this.responseRunIds(previous.threadId, previous.id).at(-1) ?? previous.id)
+        const held = needsHold(previous) || last?.state === "held"
         if (previous.turn.implementationPlanId) request.agentMode = previous.agentMode
         db.prepare("INSERT INTO orchestration_queue(id,thread_id,after_run_id,request,state,reason) VALUES (?,?,?,?,?,?)")
           .run(id, previous.threadId, after, encode(), held ? "held" : "waiting", held ? "Previous work is on hold." : null)
@@ -127,8 +140,8 @@ export class QueuedRuns {
     if (run.turn.continuationOf && !run.request.resumeOf) {
       // The continuation completes the pending request. Keep queued successors behind its actual outcome.
       this.store.db.prepare(`UPDATE orchestration_queue SET after_run_id=?,state='waiting'
-        WHERE thread_id=? AND state IN ('waiting','ready') AND after_run_id IN (SELECT id FROM runs WHERE thread_id=?)`)
-        .run(run.id, run.threadId, run.threadId)
+        WHERE thread_id=? AND state IN ('waiting','ready') AND after_run_id IN (SELECT value FROM json_each(?))`)
+        .run(run.id, run.threadId, JSON.stringify(this.responseRunIds(run.threadId, run.turn.continuationOf)))
     }
     const row = this.rows().find(row => row.id === run.id)
     if (!row) return
@@ -142,7 +155,8 @@ export class QueuedRuns {
       if (row.state === "held") continue
       const previous = runs.get(row.afterRunId)
       if (row.state === "waiting" && !previous && rows.some(item => item.id === row.afterRunId)) continue
-      if ((row.state === "waiting" && !previous) || previous?.state === "uncertain" || (row.state === "waiting" && previous && (previous.stopRequested || (!activeRun(previous.state) && previous.state !== "completed")))) {
+      const origin = row.originRunId ? runs.get(row.originRunId) : previous
+      if (previous?.state === "uncertain" || origin?.state === "uncertain" || (row.state === "waiting" && (needsHold(previous) || needsHold(origin)))) {
         this.transaction(() => this.set(row, "held", "The previous turn did not complete."))
         continue
       }

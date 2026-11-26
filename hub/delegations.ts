@@ -23,6 +23,8 @@ type Delegation = DelegationView & {
 
 const continuationPrompt = "Continue the original request, including the user's steering, using the delegated result. Carry out the remaining work within that scope before giving the final answer. For a request to compare checkouts, report what matches and what differs without changing them."
 
+const resultReceipt = (task: Delegation) => createHash("sha256").update(JSON.stringify([task.parentRunId, task.id, task.result])).digest("hex")
+
 export class Delegations {
   private ticking = false
   private store: Store
@@ -47,6 +49,7 @@ export class Delegations {
       return task?.state === "preparing" || task?.state === "uncertain" ? task.state : undefined
     }
     runtime.context.delegatedParent = id => this.child(id)?.parentThreadId
+    runtime.delegationTasks = threadId => this.rows(threadId)
     runtime.delegationEvidence = id => this.rows().find(task => task.parent.id === id)?.result
     runtime.delegationBarrier = (threadId, afterRunId) => {
       const tasks = this.rows(threadId)
@@ -99,17 +102,26 @@ export class Delegations {
     return { ...view, prompt: target.prompt }
   }
 
-  private deliverResult(task: Delegation) {
-    if (task.continuation === "ready" && !task.inlineResult) {
-      task.inlineResult = true
+  private resultForCaller(task: Delegation) {
+    return { ...this.view(task), resultReceipt: resultReceipt(task) }
+  }
+
+  private confirmInlineResult(task: Delegation) {
+    if (task.continuation !== "ready" || task.result === undefined || task.resumeApproved) return task.inlineResult
+    const receipt = resultReceipt(task)
+    // The originating runtime records the MCP reply after it crosses the local or device bridge.
+    const received = this.runtime.recordedRun(task.parentRunId)?.turn.parts.some(part => part.type === "tool" &&
+      (part.status === "completed" || part.status === "failed") && part.output.includes(receipt)) ?? false
+    if (Boolean(task.inlineResult) !== received) {
+      task.inlineResult = received ? true : undefined
       this.save(task)
     }
-    return this.view(task)
+    return received
   }
 
   list(threadId?: string, observingRunId?: string) {
     return this.rows(threadId).filter(task => this.store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(task.parentThreadId))
-      .map(task => task.parentRunId === observingRunId && task.result !== undefined ? this.deliverResult(task) : this.view(task))
+      .map(task => task.parentRunId === observingRunId && task.result !== undefined ? this.resultForCaller(task) : this.view(task))
   }
 
   tool(input: DelegationInput, callerId: string) {
@@ -121,7 +133,7 @@ export class Delegations {
     const task = this.receipt(id)
     if (!task || task.parentRunId !== callerId) throw new Error("Choose a task delegated by this turn")
     const parent = this.runtime.recordedRun(callerId)!
-    if (task.result !== undefined) return this.deliverResult(task)
+    if (task.result !== undefined) return this.resultForCaller(task)
     const child = this.runtime.recordedRun(task.target.id)
     const sameComputer = task.computerId === (parent.hostId ?? "local")
     const roots = parent.workspaceRoots ?? [task.parentDirectory]
@@ -142,7 +154,7 @@ export class Delegations {
       if (!task) throw new Error("Choose a completed task or an explicitly resumed task from this chat on its recorded route")
       return task
     }
-    const received = tasks.filter(task => task.parent.id === parentRunId || task.parentRunId === parentRunId && task.inlineResult)
+    const received = tasks.filter(task => task.parent.id === parentRunId || task.parentRunId === parentRunId && this.confirmInlineResult(task))
     if (new Set(received.map(task => task.child.id)).size > 1) {
       throw new Error("Several delegated chats returned results. Set continueTaskId to the receipt to continue, or null for an independent chat.")
     }
@@ -270,6 +282,7 @@ export class Delegations {
 
   private continueParent(task: Delegation) {
     const parent = this.runtime.recordedRun(task.parentRunId)
+    this.confirmInlineResult(task)
     if (parent && ["running", "starting"].includes(parent.state)) return
     if (task.inlineResult && parent?.state === "completed" && !parent.stopRequested && !task.resumeApproved) {
       task.continuation = "sent"
