@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { CheckmarkCircle02Icon, File01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { parsePatch } from "diff"
@@ -69,6 +69,7 @@ function GitHubPatch({ file, available, moving, onComment, ask, canAsk }: {
 }
 
 type FileActions = {
+  discussion: (path: string) => ReactNode
   available: boolean; moving: boolean; onComment: (line: GitHubDiffLine, body: string) => void
   markViewed: (file: GitHubFile) => Promise<unknown>; ask: (line: GitHubDiffLine) => void; canAsk: boolean; viewedSupported: boolean
 }
@@ -117,11 +118,12 @@ export function GitHubFileBrowser({ files, actions, revision }: { files: GitHubF
       </header>
       <GitHubPatch key={`${revision}:${file.path}`} file={file} available={actions?.available ?? false} moving={actions?.moving ?? false}
         onComment={(line, body) => actions?.onComment(line, body)} ask={line => actions?.ask(line)} canAsk={actions?.canAsk ?? false} />
+      {actions?.discussion(file.path)}
     </section>
   </div>
 }
 
-export function GitHubFiles({ gateway, target, scope, detail, available, moving, revision, onComment, markViewed, ask, canAsk }: {
+export function GitHubFiles({ gateway, target, scope, detail, available, moving, revision, onComment, markViewed, ask, canAsk, discussion }: {
   gateway: GitHubGateway; target: GitHubTarget; scope: GitHubScope; detail: GitHubDetail; revision: number
 } & Omit<FileActions, "viewedSupported">) {
   const pull = detail.pull!
@@ -137,6 +139,6 @@ export function GitHubFiles({ gateway, target, scope, detail, available, moving,
     <GitHubErrorMessage>{files.issue?.message}</GitHubErrorMessage>
     {files.loading && <p role="status" className="text-sm text-muted-foreground">Loading changed files…</p>}
     {files.value && <GitHubFileBrowser key={page} files={items} revision={`${pull.head}:${pull.base}`}
-      actions={{ available: available && !files.issue && !files.refreshing, moving, onComment, markViewed, ask, canAsk, viewedSupported: pull.viewedSupported }} />}
+      actions={{ discussion, available: available && !files.issue && !files.refreshing, moving, onComment, markViewed, ask, canAsk, viewedSupported: pull.viewedSupported }} />}
   </div>
 }
