@@ -106,6 +106,26 @@ const activityEntry = (entry: RemoteActivity, prefix: "event" | "comment" | "rev
   replyTo: entry.in_reply_to_id, reviewId: entry.pull_request_review_id, originalLine: entry.original_line, url: entry.html_url, path: entry.path, line: entry.line,
 })
 
+// The recent activity page can include a reply whose opening comment is on an older page.
+async function includeThreadRoots(connection: GitHubConnection, comments: RemoteActivity[]) {
+  const present = new Set(comments.map(comment => comment.id))
+  const missing = new Map<number, string>()
+  for (const comment of comments) {
+    if (comment.node_id && comment.in_reply_to_id && !present.has(comment.in_reply_to_id)) missing.set(comment.in_reply_to_id, comment.node_id)
+  }
+  if (!missing.size) return comments
+  const rootsByReply = new Map([...missing].map(([root, reply]) => [reply, root]))
+  const result = await connection.graph<{ nodes: ({ id: string; replyTo?: RemoteActivity | null } | null)[] }>(
+    `query ReviewParents($ids: [ID!]!) { nodes(ids: $ids) { id ... on PullRequestReviewComment {
+      replyTo { node_id: id body user: author { login } created_at: createdAt html_url: url path line original_line: originalLine }
+    } } }`, { ids: [...missing.values()] }
+  ).catch(() => undefined)
+  return [...comments, ...(result?.nodes ?? []).flatMap(node => {
+    const id = node && rootsByReply.get(node.id)
+    return node?.replyTo && id ? [{ ...node.replyTo, id }] : []
+  })]
+}
+
 const viewedFields = `query PullFileViews($owner: String!, $repo: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $repo) { pullRequest(number: $number) { id files(first: 100, after: $after) {
     nodes { path viewerViewedState } pageInfo { hasNextPage endCursor }
@@ -140,7 +160,7 @@ export async function githubDetail(connection: GitHubConnection, repo: RemoteRep
     recent<RemoteActivity>(connection, `${issuePath}/timeline`),
     kind === "issue" ? connection.get<Label[]>(`${endpoint}/labels?per_page=100`) : [],
     kind === "pull" ? recent<RemoteActivity>(connection, `${pullPath}/reviews`) : [],
-    kind === "pull" ? recent<RemoteActivity>(connection, `${pullPath}/comments`) : [],
+    kind === "pull" ? recent<RemoteActivity>(connection, `${pullPath}/comments`).then(rows => includeThreadRoots(connection, rows)) : [],
     kind === "pull" ? pullOptions(connection, name, number).catch(() => undefined) : undefined,
   ])
   const linked = new Map<string, GitHubRow>()

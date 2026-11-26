@@ -26,6 +26,12 @@ Opening a pull request starts loading its checks, changed-file patches, commit l
 
 Select **Merge…**, choose an enabled method, and confirm the displayed commit and target branch. If the head changed, Helios reloads the PR for review. Branches with a merge queue link to the PR on GitHub. If GitHub failed to confirm a write, refresh and inspect the item before clearing its receipt. If Git worktree preparation was interrupted, retry the send to recover a verified checkout or inspect and reconcile the operation in **Settings → Devices**. **Settings → Git** sets the defaults for using a worktree, creating draft PRs, and selecting a merge method.
 
+### Reply and edit
+
+In **Summary → Activity** and **Changes → Files**, each file discussion shows its path and line once. Replies share the original finding’s card. Select the quoted excerpt beneath a reply’s author to jump to the comment it answers. Choose **Reply to thread** below the discussion to respond. Replying to a general comment or review summary opens a conversation comment with an editable link back to the original. **Post reply** publishes the draft.
+
+Use **Edit** beside the PR summary or issue description to change its title and Markdown. Comments and submitted review summaries have an **Edit** action when GitHub grants the selected account permission. **Save changes** updates the original. If the text has changed since you opened it, Helios keeps your draft and asks you to reopen the latest version. For SSH work, update the owning device runtime in **Settings → Updates**.
+
 ## Watch a pull request
 
 From a saved chat that has run on the PR’s checkout, choose **Actions → Watch PR**. Select events and enter the prompt to run. Check the displayed computer, checkout, model, and permissions. The hub checks the PR about every two minutes while running. New events wake the saved chat, and pending events wait for its checkout and an available run slot. The control shows connection and admission issues. Choose **Stop watching** to remove the watch.

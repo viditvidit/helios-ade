@@ -146,6 +146,7 @@ export function GitHubPullReview({ gateway, target, scope, detail, anchor, send,
           </nav>
           {visited.includes("commits") && <div hidden={tab !== "commits"}><GitHubCommits initialSha={anchor?.match(/^\/commits\/([a-f0-9]{7,40})(?:#|$)/i)?.[1].toLowerCase()} gateway={gateway} target={target} scope={scope} detail={detail} revision={revision} /></div>}
           {visited.includes("files") && <div hidden={tab !== "files"}><GitHubFiles gateway={gateway} target={target} scope={scope} detail={detail} revision={revision} available={!disabled && !review.stale && detail.state === "open"}
+              discussion={file => <GitHubActivity key={file} file={file} detail={detail} send={send} disabled={disabled} />}
               moving={review.moving !== undefined} onComment={(line, body) => { review.comment(line, body); setReviewOpen(true) }} ask={askLine} canAsk
               markViewed={file => send({ kind: "viewed", number: detail.number, path: file.path, viewed: file.viewed !== "VIEWED", head: pull.head, base: pull.base })} /></div>}
         </div>
