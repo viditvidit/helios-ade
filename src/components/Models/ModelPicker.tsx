@@ -25,7 +25,7 @@ type Props = {
   usage?: UsageSource
   models: readonly Model[]
   model?: string
-  disabled: boolean
+  disabled?: boolean
   choose: (model?: string) => void
   label?: string
   inline?: boolean

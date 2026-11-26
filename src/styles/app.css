@@ -7,6 +7,13 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@utility transcript-fade {
+  /* The tile varies alpha across neighboring pixels to soften visible bands. */
+  mask-image: url("../assets/transcript-fade.png");
+  mask-repeat: repeat-x;
+  mask-size: 32px 100%;
+}
+
 :root {
   --titlebar-height: 44px;
   --header-height: 38px;
@@ -82,7 +89,7 @@ body,
   overscroll-behavior: none;
 }
 
-body {
+:is(nav, button, [role="toolbar"], [role="tablist"], [data-tauri-drag-region]) {
   -webkit-user-select: none;
   user-select: none;
 }

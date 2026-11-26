@@ -7,6 +7,7 @@ import { Acp, record, records, string } from "./acp.ts"
 import type { AcpMessage } from "./acp.ts"
 import { antigravityEnvironment, antigravityQuestion, antigravityResume, antigravitySteering, antigravityToolTitle } from "./acpAntigravity.ts"
 import { cursorApproval, cursorItem } from "./acpCursor.ts"
+import { acpToolFields } from "./acpToolAction.ts"
 import type { AcpApproval } from "./acp.ts"
 import type { AccountView, AgentCommand, NativeItem, ProviderCapabilities } from "../src/shared/runtime.ts"
 
@@ -234,10 +235,11 @@ export function acpApproval(message: AcpMessage, cursor: boolean): AcpApproval |
   }
 }
 
-export function acpItem(message: AcpMessage, previous: NativeItem | undefined, cursor: boolean): NativeItem | undefined {
+export function acpItem(message: AcpMessage, items: NativeItem[], cursor: boolean): NativeItem | undefined {
   const params = record(message.params)
   if (message.method !== "session/update") return cursor ? cursorItem(message.method, params) : undefined
   const update = record(params.update)
+  const previous = items.at(-1)
   const text = string(record(update.content).text)
   if (text !== undefined && update.sessionUpdate === "agent_message_chunk") {
     return { id: previous?.type === "agentMessage" ? previous.id : "", type: "agentMessage", text: (previous?.type === "agentMessage" ? previous.text ?? "" : "") + text }
@@ -246,15 +248,13 @@ export function acpItem(message: AcpMessage, previous: NativeItem | undefined, c
     return { id: previous?.type === "reasoning" ? previous.id : "", type: "reasoning", summary: [(previous?.type === "reasoning" ? previous.summary?.[0] ?? "" : "") + text] }
   }
   if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string") {
-    const editedPaths = records(update.content).flatMap(part => part.type === "diff" && typeof part.path === "string" ? [part.path] : [])
-    if (!editedPaths.length && update.kind === "edit") {
-      for (const location of records(update.locations)) if (typeof location.path === "string") editedPaths.push(location.path)
-    }
+    const prior = items.find(item => item.id === update.toolCallId)
     return {
       id: update.toolCallId, type: "mcpToolCall",
       ...(!cursor && update.kind === "execute" ? { backgroundWork: record(update.rawInput).IsDaemon !== true } : {}),
-      ...(editedPaths.length ? { editedPaths } : {}),
-      tool: cursor ? string(update.title) : antigravityToolTitle(update), status: string(update.status),
+      ...acpToolFields(update, prior),
+      tool: (cursor ? string(update.title) : antigravityToolTitle(update)) || string(update.name),
+      status: string(update.status) ?? (update.sessionUpdate === "tool_call" && !prior ? "pending" : undefined),
       ...(update.content !== undefined || update.rawOutput !== undefined ? { aggregatedOutput: JSON.stringify(update.content ?? update.rawOutput).slice(0, 32_000) } : {}),
     }
   }

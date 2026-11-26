@@ -1,7 +1,7 @@
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { TitleBar } from "@/components/TitleBar"
 import {
-  ArrowRight01Icon, MessageMultiple01Icon, SidebarLeftIcon, SidebarRightIcon,
+  ArrowRight01Icon, MessageMultiple01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
 import type { Ref } from "react"
 import { DropdownMenu } from "radix-ui"
@@ -10,7 +10,7 @@ import type { WorkingTree } from "@/features/Workbench"
 import { TitlebarBrand } from "@/components/Brand/HeliosMark"
 import { IconButton } from "@/components/IconButton"
 import { FadingText } from "@/components/FadingText"
-import { projectName } from "@/features/Sessions"
+import { projectName, SessionTime } from "@/features/Sessions"
 import type { Project, Session } from "@/features/Sessions"
 
 type TitlebarProps = {
@@ -24,13 +24,14 @@ type TitlebarProps = {
   nativeOverlay: boolean
   sidePane: boolean
   sideChats: Session[]
+  visibleSideChatId?: string
   openSideChat: (id: string) => void
   toggleSidebar: () => void
   toggleSidePane: () => void
   sidePaneToggleRef: Ref<HTMLButtonElement>
 }
 
-export function Titlebar({ newSession, project, session, trees, processing, loading, sidebar, nativeOverlay, sidePane, sideChats, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef }: TitlebarProps) {
+export function Titlebar({ newSession, project, session, trees, processing, loading, sidebar, nativeOverlay, sidePane, sideChats, visibleSideChatId, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef }: TitlebarProps) {
   const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
   const title = chat?.title ?? (session ? "New session" : project ? "Sessions" : "Workspace")
 
@@ -53,11 +54,15 @@ export function Titlebar({ newSession, project, session, trees, processing, load
           <IconButton className="shrink-0 rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" label="Side chats" title="Side chats"><Icon icon={MessageMultiple01Icon} /></IconButton>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
-          <WorkspaceMenu align="end" sideOffset={5}>
+          <WorkspaceMenu align="end" sideOffset={5} className="border-border/30">
             <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Side chats</DropdownMenu.Label>
-            {sideChats.map(chat => <DropdownMenu.Item key={chat.id} onSelect={() => openSideChat(chat.id)}>
-              <span className="truncate" title={chat.title}>{chat.title}</span>
-            </DropdownMenu.Item>)}
+            <DropdownMenu.RadioGroup value={visibleSideChatId ?? ""} onValueChange={openSideChat}>
+              {sideChats.map(chat => <DropdownMenu.RadioItem key={chat.id} value={chat.id} textValue={chat.title}>
+                <span className="min-w-0 flex-1 truncate" title={chat.title}>{chat.title}</span>
+                <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
+                <SessionTime timestamp={chat.updatedAt ?? chat.turns.at(-1)?.startedAt} />
+              </DropdownMenu.RadioItem>)}
+            </DropdownMenu.RadioGroup>
           </WorkspaceMenu>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>}

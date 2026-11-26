@@ -5,7 +5,7 @@ import { createRequire } from "node:module"
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import { Codex, CodexRequestError, CODEX_VERSION, codexAtLeast } from "./codex.ts"
 import { codexBinary } from "./detection.ts"
-import { projectRelativePath } from "../src/shared/projectReference.ts"
+import { containsDirectory, overlappingDirectories, projectRelativePath } from "../src/shared/projectReference.ts"
 import type { Store } from "./store.ts"
 import type { Runtime } from "./runtime.ts"
 
@@ -14,8 +14,7 @@ export type CommandResult = { state: "completed"; exitCode: number; stdout: stri
   { state: "failed" | "cancelled" | "uncertain"; error: string }
 
 export const projectCommandId = (id: unknown): id is string => typeof id === "string" && /^project-[a-f0-9]{64}$/.test(id)
-export const containsDirectory = (root: string, folder: string) => root === folder || folder.startsWith(root.endsWith("/") ? root : root + "/")
-export const overlappingDirectories = (one: string, other: string) => containsDirectory(one, other) || containsDirectory(other, one)
+export { containsDirectory, overlappingDirectories }
 export const validCommand = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.length <= 128 &&
   value.every(arg => typeof arg === "string" && arg.length <= 12_000 && !arg.includes("\0")) &&
   Boolean(value[0]) && JSON.stringify(value).length <= 14_000

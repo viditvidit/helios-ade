@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { constants } from 'node:fs'
 const execute = promisify(execFile)
+class UnconfirmedPush extends Error {}
 const input = JSON.parse(Buffer.from(process.argv[2] ?? process.argv[1], 'base64').toString('utf8'))
 const localGit = process.argv[3] === '--local-git'
 const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,maxBuffer:8*1024*1024,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',LC_ALL:'C'}})).stdout
@@ -219,7 +220,17 @@ async function main() {
       const configured=(await git(['config','--get',`branch.${name}.remote`]).catch(()=>'' )).trim(),remote=remotes.includes(configured)?configured:remotes.includes('origin')?'origin':remotes.length===1?remotes[0]:null
       if(!remote)throw Error('Configure a Git remote before pushing')
       const merge=(await git(['config','--get',`branch.${name}.merge`]).catch(()=>'' )).trim(),destination=remote===configured&&merge.startsWith('refs/heads/')?merge:branch
-      await git(['check-ref-format',destination]);args=['-c',`remote.${remote}.mirror=false`,'push','--no-force','--no-follow-tags','--no-recurse-submodules','--set-upstream','--',remote,`${branch}:${destination}`]
+      await git(['check-ref-format',destination])
+      const refspec = `${branch}:${destination}`
+      const destinations = (await git(['remote','get-url','--push','--all',remote])).trimEnd().split('\n').length
+      try {
+        await git(['-c',`remote.${remote}.mirror=false`,'push','--porcelain','--no-force','--no-follow-tags','--no-recurse-submodules','--set-upstream','--',remote,refspec])
+      } catch (error) {
+        const reports = (error.stdout ?? '').split('\n').map(line => line.split('\t')).filter(([,ref]) => ref === refspec)
+        if (reports.length === destinations && reports.every(([flag,,summary]) => flag === '!' && /^\[(?:remote )?rejected\](?:\s|$)/.test(summary))) throw error
+        throw new UnconfirmedPush(`Git did not confirm the push of ${destination} to ${remote}. Inspect the remote branch before reconciling in Settings → Devices.\n${error.stderr?.trim() || error.message}`)
+      }
+      return null
     }
     else if(['switchBranch','createBranch','renameBranch','deleteBranch'].includes(a.kind)){
       const name=a.name;if(typeof name!=='string'||name.startsWith('-'))throw Error('Enter a valid branch name')
@@ -247,6 +258,8 @@ async function main() {
   throw Error('Unsupported remote workspace operation')
 }
 try {console.log(JSON.stringify({result:await main()}))}catch(error){
-  console.log(JSON.stringify({error:localGit ? error.stderr?.trim() || error.message : error.message}))
-  if (!localGit || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') process.exitCode=1
+  const gitAction = input.command === 'project_git_action'
+  console.log(JSON.stringify({error:gitAction ? error.stderr?.trim() || error.message : error.message, uncertain:error instanceof UnconfirmedPush || undefined}))
+  // A normal Git rejection is a finished action. An interrupted helper cannot attest to the outcome.
+  if (!gitAction || error.killed || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') process.exitCode=1
 }

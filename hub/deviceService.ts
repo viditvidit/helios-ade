@@ -6,7 +6,7 @@ import type { Store } from './store.ts'
 import type { SteerRequest } from '../src/shared/runtime.ts'
 import type { Runtime } from './runtime.ts'
 import type { DeviceRun, DevicePoll } from '../src/shared/devices.ts'
-import { clean, git, prepareWorkspace } from './gitWorktree.ts'
+import { git, prepareWorkspace, WorktreePreparationRejected } from './gitWorktree.ts'
 import { importChatAttachments } from './chatAttachments.ts'
 
 export class DeviceService {
@@ -138,7 +138,14 @@ export class DeviceService {
     const readFolder = input.command === 'verify' || input.command === 'listFolders'
     const path = readFolder && typeof input.directory === 'string' && input.directory.startsWith('~/') ? join(homedir(), input.directory.slice(2)) : input.directory
     if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) throw new Error('Use an absolute device workspace path')
-    const directory = await realpath(path)
+    // Reconciliation uses the registered, canonical checkout recorded with the request.
+    const directory = input.command === 'reconcile' ? path : await realpath(path).catch(error => {
+      if (input.command === 'prepare' && input.id && !this.locks.has(path) &&
+        !this.store.db.prepare('SELECT 1 FROM device_operations WHERE id=?').get(input.id)) {
+        throw new WorktreePreparationRejected(error instanceof Error ? error.message : String(error))
+      }
+      throw error
+    })
     if (input.command === 'verify') {
       if (!(await stat(directory)).isDirectory()) throw new Error('Choose an existing directory')
       return { directory }
@@ -158,9 +165,13 @@ export class DeviceService {
     try { return await this.operate(input, directory) } finally { this.locks.delete(directory) }
   }
   private async operate(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean }, directory: string): Promise<unknown> {
-    if (input.command === 'reconcile' && typeof input.id === 'string') {
-      if (this.runtime.workspaceActive(directory)) throw new Error('Resolve active device work first')
-      this.store.db.prepare("UPDATE device_operations SET result=? WHERE id=? AND directory=? AND result IS NULL").run(JSON.stringify({ inspected: true }), input.id, directory)
+    if (input.command === 'reconcile' && typeof input.id === 'string' && /^[\w-]{1,120}$/.test(input.id)) {
+      const prior = this.store.db.prepare('SELECT directory FROM device_operations WHERE id=?').get(input.id)
+      if (prior && prior.directory !== directory) throw new Error('The recorded checkout differs from the requested checkout')
+      if (this.runtime.workspaceActive(directory, false, 'local')) throw new Error('Resolve active device work first')
+      // Keep a receipt even when the original prepare request never arrived.
+      this.store.db.prepare(`INSERT INTO device_operations VALUES (?,?,'',?) ON CONFLICT(id)
+        DO UPDATE SET result=excluded.result WHERE device_operations.result IS NULL`).run(input.id, directory, JSON.stringify({ inspected: true }))
       return { inspected: true }
     }
     if (input.command === 'context') return { directory, head: (await git(directory, ['rev-parse', 'HEAD'])).trim(), status: await git(directory, ['status', '--short']) }
@@ -168,15 +179,17 @@ export class DeviceService {
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')
     const old = this.store.db.prepare('SELECT digest,result FROM device_operations WHERE id=?').get(input.id!)
     if (old) {
+      const saved = old.result ? JSON.parse(String(old.result)) : undefined
+      if (saved?.inspected === true) throw new WorktreePreparationRejected('This worktree operation was reconciled. It will not be repeated.')
       if (old.digest !== digest) throw new Error('Workspace command identity reused')
       if (!old.result) throw new Error('Workspace outcome uncertain. Inspect the retained workspace; the operation was not repeated.')
-      return JSON.parse(String(old.result))
+      return saved
     }
-    if (this.runtime.workspaceActive(directory) || this.store.db.prepare('SELECT 1 FROM device_operations WHERE directory=? AND result IS NULL').get(directory)) throw new Error('Resolve active or uncertain device workspace work before continuing')
-    await clean(directory)
-    if (!/^[\w-]{1,120}$/.test(input.workerId ?? '')) throw new Error('Invalid worker')
-    this.store.db.prepare('INSERT INTO device_operations VALUES (?,?,?,NULL)').run(input.id!, directory, digest)
-    const result = await prepareWorkspace(directory, join(this.directory, 'contributors'), input.workerId!, input.worktreeBranch === true)
+    if (this.runtime.workspaceActive(directory, false, 'local') || this.store.db.prepare('SELECT 1 FROM device_operations WHERE directory=? AND result IS NULL').get(directory)) throw new WorktreePreparationRejected('Resolve active or uncertain device workspace work before continuing')
+    if (!/^[\w-]{1,120}$/.test(input.workerId ?? '')) throw new WorktreePreparationRejected('Invalid worker')
+    const result = await prepareWorkspace(directory, join(this.directory, 'contributors'), input.workerId!, input.worktreeBranch === true, () => {
+      this.store.db.prepare('INSERT INTO device_operations VALUES (?,?,?,NULL)').run(input.id!, directory, digest)
+    })
     this.store.db.prepare('UPDATE device_operations SET result=? WHERE id=?').run(JSON.stringify(result), input.id!)
     return result
   }

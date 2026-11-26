@@ -1,14 +1,16 @@
 export const delegateTool = {
   name: "helios_delegate_task",
-  description: "Start a linked chat for a bounded task only when the user asks for another agent. Use plan for a read-only review. The tool can return a result in this turn if the child can run alongside it. Use that result to finish the original request. If only a receipt is ready, finish independent work and leave the final answer for the Helios continuation. If the named target is unavailable, report its reason and keep its assigned work pending.",
+  description: "Delegate a bounded task only when the user asks for another agent. Use plan for a read-only review. Keep working on the original request and its steering. After independent work, use helios_delegation_status with waitForTaskId to collect an outstanding result. Send related follow-ups to the existing child chat using continueTaskId. If the named target is unavailable, report its reason and keep its assigned work pending.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["id", "prompt"],
     properties: {
       id: { type: "string", description: "Stable request ID for retries" },
+      continueTaskId: { type: ["string", "null"], description: "Receipt ID of the completed or explicitly resumed task to continue in its original chat. Use a fresh id for this follow-up. When handling a returned result, its matching chat is the default. Pass null for an independent chat." },
       prompt: { type: "string" },
       computerId: { type: "string", description: "Mapped computer ID (the ID in @device:<id> when the user names the target). Defaults to the current computer." },
       projectFolder: { type: "string", description: "Exact registered directory on the target computer" },
       modelId: { type: "string", description: "Account-qualified model ID on the target computer; defaults to the current model" },
+      reasoningEffort: { type: "string", description: "Pass the requested reasoning effort here using a supported value from the target model." },
       mode: { enum: ["plan", "build"], description: "Use plan for a read-only task on a supported agent" },
       worktree: { type: "boolean", description: "Use a dedicated Git worktree when requested" },
     },
@@ -17,9 +19,9 @@ export const delegateTool = {
 
 export const delegationStatusTool = {
   name: "helios_delegation_status",
-  description: "Read this chat’s delegations and available targets. No agent is launched. Do not poll in a loop.",
+  description: "Read this chat’s delegations and available targets. Supply waitForTaskId to wait for a result from this turn. Repeat a timed-out wait while waitForResult is true. If it is false and the task is pending, finish independent work and yield with a brief waiting update. Give the final answer once you have handled the delegated result.",
   annotations: { readOnlyHint: true },
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  inputSchema: { type: "object", properties: { waitForTaskId: { type: "string", description: "The id returned by helios_delegate_task" } }, additionalProperties: false },
 }
 
 const projectTarget = {

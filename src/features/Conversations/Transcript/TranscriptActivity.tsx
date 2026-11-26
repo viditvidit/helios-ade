@@ -9,12 +9,13 @@ export function ActivityStatus({ children }: { children: ReactNode }) {
   return <div className={rowClass}>{children}</div>
 }
 
-export function ActivityRow({ label, trailing, ...props }: Omit<ComponentProps<typeof Button>, "children" | "variant"> & {
-  label: string
+export function ActivityRow({ label, leading, trailing, ...props }: Omit<ComponentProps<typeof Button>, "children" | "variant"> & {
+  label: ReactNode
+  leading?: ReactNode
   trailing?: ReactNode
 }) {
-  return <Button type="button" variant="ghost" className={`${rowClass} w-full hover:bg-transparent hover:text-foreground focus-visible:bg-transparent focus-visible:text-foreground data-[state=open]:bg-transparent data-[state=open]:text-foreground`} {...props}>
-    <Icon icon={ArrowRight01Icon} className="group-data-[state=open]/button:rotate-90" />
+  return <Button type="button" variant="ghost" className={`${rowClass} w-full min-w-0 max-w-full hover:bg-transparent hover:text-foreground focus-visible:bg-transparent focus-visible:text-foreground aria-expanded:bg-transparent data-[state=open]:bg-transparent data-[state=open]:text-foreground`} {...props}>
+    {leading ?? <Icon icon={ArrowRight01Icon} className="group-data-[state=open]/button:rotate-90" />}
     <span className="min-w-0 flex-1 truncate text-left group-focus-visible/button:underline group-focus-visible/button:underline-offset-[3px]">{label}</span>
     {trailing}
   </Button>

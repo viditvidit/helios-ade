@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import type { Store } from './store.ts'
 import type { Hosts } from './hosts.ts'
 import { hubServiceFiles } from './remotePackage.ts'
+import { WorktreePreparationRejected } from './gitWorktree.ts'
 import { quote, remoteRuntime } from './remoteRuntime.ts'
 import { DEVICE_PROTOCOL, accountDevice, deviceAccount, isTerminalUpdateBlocker } from '../src/shared/devices.ts'
 import type { DeviceCatalog, DeviceConnection, DeviceHealth, OpenDeviceTerminal } from '../src/shared/devices.ts'
@@ -76,8 +77,9 @@ export class Devices {
       const response = await fetch(`http://127.0.0.1:${port}${path}`, { method: input === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${device.token}`, 'Content-Type': 'application/json' }, ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(timeout) })
         .catch(cause => { throw new Error('Could not reach the Helios runtime through SSH.', { cause }) })
       if (response.headers.get('X-Helios-Device') !== device.deviceId) throw new Error('Device identity changed; restore its original data before continuing')
-      const data = await response.json() as T & { error?: string }
+      const data = await response.json() as T & { error?: string; code?: string }
       responded = true
+      if (!response.ok && data.code === 'worktree_preparation_rejected') throw new WorktreePreparationRejected(data.error)
       if (!response.ok) throw new Error(data.error ?? 'Device request failed')
       if (device.status !== "connected") this.save({ ...this.connection(hostId), status: "connected", error: undefined })
       return data
