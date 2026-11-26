@@ -185,19 +185,15 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     {visibleSideChats.length > 0 && <section aria-label="Side chats">
       <h2 className="mb-1 px-2 text-[length:12px] text-muted-foreground">Side chats</h2>
       <ul>
-        {visibleSideChats.map(chat => <li key={chat.id} className="group/side-chat flex items-center">
+        {visibleSideChats.map(chat => <li key={chat.id} className="group/side-chat flex min-w-0 items-center rounded-lg hover:bg-muted has-[[data-thread-menu-open]]:bg-muted">
           <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
             onAction={(action, trigger) => { if (action === "rename" || action === "delete") sideChatAction(chat.id, action, trigger) }}>
-          <Button className="min-w-0 flex-1 justify-between font-normal" variant="ghost" size="sm" title={chat.title}
+          <Button className="w-full min-w-0 flex-1 justify-start gap-3 px-[9px] font-normal hover:bg-transparent" variant="ghost" size="sm" title={chat.title}
             onClick={() => open({ id: `side-chat:${chat.id}`, kind: "side-chat", chatId: chat.id })}>
-            <span className="truncate">{chat.title}</span>
+            <span className="min-w-0 flex-1 truncate text-left">{chat.title}</span>
             <SessionTime timestamp={chat.updatedAt ?? chat.turns.at(-1)?.startedAt} />
           </Button>
           </ThreadMenu>
-          {!runner?.delegations?.views().some(task => task.child.id === chat.id) && <IconButton
-            className="shrink-0 text-muted-foreground [@media(hover:hover)]:opacity-0 group-hover/side-chat:opacity-100 group-focus-within/side-chat:opacity-100"
-            label={`Delete ${chat.title}`} title="Delete side chat" size="icon-xs"
-            onClick={event => sideChatAction(chat.id, "delete", event.currentTarget)}><Icon icon={Delete02Icon} size={14} /></IconButton>}
         </li>)}
       </ul>
     </section>}
