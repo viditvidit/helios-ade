@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState } from "react"
 import type { PropsWithChildren } from "react"
+import type { DeviceKind } from "./devices"
 import type { Mode } from "./runner"
 
 export type Preferences = {
   theme: "system" | "light" | "dark"
   density: "comfortable" | "compact"
   sidebarView: "project" | "activity"
+  deviceIcons: Record<string, DeviceKind>
   collapsedActivityGroups: string[]
   sidebarVisible: boolean
   expandedProjects: string[]
@@ -34,6 +36,7 @@ const defaults: Preferences = {
   theme: "system",
   density: "comfortable",
   sidebarView: "project",
+  deviceIcons: {},
   collapsedActivityGroups: [],
   sidebarVisible: true,
   expandedProjects: [],

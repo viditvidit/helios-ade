@@ -1,14 +1,16 @@
+import { DeviceIcon } from "@/components/DeviceIcon"
 import { activityGroups, activityStatuses, type ActivityRow } from "./activityGroups"
 import { FadingText } from "@/components/FadingText"
 import { cn } from "@/lib/utils"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import {
   Add01Icon, Clock01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
-  ComputerIcon, MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon,
+  MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon,
 } from "@hugeicons/core-free-icons"
 import { ChatHoverDetails } from "./ChatHoverDetails"
 import type { TerminalTabs } from "@/features/Terminal"
 import type { WorkspaceRunner } from "@/shared/runner"
+import { accountDevice } from "@/shared/devices"
 import { DropdownMenu } from "radix-ui"
 import { useContext, useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -119,6 +121,9 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
     const receipt = entry && lastChatRun?.(entry.source.id)
     const hostId = receipt?.hostId ?? entry?.source.importInfo?.sourceHost
     const activityHost = hostId ? hostId !== "local" : entry && Boolean(remoteHost(item, entry.source) || (item.hostId && item.hostId !== "local"))
+    const activityDeviceId = hostId ?? (activityHost
+      ? accountDevice(entry?.source.modelId?.split("/")[0] ?? "")?.hostId ?? (item.hostId !== "local" ? item.hostId : undefined)
+      : "local")
     const deviceLabel = receipt?.device ?? (activityHost ? "Remote device" : "This computer")
     const pinned = pins.has(session.id)
     const temporary = isTemporary(session)
@@ -135,10 +140,10 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
       : waitingSideChatParents.has(session.id) ? "Side chat waiting for a response" : undefined
     const status = sessionStatus(session, chatRunning)
     const togglePin = () => update({ pinnedChats: pinned ? pinnedChats.filter(id => id !== session.id) : [...pinnedChats, session.id] })
-    return <ChatHoverDetails key={session.id} project={item} session={session} lastChatRun={lastChatRun} chatTerminals={chatTerminals}
+    return <ChatHoverDetails key={session.id} project={item} session={entry?.source ?? session} activity={Boolean(entry)} lastChatRun={lastChatRun} chatTerminals={chatTerminals}
       open={previewChat === session.id} onOpenChange={open => {
         setPreviewChat(current => open ? session.id : current === session.id ? null : current)
-      }}><li id={`${id}-chat-${session.id}`} className={cn(
+      }}>{prIndicator => <li id={`${id}-chat-${session.id}`} className={cn(
         "group/chat relative flex min-w-0 items-center rounded-lg [&+li]:mt-0.5",
         "data-current:bg-sidebar-accent data-current:text-sidebar-accent-foreground",
         "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]))]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
@@ -157,12 +162,13 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
           {entry ? <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-start">
             <span className="flex min-w-0 items-center gap-1.5">
               <FadingText className="flex-1">{session.title}</FadingText>
+              {prIndicator}
               {entry.status === "Needs Input" && <Icon icon={HelpCircleIcon} size={14} className="size-3.5 shrink-0 text-muted-foreground" />}
               {entry.status === "Working" && <HeliosMark size={16} cubesOnly decorative loading />}
               <SessionTime sidebar timestamp={entry.updatedAt || undefined} />
             </span>
             <small className="flex min-w-0 items-center gap-1 text-[length:11px] font-normal text-muted-foreground">
-              <span role="img" aria-label={deviceLabel} title={deviceLabel} className="inline-flex shrink-0"><Icon icon={activityHost ? ComputerTerminal01Icon : ComputerIcon} size={12} className="size-3" /></span>
+              <span role="img" aria-label={deviceLabel} title={deviceLabel} className="inline-flex shrink-0"><DeviceIcon computerId={activityDeviceId} kind={activityHost ? "server" : "computer"} size={12} className="size-3" /></span>
               <FadingText className="flex-1">{entry.action ? `${projectName(item)} · ${entry.action}` : projectName(item)}</FadingText>
             </small>
           </span> : <>
@@ -195,7 +201,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
             target?.focus()
           })
         }}><Icon icon={PinIcon} size={14} /></IconButton>
-    </li></ChatHoverDetails>
+    </li>}</ChatHoverDetails>
   }
 
   function setExpanded(key: string, open: boolean) {
