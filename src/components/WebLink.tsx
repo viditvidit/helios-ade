@@ -1,5 +1,7 @@
 import { cn } from "@/lib/utils"
 import { invoke, isTauri } from "@tauri-apps/api/core"
+import { ChatPreviewLinks, PreviewLinkRun } from "@/shared/previewLinks"
+import { previewLoopback } from "@/shared/previewPorts"
 import { createContext, useContext, useState, type MouseEvent, type ReactNode } from "react"
 
 export type WebLinkCheckout = { hostId: string; directory: string; projectId?: string; threadId?: string }
@@ -13,6 +15,10 @@ export async function openExternalWebLink(url: string) {
 export function WebLink({ href, children, truncate, external, checkout }: { href: string; children: ReactNode; truncate?: boolean; external?: boolean; checkout?: WebLinkCheckout }) {
   const [failed, setFailed] = useState(false)
   const navigate = useContext(WebLinkNavigation)
+  const preview = useContext(ChatPreviewLinks)
+  const runId = useContext(PreviewLinkRun)
+  const url = URL.canParse(href) ? new URL(href) : undefined
+  const local = url && ["http:", "https:"].includes(url.protocol) && previewLoopback(url)
   function open(event: MouseEvent<HTMLAnchorElement>) {
     if (!external && navigate && event.type === "click" && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && navigate(href, checkout)) {
       event.preventDefault(); return
@@ -20,6 +26,7 @@ export function WebLink({ href, children, truncate, external, checkout }: { href
     if (!isTauri() || (event.type === "auxclick" && event.button !== 1)) return
     event.preventDefault()
     setFailed(false)
+    if (!external && local && preview) { preview(href, runId); return }
     void openExternalWebLink(href).catch(() => setFailed(true))
   }
 

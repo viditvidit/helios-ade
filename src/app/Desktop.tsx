@@ -50,7 +50,7 @@ import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, selectWorkbenchT
 import type { DesktopState, SessionEdit } from "@/features/Sessions"
 
 import { workbenchParent } from "@/features/Sessions"
-import type { DelegationView } from "@/shared/delegation"
+import { delegationWait, type DelegationView } from "@/shared/delegation"
 import type { GitHubLocation } from "@/features/GitHub"
 import { WebLinkNavigation, type WebLinkCheckout } from "@/components/WebLink"
 import { gitHubItemFromUrl, gitHubItemUrl, quotedGitHubContext, sameGitHubItem, type GitHubDetail, type GitHubDiffLine, type GitHubItem, type GitHubKind, type GitHubLink, type GitHubScope, type GitHubTarget } from "@/shared/github"
@@ -82,7 +82,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 }) {
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
   const { preferences, update: updatePreferences } = usePreferences()
-  const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel, showAgentNativeThreads } = preferences
+  const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel, showAgentNativeThreads, browserRemember } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [githubLocation, setGitHubLocation] = useState<GitHubLocation>()
   const [settingsProjectId, setSettingsProjectId] = useState<string>()
@@ -117,10 +117,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     setDesktop(state => {
       let changed = false
       const projects = state.projects.map(project => {
-        const added = tasks.filter(task => project.sessions.some(chat => chat.id === task.parentThreadId) &&
-          !project.sessions.some(session => session.id === task.child.id))
-        if (added.length) changed = true
-        const sessions = [...project.sessions, ...added.map(task => ({ ...task.child, draft: "" }))]
+        const sessions = [...project.sessions]
+        for (const task of tasks) {
+          if (project.sessions.some(chat => chat.id === task.parentThreadId) && !sessions.some(chat => chat.id === task.child.id)) {
+            sessions.push({ ...task.child, draft: "" })
+            changed = true
+          }
+        }
         return { ...project, sessions: sessions.map(session => {
           const updates = runs.filter(r => r.threadId === session.id)
           if (!updates.length) return session
@@ -129,9 +132,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           const latest = updates.at(-1)
           const planId = latest?.turn.implementationPlanId
           const lastTurn: Turn | undefined = session.turns.at(-1)
-          const enterAgent = planId && latest.modelId === session.modelId && session.agentMode !== "agent" &&
-            !lastTurn?.pendingAdmission &&
-            (latest.state === "running" || session.turns.find(turn => turn.id === latest.id)?.implementationPlanId !== planId)
+          const enterAgent = planId && latest.modelId === session.modelId && (!session.agentMode || session.agentMode === "plan") &&
+            !lastTurn?.pendingAdmission && session.turns.find(turn => turn.id === latest.id)?.implementationPlanId !== planId
           if (!enterAgent && JSON.stringify(turns) === JSON.stringify(session.turns)) return session
           changed = true
           return enterAgent ? { ...session, turns, mode: "build" as const, agentMode: "agent" } : { ...session, turns }
@@ -208,12 +210,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     mode: project?.defaultMode ?? defaultMode, modelId: project?.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault,
   }) : undefined
   const selectedSession = drafting ? undefined : visibleSelection
-  const delegationParents = new Map(delegations.map(task => [task.child.id, task.parentThreadId]))
+  const delegationByChild = new Map(delegations.map(task => [task.child.id, task]))
+  const workingChats = new Set(running)
+  for (const task of delegations) {
+    const request = pendingApprovals.get(task.child.id)
+    if (delegationWait(task) === "waiting" && (!request || request.sending)) workingChats.add(task.parentThreadId)
+  }
   const sidebarProjects = registeredProjects.map(item => ({
     ...item,
     sessions: item.sessions.flatMap(chat => {
       if (!chatVisible(chat, showAgentNativeThreads)) return []
-      const parentThreadId = delegationParents.get(chat.id)
+      const parentThreadId = delegationByChild.get(chat.id)?.parentThreadId
       if (parentThreadId) return item.sessions.some(parent => parent.id === parentThreadId && chatVisible(parent, showAgentNativeThreads)) ? [{ ...chat, parentThreadId }] : []
       return /^delegate-[0-9a-f]{40}$/.test(chat.id) ? [] : [chat]
     }),
@@ -238,14 +245,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const localFolder = checkoutComputer?.kind === "local" ? checkoutComputer.projectFolder : undefined
   const offlineWorkspace = useMemo(() => localFolder && directory && localFolder !== directory
     ? localFolderAccess(inheritedWorkspace, directory, localFolder) : undefined, [inheritedWorkspace, directory, localFolder])
-  const mainDelegation = delegations.find(task => task.child.id === session?.id)
+  const mainDelegation = session && delegationByChild.get(session.id)
   const activeTab = session && activeWorkbenchTab(session, tabs)
   const activeView = tabs.find(tab => tab.id === activeTab)
   const visibleSideChatId = sidePane && activeView?.kind === "side-chat" ? activeView.chatId : undefined
   const hiddenDelegations = delegations.filter(task => task.child.id !== visibleSideChatId && relatedChats.some(chat => chat.id === task.child.id))
   const paneChat = sidePane ? relatedChats.find(chat => chat.id === visibleSideChatId ||
     (activeTab === "changes" && chat.id === reviewChatId)) : undefined
-  const paneDelegation = delegations.find(task => task.child.id === paneChat?.id)
+  const paneDelegation = paneChat && delegationByChild.get(paneChat.id)
   const paneHost = paneChat && preferences.sideChatComputers?.[paneChat.id]
   const paneRoute = useSideChatRoute({ chat: paneChat, runner, projectId, directory, projectFolders,
     selectedHost: paneHost, delegatedDirectory: paneDelegation?.directory })
@@ -397,7 +404,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     function save() {
       function saveDevice(hubConnected: boolean, hubError = "") {
         try {
-          if (!receipt || !hubError) saveDesktop(desktop, hubConnected)
+          if (!receipt || !hubError) saveDesktop(desktop, hubConnected, browserRemember)
           setStorageError(hubError)
           if (!persistence) receipt?.resolve()
         } catch (error) {
@@ -435,7 +442,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       window.clearTimeout(timer)
       window.removeEventListener("pagehide", save)
     }
-  }, [desktop, running.size, persistence])
+  }, [desktop, running.size, persistence, browserRemember])
 
   function saveProject(next: Project, previous?: Project) {
     return new Promise<void>((resolve, reject) => {
@@ -705,7 +712,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         const next = editProject(desktop, ownerId, current => deleteSession(current, id))
         if (persistence) {
           if (!await persistence.expireChat(next, id)) return
-        } else saveDesktop(next)
+        } else saveDesktop(next, false, browserRemember)
         removeChat(ownerId, id)
         updatePreferences(current => {
           const expiresAt = { ...current.expiresAt }
@@ -719,7 +726,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       }
     }, Math.max(0, expiry - Date.now()))
     return () => clearTimeout(timer)
-  }, [desktop, chatTerminals, preferences.expiresAt, running, connecting, persistence, runner])
+  }, [desktop, chatTerminals, preferences.expiresAt, running, connecting, persistence, runner, browserRemember])
 
   function updateSession(projectId: string, id: string, update: (session: Session) => Session) {
     setDesktop((state) => editProject(state, projectId, (project) => editSession(project, id, update)))
@@ -752,11 +759,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const permission = !isAcp && mode === "build" && !operation ? session.permission : undefined
     const id = session.id
     const ownerId = projectId
-    const turn: Turn = { id: uid(), replacesTurnId, continuationOf: resumeOf, prompt, attachments, parts: [], startedAt: Date.now(), pendingAdmission: true }
+    const turn: Turn = { id: uid(), replacesTurnId, continuationOf: resumeOf, prompt, attachments, parts: [], providerKind: selected?.providerKind, startedAt: Date.now(), pendingAdmission: true }
     const firstMessage = draft?.id === id
     const controller = new AbortController()
     inflight.current.set(id, controller)
-    setRunning(new Set(inflight.current.keys()))
+    setRunning(current => new Set(current).add(id))
     const append = (session: Session): Session => ({
       ...session,
       draft: keepDraft || (requestedMode && !operation) ? session.draft : "",
@@ -823,7 +830,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         binding = await resume(id, session.modelId)
         const { participantId, modelId } = binding
         updateSession(ownerId, id, current => current.importInfo ? {
-          ...current, importInfo: { ...current.importInfo, continuation: "resumed" }, participantId, modelId,
+          ...current, importInfo: { ...current.importInfo, continuation: "resumed" },
+          ...(current.modelId === session.modelId && { participantId, modelId }),
         } : current)
       }
       if (controller.signal.aborted) return
@@ -968,17 +976,21 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     </span> : <ComputerSelector projectId={projectId ?? ""} label={mainComputer?.name ?? followedHost ?? "This computer"}
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
       workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />}
-    {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} running={project?.sessions.some(chat => running.has(chat.id)) ?? false}
+    {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
       createPullRequest={runner?.github ? root => createGitHubPR(root, selectedSession?.id) : undefined} />}
   </>
   const paneControls = paneChat && !paneDelegation && <>
     <ComputerSelector projectId={projectId ?? ""} label={paneComputer?.name ?? "Follow active agent"}
       unavailable={Boolean(paneRoute.error)} selected={paneHost ? { id: paneHost, name: paneComputer?.name ?? computerName(paneHost) } : undefined}
       list={listComputers} workspaceFor={runner?.workspaceFor} canFollow={true} onSelect={target => selectSideComputer(paneChat.id, target?.id)} />
-    {paneTrees.some(tree => tree.data?.repository) && <GitMenu key={paneComputer?.id} trees={paneTrees}
-      running={running.has(paneChat.id) || Boolean(activeId && running.has(activeId) && paneTrees.some(tree => trees.includes(tree)))}
+    {paneTrees.some(tree => tree.data?.repository) && <GitMenu key={paneComputer?.id} trees={paneTrees} checkoutInUse={runner?.checkoutInUse}
       createPullRequest={runner?.github ? root => createGitHubPR(root, paneChat.id) : undefined} />}
   </>
+
+  function isChatWorking(chat: Session) {
+    const request = pendingApprovals.get(chat.id)
+    return workingChats.has(chat.id) && chat.turns.at(-1)?.runState !== "uncertain" && (!request || request.sending)
+  }
 
   const workspaceAlerts = <>
     {(folderError || storageError) && <Alert variant="destructive" className="mx-3 my-2 w-auto">
@@ -1002,12 +1014,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       }
     }}>
       {!settingsOpen && <Titlebar newSession={newSession} project={project} session={session} sidebar={sidebar} sidePane={sidePane} reviewingGitHub={reviewingGitHub}
-        sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} openSideChat={id => selectSession(id)}
+        sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} visibleSideChatId={visibleSideChatId} openSideChat={id => selectSession(id)}
         trees={trees}
-        processing={project?.sessions.some(chat => {
-          const request = pendingApprovals.get(chat.id)
-          return running.has(chat.id) && (!request || request.sending)
-        }) ?? false}
+        processing={project?.sessions.some(isChatWorking) ?? false}
         loading={connecting || opening || source.loading}
         nativeOverlay={nativeOverlay}
         toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} sidePaneToggleRef={rightSidebarToggle} />}
@@ -1029,7 +1038,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
               <ProjectSidebar chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
                 remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
-                connected={Boolean(runner)} running={running}
+                connected={Boolean(runner)} running={workingChats}
                 onProjectAction={(project, action, trigger) => {
                   if (action === "settings") {
                     openSettings("project")
@@ -1088,7 +1097,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       loading={connecting || opening || source.loading}
                       sidePane={sidePane} terminal={terminal} terminalTabs={terminalTabs ?? {}} editTerminalTabs={editTerminalTabs} trees={trees}
                       reviewFiles={reviewChat?.files} reviewTrees={reviewChat ? paneTrees : undefined}
-                      sideChats={relatedChats}
+                      sideChats={relatedChats} sideChatAction={(id, action, trigger) => chatAction(id, action, trigger, chatProject)} isChatWorking={isChatWorking}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
                       renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} runner={runner} computer={paneComputer}
                         access={paneRoute.access} workingTrees={paneTrees} delegation={paneDelegation} routeControls={paneControls} openDelegation={selectSession}

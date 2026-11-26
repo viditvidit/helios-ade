@@ -1,7 +1,10 @@
-import { Add01Icon, ComputerTerminal01Icon, Cancel01Icon, Folder01Icon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
+import type { PreviewRoute } from "@/shared/previewPorts"
+import type { WorkspaceRunner } from "@/shared/runner"
+import { Add01Icon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
+import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BrowserPane, discardBrowser, type BrowserPage } from "./Browser/BrowserPane"
@@ -13,7 +16,7 @@ import { FileTypeIcon, fileName } from "./Files/FileTypeIcon"
 import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { ProjectFile, ProjectFiles } from "./Files/ProjectFiles"
-import { activeWorkbenchTab, projectName, uid, workbenchTabs } from "@/features/Sessions"
+import { activeWorkbenchTab, projectName, SessionTime, ThreadMenu, uid, workbenchTabs } from "@/features/Sessions"
 import type { Session, SessionEdit, WorkbenchTab } from "@/features/Sessions"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import type { WorkspaceAccess } from "@/shared/hosts"
@@ -21,10 +24,10 @@ import type { FileRoot } from "@/features/Sessions"
 import { closeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions"
 import { PlanPane, planTitle } from "@/features/Conversations"
 
-function tabTitle(tab: WorkbenchTab, sideChats: Session[]) {
+function tabTitle(tab: WorkbenchTab, chat?: Session) {
   if (tab.kind === "panel") return tab.id === "changes" ? "Changes" : "Files"
   if (tab.kind === "file") return fileName(tab.path)
-  if (tab.kind === "side-chat") return sideChats.find(chat => chat.id === tab.chatId)?.title ?? "Side chat"
+  if (tab.kind === "side-chat") return chat?.title ?? "Side chat"
   if (tab.kind === "plan") return planTitle(tab.markdown)
   if (!tab.url) return "New tab"
   try {
@@ -34,7 +37,21 @@ function tabTitle(tab: WorkbenchTab, sideChats: Session[]) {
   }
 }
 
-export function Workbench({ directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, sideChats, renderSideChat, createSideChat, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
+function revealTab(trigger: Element) {
+  const strip = trigger.closest('[role="tablist"]')
+  if (!strip) return
+  const viewport = strip.getBoundingClientRect()
+  const padding = getComputedStyle(strip)
+  const left = viewport.left + (parseFloat(padding.scrollPaddingLeft) || 0)
+  const right = viewport.right - (parseFloat(padding.scrollPaddingRight) || 0)
+  const tab = (trigger.closest('[data-slot="workbench-tab"]') ?? trigger).getBoundingClientRect()
+  if (tab.left < left) strip.scrollLeft += tab.left - left
+  else if (tab.right > right) strip.scrollLeft += tab.right - right
+}
+
+export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
+  projectId: string
+  runner?: WorkspaceRunner
   directory: string
   roots: FileRoot[]
   activeRoot?: FileRoot
@@ -45,6 +62,8 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
   trees: WorkingTree[]
   reviewTrees?: WorkingTree[]
   sideChats: Session[]
+  sideChatAction: (id: string, action: "rename" | "delete", trigger: HTMLElement) => void
+  isChatWorking: (chat: Session) => boolean
   renderSideChat: (chat: Session) => ReactNode
   createSideChat?: () => void
   terminalOpen: boolean
@@ -71,13 +90,7 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     if (previous.current === active && !focusTab.current) return
     const trigger = heading.current?.querySelector<HTMLButtonElement>('[role="tab"][data-state="active"]')
     if (focusTab.current) trigger?.focus({ preventScroll: true })
-    const strip = trigger?.closest('[role="tablist"]')
-    if (strip && trigger) {
-      const viewport = strip.getBoundingClientRect()
-      const tab = (trigger.closest('[data-slot="workbench-tab"]') ?? trigger).getBoundingClientRect()
-      if (tab.left < viewport.left) strip.scrollLeft += tab.left - viewport.left
-      if (tab.right > viewport.right) strip.scrollLeft += tab.right - viewport.right
-    }
+    if (trigger) revealTab(trigger)
     focusTab.current = false
     previous.current = active
   }, [active, tabs.length])
@@ -140,12 +153,15 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     }
   }, [])
 
-  function saveUrl(id: string, url: string) {
+  function saveUrl(id: string, url: string, preview?: PreviewRoute) {
     setBrowserAddresses((addresses) => addresses[id] === url ? addresses : { ...addresses, [id]: url })
-    if (!preferences.browserRemember || inherited.remote(directory)) return
-    edit((current) => ({
-      workbenchTabs: workbenchTabs(current).map((tab) => tab.kind === "browser" && tab.id === id ? { ...tab, url } : tab),
-    }))
+    if (!preview && (!preferences.browserRemember || inherited.remote(directory))) return
+    edit(current => {
+      const tabs = workbenchTabs(current)
+      const tab = tabs.find(tab => tab.kind === "browser" && tab.id === id)
+      if (!tab || tab.kind !== "browser" || (tab.url === url && JSON.stringify(tab.preview) === JSON.stringify(preview))) return {}
+      return { workbenchTabs: tabs.map(entry => entry === tab ? { ...tab, url, preview } : entry) }
+    })
   }
 
   function savePage(id: string, page: BrowserPage) {
@@ -169,11 +185,15 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
     {visibleSideChats.length > 0 && <section aria-label="Side chats">
       <h2 className="mb-1 px-2 text-[length:12px] text-muted-foreground">Side chats</h2>
       <ul>
-        {visibleSideChats.map(chat => <li key={chat.id}>
-          <Button className="w-full min-w-0 justify-start" variant="ghost" size="sm" title={chat.title}
+        {visibleSideChats.map(chat => <li key={chat.id} className="group/side-chat flex min-w-0 items-center rounded-lg hover:bg-muted has-[[data-thread-menu-open]]:bg-muted">
+          <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
+            onAction={(action, trigger) => { if (action === "rename" || action === "delete") sideChatAction(chat.id, action, trigger) }}>
+          <Button className="w-full min-w-0 flex-1 justify-start gap-3 px-[9px] font-normal hover:bg-transparent" variant="ghost" size="sm" title={chat.title}
             onClick={() => open({ id: `side-chat:${chat.id}`, kind: "side-chat", chatId: chat.id })}>
-            <span className="truncate text-muted-foreground">{chat.title}</span>
+            <span className="min-w-0 flex-1 truncate text-left">{chat.title}</span>
+            <SessionTime timestamp={chat.updatedAt ?? chat.turns.at(-1)?.startedAt} />
           </Button>
+          </ThreadMenu>
         </li>)}
       </ul>
     </section>}
@@ -182,30 +202,45 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
   return <Tabs value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0 data-side-chat:bg-background data-browser:bg-background" data-slot="workbench"
     onFocusCapture={markWorkbenchFocus} onPointerDownCapture={markWorkbenchFocus}
     data-side-chat={activeTab?.kind === "side-chat" || undefined} data-browser={activeTab?.kind === "browser" || undefined}>
-    <header ref={heading} data-slot="workbench-header" className="flex min-h-(--header-height) shrink-0 items-center gap-1 px-1">
-      {tabs.length > 0 && <TabsList aria-label="Workspace tabs" className="min-h-(--header-height) min-w-0 flex-1 gap-1 overflow-x-auto py-[3px] [overscroll-behavior-inline:contain] [scrollbar-width:thin]">
+    <header ref={heading} data-slot="workbench-header" className="relative flex min-h-(--header-height) shrink-0 items-center">
+      {tabs.length > 0 && <TabsList aria-label="Workspace tabs" onFocusCapture={event => revealTab(event.target)}
+        className="min-h-(--header-height) min-w-0 flex-1 gap-1 overflow-x-auto overscroll-x-contain scroll-ps-2 scroll-pe-11 py-[3px] ps-2 pe-11 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_0.5rem,black_calc(100%-2.75rem),transparent_calc(100%-1.5rem))]">
         {tabs.map((tab) => {
+          const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
+          const working = chat && isChatWorking(chat)
           const url = tab.kind === "browser" ? browserAddresses[tab.id] ?? (preferences.browserRemember ? tab.url : undefined) : undefined
           const page = tab.kind === "browser" ? browserPages[tab.id] : undefined
           const title = page?.title || (tab.kind === "browser" && tab.id === session.id && !url ? "Preview"
-            : tabTitle(tab.kind === "browser" ? { ...tab, url: url ?? page?.url } : tab, sideChats))
+            : tabTitle(tab.kind === "browser" ? { ...tab, url: url ?? page?.url } : tab, chat))
           const icon = tab.kind === "panel" ? tab.id === "changes" ? GitPullRequestIcon : Folder01Icon
             : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" ? Note01Icon : url || page?.url ? Globe02Icon : Add01Icon
           return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted" data-slot="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
-            <TabsTrigger className="group/workbench-tab min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
-              value={tab.id} title={title} aria-description={tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : url} aria-keyshortcuts="Delete"
+            {chat ? <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
+              onAction={(action, trigger) => { if (action === "rename" || action === "delete") sideChatAction(chat.id, action, trigger) }}>
+              <TabsTrigger className="group/workbench-tab min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+                value={tab.id} title={title} aria-description={working ? "Working" : undefined} aria-keyshortcuts="Delete"
+                onKeyDown={event => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
+                {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span> : <Icon icon={icon} size={14} />}
+                <span className="truncate group-focus-visible/workbench-tab:underline group-focus-visible/workbench-tab:underline-offset-[3px]">{title}</span>
+              </TabsTrigger>
+            </ThreadMenu> : <TabsTrigger className="group/workbench-tab min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+              value={tab.id} title={title} aria-description={working ? "Working" : tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
-              {tab.kind === "file" ? <FileTypeIcon path={tab.path} />
+              {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span>
+                : tab.kind === "file" ? <FileTypeIcon path={tab.path} />
                 : page?.favicon ? <img className="shrink-0 object-contain" width={14} height={14} src={page.favicon} alt="" draggable={false} />
                 : <Icon icon={icon} size={14} />}
               <span className="truncate group-focus-visible/workbench-tab:underline group-focus-visible/workbench-tab:underline-offset-[3px]">{title}{tab.kind === "file" && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
-            </TabsTrigger>
+            </TabsTrigger>}
+            {active === tab.id && chat && !runner?.delegations?.views().some(task => task.child.id === chat.id) && <IconButton
+              className="shrink-0 text-muted-foreground" label={`Delete ${title}`} title="Delete side chat" size="icon-xs"
+              onClick={event => sideChatAction(chat.id, "delete", event.currentTarget)}><Icon icon={Delete02Icon} size={13} /></IconButton>}
             {active === tab.id && <IconButton className="me-0.5 shrink-0 text-muted-foreground" label={`Close ${title}`} title={`Close ${title}`} size="icon-xs"
               onClick={() => close(tab, true)}><Icon icon={Cancel01Icon} size={13} /></IconButton>}
           </div>
         })}
       </TabsList>}
-      <IconButton className="ms-auto shrink-0" label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
+      <IconButton className="absolute end-1 z-1" label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
     </header>
     <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
       <Changes viewKey={JSON.stringify([session.id, (reviewTrees?.[0] ?? workingTree).root.computerId])} reported={session.files} openFile={openFile} trees={reviewTrees ?? trees} />
@@ -234,7 +269,8 @@ export function Workbench({ directory, roots, activeRoot, revealedFolder, access
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       return <TabsContent key={tab.id} value={tab.id} className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
         {tab.kind === "browser" && <BrowserPane directory={directory} tabId={tab.id} url={tab.url} launcher={launcher}
-          onUrl={url => saveUrl(tab.id, url)} onPage={page => savePage(tab.id, page)} />}
+          root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
+          onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
         {tab.kind === "plan" && <PlanPane markdown={tab.markdown} />}
         {tab.kind === "side-chat" && (chat ? renderSideChat(chat) : <p className="p-4 text-muted-foreground">This side chat is no longer available.</p>)}
       </TabsContent>

@@ -1,3 +1,4 @@
+import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
 import { SettingsHeading } from "./components/SettingsHeading"
 import { TitleBar } from "@/components/TitleBar"
 import { OpenUpdatesContext } from "./OpenUpdates"
@@ -42,6 +43,13 @@ function PreferenceSelect<T extends string>({ id, value, options, onChange }: {
       </SelectContent>
     </Select>
   )
+}
+
+function ExternalPreviewSetting() {
+  const { enabled, save, error } = useExternalPreviewPreference()
+  return <SettingRow id="preference-external-localhost" title="Allow localhost in external browser" description={error || "Show an action to open local and forwarded previews in your default browser."}>
+    <Switch id="preference-external-localhost" checked={enabled} onCheckedChange={save} />
+  </SettingRow>
 }
 
 function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (value: string) => void }) {
@@ -195,6 +203,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 <SettingRow id="preference-restore" title="Remember browser addresses" description="Restore URLs in open browser tabs when Helios restarts.">
                   <Switch id="preference-restore" checked={prefs.browserRemember} onCheckedChange={(browserRemember) => update({ browserRemember })} />
                 </SettingRow>
+                <ExternalPreviewSetting />
                 <BrowserHomeField key={prefs.browserHome} browserHome={prefs.browserHome} save={(browserHome) => update({ browserHome })} />
               </FieldGroup>}
               {id === "git" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">

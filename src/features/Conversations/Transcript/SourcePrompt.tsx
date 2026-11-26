@@ -3,7 +3,7 @@ import { useContext, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { MessageText } from "./MessageText"
-import { OpenPlan } from "../Plans/planContext"
+import { OpenPlan, OpenedPlans } from "../Plans/planContext"
 import { proposedPlans } from "../Plans/PlanView"
 import type { TranscriptPart } from "@/shared/runner"
 
@@ -32,8 +32,9 @@ function Answer({ question, answer }: QuestionReply) {
   </div>
 }
 
-export function SourcePrompt({ text, previousParts }: { text: string; previousParts?: TranscriptPart[] }) {
+export function SourcePrompt({ text, previousParts, skillNames }: { text: string; previousParts?: TranscriptPart[]; skillNames?: readonly string[] }) {
   const openPlan = useContext(OpenPlan)
+  const openedPlans = useContext(OpenedPlans)
   const replies = questionReplies(text)
   if (replies) return <div className="flex flex-col gap-3 divide-y divide-border [&>div+div]:pt-3">
     {replies.map((reply, index) => <Answer key={index} {...reply} />)}
@@ -45,9 +46,9 @@ export function SourcePrompt({ text, previousParts }: { text: string; previousPa
     return <div className="flex flex-wrap items-center gap-2">
       <span>Yes, implement this plan</span>
       {!alreadyShown && (openPlan
-        ? <Button type="button" variant="ghost" size="xs" onClick={() => openPlan(plan)}>Open plan</Button>
+        ? <Button type="button" variant="ghost" size="xs" onClick={() => openPlan(plan)}>{openedPlans.has(plan) ? "Currently open" : "Open plan"}</Button>
         : <details><summary className="cursor-pointer focus-visible:bg-accent">View plan</summary><MessageText text={plan} /></details>)}
     </div>
   }
-  return <MessageText text={text} inBubble />
+  return <MessageText text={text} inBubble skillNames={skillNames} />
 }

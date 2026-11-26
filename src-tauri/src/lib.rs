@@ -48,6 +48,7 @@ pub fn run() {
             browser::browser_control,
             browser::open_codex_thread,
             browser::open_external_url,
+            browser::browser_external_preference,
             dev_hub_token,
             managed_hub::managed_hub_token,
             project::project_files,

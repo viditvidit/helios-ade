@@ -2,6 +2,7 @@ import { setupProject } from './projectSetup.ts'
 import { writeFileSync, renameSync } from "node:fs"
 import { DeviceWorkbench } from "./deviceWorkbench.ts"
 import { DeviceService } from "./deviceService.ts"
+import { WorktreePreparationRejected } from "./gitWorktree.ts"
 import { DeviceRuns } from "./deviceRuns.ts"
 import { Devices } from "./devices.ts"
 import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
@@ -17,6 +18,8 @@ import { RemoteImports } from "./remoteImports.ts"
 import { ProviderHistory } from "./providerHistory.ts"
 import { Imports } from "./imports.ts"
 import { HostTerminals } from "./hostTerminals.ts"
+import { PreviewDiscovery } from "./previewDiscovery.ts"
+import { PreviewPorts } from "./previewPorts.ts"
 import { PreviewShares } from "./previewShares.ts"
 import { DeviceGithub } from "./deviceGithub.ts"
 import { GitHub } from "./github.ts"
@@ -60,6 +63,8 @@ const runtime = new Runtime(store, directory, hosts, devices)
 const gitHubWorktrees = new GitHubWorktrees(store, devices, runtime, resolve(directory, "github-worktrees"))
 runtime.githubWorkspace = threadId => gitHubWorktrees.binding(threadId)
 const deviceTerminals = new HostTerminals(store)
+const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? new PreviewDiscovery(runtime, deviceTerminals) : undefined
+const previewPorts = new PreviewPorts(store, hosts, devices, !previewDiscovery)
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
 const deviceService = new DeviceService(store, runtime, directory)
 const projectAccess = new ProjectAccess(store, hosts, devices)
@@ -68,9 +73,8 @@ const projectOperations = new ProjectOperations(store, runtime, projectAccess, p
 const projectLock = runtime.projectWorkspaceLock
 runtime.projectWorkspaceLock = (folder, hostId) => {
   const project = projectLock(folder, hostId)
-  const git = hostId === "local" ? hosts.localGitLock(folder) : undefined
   const worktree = gitHubWorktrees.lock(folder, hostId)
-  return [project, git, worktree].includes("uncertain") ? "uncertain" : project ?? git ?? worktree
+  return project === "uncertain" || worktree === "uncertain" ? "uncertain" : project ?? worktree
 }
 runtime.projectContext = run => projectAccess.describe(run)
 const deviceRuns = new DeviceRuns(devices, runtime)
@@ -124,18 +128,22 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
     return delegations.tool({ ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.tool>[0], caller.id)
   }
   if (input.tool === "helios_delegation_status") {
+    if (input.args?.waitForTaskId !== undefined) {
+      if (typeof input.args.waitForTaskId !== "string") throw new Error("Choose a delegated task to wait for")
+      return delegations.observe(input.args.waitForTaskId, caller.id)
+    }
     const project = store.db.prepare("SELECT p.id,p.agent_defaults FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(caller.threadId)
     const projectId = String(project?.id ?? "")
     const defaults = JSON.parse(String(project?.agent_defaults ?? "{}")) as Record<string, string>
     const catalog = await runtime.catalog()
     const hosts = [...new Set(store.projectRoots(projectId).map(folder => folder.hostId))]
-    return { delegations: delegations.list(caller.threadId), targets: hosts.map(id => {
+    return { delegations: delegations.list(caller.threadId, caller.id), targets: hosts.map(id => {
       const online = projectAccess.available(id)
       const reason = online && id !== "local" ? devices.compatibilityIssue(id) : undefined
       return {
         id, name: projectAccess.name(id), available: online && !reason, reason, folders: store.projectFolders(projectId, id),
         defaultModelId: defaults[id], models: catalog.models.filter(model => modelRunsOn(model.id, id))
-          .map(model => ({ id: model.id, name: model.name, account: model.provider, provider: model.providerKind ?? "codex", readOnly: model.capabilities?.readOnlyPlan === true })),
+          .map(model => ({ id: model.id, name: model.name, reasoningEfforts: model.reasoningEfforts, defaultReasoningEffort: model.defaultReasoningEffort, account: model.provider, provider: model.providerKind ?? "codex", readOnly: model.capabilities?.readOnlyPlan === true })),
       }
     }) }
   }
@@ -182,6 +190,7 @@ const server = createServer(async (request, response) => {
       const update = deviceUpdateBlockers()
       result = { ...update, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0 }
     }
+    else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
     else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check(url.searchParams.get("hostId") ?? undefined) : devices.catalog()
     else if (request.method === "GET" && url.pathname === "/runtime") {
@@ -219,7 +228,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/github", "/github/watch", "/device/github", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/github", "/github/watch", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       const limit = contextRequest ? 16_384 : url.pathname === "/github/watch" ? 32_768 : url.pathname === "/github" || url.pathname === "/device/github" ? 512 * 1024 : 32 * 1024 * 1024
       for await (const chunk of request) {
@@ -262,6 +271,7 @@ const server = createServer(async (request, response) => {
               }
             })
             break
+          case "/project/preview-ports/resolve": result = await previewPorts.resolve(input.projectId, input.route); break
           case "/project/previews/start": result = previews.start(input); break
           case "/project/previews/stop": result = previews.stop(store.registeredProjectId(input.projectId, input.directory) ?? "", input.id); break
           case "/devices/connect": result = await devices.connect(input.hostId, input.detectOnly === true); break
@@ -381,6 +391,7 @@ const server = createServer(async (request, response) => {
   } catch (error) {
     response.writeHead(error instanceof Conflict ? 409 : 400, { "Content-Type": "application/json" })
     response.end(JSON.stringify({ error: error instanceof Error ? error.message : "Hub request failed",
+      ...(error instanceof WorktreePreparationRejected ? { code: "worktree_preparation_rejected" } : {}),
       ...(error instanceof ChatDeletionBusy ? { code: "chat_deletion_busy" } : {}),
       ...(error instanceof DuplicateProjectFolders ? { code: "duplicate_project_folders" } : {}) }))
   } finally { if (devicePost) deviceRequests-- }
@@ -419,6 +430,7 @@ async function shutdown() {
   await projectOperations.close()
   await projectCommandRunner.close()
   deviceTerminals.close()
+  previewPorts.close()
   previews.close()
   github.close()
   hosts.close()

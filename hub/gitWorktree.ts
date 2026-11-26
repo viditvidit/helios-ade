@@ -8,12 +8,17 @@ export async function git(directory: string, args: string[], env: NodeJS.Process
   delete gitEnv.HELIOS_HUB_TOKEN
   return (await execute("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: directory, env: gitEnv, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 })).stdout
 }
-export async function clean(directory: string) {
-  if ((await git(directory, ["status", "--porcelain"])).trim()) throw new Error("Commit or stash changes in the project before preparing a delegated worktree")
-}
-export async function prepareWorkspace(directory: string, root: string, id: string, branch = false, revision?: string) {
-  if (!revision) await clean(directory)
-  const base = revision ?? (await git(directory, ["rev-parse", "HEAD"])).trim()
+export class WorktreePreparationRejected extends Error {}
+
+export async function prepareWorkspace(directory: string, root: string, id: string, branch = false, beforeCreate?: () => void, revision?: string) {
+  let base: string
+  try {
+    if (!revision && (await git(directory, ["status", "--porcelain"])).trim()) throw new Error("Commit or stash changes in the project before preparing a delegated worktree")
+    base = revision ?? (await git(directory, ["rev-parse", "HEAD"])).trim()
+  } catch (error) {
+    throw new WorktreePreparationRejected(error instanceof Error ? error.message : String(error))
+  }
+  beforeCreate?.()
   await mkdir(root, { recursive: true })
   const workspace = join(root, id)
   await git(directory, ["worktree", "add", ...(branch ? ["-b", `helios/${id}`] : ["--detach"]), workspace, base])

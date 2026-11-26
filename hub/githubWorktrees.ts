@@ -40,8 +40,8 @@ export async function githubWorktreeBase(directory: string, spec: GitHubWorktree
   return { base, prefix }
 }
 
-export async function prepareGitHubWorktree(directory: string, root: string, id: string, revision: Awaited<ReturnType<typeof githubWorktreeBase>>) {
-  const worktree = await prepareWorkspace(directory, root, id, true, revision.base)
+export async function prepareGitHubWorktree(directory: string, root: string, id: string, revision: Awaited<ReturnType<typeof githubWorktreeBase>>, beforeCreate?: () => void) {
+  const worktree = await prepareWorkspace(directory, root, id, true, beforeCreate, revision.base)
   const workspace = join(worktree.workspace, revision.prefix)
   if (await realpath(workspace) !== workspace) throw new Error("The project folder moved outside its worktree.")
   return { ...worktree, workspace }

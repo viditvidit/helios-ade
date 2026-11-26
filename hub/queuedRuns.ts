@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs"
-import type { QueuedRun, QueuedRunAction, RunRequest } from "../src/shared/runtime.ts"
-import { activeRun } from "../src/shared/runtime.ts"
+import type { QueuedRun, QueuedRunAction, QueuedTurnSettings, RunRequest } from "../src/shared/runtime.ts"
+import { activeRun, sameAgentSettings } from "../src/shared/runtime.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
 import type { Store } from "./store.ts"
 
@@ -17,16 +17,32 @@ function readQueueTarget(value: unknown): QueueTarget {
 function canSteerInto(row: Queued, run?: StoredRun) {
   return run?.state === "running" && !run.stopRequested && !run.assignmentId &&
     row.state !== "held" && !row.prompt.trimStart().startsWith("/") && row.threadId === run.threadId &&
-    row.request.participantId === run.participantId && row.request.modelId === run.request.modelId &&
+    row.request.participantId === run.participantId &&
+    sameAgentSettings({ ...row.request, agentMode: row.request.agentMode ?? run.request.agentMode ?? run.agentMode },
+      { ...run.request, agentMode: run.agentMode ?? run.request.agentMode }) &&
     row.request.computerId === (run.hostId ?? "local") &&
     (row.originRunId === run.id || row.checkout === (run.executionDirectory ?? run.request.directory))
 }
 
 export class AdmissionBusyError extends Error {}
 
+function needsHold(run: StoredRun | undefined) {
+  return !run || run.stopRequested || run.state === "uncertain" || (!activeRun(run.state) && run.state !== "completed")
+}
+
 export class QueuedRuns {
   private store: Store
-  constructor(store: Store) { this.store = store }
+  private responseRoots: (threadId: string) => Map<string, string>
+  constructor(store: Store, responseRoots: (threadId: string) => Map<string, string>) {
+    this.store = store
+    this.responseRoots = responseRoots
+  }
+
+  private responseRunIds(threadId: string, runId: string) {
+    const roots = this.responseRoots(threadId)
+    const origin = roots.get(runId) ?? runId
+    return [...roots].filter(([, root]) => root === origin).map(([id]) => id)
+  }
 
   private rows(): Queued[] {
     return this.store.db.prepare("SELECT * FROM orchestration_queue WHERE state IN ('waiting','ready','held') ORDER BY sequence").all().map(row => {
@@ -49,10 +65,16 @@ export class QueuedRuns {
     })
   }
 
-  add(id: string, prompt: string, previous: StoredRun) {
+  add(id: string, prompt: string, previous: StoredRun, selection?: { settings: QueuedTurnSettings; checkout: string }) {
     const { id: _id, prompt: _prompt, operation: _operation, resumeOf: _resumeOf, ...target } = previous.request
     const request: RunRequest = { ...target, replacesTurnId: undefined, attachments: undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
-    const checkout = previous.executionDirectory ?? realpathSync(previous.request.directory)
+    const previousCheckout = previous.executionDirectory ?? realpathSync(previous.request.directory)
+    const checkout = selection?.checkout ?? previousCheckout
+    if (selection) {
+      Object.assign(request, selection.settings)
+      if (request.modelId.split("/")[0] !== previous.accountId || request.computerId !== (previous.hostId ?? "local") ||
+          checkout !== previousCheckout) request.participantId = undefined
+    }
     const encode = () => JSON.stringify({ request, checkout, originRunId: previous.id })
     const db = this.store.db
     db.exec("BEGIN IMMEDIATE")
@@ -61,16 +83,17 @@ export class QueuedRuns {
       if (existing) {
         const { originalPrompt, ...saved } = readQueueTarget(existing.request)
         if (originalPrompt !== undefined) saved.request.prompt = originalPrompt
-        if (previous.turn.implementationPlanId) request.agentMode = saved.request.agentMode
+        if (!selection && previous.turn.implementationPlanId) request.agentMode = saved.request.agentMode
         if (JSON.stringify(saved) !== encode()) throw new Error("Queued follow-up identity reused")
       } else {
         if (db.prepare("SELECT 1 FROM runs WHERE id=?").get(id)) throw new Error("Run identity already exists")
         const count = db.prepare("SELECT count(*) AS count FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held')").get(previous.threadId)
         if (Number(count?.count) >= 10) throw new Error("This chat already has ten queued follow-ups")
         const last = db.prepare("SELECT id,state FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held') ORDER BY sequence DESC LIMIT 1").get(previous.threadId)
-        const after = last ? String(last.id) : previous.id
-        const held = previous.stopRequested || last?.state === "held"
-        if (previous.turn.implementationPlanId) request.agentMode = previous.agentMode
+        // A delegated continuation may already have started since the composer last refreshed.
+        const after = String(last?.id ?? this.responseRunIds(previous.threadId, previous.id).at(-1) ?? previous.id)
+        const held = needsHold(previous) || last?.state === "held"
+        if (!selection && previous.turn.implementationPlanId) request.agentMode = previous.agentMode
         db.prepare("INSERT INTO orchestration_queue(id,thread_id,after_run_id,request,state,reason) VALUES (?,?,?,?,?,?)")
           .run(id, previous.threadId, after, encode(), held ? "held" : "waiting", held ? "Previous work is on hold." : null)
         this.store.orchestration.append(previous.threadId, previous.id, "queue.added", { request, checkout, after })
@@ -122,6 +145,12 @@ export class QueuedRuns {
 
   dispatched(run: StoredRun) {
     // Called inside the run-admission transaction, before native work can start.
+    if (run.turn.continuationOf && !run.request.resumeOf) {
+      // The continuation completes the pending request. Keep queued successors behind its actual outcome.
+      this.store.db.prepare(`UPDATE orchestration_queue SET after_run_id=?,state='waiting'
+        WHERE thread_id=? AND state IN ('waiting','ready') AND after_run_id IN (SELECT value FROM json_each(?))`)
+        .run(run.id, run.threadId, JSON.stringify(this.responseRunIds(run.threadId, run.turn.continuationOf)))
+    }
     const row = this.rows().find(row => row.id === run.id)
     if (!row) return
     if (JSON.stringify(row.request) !== JSON.stringify(run.request)) throw new Error("Run identity belongs to a queued follow-up")
@@ -134,7 +163,8 @@ export class QueuedRuns {
       if (row.state === "held") continue
       const previous = runs.get(row.afterRunId)
       if (row.state === "waiting" && !previous && rows.some(item => item.id === row.afterRunId)) continue
-      if ((row.state === "waiting" && !previous) || previous?.state === "uncertain" || (row.state === "waiting" && previous && (previous.stopRequested || (!activeRun(previous.state) && previous.state !== "completed")))) {
+      const origin = row.originRunId ? runs.get(row.originRunId) : previous
+      if (previous?.state === "uncertain" || origin?.state === "uncertain" || (row.state === "waiting" && (needsHold(previous) || needsHold(origin)))) {
         this.transaction(() => this.set(row, "held", "The previous turn did not complete."))
         continue
       }

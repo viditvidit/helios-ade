@@ -132,6 +132,7 @@ type Props = Pick<ComponentProps<"div">, "aria-label" | "aria-controls" | "aria-
   value: string
   change: (value: string) => void
   track: (position?: number) => void
+  skillNames?: readonly string[]
   computerName?: (id: string) => string | undefined
   placeholder?: string
   autoFocus?: boolean
@@ -139,12 +140,12 @@ type Props = Pick<ComponentProps<"div">, "aria-label" | "aria-controls" | "aria-
   onPasteFiles?: (files: File[]) => void
 }
 
-export function PromptEditor({ field, nextCaret, value, change, track, computerName, placeholder, autoFocus, readOnly, onBlur, onKeyDown, onPasteFiles, ...props }: Props) {
+export function PromptEditor({ field, nextCaret, value, change, track, skillNames, computerName, placeholder, autoFocus, readOnly, onBlur, onKeyDown, onPasteFiles, ...props }: Props) {
   const [chips, setChips] = useState<{ host: HTMLSpanElement; mention: PromptToken }[]>([])
   const [inputRepair, setInputRepair] = useState(0)
   const repairArrow = useRef<ArrowKey>(undefined)
   const chipHosts = useRef<{ host: HTMLSpanElement; mention: PromptToken }[]>([])
-  const rendered = useRef<string>(undefined)
+  const rendered = useRef<{ text: string; skills?: readonly string[] }>(undefined)
   const composing = useRef(false)
   const editKind = useRef<"typing" | "edit" | undefined>(undefined)
   const history = useRef({ items: [{ text: value, caret: value.length }], index: 0, lastTyping: 0 })
@@ -152,7 +153,7 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
   useLayoutEffect(() => { if (autoFocus) field.current?.focus() }, [autoFocus, field])
   useLayoutEffect(() => {
     const editor = field.current!
-    if (composing.current || (nextCaret.current === null && rendered.current === value)) return
+    if (composing.current || (nextCaret.current === null && rendered.current?.text === value && rendered.current.skills === skillNames)) return
     const caret = nextCaret.current ?? editorSelection(editor)?.caret
     nextCaret.current = null
     const kind = editKind.current
@@ -175,7 +176,8 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
     const nodes: Node[] = []
     const mentions: typeof chips = []
     let offset = 0
-    for (const [index, mention] of promptTokens(value).entries()) {
+    for (const [index, mention] of promptTokens(value, skillNames).entries()) {
+      if (mention.token.startsWith("/") && !mention.token.startsWith("/$") && caret === mention.start + mention.token.length && caret === value.length) continue
       nodes.push(composerMarkdown(value.slice(offset, mention.start), offset === 0 || value[offset - 1] === "\n"))
       const previous = chipHosts.current[index]
       const host = previous?.mention.token === mention.token ? previous.host : document.createElement("span")
@@ -208,7 +210,7 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
       editor.removeChild(current)
       current = next
     }
-    rendered.current = value
+    rendered.current = { text: value, skills: skillNames }
     chipHosts.current = mentions
     setChips(mentions)
     const arrow = repairArrow.current
@@ -217,7 +219,7 @@ export function PromptEditor({ field, nextCaret, value, change, track, computerN
     placeCaret(editor, Math.min(caret, value.length))
     if (arrow && !leaveCode(editor, arrow)) moveCaret(editor, arrow)
     reportSelection(editor)
-  }, [field, inputRepair, nextCaret, value])
+  }, [field, inputRepair, nextCaret, value, skillNames])
 
   function reportSelection(editor: HTMLDivElement) {
     const current = editorSelection(editor)
