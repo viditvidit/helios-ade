@@ -18,7 +18,7 @@ import { activeRun } from "../src/shared/runtime.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
 import { git } from "./gitWorktree.ts"
 
-type GitReply = { result: null } | { error: string }
+type GitReply = { result: null } | { error: string; uncertain?: true }
 
 function gitOutcome(reply: GitReply | null) {
   // Older remote receipts stored a successful Git action as null.
@@ -163,6 +163,7 @@ export class Hosts {
     this.runningGit.add(id)
     try {
       const result = await call()
+      if ("error" in result && result.uncertain) throw new Error(result.error)
       this.store.db.prepare("UPDATE host_commands SET state='complete',result=? WHERE id=?").run(JSON.stringify(result), id)
       return gitOutcome(result)
     } finally {
