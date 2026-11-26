@@ -5,6 +5,7 @@ import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Icon } from "@/components/ui/icon"
 import type { TerminalTabs } from "@/features/Terminal"
+import type { ActivityStatus } from "./activityGroups"
 import { SessionTime, sideChatParent, type Project, type Session } from "@/features/Sessions"
 import { localWorkspaceAccess } from "@/features/Hub"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
@@ -49,7 +50,7 @@ function linkedPullRequests(turns: Session["turns"]) {
 export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals, activity, open, onOpenChange, children }: {
   chatTerminals: Record<string, TerminalTabs>
   open: boolean; onOpenChange: (open: boolean) => void
-  activity: boolean
+  activity?: ActivityStatus
   children: (indicator?: ReactElement) => ReactElement; project: Project; session: Session; lastChatRun?: WorkspaceRunner["lastChatRun"]
 }) {
   const row = useRef<HTMLAnchorElement>(null)
@@ -144,7 +145,7 @@ export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals,
         <div className="flex min-w-0 items-center gap-2">
           <span className="[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] min-w-0 flex-1 overflow-hidden whitespace-nowrap">{session.title}</span>
           {device && <span title={device} aria-label={device} role="img"><DeviceIcon computerId={run?.hostId ?? source?.sourceHost} kind={device === "This computer" ? "laptop" : "computer"} /></span>}
-          <SessionTime timestamp={session.updatedAt ?? lastTurn?.startedAt} />
+          {(!activity || activity === "Completed") && <SessionTime timestamp={session.updatedAt ?? lastTurn?.startedAt} />}
         </div>
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-muted-foreground">
           {(provider || device) && <div className="flex min-w-0 items-center gap-2">

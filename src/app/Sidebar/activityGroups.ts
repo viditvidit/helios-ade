@@ -9,6 +9,7 @@ export type ActivityRow = {
   chat: Session
   source: Session
   status: ActivityStatus
+  stopped: boolean
   action: string
   updatedAt: number
 }
@@ -23,7 +24,7 @@ function messagePreview(turn: Turn | undefined) {
       break
     }
   }
-  return message.trim().slice(0, 240).replace(/\s+/g, " ")
+  return message
 }
 
 export function activityGroups(projects: Project[], archived: Set<string>, running: ReadonlySet<string>,
@@ -43,6 +44,7 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
         roots.get(task.parentRunId) === roots.get(turn.id))
       const blockedTask = held.find(task => task.state === "uncertain" || (task.continuation === "held" && task.continuationError !== parentPauseReason))
       let status: ActivityStatus, action: string
+      let stopped = false
       if (pending && !pending.sending) {
         status = "Needs Input"
         action = pending.approval.questions ? "Answer question" : pending.approval.method === cursorPlanRequest ? "Review plan" : "Review permission"
@@ -55,6 +57,7 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
       } else if (turn?.stopped || turn?.runState === "interrupted" || pausedTask) {
         const paused = pausedTask?.continuation !== "stopped" && (pausedThisSession(turn?.id) || pausedThisSession(pausedTask?.id))
         status = paused ? "Paused" : "Completed"
+        stopped = !paused
         action = paused ? "Review paused turn" : "Stopped"
       } else if (turn?.error || turn?.runState === "failed") {
         status = "Needs Input"
@@ -79,7 +82,7 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
       const previous = byRoot.get(chat.id)
       if (previous && (activityStatuses.indexOf(previous.status) < activityStatuses.indexOf(status) ||
         (previous.status === status && previous.updatedAt >= updatedAt))) continue
-      byRoot.set(chat.id, { chat, source, project, status, action, updatedAt })
+      byRoot.set(chat.id, { chat, source, project, status, stopped, action, updatedAt })
     }
     rows.push(...byRoot.values())
   }
