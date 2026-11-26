@@ -174,6 +174,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const primaryFollowUp = preferences.runningMessageAction === "steer" && canSteer ? "steer" : "queue"
   const alternateFollowUp = preferences.runningMessageAction === "steer" ? "queue" : "steer"
   const canSubmit = canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
+  const showPause = running && !canSubmit
   const sendLabel = !running || canSend ? "Send prompt" : primaryFollowUp === "steer" ? "Steer current turn" : "Queue follow-up"
   const sendIcon = running && !canSend && primaryFollowUp === "steer" ? FlashIcon : ArrowUp02Icon
   const resumableTurnId = !running && lastTurn?.stopped && !session.draft.trim() && !files.length ? lastTurn.id : undefined
@@ -373,14 +374,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           <ModelPicker expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel} disabled={running}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
-          {(!running || canSubmit) && <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant={running ? "secondary" : "default"}
+          {showPause ? <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" type="button" aria-label="Pause response" title="Interrupt the current turn" onClick={stop}><Icon icon={PauseIcon} /></InputGroupButton> : <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default"
             type={resumableTurnId ? "button" : "submit"} disabled={resumableTurnId ? !canRun || attachments.busy : !canSubmit}
             aria-label={resumableTurnId ? "Resume response" : sendLabel} title={running ? sendLabel : undefined}
             aria-description={!runner ? "Runner disconnected" : undefined}
             onClick={resumableTurnId ? () => resumeResponse(resumableTurnId) : undefined}>
             <Icon icon={resumableTurnId ? PlayIcon : sendIcon} />
           </InputGroupButton>}
-          {running && <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" aria-label="Pause response" title="Interrupt the current turn" onClick={stop}><Icon icon={PauseIcon} /></InputGroupButton>}
         </InputGroupAddon>
       </form>
     </div>
