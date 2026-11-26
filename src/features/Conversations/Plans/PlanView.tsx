@@ -36,7 +36,7 @@ export function PlanMessage({ text, decision }: { text: string; decision?: (mark
         <div className="flex min-h-10 items-center justify-between gap-2 px-3">
           <span className="flex min-w-0 items-center gap-1.5 text-sm"><Icon icon={Note01Icon} size={15} className="shrink-0 text-muted-foreground" /><span className="truncate">{compact ? heading : "Plan"}</span></span>
           <Button type="button" variant="ghost" size="xs" className="after:absolute after:inset-0 after:rounded-xl"
-            aria-label={`Open plan: ${heading}`} disabled={!open} onClick={() => open?.(markdown)}>{compact ? "Open" : "Open plan"}</Button>
+            aria-label={compact ? `Currently open. Show ${heading}` : `Open plan: ${heading}`} disabled={!open} onClick={() => open?.(markdown)}>{compact ? "Currently open" : "Open plan"}</Button>
         </div>
         <div className="grid grid-rows-[1fr] data-compact:grid-rows-[0fr] data-compact:opacity-0 motion-safe:[transition:grid-template-rows_180ms_ease-out,opacity_140ms_ease-out]" data-compact={compact || undefined} aria-hidden={compact || undefined}>
           <div className="min-h-0 overflow-hidden">
