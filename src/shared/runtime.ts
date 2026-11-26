@@ -1,5 +1,5 @@
 import type { DeviceKind } from "./devices.js"
-import type { ChatOperation, CodexPermission, Mode, Model, TranscriptPart } from "./runner.js"
+import type { ChatOperation, CodexPermission, Mode, Model, ToolAction, TranscriptPart } from "./runner.js"
 import type { ChatAttachment } from "./chatAttachments.js"
 import type { SavedTurn } from "./hub.js"
 
@@ -43,49 +43,80 @@ export function delegationHoldsChat(task: Pick<import("./delegation.js").Delegat
   return task.state === "queued" || task.state === "preparing" || activeRun(task.state) || task.continuation === "ready" || task.continuation === "held"
 }
 
-export type NativeItem = { editedPaths?: string[]; childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; exitCode?: number | null; aggregatedOutput?: string | null; error?: { message: string } | null; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; query?: string | null }[] }
+export type NativeItem = { toolAction?: ToolAction; locations?: string[]; action?: { type: string; url?: string; query?: string; queries?: string[] }; editedPaths?: string[]; childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; exitCode?: number | null; aggregatedOutput?: string | null; error?: { message: string } | null; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; path?: string | null; query?: string | null }[] }
 export const proposedPlanTag = /<proposed_plan>([\s\S]*?)<\/proposed_plan>/g
 export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
 
-function activityTitle(item: NativeItem): string {
+function nativeToolAction(item: NativeItem): ToolAction | undefined {
+  if (item.toolAction) return item.toolAction
   if (item.type === "commandExecution") {
-    const action = item.commandActions?.find(action => action.type !== "unknown")
-    if (action?.type === "read") return action.name ? `Reading ${action.name}` : "Reading files…"
-    if (action?.type === "listFiles") return "Listing files…"
-    if (action?.type === "search") return action.query ? `Searching for “${action.query}”` : "Searching files…"
-    return "Running a command…"
+    const actions = item.commandActions ?? []
+    const type = actions[0]?.type
+    if (actions.length && actions.every(action => action.type === type)) {
+      const kind = type === "listFiles" ? "list" : type
+      if (kind === "read" || kind === "list" || kind === "search") {
+        const targets = actions.map(action => kind === "search" ? action.query : action.path ?? action.name)
+        return { kind, targets: targets.filter((target): target is string => typeof target === "string" && !!target) }
+      }
+    }
+    return { kind: "execute", targets: item.command ? [item.command] : [] }
   }
-  if (item.type === "fileChange") return "Applying file changes…"
-  if (item.type === "webSearch") return item.query ? `Searching the web for “${item.query}”` : "Searching the web…"
+  if (item.type === "fileChange") {
+    const targets = Array.isArray(item.changes) ? item.changes.flatMap(change => typeof change?.path === "string" ? [change.path] : []) : []
+    return { kind: "edit", targets }
+  }
+  if (item.type === "webSearch") {
+    const action = item.action
+    if (action?.type === "openPage" && action.url) return { kind: "fetch", targets: [action.url] }
+    const query = action?.query || item.query
+    return { kind: "search", targets: query ? [query] : action?.queries ?? [] }
+  }
+  if (item.arguments && typeof item.arguments === "object") {
+    const args = item.arguments as Record<string, unknown>
+    if (item.tool === "helios_project_read") {
+      const kind = args.operation === "file" || args.operation === "diff" ? "read" : args.operation
+      if (kind === "read" || kind === "list" || kind === "search") {
+        const target = kind === "search" ? args.query : args.path || args.directory
+        return { kind, targets: typeof target === "string" ? [target] : [] }
+      }
+    }
+    if (item.tool === "helios_project_exec" && Array.isArray(args.command) && args.command.every(arg => typeof arg === "string")) {
+      const command = args.command.map(arg => /^[\w./=-]+$/.test(arg) ? arg : JSON.stringify(arg)).join(" ")
+      return { kind: "execute", targets: [command] }
+    }
+  }
+}
+
+function toolTitle(item: NativeItem) {
   if (item.arguments && typeof item.arguments === "object") {
     const args = item.arguments as Record<string, unknown>
     const title = [args.title, args.description].find(value => typeof value === "string" && value.trim())
     if (typeof title === "string") return title.trim().split("\n", 1)[0]
   }
-  return item.tool ? `Running ${item.tool.replaceAll("_", " ")}…` : "Calling a tool…"
 }
 
 function itemPart(item: NativeItem): TranscriptPart | undefined {
   if (item.type === "exitedReviewMode" && item.status === "completed" && item.review) return { type: "text", text: item.review }
   if (item.type === "contextCompaction") return item.status === "inProgress"
-    ? { type: "tool", name: "Context compaction", status: item.status, output: "", activity: "Compacting context…" }
+    ? { type: "tool", toolCallId: item.id, name: "Context compaction", status: item.status, output: "", activity: "Compacting context…" }
     : { type: "text", text: "Context compacted." }
   if (item.type === "collabAgentToolCall") return {
-    type: "tool", name: item.tool ? `Codex subagent · ${item.tool}` : "Codex subagent", status: item.status ?? "",
+    type: "tool", toolCallId: item.id, name: item.tool ? `Codex subagent · ${item.tool}` : "Codex subagent", status: item.status ?? "",
     output: item.agentsStates ? JSON.stringify(item.agentsStates, null, 2) : "",
   }
   if (item.type === "agentMessage") return { type: "text", text: item.text ?? "", ...(item.phase === "commentary" ? { phase: "commentary" } : {}) }
   if (item.type === "plan" && typeof item.text === "string" && item.text.trim()) return { type: "text", text: proposedPlanText(item.text) }
   if (item.type === "reasoning" && Array.isArray(item.summary)) return { type: "text", text: item.summary.filter(s => typeof s === "string").join("\n\n"), phase: "reasoning" }
-  if (item.type === "commandExecution" && typeof item.exitCode === "number") return {
-    type: "tool", name: item.command ?? "Command", status: item.exitCode !== 0 ? "failed" : item.status ?? "completed",
-    output: [`Exit code ${item.exitCode}`, item.aggregatedOutput].filter(Boolean).join("\n"),
-  }
-  if (["approval", "commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"].includes(item.type)) return {
-    type: "tool", name: item.command ?? item.tool ?? item.type, status: item.status ?? "completed",
-    output: item.aggregatedOutput ?? item.error?.message ?? (item.result != null ? JSON.stringify(item.result) : item.changes !== undefined ? JSON.stringify(item.changes) : ""),
-    ...(item.editedPaths?.length ? { editedPaths: item.editedPaths } : {}),
-    ...(item.status === "inProgress" ? { activity: activityTitle(item) } : {}),
+  if (["approval", "commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"].includes(item.type)) {
+    const exited = item.type === "commandExecution" && typeof item.exitCode === "number"
+    const output = item.aggregatedOutput ?? item.error?.message ?? (item.result != null ? JSON.stringify(item.result) : item.changes !== undefined ? JSON.stringify(item.changes) : "")
+    return {
+      type: "tool", toolCallId: item.id, action: nativeToolAction(item), locations: item.locations,
+      name: item.command ?? toolTitle(item) ?? item.tool ?? item.type,
+      status: exited && item.exitCode !== 0 ? "failed" : item.status ?? "completed",
+      output: exited ? [`Exit code ${item.exitCode}`, output].filter(Boolean).join("\n") : output,
+      ...(item.editedPaths?.length ? { editedPaths: item.editedPaths } : {}),
+    }
   }
 }
 

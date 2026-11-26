@@ -113,13 +113,16 @@ export class Delegations {
       (input.computerId !== undefined && (typeof input.computerId !== "string" || !/^[\w-]{1,100}$/.test(input.computerId))) ||
       (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) ||
       (input.modelId !== undefined && typeof input.modelId !== "string") ||
+      (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort.trim())) ||
       (input.mode !== undefined && input.mode !== "plan" && input.mode !== "build") ||
       (input.mode === "plan" && input.worktree) ||
       (input.worktree !== undefined && typeof input.worktree !== "boolean")) throw new Error("Enter a task and choose a valid execution target")
     const thread = this.store.db.prepare("SELECT p.id, p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || this.child(input.threadId)) throw new Error("Delegate from a saved parent chat")
     const values = [input.threadId, input.prompt.trim(), input.computerId, input.modelId, Boolean(input.worktree), callerId]
-    const digest = JSON.stringify(input.projectFolder === undefined && input.mode === undefined ? values : [...values, input.projectFolder, input.mode])
+    if (input.projectFolder !== undefined || input.mode !== undefined || input.reasoningEffort !== undefined) values.push(input.projectFolder, input.mode)
+    if (input.reasoningEffort !== undefined) values.push(input.reasoningEffort)
+    const digest = JSON.stringify(values)
     const childId = "delegate-" + createHash("sha256").update(input.threadId + ":" + input.id).digest("hex").slice(0, 40)
     const existing = this.child(childId)
     if (existing) {
@@ -139,17 +142,22 @@ export class Delegations {
     if (!account) {
       throw new Error("The selected account is unavailable")
     }
+    const model = this.runtime.catalogModels.find(entry => entry.id === modelId)
+    if (input.reasoningEffort && model && !model.reasoningEfforts?.includes(input.reasoningEffort) && input.reasoningEffort !== model.defaultReasoningEffort) {
+      throw new Error("Choose a supported reasoning effort for the delegated model")
+    }
+    const reasoningEffort = input.reasoningEffort ?? (modelId === parent.request.modelId ? parent.turn.reasoningEffort : undefined) ?? model?.defaultReasoningEffort
     const mode = input.mode ?? "build"
     if (mode === "plan" && account.providerKind && account.providerKind !== "codex") throw new Error("Choose an account that supports read-only review")
     const projectDirectory = String(thread.directory)
     const checkout = this.checkout(input.threadId, computerId, input.projectFolder)
-    const child = { id: childId, title: input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode, turns: [], files: [], updatedAt: Date.now() }
+    const child = { id: childId, title: input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode, reasoningEffort, turns: [], files: [], updatedAt: Date.now() }
     const task: Delegation = {
       id: childId, digest, parentThreadId: input.threadId, parentRunId: parent.id,
       parent: { ...parent.request, replacesTurnId: undefined, id: delegationContinuationId(childId), participantId: parent.participantId, computerId: parent.runtimeHostId ?? "local", operation: undefined },
       parentDirectory: parent.executionDirectory ?? realpathSync(parent.request.directory),
       child, projectDirectory, computerId, checkout, projectFolder: input.projectFolder, directory: checkout, worktree: Boolean(input.worktree), state: "queued",
-      target: { id: childId, threadId: childId, computerId, projectFolder: input.projectFolder, directory: projectDirectory, modelId, prompt: input.prompt.trim(), mode },
+      target: { id: childId, threadId: childId, computerId, projectFolder: input.projectFolder, directory: projectDirectory, modelId, reasoningEffort, prompt: input.prompt.trim(), mode },
     }
     this.store.db.exec("BEGIN IMMEDIATE")
     try {

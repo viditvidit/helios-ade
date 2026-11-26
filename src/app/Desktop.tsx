@@ -738,7 +738,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const permission = !isAcp && mode === "build" && !operation ? session.permission : undefined
     const id = session.id
     const ownerId = projectId
-    const turn: Turn = { id: uid(), replacesTurnId, continuationOf: resumeOf, prompt, attachments, parts: [], startedAt: Date.now(), pendingAdmission: true }
+    const turn: Turn = { id: uid(), replacesTurnId, continuationOf: resumeOf, prompt, attachments, parts: [], providerKind: selected?.providerKind, startedAt: Date.now(), pendingAdmission: true }
     const firstMessage = draft?.id === id
     const controller = new AbortController()
     inflight.current.set(id, controller)

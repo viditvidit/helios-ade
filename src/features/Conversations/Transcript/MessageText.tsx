@@ -1,7 +1,7 @@
 import { MarkdownSurface } from "@/components/MarkdownSurface"
 import { BubbleChatIcon } from "@hugeicons/core-free-icons"
 import { WebLink } from "@/components/WebLink"
-import { Children, createContext, memo, useContext } from "react"
+import { Children, createContext, memo, useContext, useMemo } from "react"
 import type { ReactNode } from "react"
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -14,7 +14,7 @@ import { promptTokens, type PromptToken } from "../Composer/promptTokens"
 import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
 import type { Root } from "mdast"
 
-function mentionLinks() {
+function mentionLinks(skillNames?: readonly string[]) {
   return (tree: Root) => {
     type Node = { type: string; value?: string; children?: Node[]; url?: string }
     function visit(node: Node) {
@@ -28,9 +28,9 @@ function mentionLinks() {
         }
         const value = child.value ?? ""
         let offset = 0
-        for (const mention of promptTokens(value)) {
+        for (const mention of promptTokens(value, skillNames)) {
           if (mention.start > offset) children.push({ type: "text", value: value.slice(offset, mention.start) })
-          children.push({ type: "link", url: `helios-mention:${encodeURIComponent(mention.token)}`, children: [{ type: "text", value: mention.token }] })
+          children.push({ type: "link", url: `helios-mention:${encodeURIComponent(mention.kind === "skill" ? "$" + mention.name : mention.token)}`, children: [{ type: "text", value: mention.token }] })
           offset = mention.start + mention.token.length
         }
         if (offset < value.length) children.push({ type: "text", value: value.slice(offset) })
@@ -41,7 +41,6 @@ function mentionLinks() {
   }
 }
 
-const plugins = [remarkGfm, mentionLinks]
 export const MessageFiles = createContext<{ directory: string; open: (path: string, directory?: string) => void } | undefined>(undefined)
 export const MentionComputerName = createContext<((id: string) => string | undefined) | undefined>(undefined)
 export const FindReferencedThread = createContext<((nativeId: string) => (() => void) | undefined) | undefined>(undefined)
@@ -187,7 +186,8 @@ const markdownComponents: Components = {
 const transformUrl = (url: string, key: string) =>
   (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:"))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
 
-export const MessageText = memo(function MessageText({ text, inBubble }: { text: string; inBubble?: boolean }) {
+export const MessageText = memo(function MessageText({ text, inBubble, skillNames }: { text: string; inBubble?: boolean; skillNames?: readonly string[] }) {
+  const plugins = useMemo(() => [remarkGfm, () => mentionLinks(skillNames)], [skillNames])
   return <MarkdownSurface className={inBubble ? "[&>:first-child]:mt-0! [&>:last-child]:mb-0!" : undefined}>
     <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={markdownComponents}>{text}</Markdown>
   </MarkdownSurface>

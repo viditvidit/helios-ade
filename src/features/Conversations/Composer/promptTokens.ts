@@ -1,22 +1,26 @@
+import { skillMentions } from "@/shared/skillMentions"
 import { codeFences } from "@/shared/codeFences"
 import { qualifiedProjectMentions, type ProjectReference } from "@/shared/projectReference"
 
 export type PromptToken = { start: number; token: string; kind: string; name: string; root?: ProjectReference }
 
-export function promptTokens(value: string): PromptToken[] {
+export function promptTokens(value: string, skillNames?: readonly string[]): PromptToken[] {
   const fences = codeFences(value)
-  const legacy = [...value.matchAll(/(?<!\S)(?:@(file|folder):("(?:\\.|[^"\\\n])*"|[^\s@"']+)|@(device):([\w-]+)(?=\s|$)|\/?\$([\w.:-]+)(?=\s|$))/g)].flatMap(match => {
+  const legacy = [...value.matchAll(/(?<!\S)(?:@(file|folder):("(?:\\.|[^"\\\n])*"|[^\s@"']+)|@(device):([\w-]+)(?=\s|$))/g)].flatMap(match => {
     if (fences.some(({ start, end }) => match.index >= start && match.index < end)) return []
-    const [, fileKind, path, deviceKind, device, skill] = match
+    const [, fileKind, path, deviceKind, device] = match
     try {
-      return [{ start: match.index, token: match[0], kind: fileKind ?? deviceKind ?? "skill",
-        name: path?.startsWith('"') ? JSON.parse(path) as string : path ?? device ?? skill }]
+      return [{ start: match.index, token: match[0], kind: fileKind ?? deviceKind,
+        name: path?.startsWith('"') ? JSON.parse(path) as string : path ?? device }]
     } catch { return [] }
   })
   const qualified = qualifiedProjectMentions(value).map(({ kind, token, offset, target: root }) => ({
     start: offset, token, kind, name: root.path || root.directory, root,
   }))
-  return [...legacy, ...qualified].sort((a, b) => a.start - b.start)
+  const references = [...legacy, ...qualified]
+  const skills = skillMentions(value).filter(({ token, name }) => token.includes("$") || skillNames?.includes(name))
+    .filter(skill => !references.some(entry => skill.start >= entry.start && skill.start < entry.start + entry.token.length))
+  return [...references, ...skills].sort((a, b) => a.start - b.start)
 }
 
 export function nativeCommandPrompt(value: string) {

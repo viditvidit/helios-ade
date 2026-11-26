@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import type { ComponentProps } from "react"
 import { ArrowLeft01Icon, ArrowRight01Icon, CommandLineIcon, ComputerIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
@@ -45,6 +45,7 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
   const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
   const skillList = skills?.load === loadSkills ? skills : undefined
+  const skillNames = useMemo(() => skillList?.entries?.map(skill => skill.name), [skillList])
   const query = mention?.[1] ?? ""
   const filter = /^(device|file|folder):/.exec(query)?.[1]
   const wantSkills = Boolean(slash && loadSkills)
@@ -206,7 +207,7 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
         {(browsing && (!result || result.pending > 0)) || (showDevices && !listing) || (wantSkills && !skillList) ? "Searching…" : within ? "No visible files or folders" : "No matches"}
       </p>}
     </div>}
-    <PromptEditor {...props} field={field} nextCaret={nextCaret} value={value} change={change} track={track}
+    <PromptEditor {...props} skillNames={skillNames} field={field} nextCaret={nextCaret} value={value} change={change} track={track}
       computerName={id => listing?.entries?.find(device => device.id === id)?.name ?? computerName?.(id)}
       onBlur={event => { if (!menu.current?.contains(event.relatedTarget)) track() }}
       aria-controls={trigger ? id : undefined}

@@ -10,6 +10,7 @@ export type DelegationInput = {
   computerId?: string
   projectFolder?: string
   modelId?: string
+  reasoningEffort?: string
   mode?: "plan" | "build"
   worktree?: boolean
 }
