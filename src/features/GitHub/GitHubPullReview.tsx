@@ -146,7 +146,7 @@ export function GitHubPullReview({ gateway, target, scope, detail, anchor, send,
             <Button size="xs" variant={tab === "commits" ? "secondary" : "ghost"} aria-pressed={tab === "commits"} onClick={() => changeTab("commits")}>Commits · {pull.commits}</Button>
             <span title={detail.title} className="ms-auto min-w-0 truncate text-xs text-muted-foreground">{detail.repo.split("/")[1]} #{detail.number}</span>
           </nav>
-          {visited.includes("commits") && <div hidden={tab !== "commits"}><GitHubCommits gateway={gateway} target={target} scope={scope} detail={detail} revision={revision} /></div>}
+          {visited.includes("commits") && <div hidden={tab !== "commits"}><GitHubCommits initialSha={anchor?.match(/^\/commits\/([a-f0-9]{7,40})(?:#|$)/i)?.[1].toLowerCase()} gateway={gateway} target={target} scope={scope} detail={detail} revision={revision} /></div>}
           {visited.includes("files") && <div hidden={tab !== "files"}><GitHubFiles gateway={gateway} target={target} scope={scope} detail={detail} revision={revision} available={!disabled && !review.stale && detail.state === "open"}
               moving={review.moving !== undefined} onComment={(line, body) => { review.comment(line, body); setReviewOpen(true) }} ask={askLine} canAsk
               markViewed={file => send({ kind: "viewed", number: detail.number, path: file.path, viewed: file.viewed !== "VIEWED", head: pull.head, base: pull.base })} /></div>}

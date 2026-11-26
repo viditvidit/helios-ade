@@ -26,7 +26,7 @@ export function PlanMessage({ text, decision }: { text: string; decision?: (mark
   const blocks = text.split(/(<proposed_plan>[\s\S]*?<\/proposed_plan>)/g)
   return blocks.map((block, index) => {
     if (!block.trim()) return null
-    if (index % 2 === 0) return <MessageText key={index} text={block} />
+    if (index % 2 === 0) return <MessageText agentReply key={index} text={block} />
     const markdown = block.slice(15, -16).trim()
     const compact = opened.has(markdown)
     const heading = planTitle(markdown)

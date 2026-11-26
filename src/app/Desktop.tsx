@@ -53,7 +53,7 @@ import { workbenchParent } from "@/features/Sessions"
 import { delegationWait, type DelegationView } from "@/shared/delegation"
 import type { GitHubLocation } from "@/features/GitHub"
 import { WebLinkNavigation, type WebLinkCheckout } from "@/components/WebLink"
-import { gitHubItemFromUrl, gitHubItemUrl, quotedGitHubContext, sameGitHubItem, type GitHubDetail, type GitHubDiffLine, type GitHubItem, type GitHubKind, type GitHubLink, type GitHubScope, type GitHubTarget } from "@/shared/github"
+import { gitHubReferenceFromUrl, type GitHubReference, gitHubItemUrl, quotedGitHubContext, sameGitHubItem, type GitHubDetail, type GitHubDiffLine, type GitHubItem, type GitHubKind, type GitHubLink, type GitHubScope, type GitHubTarget } from "@/shared/github"
 
 const GitHubWorkspace = lazy(() => import("@/features/GitHub/GitHubWorkspace"))
 
@@ -892,9 +892,22 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     return true
   }
 
-  function openGitHubLink(href: string, checkout?: WebLinkCheckout) {
-    const item = gitHubItemFromUrl(href)
-    if (!item || !runner?.github) return false
+  function openGitHubLink(href: string | GitHubReference, checkout?: WebLinkCheckout) {
+    const reference = typeof href === "string" ? gitHubReferenceFromUrl(href) : href
+    if (!reference || !runner?.github) return false
+    if (typeof href === "string" && reference.repo && (reference.kind === "issue" || reference.kind === "pull")) {
+      const item: GitHubItem = { ...reference, kind: reference.kind, repo: reference.repo }
+      return openLinkedItem(item, checkout)
+    }
+    const ownerId = checkout?.projectId ?? project?.id
+    const target = checkout && ownerId ? { projectId: ownerId, hostId: checkout.hostId, directory: checkout.directory, threadId: checkout.threadId } : undefined
+    if (!target && (!reference.repo || !githubChoices.length)) return false
+    setSettingsOpen(false)
+    setGitHubLocation({ kind: reference.kind === "issue" ? "issue" : "pull", reference, target, linkedRepo: checkout?.linkedRepo })
+    return true
+  }
+
+  function openLinkedItem(item: GitHubItem, checkout?: WebLinkCheckout) {
     if (!checkout) return openGitHub(item.kind, item)
     const owner = checkout.projectId ? registeredProjects.find(project => project.id === checkout.projectId) : project
     if (!owner?.id) return false
@@ -902,7 +915,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const stored = [owner, ...owner.folders ?? []].map(folder => ({ hostId: folder.hostId ?? "local", directory: folder.directory }))
     const registered = owner === project ? githubChoices.filter(choice => choice.projectId === owner.id) : stored
     const worktree = chat?.githubWorktree
-    const root = worktree?.hostId === checkout.hostId && runner.lastChatRun?.(chat!.id)?.directory === checkout.directory ? checkout :
+    const root = worktree?.hostId === checkout.hostId && runner?.lastChatRun?.(chat!.id)?.directory === checkout.directory ? checkout :
       registered.find(value => value.hostId === checkout.hostId && value.directory === checkout.directory) ??
         registered.find(value => value.hostId === checkout.hostId) ?? registered[0]
     if (!root) return false

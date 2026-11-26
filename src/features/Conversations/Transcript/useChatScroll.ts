@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react"
 
+let returnPosition: { id: string; top: number } | undefined
+
 export function useChatScroll(id: string, empty: boolean, reply?: string) {
   const scroller = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
@@ -9,8 +11,10 @@ export function useChatScroll(id: string, empty: boolean, reply?: string) {
   const [atLatest, setAtLatest] = useState(true)
   const [atTop, setAtTop] = useState(true)
   const [unread, setUnread] = useState(false)
+  const restoring = useRef<number | undefined>(undefined)
   const observed = useRef({ id, reply })
   function latest() {
+    restoring.current = undefined
     following.current = true
     const scroll = scroller.current
     if (scroll) scroll.scrollTop = scroll.scrollHeight
@@ -27,10 +31,16 @@ export function useChatScroll(id: string, empty: boolean, reply?: string) {
     const scroll = scroller.current, content = transcript.current, dock = footer.current
     const thread = dock?.parentElement
     if (!scroll || !content || !dock || !thread) return
-    following.current = true
+    const saved = returnPosition?.id === id ? returnPosition : undefined
+    following.current = !saved
+    restoring.current = saved?.top
+    if (saved) returnPosition = undefined
     setUnread(false)
     const follow = () => {
-      if (following.current) scroll.scrollTop = scroll.scrollHeight
+      if (restoring.current !== undefined) {
+        scroll.scrollTop = restoring.current
+        if (Math.abs(scroll.scrollTop - restoring.current) < 1) restoring.current = undefined
+      } else if (following.current) scroll.scrollTop = scroll.scrollHeight
       const bottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24
       setAtLatest(bottom)
       if (bottom) setUnread(false)
@@ -56,23 +66,27 @@ export function useChatScroll(id: string, empty: boolean, reply?: string) {
     if (previous.id === id && reply && reply !== previous.reply && !following.current && scroll &&
       scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 24) setUnread(true)
   }, [id, reply])
-  return { scroller, transcript, footer, atLatest, atTop, unread, latest, events: {
+  function stopFollowing() { restoring.current = undefined; following.current = false }
+  function rememberPosition() {
+    if (scroller.current) returnPosition = { id, top: scroller.current.scrollTop }
+  }
+  return { rememberPosition, scroller, transcript, footer, atLatest, atTop, unread, latest, events: {
     onScroll: () => {
       const scroll = scroller.current
       if (!scroll) return
       const bottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24
-      if (bottom) {
+      if (bottom && restoring.current === undefined) {
         following.current = true
         setUnread(false)
       }
       setAtLatest(bottom)
       setAtTop(scroll.scrollTop <= 1)
     },
-    onWheel: (event: React.WheelEvent) => { if (event.deltaY < 0) following.current = false },
-    onTouchStart: () => { following.current = false },
-    onPointerDown: () => { following.current = false },
+    onWheel: (event: React.WheelEvent) => { if (event.deltaY < 0) stopFollowing() },
+    onTouchStart: stopFollowing,
+    onPointerDown: stopFollowing,
     onKeyDown: (event: React.KeyboardEvent) => {
-      if (["ArrowUp", "PageUp", "Home", "ArrowDown", "PageDown", "End", " "].includes(event.key)) following.current = false
+      if (["ArrowUp", "PageUp", "Home", "ArrowDown", "PageDown", "End", " "].includes(event.key)) stopFollowing()
     },
   } }
 }

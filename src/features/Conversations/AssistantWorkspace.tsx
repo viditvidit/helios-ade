@@ -4,6 +4,7 @@ import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 import { antigravityPlanCommand, cursorPlanRequest, sameAgentSettings, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
+import { ReplyGitHubSource } from "./Transcript/ReplyGitHubLink"
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import { useWorkspaceAccess } from "@/features/Hub"
@@ -100,7 +101,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const replyIndex = lastTurn?.parts.reduce((last, part, index) =>
     part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? index : last, -1) ?? -1
   const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
-  const { scroller, transcript, footer, atLatest, atTop, unread, latest, events } = useChatScroll(session.id, empty, reply)
+  const { rememberPosition, scroller, transcript, footer, atLatest, atTop, unread, latest, events } = useChatScroll(session.id, empty, reply)
   const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
   const [changingDelegation, setChangingDelegation] = useState(false)
@@ -123,6 +124,22 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const agentMode = nativeModes.some(mode => mode.id === session.agentMode) ? session.agentMode : (selectedModel?.providerKind === "cursor" ? ["agent"] : ["default", "supervised"]).find(id => nativeModes.some(mode => mode.id === id))
   const delegationViews = runner?.delegations?.views() ?? []
   const childTask = delegationViews.find(task => task.child.id === session.id)
+  function replyCheckout(runId: string) {
+    const run = runner?.previewRunRoot?.(session.id, runId)
+    const links = session.githubLinks ?? []
+    const source = session.importInfo
+    const root = run ?? childTask ?? (source?.sourceDirectory ? { computerId: source.sourceHost ?? "local", directory: source.sourceDirectory } : undefined)
+    const linked = root ? links.filter(link => link.hostId === root.computerId && link.directory === root.directory) : links
+    const first = linked[0]
+    const uniqueLink = first && linked.every(link => link.hostId === first.hostId && link.directory === first.directory && link.repo === first.repo) ? first : undefined
+    const hostId = root?.computerId ?? uniqueLink?.hostId
+    const directory = root?.directory ?? uniqueLink?.directory
+    if (!hostId || !directory) return
+    const worktree = session.githubWorktree
+    const onlyRepo = links.length && links.every(link => link.repo === links[0].repo) ? links[0].repo : undefined
+    const linkedRepo = worktree?.hostId === hostId ? worktree.repo : uniqueLink?.repo ?? onlyRepo
+    return { hostId, directory, threadId: session.id, projectId: commandComputer?.projectId, linkedRepo }
+  }
   const childTasks = delegationViews.filter(task => task.parentThreadId === session.id)
   const pendingTask = childTasks.find(task => task.state === "running" || task.state === "starting") ??
     childTasks.find(task => delegationWait(task) === "waiting") ?? childTasks.find(task => task.state === "uncertain")
@@ -461,13 +478,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         {!!session.githubLinks?.length && <LinkedGitHubItems items={session.githubLinks} threadId={session.id} unlink={session.importInfo ? undefined : index =>
           edit(current => ({ githubLinks: current.githubLinks?.filter((_, i) => i !== index) }))} />}
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
-        <ChatPreviewLinks.Provider value={openPreview ? openPreviewLink : undefined}><MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
+        <ReplyGitHubSource.Provider value={runner?.github ? { checkout: replyCheckout, rememberPosition } : undefined}><ChatPreviewLinks.Provider value={openPreview ? openPreviewLink : undefined}><MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
           readPatch={runner?.readTurnPatch} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />}
           planDecision={inlinePlan ? () => runtimeRequests?.planActions(inlinePlan) : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
-            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></MentionComputerName.Provider></ChatPreviewLinks.Provider>
+            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></MentionComputerName.Provider></ChatPreviewLinks.Provider></ReplyGitHubSource.Provider>
         </SourceImageContext.Provider></MessageFiles.Provider>
         {sourceLoading && !session.turns.length && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />

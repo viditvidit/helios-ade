@@ -12,6 +12,7 @@ import { GitHubCreate, type PushGitHubBranch } from "./GitHubCreate"
 import { GitHubDetail, type GitHubItemActions } from "./GitHubDetail"
 import { GitHubInbox } from "./GitHubInbox"
 import { GitHubInboxSettings } from "./GitHubInboxSettings"
+import { GitHubReferenceReader } from "./GitHubReferenceReader"
 import { GitHubWatch } from "./GitHubWatch"
 import { sameCheckout, useGitHubInbox, type GitHubCheckoutChoice } from "./githubInboxData"
 import { useGitHubRead, type GitHubGateway } from "./githubClient"
@@ -24,6 +25,7 @@ export default function GitHubWorkspace({ gateway, location, choices, actionsFor
 }) {
   const [kind, setKind] = useState(location.kind)
   const [selected, setSelected] = useState<{ item: GitHubItem; target?: GitHubTarget } | undefined>(() => location.item && { item: location.item, target: location.target })
+  const [reference, setReference] = useState(location.reference)
   const [creating, setCreating] = useState(Boolean(location.create))
   const [remote, setRemote] = useState<string>()
   const [project, setProject] = useState("")
@@ -31,7 +33,7 @@ export default function GitHubWorkspace({ gateway, location, choices, actionsFor
   const [filter, setFilter] = useState(initialFilter)
   const [page, setPage] = useState(1)
   const [query, setQuery] = useState("")
-  const [showReader, setShowReader] = useState(Boolean(location.item || location.create))
+  const [showReader, setShowReader] = useState(Boolean(location.item || location.reference || location.create))
   const { preferences } = usePreferences()
   const inbox = useGitHubInbox(gateway, project ? choices.filter(choice => choice.projectId === project) : choices, kind, filter, page, revision)
   const item = selected?.item
@@ -49,19 +51,19 @@ export default function GitHubWorkspace({ gateway, location, choices, actionsFor
   const refresh = () => setRevision(value => value + 1)
   const first = inbox.rows[0]
   useEffect(() => {
-    if (!selected && !creating && first) setSelected({ item: first, target: first.route.target })
-  }, [selected, creating, first])
+    if (!reference && !selected && !creating && first) setSelected({ item: first, target: first.route.target })
+  }, [reference, selected, creating, first])
 
   function applyFilters(next: GitHubFilter, nextProject = project) {
     setPage(1); setFilter(next); setQuery(next.query)
-    if (nextProject !== project) { setProject(nextProject); setSelected(undefined); setShowReader(false) }
+    if (nextProject !== project) { setProject(nextProject); setReference(undefined); setSelected(undefined); setShowReader(false) }
   }
   function changeKind(next: GitHubKind) {
-    setKind(next); setSelected(undefined); setCreating(false); setShowReader(false); applyFilters(initialFilter)
+    setReference(undefined); setKind(next); setSelected(undefined); setCreating(false); setShowReader(false); applyFilters(initialFilter)
   }
   function open(next: GitHubItem, route?: GitHubTarget) {
     if (next.kind !== kind) changeKind(next.kind)
-    setSelected({ item: next, target: route }); setShowReader(true); setCreating(false)
+    setReference(undefined); setSelected({ item: next, target: route }); setShowReader(true); setCreating(false)
   }
 
   return <div className="@container relative flex min-h-0 min-w-0 flex-1 overflow-hidden" aria-label="GitHub">
@@ -114,7 +116,9 @@ export default function GitHubWorkspace({ gateway, location, choices, actionsFor
       <Button size="sm" variant="ghost" className="m-2 hidden self-start @max-[680px]:inline-flex" onClick={() => setShowReader(false)}>
         <Icon icon={ArrowLeft01Icon} />{kind === "pull" ? "Pull requests" : "Issues"}
       </Button>
-      {target && scope && activeContext && chat && creating ? <div className="min-h-0 flex-1 overflow-auto">
+      {reference ? <GitHubReferenceReader reference={reference} origin={location.target} linkedRepo={location.linkedRepo}
+        routes={inbox.routes} discovering={inbox.loading} revision={revision} retry={refresh} gateway={gateway} open={open} /> :
+        target && scope && activeContext && chat && creating ? <div className="min-h-0 flex-1 overflow-auto">
         <GitHubCreate key={scoped} gateway={gateway} target={target} scope={scope} context={activeContext}
           issue={chat.linked?.find(link => link.kind === "issue" && link.repo === scope.repo)} push={push}
           link={chat.actions.link} open={next => open(next, target)} reload={refresh} />

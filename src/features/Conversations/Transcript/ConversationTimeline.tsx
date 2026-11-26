@@ -81,7 +81,7 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
     if (part.type === "steer") content = <PromptMessage turn={part.steer} delivery={part.steer.state} />
     else if (part.phase === "reasoning") {
       if (!expanded) continue
-      content = <div className="border-s ps-3 text-xs text-muted-foreground"><MessageText text={part.text} /></div>
+      content = <div className="border-s ps-3 text-xs text-muted-foreground"><MessageText agentReply text={part.text} /></div>
     } else content = <PlanMessage text={part.text} decision={part === decisionPart ? planDecision : undefined} />
     rows.push(<PreviewLinkRun.Provider key={part.type === "steer" ? part.steer.id : `text-${index}`} value={part.runId}>{content}</PreviewLinkRun.Provider>)
   }
