@@ -725,6 +725,11 @@ export class Runtime {
     }
     return (models.find(model => model.id === `${account.id}/${thread.model}`) ?? models[0]).id
   }
+  requireProjectWorkspaceIdle(directory: string, hostId: string) {
+    const lock = this.projectWorkspaceLock(directory, hostId)
+    if (lock === "uncertain") throw new Error(`A workspace operation in ${directory} has an unknown outcome. Inspect the checkout and review the operation in Settings → Devices.`)
+    if (lock === "busy") throw new AdmissionBusyError(`A workspace operation is running in ${directory}. Wait for it to finish.`)
+  }
   workspaceActive(directory: string, readOnly = false, hostId?: string) {
     if (this.projectWorkspaceLock(directory, hostId ?? "local")) return true
     if (this.delegationPreparation(directory, hostId ?? "local")) return true
@@ -865,7 +870,6 @@ export class Runtime {
     const workspaceRoots = codex && !delegated
       ? [...new Set([physicalDirectory, ...folders.map(folder => device ? folder : realpathSync(folder))])]
       : [physicalDirectory]
-    if (this.executionHosts?.pending().some(p => p.hostId === execution?.hostId && workspaceRoots.some(root => overlappingDirectories(root, p.directory)))) throw new Error("Reconcile the remote workspace operation before starting another turn")
     if (device && (projectScope || codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
     const preparations = workspaceRoots.map(root => this.delegationPreparation(root, hostId))
     if (preparations.includes("uncertain")) throw new Error("Reconcile the worktree preparation before starting another turn")
@@ -886,8 +890,8 @@ export class Runtime {
       thread.host_id === "local" ? this.workspaceLockState(input.directory) : undefined,
       ...(!execution ? workspaceRoots.map(root => this.workspaceLockState(root)) : []),
     ]
-    locks.push(...workspaceRoots.map(root => this.projectWorkspaceLock(root, hostId)))
     if (locks.includes("uncertain") || conflicts.some(run => run.state === "uncertain")) throw new Error("This workspace has uncertain work; reconcile it first")
+    for (const root of workspaceRoots) this.requireProjectWorkspaceIdle(root, hostId)
     if (locks.includes("busy") || conflicts.length) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
     if (this.logins.has(accountId)) throw new Error("Finish signing in to this account before starting work")
     if (input.permission && isAcp(account)) throw new Error("Choose a permission mode supported by this agent")

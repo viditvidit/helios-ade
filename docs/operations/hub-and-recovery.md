@@ -44,6 +44,8 @@ On restart, the owning hub checks whether uncertain local runs are inactive and 
 4. Reconcile when the original work is inactive. If the provider still reports it active, resolve it there first. Review any resulting changes before sending a fresh turn.
 5. Resume or discard held follow-ups explicitly. A follow-up retains its original account, participant, computer, and checkout.
 
+A workspace operation can block several chats that use the same checkout. Queued and delegated turns wait while Git is running. If the hub receives Git’s error, it records the failure and releases the checkout. If the outcome is unknown, inspect the branch and working tree on the named computer, confirm the operation has stopped, then use **I inspected the outcome** in **Settings → Devices**.
+
 ```mermaid
 flowchart TD
     A["Connection lost after dispatch"]

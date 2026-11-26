@@ -24,7 +24,7 @@ Each child settles independently. Parent admission counts every outstanding chil
 
 ## Recover an interrupted workspace operation
 
-Device worktree preparation writes an operation ID and request digest before changing Git state. A completed receipt returns its stored result on an identical request. A receipt with no result means the effect needs inspection. The device blocks another conflicting operation on that folder while the old receipt remains unresolved.
+Worktree preparation checks that the checkout is clean and resolves its base commit before creation. A failure in either check ends the delegation with the original error. The device writes the operation ID and request digest just before creation. A completed receipt returns its stored result on an identical request. A receipt with no result means the effect needs inspection. The device blocks conflicting operations on that folder until the receipt is resolved.
 
 If SSH fails during worktree preparation, inspect the original checkout and the retained worktree. Reconciliation records that the outcome was reviewed and leaves the checkout available for manual recovery. [Device operation receipts](../../hub/deviceService.ts)
 

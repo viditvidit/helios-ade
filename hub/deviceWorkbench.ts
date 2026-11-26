@@ -50,9 +50,10 @@ export class DeviceWorkbench {
       ? this.store.db.prepare("SELECT directory FROM projects WHERE id=? AND host_id='local'").get(projectId)?.directory
       : input.directory
     const local = typeof root === "string" ? root : null
-    if ((local && ((existsSync(local) && this.runtime.workspaceActive(local)) || this.runtime.workspaceLocked(local))) ||
-        this.runtime.workspaceActive(location.directory, false, location.hostId)) throw new Error('Stop or reconcile active workspace work before changing Git state')
-    return this.hosts.at(location, input)
+    return this.hosts.at(location, input, () => {
+      if ((local && ((existsSync(local) && this.runtime.workspaceActive(local)) || this.runtime.workspaceLocked(local))) ||
+          this.runtime.workspaceActive(location.directory, false, location.hostId)) throw new Error('Stop or reconcile active workspace work before changing Git state')
+    })
   }
   preview(input: Scope & { url: string }) { return this.hosts.preview(this.target(input).hostId, input.url) }
   async attach(input: Scope & { sessionId: string; owner: number; previousOwner?: number; resumeOnly?: boolean; size: { cols: number; rows: number } }) {

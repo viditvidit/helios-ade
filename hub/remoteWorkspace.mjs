@@ -247,6 +247,8 @@ async function main() {
   throw Error('Unsupported remote workspace operation')
 }
 try {console.log(JSON.stringify({result:await main()}))}catch(error){
-  console.log(JSON.stringify({error:localGit ? error.stderr?.trim() || error.message : error.message}))
-  if (!localGit || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') process.exitCode=1
+  const gitAction = input.command === 'project_git_action'
+  console.log(JSON.stringify({error:gitAction ? error.stderr?.trim() || error.message : error.message}))
+  // A normal Git rejection is a finished action. An interrupted helper cannot attest to the outcome.
+  if (!gitAction || error.killed || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') process.exitCode=1
 }
