@@ -9,6 +9,7 @@ export const delegateTool = {
       computerId: { type: "string", description: "Mapped computer ID (the ID in @device:<id> when the user names the target). Defaults to the current computer." },
       projectFolder: { type: "string", description: "Exact registered directory on the target computer" },
       modelId: { type: "string", description: "Account-qualified model ID on the target computer; defaults to the current model" },
+      reasoningEffort: { type: "string", description: "Pass the requested reasoning effort here using a supported value from the target model." },
       mode: { enum: ["plan", "build"], description: "Use plan for a read-only task on a supported agent" },
       worktree: { type: "boolean", description: "Use a dedicated Git worktree when requested" },
     },

@@ -3,6 +3,7 @@ import type { Change, CodexPermission, Mode, TranscriptPart } from "@/shared/run
 import type { ChatAttachment } from "@/shared/chatAttachments"
 
 export type Turn = {
+  skillNames?: string[]
   replacesTurnId?: string
   continuationOf?: string
   implementationPlanId?: string

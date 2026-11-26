@@ -40,6 +40,7 @@ import type { Store } from "./store.ts"
 import type { UsageAccount } from "../src/shared/usage.ts"
 import { antigravityUsageLimits, codexUsageAccountKey, codexUsageLimits, supportsAntigravityUsage } from "./usageLimits.ts"
 import { activeRun, antigravityPlanCommand, itemParts, steerPosition, CATALOG_VERSION } from "../src/shared/runtime.ts"
+import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
 import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
@@ -104,6 +105,7 @@ export class Runtime {
   readonly agentSetup: AgentSetup
   private approvals = new Map<string, PendingApproval>()
   private runs = new Map<string, StoredRun>()
+  catalogModels: Catalog["models"] = []
   private directory: string
   private store: Store
   private binary = process.env.HELIOS_CODEX_BIN ?? "codex"
@@ -593,7 +595,8 @@ export class Runtime {
     const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account) : this.accountModels(account)))).flat()
     const enabled = new Set(this.accounts().map(a => a.id))
     const catalogs = await remote
-    return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)], detection,
+    this.catalogModels = [...models.filter(m => enabled.has(m.id.split("/")[0])), ...catalogs.flatMap(c => c.models)]
+    return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
       removedAccounts: [...this.accounts(true).filter(a => !enabled.has(a.id)), ...catalogs.flatMap(c => c.removedAccounts)] }
   }
   get signingIn() { return this.logins.size > 0 || this.agentSetup.active() }
@@ -992,7 +995,7 @@ export class Runtime {
       ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
       approvalPolicy, approvalsReviewer: reviewer, sandbox }
-    const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null } }>(
+    const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null }; reasoningEffort?: string | null }>(
       run.nativeThreadId ? "thread/resume" : "thread/start",
       run.nativeThreadId ? { ...settings, threadId: run.nativeThreadId, excludeTurns: true } : { ...settings, ephemeral: false },
     )
@@ -1000,11 +1003,20 @@ export class Runtime {
     if (operation && result.thread.status?.type === "active") throw new Error("The native Codex session is active. Wait for it to finish before using this command.")
     if (importedNativeId && result.thread.canAcceptDirectInput === false) throw new Error("This Codex thread cannot accept new prompts")
     run.nativeThreadId = result.thread.id
+    const effort = run.request.reasoningEffort ?? result.reasoningEffort ?? undefined
+    run.turn.reasoningEffort = effort
     context.nativeId = run.nativeThreadId
     this.persist(run)
-    const tags = operation || run.hostId ? [] : [...input.prompt.matchAll(/(?:^|\s)\$([\w.:-]+)/g)].map(match => match[1])
-    const skillInputs = tags.length ? [...new Map((await this.skillCatalog(run.accountId, directory)).filter(skill => tags.includes(skill.name)).reverse()
-      .map(({ name, path }) => [name, { type: "skill", name, path }])).values()] : []
+    const mentions = operation || run.hostId ? [] : skillMentions(input.prompt)
+    const names = new Set(mentions.map(mention => mention.name))
+    const catalog = names.size ? await this.skillCatalog(run.accountId, directory).catch(error => {
+      // Ordinary slash words also appear in prose. Only an explicit skill needs discovery to succeed.
+      if (mentions.some(mention => mention.token.startsWith("$"))) throw error
+      return []
+    }) : []
+    const skillInputs = [...new Map(catalog.filter(skill => names.has(skill.name)).reverse()
+      .map(({ name, path }) => [name, { type: "skill", name, path }])).values()]
+    if (skillInputs.length) run.turn.skillNames = skillInputs.map(skill => skill.name)
     if (run.state !== "starting") return
     if (operation) {
       await this.launchOperation(rpc, run, operation)
@@ -1013,12 +1025,12 @@ export class Runtime {
     run.state = "running"; run.dispatched = true; this.persist(run)
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
       cwd: directory,
-      ...(modern ? { runtimeWorkspaceRoots: roots, environments: [{ environmentId: "local", cwd: directory, runtimeWorkspaceRoots: roots }] } : { effort: run.request.reasoningEffort }),
+      ...(modern ? { runtimeWorkspaceRoots: roots, environments: [{ environmentId: "local", cwd: directory, runtimeWorkspaceRoots: roots }] } : { effort }),
       threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [...(context.text ? [{ type: "text", text: context.text }] : []), { type: "text", text: providerPrompt(run) }, ...attachments, ...skillInputs], model,
       serviceTierForTurn: run.request.serviceTier,
       approvalPolicy, approvalsReviewer: reviewer,
       sandboxPolicy: plan ? { type: "readOnly", networkAccess: false } : full ? { type: "dangerFullAccess" } : { type: "workspaceWrite", writableRoots: roots, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
-      ...(modern && { collaborationMode: { mode: plan ? "plan" : "default", settings: { model, reasoning_effort: run.request.reasoningEffort, developer_instructions: null } } }),
+      ...(modern && { collaborationMode: { mode: plan ? "plan" : "default", settings: { model, reasoning_effort: effort, developer_instructions: null } } }),
     })
     run.nativeTurnId = turn.turn.id
     context.delivery = "acknowledged"; run.contextStatus = "delivered"
@@ -1048,7 +1060,9 @@ export class Runtime {
       run.context!.nativeId = sessionId
       run.turn.commands = agent.commands
       this.persist(run)
-      run.agentMode = await agent.configure(run.request.modelId.slice(run.accountId.length + 1), run.request.reasoningEffort, run.request.agentMode)
+      const model = run.request.modelId.slice(run.accountId.length + 1)
+      run.agentMode = await agent.configure(model, run.request.reasoningEffort, run.request.agentMode)
+      run.turn.reasoningEffort = run.request.reasoningEffort ?? agent.models.find(entry => entry.id === model)?.defaultReasoningEffort
       run.turn.commands = agent.commands
       const input = run.resumeInput ?? run.request
       const commandName = /^\/([\w-]+)(?:\s|$)/.exec(input.prompt)?.[1]
@@ -1144,7 +1158,7 @@ export class Runtime {
     }
     const item = cursor && message.method === "cursor/update_todos"
       ? cursorTodos(record(message.params), run.items.find(item => item.id === "cursor-todos"))
-      : acpItem(message, run.items.at(-1), cursor)
+      : acpItem(message, run.items, cursor)
     if (item) {
       item.id ||= randomUUID()
       const index = run.items.findIndex(previous => previous.id === item.id)
@@ -1252,8 +1266,11 @@ export class Runtime {
       const index = run.items.findIndex(i => i.id === item.id)
       if (index < 0) run.items.push(item)
       else {
-        item.aggregatedOutput ??= run.items[index].aggregatedOutput
-        run.items[index] = item
+        const previous = run.items[index]
+        item.aggregatedOutput ??= previous.aggregatedOutput
+        if (!item.commandActions?.length && previous.commandActions?.length) item.commandActions = previous.commandActions
+        if (Array.isArray(item.changes) && !item.changes.length && previous.changes) item.changes = previous.changes
+        run.items[index] = { ...previous, ...item }
       }
     } else if (frame.method === "turn/completed") {
       const turn = p.turn as { id: string; status: string; error?: { message: string } }
@@ -1505,7 +1522,7 @@ export class Runtime {
       for (const pending of run.turn.steers ?? []) {
         if (pending.state !== "accepted" && !steers?.some(steer => steer.id === pending.id)) (steers ??= []).push(pending)
       }
-      run.turn = { ...incoming.turn, steers, modelId: run.request.modelId, reasoningEffort: run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      run.turn = { ...incoming.turn, steers, modelId: run.request.modelId, reasoningEffort: incoming.turn.reasoningEffort ?? run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
       this.persist(run)
       affected.delete(run.id)

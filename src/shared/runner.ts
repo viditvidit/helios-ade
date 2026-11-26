@@ -23,9 +23,13 @@ export type Change = {
 
 export type TurnFileChange = { path: string; additions?: number; deletions?: number; patch?: { runId: string; hash: string } }
 
+export const toolActionKinds = ["read", "edit", "delete", "move", "execute", "list", "search", "fetch"] as const
+export type ToolAction = { kind: typeof toolActionKinds[number]; targets: string[] }
+export type ToolPart = { type: "tool"; name: string; status: string; output: string; activity?: string; editedPaths?: string[]; toolCallId?: string; locations?: string[]; action?: ToolAction }
+
 export type TranscriptPart =
   | { type: "text"; text: string; phase?: "commentary" | "reasoning" }
-  | { type: "tool"; name: string; status: string; output: string; activity?: string; editedPaths?: string[] }
+  | ToolPart
 
 export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }
 
