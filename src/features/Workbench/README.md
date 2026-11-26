@@ -4,6 +4,8 @@
 
 [`index.ts`](index.ts) exposes [Workbench](Workbench.tsx) and supporting workspace controls. The workbench opens files, Git changes, plans, browser previews, and side chats in tabs. Each working side chat shows the animated Helios mark in its tab. Files browses and searches every registered local and SSH folder and shows the active worktree. [ProjectRoots](projectRoots.ts) shares root identity and access with the composer. File tabs keep their computer and root when paths overlap. Changes groups checkouts on the selected computer under one count, search, and refresh control. Diffs and Git index operations use the row’s computer and root. Changes moves each file between Staged and Unstaged as soon as you click. Index writes run serially, and the next Git status read confirms the result. Each file’s index control becomes available again after confirmation or failure. Git failures appear inline in Changes or the Git menu.
 
+Opening **Review** or a filename on a reply’s **Files Changed** card uses the same Changes tab. The tab remembers the chat, turn, and selected path. Switch files to read their recorded patches, or choose **Checkout changes** to return to live Git status and staging.
+
 A relative link in a Markdown preview opens a file from the original root in a Workbench tab. Heading fragments scroll to the destination section. [File type icons](Files/FileTypeIcon.tsx) import logos from the SVGL React package, including dotenv files and R scripts. Other types use the generic file icon.
 
 Markdown previews render `mermaid` fences as diagrams and show the source if rendering fails.
