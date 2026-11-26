@@ -742,7 +742,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const firstMessage = draft?.id === id
     const controller = new AbortController()
     inflight.current.set(id, controller)
-    setRunning(new Set(inflight.current.keys()))
+    setRunning(current => new Set(current).add(id))
     const append = (session: Session): Session => ({
       ...session,
       draft: keepDraft || (requestedMode && !operation) ? session.draft : "",
@@ -864,6 +864,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       running={running.has(paneChat.id) || Boolean(activeId && running.has(activeId) && paneTrees.some(tree => trees.includes(tree)))} />}
   </>
 
+  function isChatWorking(chat: Session) {
+    const request = pendingApprovals.get(chat.id)
+    return running.has(chat.id) && chat.turns.at(-1)?.runState !== "uncertain" && (!request || request.sending)
+  }
+
   const workspaceAlerts = <>
     {(folderError || storageError) && <Alert variant="destructive" className="mx-3 my-2 w-auto">
       <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>
@@ -888,10 +893,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       {!settingsOpen && <Titlebar newSession={newSession} project={project} session={session} sidebar={sidebar} sidePane={sidePane}
         sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} openSideChat={id => selectSession(id)}
         trees={trees}
-        processing={project?.sessions.some(chat => {
-          const request = pendingApprovals.get(chat.id)
-          return running.has(chat.id) && (!request || request.sending)
-        }) ?? false}
+        processing={project?.sessions.some(isChatWorking) ?? false}
         loading={connecting || opening || source.loading}
         nativeOverlay={nativeOverlay}
         toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} sidePaneToggleRef={rightSidebarToggle} />}
@@ -949,7 +951,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       loading={connecting || opening || source.loading}
                       sidePane={sidePane} terminal={terminal} terminalTabs={terminalTabs ?? {}} editTerminalTabs={editTerminalTabs} trees={trees}
                       reviewFiles={reviewChat?.files} reviewTrees={reviewChat ? paneTrees : undefined}
-                      sideChats={relatedChats}
+                      sideChats={relatedChats} isChatWorking={isChatWorking}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
                       renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} read={readSource} runner={runner} computer={paneComputer}
                         access={paneRoute.access} workingTrees={paneTrees} delegation={paneDelegation} routeControls={paneControls} openDelegation={selectSession}
