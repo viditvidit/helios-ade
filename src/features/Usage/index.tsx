@@ -1,5 +1,4 @@
-import { useState, useSyncExternalStore, type MouseEvent } from "react"
-import { invoke, isTauri } from "@tauri-apps/api/core"
+import { useSyncExternalStore } from "react"
 import { ReloadIcon } from "@hugeicons/core-free-icons"
 import { Tooltip } from "radix-ui"
 import { AgentIcon } from "@/components/AgentIcon"
@@ -8,31 +7,20 @@ import { IconButton } from "@/components/IconButton"
 import { Badge } from "@/components/ui/badge"
 import { Icon } from "@/components/ui/icon"
 import type { UsageAccount, UsageLimit, UsageSource } from "@/shared/usage"
+import { CursorUsageSignIn } from "./CursorUsageSignIn"
 import { UsageChart } from "./UsageChart"
 import { groupUsage, type AccountUsage, type AgentUsage } from "./usageData"
 
 const checkTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 
 const accountMessages: Record<Exclude<AccountUsage["status"], "ready">, string> = {
+  "included-unavailable": "Cursor hasn’t reported usage for this plan’s included allowance.",
+  "usage-auth": "Sign in with the same Cursor account to authorize a user key for reading subscription usage.",
   checking: "Checking limits…",
-  dashboard: "View your plan balance in Cursor’s Plan & Usage settings.",
+  dashboard: "Update the owning Helios runtime to read Cursor usage here.",
+  "read-error": "Couldn’t refresh Cursor usage.",
   "not-reported": "This account didn’t report a subscription limit.",
   "update-required": "Update Antigravity in Settings → Agents to read its quota here.",
-}
-
-function CursorDashboard() {
-  const [error, setError] = useState(false)
-  function open(event: MouseEvent<HTMLAnchorElement>) {
-    if (!isTauri() || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
-    setError(false)
-    void invoke("open_external_url", { url: event.currentTarget.href }).catch(() => setError(true))
-  }
-  return <>
-    <a className="text-(--syntax-name) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" href="https://grok.com/dashboard" target="_blank" rel="noreferrer" onClick={open}>Open weekly usage</a>
-    <a className="text-(--syntax-name) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" href="https://cursor.com/dashboard" target="_blank" rel="noreferrer" onClick={open}>Cursor dashboard</a>
-    {error && <p role="alert">Couldn’t open the dashboard. Open Plan &amp; Usage in Cursor.</p>}
-  </>
 }
 
 function DeviceCount({ devices }: { devices: AccountUsage["devices"] }) {
@@ -50,7 +38,8 @@ function DeviceCount({ devices }: { devices: AccountUsage["devices"] }) {
   </Tooltip.Root>
 }
 
-function AccountLimits({ account }: { account: AccountUsage }) {
+function AccountLimits({ account, usage }: { account: AccountUsage; usage: UsageSource }) {
+  const details = account.provider === "cursor" ? account.details?.filter(detail => detail.label !== "Plan") : account.details
   const groups = new Map<string | undefined, UsageLimit[]>()
   for (const limit of account.limits) {
     const group = groups.get(limit.group) ?? []
@@ -62,32 +51,37 @@ function AccountLimits({ account }: { account: AccountUsage }) {
       <h4 className="font-medium">{account.name}</h4>
       <DeviceCount devices={account.devices} />
     </div>
-    {account.status === "ready"
-      ? [...groups.entries()].map(([group, limits]) => <div className="grid gap-3" key={group ?? ""}>
-        {group && <h5 className="text-xs font-medium text-muted-foreground">{group}</h5>}
-        {limits.map(limit => <UsageChart key={limit.id} limit={limit} />)}
-      </div>)
-      : <div className="text-xs text-muted-foreground">
-        <p>{accountMessages[account.status]}</p>
-        {account.status === "dashboard" && <div className="mt-[5px] flex flex-wrap gap-x-3 gap-y-1"><CursorDashboard /></div>}
-      </div>}
+    {[...groups.entries()].map(([group, limits]) => <div className="grid gap-3" key={group ?? ""}>
+      {group && <h5 className="text-xs font-medium text-muted-foreground">{group}</h5>}
+      {limits.map(limit => <UsageChart key={limit.id} limit={limit} resetDate={account.resetDate} />)}
+    </div>)}
+    {details?.length ? <dl className="grid gap-2 text-[13px]">
+      {details.map(({ label, value }) => <div className="flex justify-between gap-3" key={label}>
+        <dt>{label}</dt><dd className="text-end tabular-nums">{value}</dd>
+      </div>)}
+      {!account.limits.length && account.resetDate && <div className="flex justify-between gap-3"><dt>Resets</dt><dd>{account.resetDate}</dd></div>}
+    </dl> : null}
+    {account.status !== "ready" && <p className="text-xs text-muted-foreground" role="status">
+      {accountMessages[account.status]} {account.status === "read-error" && account.checkedAt && `Last successful reading ${checkTime.format(account.checkedAt)}.`}
+    </p>}
+    {account.status === "usage-auth" && <CursorUsageSignIn id={account.id} usage={usage} />}
   </section>
 }
 
-function AgentLimits({ agent }: { agent: AgentUsage }) {
+function AgentLimits({ agent, usage }: { agent: AgentUsage; usage: UsageSource }) {
   return <section className="@container min-w-0 wrap-anywhere p-4 rounded-lg border bg-(--settings-surface)" aria-label={agent.name}>
     <h3 className="flex items-center gap-2 text-base font-semibold"><AgentIcon agent={agent.id} compact size={20} />{agent.name}</h3>
-    {agent.accounts.map(account => <AccountLimits key={account.accountKey ?? account.id} account={account} />)}
+    {agent.accounts.map(account => <AccountLimits key={account.accountKey ?? account.id} account={account} usage={usage} />)}
   </section>
 }
 
-function UsageComparison({ accounts }: { accounts: UsageAccount[] }) {
+function UsageComparison({ accounts, usage }: { accounts: UsageAccount[]; usage: UsageSource }) {
   const groups = groupUsage(accounts)
   if (!groups.length) return null
 
   return <Tooltip.Provider delayDuration={250}>
     <div className="grid gap-4">
-      {groups.map(agent => <AgentLimits key={agent.id} agent={agent} />)}
+      {groups.map(agent => <AgentLimits key={agent.id} agent={agent} usage={usage} />)}
     </div>
   </Tooltip.Provider>
 }
@@ -106,7 +100,7 @@ function UsageContent({ usage }: { usage: UsageSource }) {
     {error && <div role="alert" className="min-w-0 wrap-anywhere p-4 rounded-lg border bg-(--settings-surface)">
       <p>Usage couldn’t load. Select the refresh icon to try again.</p><p className="text-muted-foreground">{error}</p>
     </div>}
-    {accounts && <UsageComparison accounts={accounts} />}
+    {accounts && <UsageComparison accounts={accounts} usage={usage} />}
   </>
 }
 

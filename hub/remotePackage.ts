@@ -21,5 +21,14 @@ export function hubServiceFiles() {
   for (const path of ['package.json', 'LICENSE', ...esm.map(name => `libesm/${name}`)]) {
     files[`node_modules/diff/${path}`] = readFileSync(new URL(path, diff), 'utf8')
   }
+  // Browser authorization uses the SDK’s JavaScript entry and Zod. Native agent execution stays with the CLI.
+  const sdk = new URL('../../', import.meta.resolve('@cursor/sdk'))
+  const zod = new URL('.', import.meta.resolve('zod/package.json'))
+  for (const path of ['package.json', 'LICENSE.md', ...readdirSync(new URL('dist/esm/', sdk)).filter(name => name.endsWith('.js') || name.endsWith('.js.LICENSE.txt')).sort().map(name => `dist/esm/${name}`)]) {
+    files[`node_modules/@cursor/sdk/${path}`] = readFileSync(new URL(path, sdk), 'utf8')
+  }
+  const zodFiles = readdirSync(zod, { recursive: true, encoding: 'utf8' }).filter(path =>
+    !path.startsWith('src/') && (path.endsWith('.js') || path === 'LICENSE' || path.endsWith('package.json'))).sort()
+  for (const path of zodFiles) files[`node_modules/zod/${path}`] = readFileSync(new URL(path, zod), 'utf8')
   return files
 }

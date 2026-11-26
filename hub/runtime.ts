@@ -19,6 +19,8 @@ import { Participants } from "./participants.ts"
 import { SharedContext } from "./context.ts"
 import type { Participant } from "../src/shared/participants.ts"
 import { randomUUID } from "node:crypto"
+import { CursorUsageAuth } from "./cursorUsageAuth.ts"
+import type { CursorUsageLogin } from "../src/shared/usage.ts"
 import { loginCallback } from "./agentLogin.ts"
 import type { AgentLogin, LoginStatus, QueuedRunAction } from "../src/shared/runtime.ts"
 import { Codex, CODEX_VERSION, MIN_CODEX_TURN_VERSION, codexAtLeast } from "./codex.ts"
@@ -116,6 +118,7 @@ export class Runtime {
   })
   private acpRuns = new Map<string, AcpAgent>()
   private stoppingAcp = new Set<string>()
+  private cursorUsageAuth: CursorUsageAuth
   readonly agentSetup: AgentSetup
   private approvals = new Map<string, PendingApproval>()
   private runs = new Map<string, StoredRun>()
@@ -137,6 +140,7 @@ export class Runtime {
     return pending
   }
   constructor(store: Store, directory: string, hosts?: Hosts, devices?: Devices) {
+    this.cursorUsageAuth = new CursorUsageAuth(store.hubId)
     this.agentSetup = new AgentSetup(store, directory)
     this.followUps = new QueuedRuns(store, threadId => responseTurnRoots(this.recordedTurns(threadId), this.delegationTasks(threadId)))
     this.store = store; this.directory = directory; this.devices = devices; this.executionHosts = hosts
@@ -268,9 +272,9 @@ export class Runtime {
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
   })), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
   usageAccounts(): UsageAccount[] {
-    const local = this.accounts().map(account => this.usageAccount(account, account.providerKind === "cursor" ? "dashboard" : "checking"))
+    const local = this.accounts().map(account => this.usageAccount(account, "checking"))
     const remote = this.devices?.catalog().devices.flatMap(device => device.accounts.map(account => this.usageAccount(account,
-      device.status !== "connected" ? "unavailable" : account.providerKind === "cursor" ? "dashboard" : "checking"))) ?? []
+      device.status !== "connected" ? "unavailable" : "checking"))) ?? []
     return [...local, ...remote]
   }
   async usage(includeDevices = true, accountId?: string): Promise<UsageAccount[]> {
@@ -280,7 +284,7 @@ export class Runtime {
     const remote = devices?.catalog().devices.map(async device => {
       const accounts = device.accounts.filter(matches)
       let limits: UsageAccount[] = []
-      if (device.status === "connected" && accounts.some(account => account.providerKind !== "cursor")) {
+      if (device.status === "connected" && accounts.length) {
         const nativeAccount = accountId === undefined ? undefined : accountDevice(accountId)?.accountId
         const query = nativeAccount ? `?${new URLSearchParams({ accountId: nativeAccount })}` : ""
         try { limits = await devices.call<UsageAccount[]>(device.hostId, `/device/usage/limits${query}`) }
@@ -290,23 +294,35 @@ export class Runtime {
       const connected = devices!.connection(device.hostId).status === "connected"
       return accounts.map(account => {
         const current = byId.get(account.id)
-        const entry = this.usageAccount(account, connected && account.providerKind === "cursor" ? "dashboard" : "unavailable")
-        return current ? { ...entry, accountKey: current.accountKey, limits: current.limits, status: current.status } : entry
+        const entry = this.usageAccount(account, connected && account.providerKind === "cursor" ? "read-error" : "unavailable")
+        return current ? { ...entry, accountKey: current.accountKey, limits: current.limits, details: current.details, resetDate: current.resetDate, status: current.status } : entry
       })
     }) ?? []
     const [accounts, deviceAccounts] = await Promise.all([Promise.all(local), Promise.all(remote)])
     return [...accounts, ...deviceAccounts.flat()]
+  }
+  async cursorUsageLogin(id: string, action: string, attemptId?: string): Promise<CursorUsageLogin> {
+    if (!["start", "status", "cancel"].includes(action)) throw new Error("Unknown Cursor usage sign-in action")
+    const remote = accountDevice(id)
+    if (remote) return this.devices!.call(remote.hostId, "/usage/login", { id: remote.accountId, action, attemptId })
+    const account = this.accounts().find(account => account.id === id)
+    if (!isAcp(account) || account.providerKind !== "cursor" || account.keySaved) throw new Error("Choose a Cursor CLI login for usage authorization")
+    if (action === "start" && (this.logins.has(id) || this.agentSetup.signingIn(id))) throw new Error("Finish Cursor CLI sign-in before connecting usage")
+    return this.cursorUsageAuth.login(account, action, attemptId)
   }
   private usageAccount(account: AccountView, status: UsageAccount["status"]): UsageAccount {
     return { id: account.id, name: account.name, provider: account.providerKind ?? "codex", computer: account.hostName ?? "This computer",
       accountKey: account.usageAccountKey, status, limits: [] }
   }
   private async readAccountUsage(account: AccountView): Promise<UsageAccount> {
-    if (account.providerKind === "cursor") return this.usageAccount(account, "dashboard")
     if (this.logins.has(account.id) || this.agentSetup.signingIn(account.id)) return this.usageAccount(account, "sign-in")
     try {
       let limits: UsageAccount["limits"]
       if (isAcp(account)) {
+        if (account.providerKind === "cursor") {
+          const report = await this.cursorUsageAuth.read(account.id, await this.agentSetup.prepare(account))
+          return { ...this.usageAccount(account, report.status), ...report }
+        }
         if (account.authMethod === "gemini-api-key" || account.authMethod === "agent-platform") return this.usageAccount(account, "not-reported")
         const cli = await this.agentSetup.prepare(account)
         if (!supportsAntigravityUsage(cli.version)) return this.usageAccount(account, "update-required")
@@ -328,7 +344,7 @@ export class Runtime {
       }
       return { ...this.usageAccount(account, limits.length ? "ready" : "not-reported"), limits }
     } catch {
-      return this.usageAccount(account, "unavailable")
+      return this.usageAccount(account, account.providerKind === "cursor" ? "read-error" : "unavailable")
     }
   }
   accounts(includeRemoved = false): AccountView[] {
@@ -462,6 +478,7 @@ export class Runtime {
     if ([...this.runs.values()].some(run => run.accountId === id && activeRun(run.state))) throw new Error("Stop or reconcile active work before changing agent setup")
     const changesIdentity = values.apiKey !== undefined || (values.method !== undefined && values.method !== account.authMethod) ||
       (values.project !== undefined && values.project !== (account.cloudProject ?? "")) || (values.location !== undefined && values.location !== (account.cloudLocation ?? ""))
+    if (changesIdentity && this.cursorUsageAuth.active(id)) throw new Error("Finish Cursor usage sign-in before changing account credentials")
     if (changesIdentity && [...this.runs.values()].some(run => run.accountId === id && run.nativeThreadId)) throw new Error("Add a separate account to change credentials for future chats")
     return this.agentSetup.configure(account, settings)
   }
@@ -479,7 +496,7 @@ export class Runtime {
     const remote = typeof id === "string" && accountDevice(id)
     if (remote) { if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account’s work first"); return this.devices!.call(remote.hostId, "/accounts/remove", { id: remote.accountId }) }
     if (typeof id !== "string" || !this.accounts(true).some(a => a.id === id)) throw new Error("Unknown account")
-    if (this.agentSetup.signingIn(id)) throw new Error("Finish the current sign-in before removing this account")
+    if (this.agentSetup.signingIn(id) || this.cursorUsageAuth.active(id)) throw new Error("Finish the current sign-in before removing this account")
     if (this.removing.has(id)) throw new Error("Account removal is already in progress")
     if ([...this.runs.values()].some(r => r.accountId === id && activeRun(r.state))) throw new Error("Stop or reconcile this account's work before removing it")
     // Retain native bindings and credentials; removed accounts require explicit restoration.
@@ -616,7 +633,7 @@ export class Runtime {
     return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
       removedAccounts: [...this.accounts(true).filter(a => !enabled.has(a.id)), ...catalogs.flatMap(c => c.removedAccounts)] }
   }
-  get signingIn() { return this.logins.size > 0 || this.agentSetup.active() }
+  get signingIn() { return this.logins.size > 0 || this.agentSetup.active() || this.cursorUsageAuth.active() }
   private clearLogin(id: string) {
     const login = this.logins.get(id)
     this.logins.delete(id)
@@ -667,7 +684,7 @@ export class Runtime {
       else await this.agentSetup.login(account as AcpAccount, code)
       return {}
     }
-    if (this.logins.has(id)) throw new Error("Finish or cancel the sign-in already in progress")
+    if (this.logins.has(id) || this.cursorUsageAuth.active(id)) throw new Error("Finish or cancel the sign-in already in progress")
     if (kind === "codex" && mode !== "deviceCode" && [...this.logins.keys()].some(other => {
       if (accountDevice(other)?.hostId !== remote?.hostId) return false
       const accounts = remote ? this.devices!.accounts() : this.accounts()

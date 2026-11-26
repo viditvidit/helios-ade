@@ -7,7 +7,7 @@ const agents = [
   { id: "antigravity", name: "Antigravity" },
 ] as const
 
-const statusPreference = ["not-reported", "update-required", "dashboard", "checking", "ready"] as const
+const statusPreference = ["usage-auth", "read-error", "included-unavailable", "not-reported", "update-required", "dashboard", "checking", "ready"] as const
 type VisibleUsageAccount = UsageAccount & { status: typeof statusPreference[number] }
 export type AccountUsage = VisibleUsageAccount & { devices: Map<string, string> }
 
@@ -27,7 +27,7 @@ export function groupUsage(accounts: UsageAccount[]) {
       if (!existing) matching.set(key, { ...account, devices })
       else if (statusPreference.indexOf(account.status) > statusPreference.indexOf(existing.status) ||
         (account.status === "ready" && existing.status === "ready" && (account.checkedAt ?? 0) > (existing.checkedAt ?? 0))) {
-        matching.set(key, { ...existing, status: account.status, limits: account.limits, checkedAt: account.checkedAt })
+        matching.set(key, { ...account, devices })
       }
     }
     return matching.size ? [{ ...agent, accounts: [...matching.values()] }] : []
