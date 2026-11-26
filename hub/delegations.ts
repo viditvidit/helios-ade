@@ -1,3 +1,4 @@
+import { agentChatTitle, promptTitle } from "../src/shared/chatTitle.ts"
 import { createHash } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { join } from "node:path"
@@ -120,8 +121,20 @@ export class Delegations {
   }
 
   list(threadId?: string, observingRunId?: string) {
-    return this.rows(threadId).filter(task => this.store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(task.parentThreadId))
-      .map(task => task.parentRunId === observingRunId && task.result !== undefined ? this.resultForCaller(task) : this.view(task))
+    const rows = this.store.db.prepare(`SELECT d.data, child.data AS child, (
+      SELECT json_extract(t.data,'$.nativeTitle') FROM orchestration_turns t WHERE t.thread_id=d.child_id
+      AND json_extract(t.data,'$.nativeTitle') IS NOT NULL ORDER BY t.ordinal,t.turn_id LIMIT 1
+    ) AS native_title FROM delegations d JOIN threads parent ON parent.id=d.parent_thread_id
+      LEFT JOIN threads child ON child.id=d.child_id ${threadId ? "WHERE d.parent_thread_id=?" : ""} ORDER BY d.rowid`)
+      .all(...(threadId ? [threadId] : []))
+    return rows.map(row => {
+      const task = JSON.parse(String(row.data)) as Delegation
+      const shell: Delegation["child"] = row.child ? JSON.parse(String(row.child)) : task.child
+      const first = this.runtime.recordedRun(task.child.id)?.turn
+      const title = first && agentChatTitle(shell, [{ ...first, nativeTitle: typeof row.native_title === "string" ? row.native_title : undefined }])
+      task.child = { ...task.child, title: shell.title, automaticTitle: shell.automaticTitle, ...title }
+      return task.parentRunId === observingRunId && task.result !== undefined ? this.resultForCaller(task) : this.view(task)
+    })
   }
 
   tool(input: DelegationInput, callerId: string) {
@@ -211,7 +224,7 @@ export class Delegations {
     const checkout = this.checkout(input.threadId, computerId, projectFolder)
     const participantId = previous && this.runtime.recordedRun(previous.target.id)?.participantId
     if (previous && (!participantId || previous.checkout !== checkout)) throw new Error("The delegated session or checkout is unavailable")
-    const child = { id: previous?.child.id ?? id, title: previous?.child.title ?? input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode, reasoningEffort, turns: [], files: [], updatedAt: Date.now() }
+    const child = { id: previous?.child.id ?? id, title: previous?.child.title ?? promptTitle({ prompt: input.prompt.trim() }), automaticTitle: true, modelId, mode, reasoningEffort, turns: [], files: [], updatedAt: Date.now() }
     const task: Delegation = {
       id, digest, parentThreadId: input.threadId, parentRunId: parent.id,
       parentPosition: { ...steerPosition(parent.turn.parts), steerCount: parent.turn.steers?.length ?? 0 },

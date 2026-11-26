@@ -139,6 +139,19 @@ export class OrchestrationStore {
     if (run.parentRunId) this.child(run.id, run.parentRunId, run.threadId, "team", run.state, { runId: run.id })
   }
 
+  recordNativeTitle(run: StoredRun, title: string) {
+    // A name can arrive after completion. Publish metadata without settling the run again.
+    this.db.exec("BEGIN IMMEDIATE")
+    try {
+      const sequence = this.append(run.threadId, run.id, "thread.nativeTitle", { title })
+      this.db.prepare("UPDATE orchestration_turns SET data=json_set(data,'$.nativeTitle',?) WHERE run_id=?").run(title, run.id)
+      this.db.prepare("UPDATE runs SET data=json_set(data,'$.sequence',?) WHERE id=?").run(sequence, run.id)
+      this.db.exec("COMMIT")
+      run.turn.nativeTitle = title
+      run.sequence = sequence
+    } catch (error) { this.db.exec("ROLLBACK"); throw error }
+  }
+
   private eventKind(event: unknown) {
     if (event && typeof event === "object" && "method" in event && typeof event.method === "string") return event.method
     return undefined

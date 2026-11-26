@@ -23,6 +23,8 @@ For a standalone hub, paste the token into **Settings → Connections** if the a
 
 ## Storage
 
+Managed turns carry the native session title reported on their execution computer. Codex provides it on thread start or resume and through name notifications. Cursor and Antigravity can send an ACP session info update. If a successful ACP prompt has no reported title, the adapter checks the current session in the first page of the advertised session list. Workspace snapshots and device run updates carry the title across reconnects. Manual Helios renames and linked source titles take precedence.
+
 Editing or retrying a sent message records a replacement turn under the same managed chat ID. A retry can reuse the original attachments, including a message sent with attachments alone. The visible transcript and shared context keep the prefix before the replaced message. The hub opens a fresh native session for that revision and retains earlier run receipts for recovery.
 
 Play requests a continuation of the chat’s latest interrupted turn through normal run admission. If the owning runtime confirms the original message stopped before dispatch, the hub sends its saved prompt and attachments. For a dispatched turn, it sends an internal continuation instruction. The renderer groups the new output beneath the original prompt.

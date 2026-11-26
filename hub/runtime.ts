@@ -1,3 +1,4 @@
+import { nativeChatTitle } from "../src/shared/chatTitle.ts"
 import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
 import { responseTurnRoots, type DelegationView } from "../src/shared/delegation.ts"
 import { codexPermissionRequest, cursorPlanRequest, participantLabel } from "../src/shared/runtime.ts"
@@ -1024,7 +1025,7 @@ export class Runtime {
       ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
       approvalPolicy, approvalsReviewer: reviewer, sandbox }
-    const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null }; reasoningEffort?: string | null }>(
+    const result = await rpc.request<{ thread: { id: string; name?: string | null; status?: { type: string }; canAcceptDirectInput?: boolean | null }; reasoningEffort?: string | null }>(
       run.nativeThreadId ? "thread/resume" : "thread/start",
       run.nativeThreadId ? { ...settings, threadId: run.nativeThreadId, excludeTurns: true } : { ...settings, ephemeral: false },
     )
@@ -1032,6 +1033,7 @@ export class Runtime {
     if (operation && result.thread.status?.type === "active") throw new Error("The native Codex session is active. Wait for it to finish before using this command.")
     if (importedNativeId && result.thread.canAcceptDirectInput === false) throw new Error("This Codex thread cannot accept new prompts")
     run.nativeThreadId = result.thread.id
+    run.turn.nativeTitle = nativeChatTitle(result.thread.name)
     const effort = run.request.reasoningEffort ?? result.reasoningEffort ?? undefined
     run.turn.reasoningEffort = effort
     context.nativeId = run.nativeThreadId
@@ -1086,6 +1088,7 @@ export class Runtime {
       const sessionId = await agent.open(cwd, [mcp], run.nativeThreadId, this.agentSetup.authMethod(account))
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.nativeThreadId = sessionId
+      run.turn.nativeTitle = agent.sessionTitle
       run.context!.nativeId = sessionId
       run.turn.commands = agent.commands
       this.persist(run)
@@ -1118,6 +1121,10 @@ export class Runtime {
       if (before && stopReason !== "cancelled" && stopReason !== "refusal" && !run.stopRequested && run.state === "running" && !overlapping()) {
         const changes = await captureAcpTurnFiles(cwd, before, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
         if (!run.stopRequested && run.state === "running" && !overlapping()) run.turn.fileChanges = changes
+      }
+      if (!this.stoppingAcp.has(run.id) && !run.turn.nativeTitle && stopReason !== "cancelled" && stopReason !== "refusal") {
+        const listed = await agent.listedTitle(cwd).catch(() => undefined)
+        run.turn.nativeTitle = agent.sessionTitle ?? listed
       }
       if (this.stoppingAcp.has(run.id)) stopReason = "cancelled"
     } finally {
@@ -1195,7 +1202,9 @@ export class Runtime {
       else run.items[index] = { ...run.items[index], ...Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) }
       run.turn.parts = itemParts(run.items)
     }
-    if (!item && run.turn.commands === agent.commands) return
+    const title = agent.sessionTitle
+    if (!item && run.turn.commands === agent.commands && (!title || title === run.turn.nativeTitle)) return
+    if (title) run.turn.nativeTitle = title
     run.turn.commands = agent.commands
     this.persist(run)
   }
@@ -1228,6 +1237,13 @@ export class Runtime {
       return
     }
     const p = frame.params ?? {}
+    if (frame.method === "thread/name/updated" && frame.id === undefined && typeof p.threadId === "string") {
+      const title = nativeChatTitle(p.threadName)
+      if (!title) return
+      const owner = [...this.runs.values()].find(r => r.accountId === accountId && !r.runtimeHostId && r.nativeThreadId === p.threadId)
+      if (owner && title !== owner.turn.nativeTitle) this.store.orchestration.recordNativeTitle(owner, title)
+      return
+    }
     const run = [...this.runs.values()].find(r => r.accountId === accountId && r.nativeThreadId === p.threadId && activeRun(r.state))
     if (!run) { if (frame.method && frame.id !== undefined) void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
     if (frame.method === "turn/diff/updated") {
@@ -1534,7 +1550,18 @@ export class Runtime {
     run.turn.stopped = undefined
     return true
   }
-  deviceHosts() { return new Set([...this.runs.values()].filter(r => r.runtimeHostId && r.dispatched && activeRun(r.state)).map(r => r.runtimeHostId!)) }
+  deviceHosts() {
+    const hosts = new Set<string>()
+    const recent = Date.now() - 15_000
+    for (const run of this.runs.values()) {
+      if (!run.runtimeHostId || !run.dispatched) continue
+      // A device can receive its Codex thread name just after reporting completion.
+      const awaitingTitle = run.state === "completed" && (run.turn.providerKind ?? "codex") === "codex"
+        && !run.turn.nativeTitle && (run.turn.finishedAt ?? 0) >= recent
+      if (activeRun(run.state) || awaitingTitle) hosts.add(run.runtimeHostId)
+    }
+    return hosts
+  }
   deviceUnavailable(hostId: string, error: unknown) {
     for (const run of this.runs.values()) if (run.runtimeHostId === hostId && run.dispatched && activeRun(run.state)) {
       const message = `Device unavailable; its agent may still be working. Reconnect to recover its original session. ${error instanceof Error ? error.message : String(error)}`

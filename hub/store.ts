@@ -2,6 +2,7 @@ import type { DatabaseSync } from "./database.ts"
 import { openOrchestrationDatabase } from "./orchestrationDatabase.ts"
 import { OrchestrationStore } from "./orchestrationStore.ts"
 import { restoreSteerPositions } from "./steerHistory.ts"
+import { agentChatTitle } from "../src/shared/chatTitle.ts"
 import type { SavedThread } from "../src/shared/hub.ts"
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs"
 import { join } from "node:path"
@@ -99,6 +100,7 @@ export class Store {
         thread.turns = []
       }
       thread.turns = [...(imported ? [] : this.orchestration.history(thread.id)), ...this.orchestration.history(thread.id, true)]
+      Object.assign(thread, agentChatTitle(thread, thread.turns))
     }
     return { hubId: this.hubId, revision, projects }
   }

@@ -1,3 +1,4 @@
+import { nativeChatTitle } from "../src/shared/chatTitle.ts"
 import { execFile } from "node:child_process"
 import { accessSync, constants } from "node:fs"
 import { homedir } from "node:os"
@@ -57,6 +58,7 @@ export class AcpAgent {
   private init: Record<string, unknown> = {}
   private session: Record<string, unknown> = {}
   private config: Record<string, unknown>[] = []
+  private reportedTitle?: { sessionId: string; title: string }
   private handling = false
   private replay?: (message: AcpMessage) => void
   private authInProgress = false
@@ -71,6 +73,10 @@ export class AcpAgent {
       const params = record(message.params)
       if (message.method === "session/update") {
         const update = record(params.update)
+        if (update.sessionUpdate === "session_info_update" && typeof params.sessionId === "string") {
+          const title = nativeChatTitle(update.title)
+          if (title) this.reportedTitle = { sessionId: params.sessionId, title }
+        }
         if (update.sessionUpdate === "available_commands_update") {
           this.commands = records(update.availableCommands).slice(0, 100).flatMap(command =>
             typeof command.name === "string" && /^[\w-]{1,80}$/.test(command.name) && command.name !== "logout"
@@ -112,9 +118,20 @@ export class AcpAgent {
 
   get canLoadHistory() { return record(this.init.agentCapabilities).loadSession === true }
 
+  get sessionTitle() {
+    return this.reportedTitle && this.reportedTitle.sessionId === this.sessionId ? this.reportedTitle.title : undefined
+  }
+
+  private get canListSessions() { return Boolean(record(record(this.init.agentCapabilities).sessionCapabilities).list) }
+
+  async listedTitle(cwd: string) {
+    if (!this.sessionId || !this.canListSessions) return
+    const page = record(await this.rpc.request("session/list", { cwd }, 1500))
+    return nativeChatTitle(records(page.sessions).find(entry => entry.sessionId === this.sessionId)?.title)
+  }
+
   async historyPage(cwd?: string, cursor?: string) {
-    const capabilities = record(record(this.init.agentCapabilities).sessionCapabilities)
-    if (!capabilities.list || !this.canLoadHistory) throw new Error("This CLI does not advertise session listing and transcript loading")
+    if (!this.canListSessions || !this.canLoadHistory) throw new Error("This CLI does not advertise session listing and transcript loading")
     return record(await this.rpc.request("session/list", { cwd, cursor }))
   }
 

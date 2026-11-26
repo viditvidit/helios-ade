@@ -12,6 +12,8 @@ The desktop shell owns the active selection and calls the session helpers when a
 
 Attached chats open in their parent’s workbench when the parent is available in the same project. Workspace hydration upgrades saved tabs and draft keys. Saved project expansion keys switch to project IDs when the project registry provides them.
 
+Managed chat titles use the first message or attachment until a native title arrives. The workspace snapshot and live desktop use the same [title selection](../../shared/chatTitle.ts). Renaming a chat saves that choice with the shared session.
+
 ## Side chats
 
 Side chats store their Helios parent ID in the same project. They open in the parent’s workbench. Linked Codex side chats continue to resolve their parent by source identity. Deleting a parent preserves its Helios side chats as separate sessions.

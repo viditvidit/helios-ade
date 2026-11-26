@@ -3,6 +3,7 @@ import type { Change, CodexPermission, Mode, TranscriptPart } from "@/shared/run
 import type { ChatAttachment } from "@/shared/chatAttachments"
 
 export type Turn = {
+  nativeTitle?: string
   skillNames?: string[]
   replacesTurnId?: string
   continuationOf?: string
@@ -48,6 +49,7 @@ export type Session = {
   importInfo?: import("@/shared/imports").ImportInfo
   id: string
   title: string
+  automaticTitle?: boolean
   dismissedPlanTurnId?: string
   draft: string
   draftAttachments?: ChatAttachment[]

@@ -1,4 +1,5 @@
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
+import { agentChatTitle, promptTitle } from "@/shared/chatTitle"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import { GitMenu } from "@/features/Workbench"
 import { closeShell, useTerminalTabs, type SavedTerminalTab } from "@/features/Terminal"
@@ -127,9 +128,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           const lastTurn: Turn | undefined = session.turns.at(-1)
           const enterAgent = planId && latest.modelId === session.modelId && (!session.agentMode || session.agentMode === "plan") &&
             !lastTurn?.pendingAdmission && session.turns.find(turn => turn.id === latest.id)?.implementationPlanId !== planId
-          if (!enterAgent && JSON.stringify(turns) === JSON.stringify(session.turns)) return session
+          const title = agentChatTitle(session, turns)
+          if (!enterAgent && !title && JSON.stringify(turns) === JSON.stringify(session.turns)) return session
           changed = true
-          return enterAgent ? { ...session, turns, mode: "build" as const, agentMode: "agent" } : { ...session, turns }
+          return { ...session, ...title, turns, ...(enterAgent && { mode: "build" as const, agentMode: "agent" }) }
         }) }
       })
       return changed ? { ...state, projects } : state
@@ -650,7 +652,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (kind === "rename") {
       const title = chatName.trim()
       if (!title) return
-      updateSession(ownerId, id, (session) => ({ ...session, title }))
+      updateSession(ownerId, id, (session) => ({ ...session, title, automaticTitle: false }))
       setChatDialog(undefined)
       return
     }
@@ -756,7 +758,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       draftAttachments: attachments?.length && !replacesTurnId ? undefined : session.draftAttachments,
       mode: operation ? session.mode : mode,
       updatedAt: turn.startedAt,
-      title: session.title === (session.parentThreadId ? "Side chat" : "New session") ? (prompt || attachments?.[0]?.name || session.title).replace(/\s+/g, " ").slice(0, 80) : session.title,
+      ...(!session.turns.length && !session.importInfo && session.automaticTitle !== false && session.title === (session.parentThreadId ? "Side chat" : "New session") &&
+        { title: promptTitle(turn) || session.title, automaticTitle: true }),
       turns: [...session.turns, turn],
     })
     const startChat = (state: DesktopState) => {
@@ -951,7 +954,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                         const id = uid()
                         const turns = copyTurns(session.turns)
                         setDesktop(state => editProject(state, projectId, current => editSession(addSession(current, id, { mode: current.defaultMode ?? defaultMode, modelId: current.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault }), id,
-                          draft => ({ ...draft, title: session.title, turns }))))
+                          draft => ({ ...draft, title: session.title, automaticTitle: false, turns }))))
                       } : undefined}
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session, hiddenDelegations.filter(task => task.parentThreadId !== visibleSideChatId))}

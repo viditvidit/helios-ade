@@ -6,6 +6,8 @@ A Helios chat is the conversation you see. A participant is an agent in that cha
 
 Use **New session** to start another chat in the same project while an agent is working. Chats on the same computer and checkout see the same files and edits. The hub allows up to three active or uncertain runs at a time.
 
+New chats show the first message or attachment name until an agent supplies a session title. Helios keeps the earliest turn with a reported name as the title source when you switch agents. Choose **Rename** in the chat menu to set a title yourself.
+
 ## Follow a turn
 
 A turn starts with one collapsed activity row. Its timer shows **Working for 24s** and updates as the turn runs. Actions such as **Reading InstallationForm.tsx** appear beneath the relevant paragraphs. Expand the header to see the full activity history. Running tasks show the animated Helios mark. Finished tasks show their action icon, such as a pencil for edits or a terminal for commands. Select a task or group to inspect its full paths, commands, and recorded output. After the turn finishes, **Worked for 24s** reopens the same history in main, side, and delegated chats.
