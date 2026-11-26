@@ -128,7 +128,7 @@ export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals,
         if (!containsTarget(event.relatedTarget) && !row.current?.matches(":hover") && !card.current?.matches(":hover")) onOpenChange(false)
       }}>{children}</HoverCard.Trigger>
     <HoverCard.Portal><HoverCard.Content ref={card} onPointerEnter={enter} onPointerLeave={leave}
-      side="right" align="start" sideOffset={8} className="before:pointer-events-auto before:absolute before:inset-y-0 before:w-2.5 before:content-[''] data-[side=right]:before:right-full data-[side=left]:before:left-full in-[body:has([data-slot=thread-menu][data-state=open])]:invisible z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
+      side="right" align="start" sideOffset={8} className="before:pointer-events-auto before:absolute before:inset-y-0 before:w-2.5 before:content-[''] data-[side=right]:before:right-full data-[side=left]:before:left-full in-[body:has([data-slot=thread-menu][data-state=open])]:invisible z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border border-border/30 bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
       <div className="grid max-h-[min(24rem,var(--radix-hover-card-content-available-height))] min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain">
         <div className="flex min-w-0 items-center gap-2">
           <span className="[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] min-w-0 flex-1 overflow-hidden whitespace-nowrap">{session.title}</span>

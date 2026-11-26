@@ -32,7 +32,7 @@ export function PlanMessage({ text, decision }: { text: string; decision?: (mark
     const heading = planTitle(markdown)
     const excerpt = markdown.replace(/^#\s+[^\n]+\n?/, "").trimStart().slice(0, 1600)
     return <Fragment key={index}>
-      <section aria-label={`Plan: ${heading}`} className="relative min-w-0 rounded-xl border bg-card">
+      <section aria-label={`Plan: ${heading}`} className="relative min-w-0 rounded-xl border border-border/30 bg-card">
         <div className="flex min-h-10 items-center justify-between gap-2 px-3">
           <span className="flex min-w-0 items-center gap-1.5 text-sm"><Icon icon={Note01Icon} size={15} className="shrink-0 text-muted-foreground" /><span className="truncate">{compact ? heading : "Plan"}</span></span>
           <Button type="button" variant="ghost" size="xs" className="after:absolute after:inset-0 after:rounded-xl"

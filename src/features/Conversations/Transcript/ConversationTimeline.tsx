@@ -137,7 +137,7 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
     <MessageContent className="gap-1">
       {turn.attachments && <ChatAttachments files={turn.attachments} read={readAttachment} />}
       {images.length > 0 && <ul aria-label="Image attachments" className="flex flex-wrap justify-end gap-2">
-        {images.map(({ source, alt }, index) => <li key={index} className="grid h-18 w-24 max-w-full place-items-center overflow-hidden rounded-lg border bg-card">
+        {images.map(({ source, alt }, index) => <li key={index} className="grid h-18 w-24 max-w-full place-items-center overflow-hidden rounded-lg border border-border/30 bg-card">
           <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail expandable />
         </li>)}
       </ul>}

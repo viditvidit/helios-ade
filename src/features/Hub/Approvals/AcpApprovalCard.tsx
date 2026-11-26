@@ -29,7 +29,7 @@ export function AcpApprovalCard({ approval, answer, error, sourceDetails }: { ap
   const actionDescribed = summary?.action && (approval.providerKind !== "antigravity" || typeof fields.title === "string")
   const expandDetails = !command && (execution || !(reason || actionDescribed || summary?.paths.length))
   const submit = (decision: string) => answer({ id: approval.id, decision })
-  return <section aria-labelledby={`approval-${approval.id}`} className={cn("flex min-w-0 flex-col gap-3 border bg-card p-4 text-sm", permission ? `shadow-[0_8px_24px_rgb(0_0_0/.15)] max-h-[min(60dvh,26rem)] min-h-0 rounded-2xl border-border/30 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring` : "rounded-xl")}>
+  return <section aria-labelledby={`approval-${approval.id}`} className={cn("flex min-w-0 flex-col gap-3 border border-border/30 bg-card p-4 text-sm", permission ? `shadow-[0_8px_24px_rgb(0_0_0/.15)] max-h-[min(60dvh,26rem)] min-h-0 rounded-2xl [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring` : "rounded-xl")}>
     <header className="flex shrink-0 flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
         <AgentIcon agent={approval.providerKind ?? "codex"} compact />
@@ -57,7 +57,7 @@ export function AcpApprovalCard({ approval, answer, error, sourceDetails }: { ap
         </div>
       </details>
     </div>
-    <div className={cn("flex shrink-0 flex-wrap items-center justify-end gap-2", !permission && "border-t pt-3")}>
+    <div className={cn("flex shrink-0 flex-wrap items-center justify-end gap-2", !permission && "border-t border-border/30 pt-3")}>
       <Button type="button" size="sm" variant="ghost" onClick={() => submit("cancel")}>Cancel request</Button>
       {approval.options ? approval.options.map(option => <Button key={option.id} type="button" size="sm" variant={permission ? "secondary" : "outline"} onClick={() => submit(option.id)}>{option.label}</Button>) : <>
         <Button type="button" size="sm" variant="outline" onClick={() => submit("decline")}>Decline</Button>
