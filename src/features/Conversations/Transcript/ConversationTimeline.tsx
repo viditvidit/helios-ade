@@ -81,15 +81,16 @@ function ResponseParts({ parts, planDecision, activeRunId, status, needsInput, l
     rows.push(<PreviewLinkRun.Provider key={part.type === "steer" ? part.steer.id : `text-${index}`} value={part.runId}>{content}</PreviewLinkRun.Provider>)
   }
   flushTools()
-  return <>
-    {(activeRunId || status || hasWork) ? <div className="w-fit min-w-0 max-w-full">
+  if (!rows.length && !elapsed && !activeRunId && !status && !hasWork) return null
+  return <div className="flex min-w-0 flex-col gap-1">
+    {(activeRunId || status || hasWork) ? <div className="flex w-fit min-w-0 max-w-full">
       <ActivityRow label={header} aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(open => !open)}
         leading={needsInput ? <Icon icon={HelpCircleIcon} size={16} /> : loading && <HeliosMark cubesOnly size={20} decorative loading monochrome={monochrome} />}
         trailing={<Icon icon={ArrowRight01Icon} className={expanded ? "rotate-90" : undefined} />} />
     </div> : elapsed && <span className="text-xs text-muted-foreground">{timeLabel}</span>}
     {status && <span role="status" className="text-xs text-muted-foreground">{status}</span>}
-    <div id={detailsId} className="contents">{rows}</div>
-  </>
+    <div id={detailsId} className="flex min-w-0 flex-col gap-2.5 empty:hidden [&>:first-child>p:first-child]:mt-0!">{rows}</div>
+  </div>
 }
 
 const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceChat = false, readAttachment, resend, delivery }: {
@@ -208,14 +209,16 @@ export function ConversationTimeline({ turns, delegatedTurnId, models, running, 
         const recorded = segments.flatMap(({ startedAt, finishedAt }) => startedAt !== undefined && finishedAt !== undefined ? [Math.max(0, finishedAt - startedAt)] : [])
         const durationMs = recorded.length ? recorded.reduce((total, ms) => total + ms, 0) : undefined
         const cards = segments.map(segment => <Fragment key={segment.id}>{delegationsFor?.(segment.id)}</Fragment>)
-        const partsFor = (segment: Turn) => segment.parts.map(part => {
-          if (part.type === "tool" && pendingTool(part.status) && (segment.stopped || segment.runState === "interrupted")) return { ...part, status: "Turn stopped" }
-          const showAsDetails = segment === response ? waitingForChild : !segment.stopped
-          return part.type === "text" && showAsDetails ? { ...part, phase: "reasoning" as const } : part
+        const parts = segments.flatMap(segment => {
+          let foldProgress = segment === response ? waitingForChild : !segment.stopped
+          return orderedResponseParts(segment.parts, segment.steers).map((part): RoutedPart => {
+            if (part.type === "steer") foldProgress = false
+            if (part.type === "text" && foldProgress) return { ...part, phase: "reasoning", runId: segment.id }
+            if (part.type === "tool" && pendingTool(part.status) && (segment.stopped || segment.runState === "interrupted")) return { ...part, status: "Turn stopped", runId: segment.id }
+            return { ...part, runId: segment.id }
+          })
         })
-        const displayed = segments.map(partsFor)
-        const parts = displayed.flatMap((parts, index) => orderedResponseParts(parts, segments[index].steers).map(part => ({ ...part, runId: segments[index].id })))
-        const responseText = displayed.flat().flatMap(part => part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? [part.text] : []).join("\n\n")
+        const responseText = parts.flatMap(part => part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? [part.text] : []).join("\n\n")
         const hasResponse = delegations.some(task => segments.some(segment => task.parentRunId === segment.id)) ||
           parts.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || request || response.stopped || response.error
         return <Fragment key={turn.id}>
