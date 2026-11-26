@@ -16,7 +16,7 @@ import { FileTypeIcon, fileName } from "./Files/FileTypeIcon"
 import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { ProjectFile, ProjectFiles } from "./Files/ProjectFiles"
-import { activeWorkbenchTab, projectName, SessionTime, uid, workbenchTabs } from "@/features/Sessions"
+import { activeWorkbenchTab, projectName, SessionTime, ThreadMenu, uid, workbenchTabs } from "@/features/Sessions"
 import type { Session, SessionEdit, WorkbenchTab } from "@/features/Sessions"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import type { WorkspaceAccess } from "@/shared/hosts"
@@ -49,7 +49,7 @@ function revealTab(trigger: Element) {
   else if (tab.right > right) strip.scrollLeft += tab.right - right
 }
 
-export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, sideChats, deleteSideChat, isChatWorking, renderSideChat, createSideChat, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
+export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
   projectId: string
   runner?: WorkspaceRunner
   directory: string
@@ -62,7 +62,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   trees: WorkingTree[]
   reviewTrees?: WorkingTree[]
   sideChats: Session[]
-  deleteSideChat: (id: string, trigger: HTMLElement) => void
+  sideChatAction: (id: string, action: "rename" | "delete", trigger: HTMLElement) => void
   isChatWorking: (chat: Session) => boolean
   renderSideChat: (chat: Session) => ReactNode
   createSideChat?: () => void
@@ -186,15 +186,18 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
       <h2 className="mb-1 px-2 text-[length:12px] text-muted-foreground">Side chats</h2>
       <ul>
         {visibleSideChats.map(chat => <li key={chat.id} className="group/side-chat flex items-center">
+          <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
+            onAction={(action, trigger) => { if (action === "rename" || action === "delete") sideChatAction(chat.id, action, trigger) }}>
           <Button className="min-w-0 flex-1 justify-between font-normal" variant="ghost" size="sm" title={chat.title}
             onClick={() => open({ id: `side-chat:${chat.id}`, kind: "side-chat", chatId: chat.id })}>
             <span className="truncate">{chat.title}</span>
             <SessionTime timestamp={chat.updatedAt ?? chat.turns.at(-1)?.startedAt} />
           </Button>
+          </ThreadMenu>
           {!runner?.delegations?.views().some(task => task.child.id === chat.id) && <IconButton
             className="shrink-0 text-muted-foreground [@media(hover:hover)]:opacity-0 group-hover/side-chat:opacity-100 group-focus-within/side-chat:opacity-100"
             label={`Delete ${chat.title}`} title="Delete side chat" size="icon-xs"
-            onClick={event => deleteSideChat(chat.id, event.currentTarget)}><Icon icon={Delete02Icon} size={14} /></IconButton>}
+            onClick={event => sideChatAction(chat.id, "delete", event.currentTarget)}><Icon icon={Delete02Icon} size={14} /></IconButton>}
         </li>)}
       </ul>
     </section>}
@@ -216,7 +219,15 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
           const icon = tab.kind === "panel" ? tab.id === "changes" ? GitPullRequestIcon : Folder01Icon
             : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" ? Note01Icon : url || page?.url ? Globe02Icon : Add01Icon
           return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted" data-slot="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
-            <TabsTrigger className="group/workbench-tab min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+            {chat ? <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
+              onAction={(action, trigger) => { if (action === "rename" || action === "delete") sideChatAction(chat.id, action, trigger) }}>
+              <TabsTrigger className="group/workbench-tab min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+                value={tab.id} title={title} aria-description={working ? "Working" : undefined} aria-keyshortcuts="Delete"
+                onKeyDown={event => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
+                {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span> : <Icon icon={icon} size={14} />}
+                <span className="truncate group-focus-visible/workbench-tab:underline group-focus-visible/workbench-tab:underline-offset-[3px]">{title}</span>
+              </TabsTrigger>
+            </ThreadMenu> : <TabsTrigger className="group/workbench-tab min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
               value={tab.id} title={title} aria-description={working ? "Working" : tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
               {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span>
@@ -224,10 +235,10 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
                 : page?.favicon ? <img className="shrink-0 object-contain" width={14} height={14} src={page.favicon} alt="" draggable={false} />
                 : <Icon icon={icon} size={14} />}
               <span className="truncate group-focus-visible/workbench-tab:underline group-focus-visible/workbench-tab:underline-offset-[3px]">{title}{tab.kind === "file" && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
-            </TabsTrigger>
+            </TabsTrigger>}
             {active === tab.id && chat && !runner?.delegations?.views().some(task => task.child.id === chat.id) && <IconButton
               className="shrink-0 text-muted-foreground" label={`Delete ${title}`} title="Delete side chat" size="icon-xs"
-              onClick={event => deleteSideChat(chat.id, event.currentTarget)}><Icon icon={Delete02Icon} size={13} /></IconButton>}
+              onClick={event => sideChatAction(chat.id, "delete", event.currentTarget)}><Icon icon={Delete02Icon} size={13} /></IconButton>}
             {active === tab.id && <IconButton className="me-0.5 shrink-0 text-muted-foreground" label={`Close ${title}`} title={`Close ${title}`} size="icon-xs"
               onClick={() => close(tab, true)}><Icon icon={Cancel01Icon} size={13} /></IconButton>}
           </div>
