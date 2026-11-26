@@ -9,7 +9,7 @@ export type SendGitHubWrite = (change: GitHubWrite) => Promise<unknown>
 
 function Comment({ detail, disabled, send }: { detail: ItemDetail; disabled: boolean; send: SendGitHubWrite }) {
   const [body, setBody] = useState("")
-  return <form className="flex items-end gap-2 rounded-lg border bg-card/30 p-2" onSubmit={event => {
+  return <form className="flex items-end gap-2 rounded-lg border border-border/30 bg-card/30 p-2" onSubmit={event => {
     event.preventDefault()
     if (body.trim() && !disabled) void send({ kind: "comment", item: detail.kind, number: detail.number, body }).then(sent => { if (sent) setBody("") })
   }}>

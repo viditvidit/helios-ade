@@ -53,17 +53,17 @@ export function GitHubWatch({ control, target, scope, repo, number, open, link, 
   const valid = route?.hostId === hostId
   return <section className="space-y-2" aria-label="Pull request watch">
     {!showForm && <div className="flex flex-wrap items-center gap-2">
-      <Button size="xs" variant="outline" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{watching ? "Watching PR" : "Watch PR"}</Button>
+      <Button size="xs" variant="outline" className="border-border/30" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{watching ? "Watching PR" : "Watch PR"}</Button>
       {view?.watch && <span role="status" className="text-xs text-muted-foreground">{view.watch.status}</span>}
     </div>}
     <GitHubErrorMessage>{error}</GitHubErrorMessage>
-    {showForm && !open && !watching ? <p className="text-sm text-muted-foreground">{view ? "This pull request is closed." : "Checking watch status…"}</p> : (expanded || showForm) && <form className="space-y-3 rounded-md border p-3" onSubmit={event => { event.preventDefault(); if (!watching) void change("start") }}>
+    {showForm && !open && !watching ? <p className="text-sm text-muted-foreground">{view ? "This pull request is closed." : "Checking watch status…"}</p> : (expanded || showForm) && <form className="space-y-3 rounded-md border border-border/30 p-3" onSubmit={event => { event.preventDefault(); if (!watching) void change("start") }}>
       <p className="wrap-anywhere text-sm">Run in <strong>{control.chatTitle}</strong> when GitHub reports an update. The hub must be running.</p>
       {route && <p className="wrap-anywhere text-xs text-muted-foreground">{control.computerName(route.hostId)} · {route.directory} · {route.modelId.split("/").at(-1)} · {route.permission}</p>}
       {view?.watch ? <>
         <p className="text-xs text-muted-foreground">{view.watch.events.map(event => eventNames[event]).join(" · ")}</p>
         <GitHubText label="Prompt" readOnly value={view.watch.prompt} />
-        <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void change("stop")}>Stop watching</Button>
+        <Button type="button" size="xs" variant="outline" className="border-border/30" disabled={busy} onClick={() => void change("stop")}>Stop watching</Button>
       </> : <>
         {(!route || !valid) && <p className="text-xs text-muted-foreground">Send a turn in this chat on the selected checkout to save its execution route.</p>}
         <fieldset className="flex flex-wrap gap-3" disabled={busy}><legend className="mb-2 text-xs font-medium">Events</legend>

@@ -66,7 +66,7 @@ export default function GitHubWorkspace({ gateway, location, choices, actionsFor
 
   return <div className="@container relative flex min-h-0 min-w-0 flex-1 overflow-hidden" aria-label="GitHub">
     <aside aria-label={kind === "issue" ? "Issues" : "Pull requests"}
-      className={`relative flex min-h-0 w-71 shrink-0 flex-col border-e bg-sidebar @max-[680px]:w-full @max-[680px]:border-0 ${showReader ? "@max-[680px]:hidden" : ""}`}>
+      className={`relative flex min-h-0 w-71 shrink-0 flex-col border-e border-border/30 bg-sidebar @max-[680px]:w-full @max-[680px]:border-0 ${showReader ? "@max-[680px]:hidden" : ""}`}>
       <header className="space-y-2 px-3 pt-3 pb-2">
         <div className="flex min-h-8 items-center gap-1">
           <h1 className="me-auto text-base font-semibold">{kind === "issue" ? "Issues" : "Code review"}</h1>
@@ -83,21 +83,21 @@ export default function GitHubWorkspace({ gateway, location, choices, actionsFor
           else applyFilters({ ...filter, query })
         }}>
           <Icon icon={Search01Icon} className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" size={14} />
-          <Input type="search" className="h-9 bg-muted/60 ps-8 text-sm" autoCapitalize="none" spellCheck={false}
+          <Input type="search" className="h-9 border-border/30 bg-muted/60 ps-8 text-sm" autoCapitalize="none" spellCheck={false}
             aria-label={kind === "issue" ? "Search issues or paste a link" : "Search pull requests or paste a link"}
             placeholder={kind === "issue" ? "Search or paste an issue link" : "Search or paste a PR link"}
             value={query} maxLength={300} onChange={event => { setQuery(event.target.value); if (!event.target.value && filter.query) applyFilters({ ...filter, query: "" }) }} />
         </form>
       </header>
       <div className="min-h-0 flex-1 overflow-auto px-3">
-        {creating && <Button variant="outline" size="sm" className="mb-2 hidden @max-[680px]:inline-flex" onClick={() => setShowReader(true)}>Return to new pull request</Button>}
+        {creating && <Button variant="outline" size="sm" className="border-border/30 mb-2 hidden @max-[680px]:inline-flex" onClick={() => setShowReader(true)}>Return to new pull request</Button>}
         {inbox.loading && choices.length > 0 && <p role="status" className="py-2 text-xs text-muted-foreground">Loading from GitHub…</p>}
         {!choices.length ? <p className="py-2 text-sm text-muted-foreground">Add a project with a GitHub checkout.</p> :
           !inbox.loading && !inbox.rows.length && (!inbox.failures.length || inbox.loaded > 0) &&
             <p className="py-2 text-sm text-muted-foreground">{inbox.loaded ? "No matches for these filters." : "No GitHub repositories found."}</p>}
         {!!inbox.rows.length && <GitHubInbox rows={inbox.rows} kind={kind} sort={filter.sort} view={preferences.pullRequestView}
           selected={item} open={row => open(row, row.route.target)} />}
-        {!!inbox.failures.length && <details open={inbox.rows.length ? undefined : true} className="mt-2 rounded-lg border px-2.5 py-2 text-xs text-muted-foreground">
+        {!!inbox.failures.length && <details open={inbox.rows.length ? undefined : true} className="mt-2 rounded-lg border border-border/30 px-2.5 py-2 text-xs text-muted-foreground">
           <summary className="cursor-pointer">{inbox.loaded ? "Some GitHub sources couldn’t load" : "Couldn’t load GitHub sources"}</summary>
           <ul className="mt-2 space-y-2.5">{inbox.failures.map(({ source, message }, index) => <li key={`${source}:${index}`} className="wrap-anywhere">
             <p className="font-medium text-foreground">{source}</p><p className="mt-0.5">{message}</p>
@@ -105,7 +105,7 @@ export default function GitHubWorkspace({ gateway, location, choices, actionsFor
           <Button variant="ghost" size="xs" className="mt-1 -ms-2" disabled={inbox.refreshing} onClick={refresh}>Retry</Button>
         </details>}
       </div>
-      <footer className="space-y-2 border-t px-3 py-2">
+      <footer className="space-y-2 border-t border-border/30 px-3 py-2">
         <GitHubPages page={page} more={Boolean(inbox.more)} loading={inbox.loading} setPage={setPage} />
         <p className="truncate text-xs text-muted-foreground">{project ? choices.find(choice => choice.projectId === project)?.project : "All projects"}</p>
       </footer>

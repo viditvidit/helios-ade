@@ -1,4 +1,5 @@
-import type { ComponentProps, ReactNode } from "react"
+import { useId, type ComponentProps, type ReactNode } from "react"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon, InformationCircleIcon, CancelCircleIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
@@ -9,12 +10,23 @@ import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import type { GitHubRow } from "@/shared/github"
 
-const control = "min-w-0 rounded-lg border bg-muted/45 px-2.5 py-1.5 text-sm text-foreground disabled:opacity-50"
+const control = "min-w-0 rounded-lg border border-border/30 bg-muted/45 px-2.5 py-1.5 text-sm text-foreground disabled:opacity-50"
 
-export function GitHubSelect({ label, children, className, ...props }: ComponentProps<"select"> & { label: string }) {
-  return <label className={`flex min-w-0 flex-col gap-1 text-xs text-muted-foreground ${className ?? ""}`}>
-    {label}<select className={control} {...props}>{children}</select>
-  </label>
+export function GitHubSelect<T extends string>({ label, value, options, disabled, onChange }: {
+  label: string; value: T; options: ReadonlyArray<readonly [T, string]>; disabled?: boolean; onChange: (value: T) => void
+}) {
+  const id = useId()
+  return <div className="flex min-w-0 flex-col gap-1">
+    <label htmlFor={id} className="text-xs text-muted-foreground">{label}</label>
+    <Select value={value} disabled={disabled} onValueChange={next => onChange(next as T)}>
+      <SelectTrigger id={id} className="w-full border-border/30 bg-muted/45 focus-visible:bg-muted data-open:bg-muted">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="start" className="max-w-(--radix-select-content-available-width) border border-border/30 ring-0">
+        {options.map(([option, name]) => <SelectItem key={option} value={option}>{name}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  </div>
 }
 
 export function GitHubText({ label, className, ...props }: ComponentProps<"textarea"> & { label: string }) {
@@ -72,8 +84,8 @@ export function GitHubTime({ value, trailing }: { value?: string; trailing?: boo
 export function GitHubPages({ page, more, loading, setPage }: { page: number; more: boolean; loading: boolean; setPage: (page: number) => void }) {
   if (page === 1 && !more) return null
   return <div className="flex items-center gap-2 text-xs text-muted-foreground">
-    <Button size="xs" variant="outline" disabled={page === 1 || loading} onClick={() => setPage(page - 1)}>Previous</Button>
+    <Button size="xs" variant="outline" className="border-border/30" disabled={page === 1 || loading} onClick={() => setPage(page - 1)}>Previous</Button>
     <span>Page {page}</span>
-    <Button size="xs" variant="outline" disabled={!more || loading} onClick={() => setPage(page + 1)}>Next</Button>
+    <Button size="xs" variant="outline" className="border-border/30" disabled={!more || loading} onClick={() => setPage(page + 1)}>Next</Button>
   </div>
 }

@@ -58,13 +58,13 @@ export function GitHubReview({ item, model, available, submit, move, close }: {
   }}>
     {stale && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span>The diff changed. Check your comments against the latest commits.</span>
-      <Button type="button" size="xs" variant="outline" onClick={() => update({ ...draft, head: item.pull!.head, base: item.pull!.base })}>Use latest revision</Button>
+      <Button type="button" size="xs" variant="outline" className="border-border/30" onClick={() => update({ ...draft, head: item.pull!.head, base: item.pull!.base })}>Use latest revision</Button>
     </div>}
-    {draft.comments.length > 0 && <ul className="space-y-2">{draft.comments.map((comment, index) => <li className="rounded-md border p-2 text-sm" key={index}>
+    {draft.comments.length > 0 && <ul className="space-y-2">{draft.comments.map((comment, index) => <li className="rounded-md border border-border/30 p-2 text-sm" key={index}>
       <p className="wrap-anywhere font-mono text-xs text-muted-foreground">{comment.path} · {comment.side === "LEFT" ? "old" : "new"} line {comment.line}</p>
       <p className="wrap-anywhere whitespace-pre-wrap">{comment.body}</p>
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        {comment.revision !== revision && <><span>Choose a line in the latest diff.</span><Button type="button" size="xs" variant="outline" onClick={() => move(index)}>Move comment</Button></>}
+        {comment.revision !== revision && <><span>Choose a line in the latest diff.</span><Button type="button" size="xs" variant="outline" className="border-border/30" onClick={() => move(index)}>Move comment</Button></>}
         <Button type="button" size="xs" variant="ghost" aria-label={`Remove comment on ${comment.path} line ${comment.line}`}
           onClick={() => { model.setMoving(undefined); update({ ...draft, comments: draft.comments.filter((_, i) => i !== index) }) }}>Remove</Button>
       </div>
@@ -82,7 +82,7 @@ export function GitHubReview({ item, model, available, submit, move, close }: {
     </fieldset>
     {ownPull && <p className="text-xs text-muted-foreground">You can comment on your own pull request.</p>}
     <GitHubErrorMessage>{model.error}</GitHubErrorMessage>
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/30 pt-3">
       <span className="text-xs"><WebLink href={`${gitHubItemUrl(item)}/files`} external>Review on GitHub</WebLink></span>
       <div className="flex items-center gap-2">
         <Button size="sm" variant="ghost" type="button" onClick={close}>Cancel</Button>

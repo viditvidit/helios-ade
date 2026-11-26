@@ -60,9 +60,9 @@ export function GitHubCreate({ gateway, scope, target, context, issue, push, lin
     <p className="text-sm text-muted-foreground">Commit changes in the Git menu. Publish the source branch before creating the pull request.</p>
     <form className="space-y-4" onSubmit={event => { event.preventDefault(); void publish() }}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <GitHubSelect label="Source remote" value={source} disabled={disabled} onChange={event => { setSource(event.target.value); setHeadRef(undefined) }}>
-          {context.remotes.filter(remote => remote.pushRepo).map(remote => <option key={remote.name} value={remote.name}>{remote.name} · {remote.pushRepo}</option>)}
-        </GitHubSelect>
+        <GitHubSelect label="Source remote" value={source} disabled={disabled}
+          options={context.remotes.filter(remote => remote.pushRepo).map(remote => [remote.name, `${remote.name} · ${remote.pushRepo}`])}
+          onChange={remote => { setSource(remote); setHeadRef(undefined) }} />
         <GitHubInput label="Source branch" value={sourceRef} disabled={disabled} onChange={event => setHeadRef(event.target.value)} maxLength={250} />
         <GitHubInput label={`Target branch · ${scope.repo}`} value={baseRef} disabled={disabled} onChange={event => setBase(event.target.value)} maxLength={250} />
       </div>
@@ -73,14 +73,14 @@ export function GitHubCreate({ gateway, scope, target, context, issue, push, lin
       <GitHubErrorMessage>{error || feedback.error || repository.issue?.message}</GitHubErrorMessage>
       {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
       <div className="flex flex-wrap gap-2">
-        {push && <Button type="button" variant="outline" size="sm" disabled={disabled || !branch || !headRepo || !sourceRef} onClick={() => void pushBranch()}>{pushing ? "Pushing…" : "Push branch"}</Button>}
+        {push && <Button type="button" variant="outline" className="border-border/30" size="sm" disabled={disabled || !branch || !headRepo || !sourceRef} onClick={() => void pushBranch()}>{pushing ? "Pushing…" : "Push branch"}</Button>}
         <Button type="submit" size="sm" disabled={disabled || !branch || !headRepo || !baseRef || !sourceRef || !title.trim()}>Create pull request</Button>
       </div>
-      {feedback.pending && !feedback.busy && <div className="space-y-2 rounded-md border p-3 text-sm text-muted-foreground">
+      {feedback.pending && !feedback.busy && <div className="space-y-2 rounded-md border border-border/30 p-3 text-sm text-muted-foreground">
         <p>Check the source and target on GitHub before clearing the previous attempt.</p>
         <WebLink href={`https://github.com/${scope.repo}/pulls`} external>Inspect pull requests on GitHub</WebLink>
-        <div className="flex gap-2"><Button type="button" size="xs" variant="outline" disabled={checking} onClick={() => void refreshConnection()}>Refresh connection</Button>
-          <Button type="button" size="xs" variant="outline" disabled={!inspected || checking} onClick={() => void feedback.reconcile()}>I checked the result</Button></div>
+        <div className="flex gap-2"><Button type="button" size="xs" variant="outline" className="border-border/30" disabled={checking} onClick={() => void refreshConnection()}>Refresh connection</Button>
+          <Button type="button" size="xs" variant="outline" className="border-border/30" disabled={!inspected || checking} onClick={() => void feedback.reconcile()}>I checked the result</Button></div>
       </div>}
     </form>
   </section>

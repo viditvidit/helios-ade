@@ -55,13 +55,13 @@ function GitHubPatch({ file, available, moving, onComment, ask, canAsk }: {
             onClick={() => { select(line); if (moving) onComment(line, "") }}>+</button>{row.code.text}
         </span>
       }} /></div>}
-    {selected && !moving && complete && available && <form className="space-y-2 border-t bg-card p-3" onSubmit={event => {
+    {selected && !moving && complete && available && <form className="space-y-2 border-t border-border/30 bg-card p-3" onSubmit={event => {
       event.preventDefault(); if (comment.trim()) { onComment(selected, comment.trim()); setComment(""); select(undefined) }
     }}>
       <GitHubText label={`${selected.side === "LEFT" ? "Old" : "New"} line ${selected.line}`} value={comment} onChange={event => setComment(event.target.value)} maxLength={8_000} />
       <div className="flex flex-wrap gap-2">
         <Button size="xs" type="submit" disabled={!comment.trim()}>Add review comment</Button>
-        {canAsk && <Button size="xs" variant="outline" type="button" onClick={() => ask(selected)}>Ask agent about this line</Button>}
+        {canAsk && <Button size="xs" variant="outline" className="border-border/30" type="button" onClick={() => ask(selected)}>Ask agent about this line</Button>}
         <Button size="xs" variant="ghost" type="button" onClick={() => select(undefined)}>Cancel</Button>
       </div>
     </form>}
@@ -101,8 +101,8 @@ export function GitHubFileBrowser({ files, actions, revision }: { files: GitHubF
         </li>
       })}
     </ul>
-    <section className="min-w-0 overflow-hidden rounded-lg border" aria-label="Selected file diff">
-      <header className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-1.5">
+    <section className="min-w-0 overflow-hidden rounded-lg border border-border/30" aria-label="Selected file diff">
+      <header className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-border/30 bg-muted/40 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <Icon icon={File01Icon} size={14} className="shrink-0 text-muted-foreground" />
           <h3 className="wrap-anywhere font-mono text-xs font-medium">{file.previousPath ? `${file.previousPath} → ` : ""}{file.path}</h3>

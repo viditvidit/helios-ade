@@ -35,14 +35,14 @@ function IssueFields({ detail, disabled, send }: { detail: ItemDetail; disabled:
   const choices = [...new Set([...detail.labelsAvailable, ...detail.labels])]
   const number = detail.number
   const assignees = people.split(",").map(value => value.trim().replace(/^@/, "")).filter(Boolean)
-  return <section className="space-y-3 rounded-md border p-3">
+  return <section className="space-y-3 rounded-md border border-border/30 p-3">
     <GitHubInput label="Assignees · GitHub usernames separated by commas" value={people} maxLength={1_500} onChange={event => setPeople(event.target.value)} />
     {choices.length > 0 && <fieldset className="space-y-1"><legend className="text-xs text-muted-foreground">Labels</legend>
       <div className="flex max-h-32 flex-wrap gap-x-3 gap-y-1 overflow-auto">{choices.map(label => <label key={label} className="flex items-center gap-1.5 text-xs">
         <input type="checkbox" checked={labels.includes(label)} onChange={event => setLabels(event.target.checked ? [...labels, label] : labels.filter(value => value !== label))} />{label}
       </label>)}</div></fieldset>}
     <div className="flex flex-wrap gap-2">
-      <Button size="xs" variant="outline" disabled={disabled || people === detail.assignees.join(", ") && JSON.stringify(labels) === JSON.stringify(detail.labels)}
+      <Button size="xs" variant="outline" className="border-border/30" disabled={disabled || people === detail.assignees.join(", ") && JSON.stringify(labels) === JSON.stringify(detail.labels)}
         onClick={() => void send({ kind: "issue", number, labels, assignees })}>Save assignment and labels</Button>
       <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void send({ kind: "issue", number, state: detail.state === "open" ? "closed" : "open" })}>
         {detail.state === "open" ? "Close issue" : "Reopen issue"}
@@ -79,7 +79,7 @@ export function GitHubDetail({ gateway, target, scope, item, actions, select, re
   if (!detail) return <section className="space-y-3 p-5">
     <GitHubErrorMessage>{resource.issue?.message}</GitHubErrorMessage>
     {resource.loading && <p role="status" className="text-sm text-muted-foreground">Loading GitHub item…</p>}
-    {resource.issue && <Button size="xs" variant="outline" onClick={refresh}>Retry</Button>}
+    {resource.issue && <Button size="xs" variant="outline" className="border-border/30" onClick={refresh}>Retry</Button>}
     {actions.watch && item.kind === "pull" && <GitHubWatch control={actions.watch} target={target} repo={item.repo} number={item.number} open={false} />}
     <WebLink href={gitHubItemUrl(item)} external>Open on GitHub</WebLink>
   </section>
@@ -109,10 +109,10 @@ export function GitHubDetail({ gateway, target, scope, item, actions, select, re
   </Button></>
 
   const errors = <>{!dialog && !reviewersOpen && <GitHubErrorMessage>{actionError || feedback.error || resource.issue?.message}</GitHubErrorMessage>}
-    {feedback.pending && !feedback.busy && <div className="space-y-2 rounded-md border p-3 text-xs text-muted-foreground" role="status">
+    {feedback.pending && !feedback.busy && <div className="space-y-2 rounded-md border border-border/30 p-3 text-xs text-muted-foreground" role="status">
       <p>Refresh and inspect the last action before clearing its receipt.</p>
-      <Button size="xs" variant="outline" disabled={resource.refreshing} onClick={refresh}>Refresh</Button>{" "}
-      <Button size="xs" variant="outline" disabled={!inspected || resource.loading || Boolean(resource.issue)} onClick={() => void feedback.reconcile()}>I checked the result</Button>
+      <Button size="xs" variant="outline" className="border-border/30" disabled={resource.refreshing} onClick={refresh}>Refresh</Button>{" "}
+      <Button size="xs" variant="outline" className="border-border/30" disabled={!inspected || resource.loading || Boolean(resource.issue)} onClick={() => void feedback.reconcile()}>I checked the result</Button>
     </div>}</>
 
   const reviewerButton = detail.state === "open" && <Popover.Trigger asChild>
@@ -128,7 +128,7 @@ export function GitHubDetail({ gateway, target, scope, item, actions, select, re
       linkedChatTitle={linkedChatTitle} openLinkedChat={actions.openLinkedChat}
       ask={() => act(() => actions.work(link, detail, scope, { worktree: false, ask: true }))}
       askLine={line => act(() => actions.work(link, detail, scope, { worktree: false, line }))} /> : <>
-      <div className="flex min-h-12 justify-end gap-1 border-b px-4 py-2">{toolbar}</div>
+      <div className="flex min-h-12 justify-end gap-1 border-b border-border/30 px-4 py-2">{toolbar}</div>
       <div className="min-h-0 overflow-auto">
         <div className="mx-auto max-w-3xl space-y-5 px-5 py-6">
           {errors}<GitHubItemHeader detail={detail} />
@@ -163,7 +163,7 @@ export function GitHubDetail({ gateway, target, scope, item, actions, select, re
         if (reviewerAnchor.current?.isConnected) reviewerAnchor.current.focus()
         reviewerAnchor.current = null
       }}
-      className="z-50 max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1.5rem)] space-y-3 overflow-auto rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg">
+      className="z-50 max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1.5rem)] space-y-3 overflow-auto rounded-xl border border-border/30 bg-popover p-3 text-popover-foreground shadow-lg">
       <h3 className="text-sm font-semibold">Request review</h3>
       <GitHubErrorMessage>{feedback.error}</GitHubErrorMessage>
       <form className="space-y-4" onSubmit={event => {
@@ -177,7 +177,7 @@ export function GitHubDetail({ gateway, target, scope, item, actions, select, re
         }}>
           <GitHubInput label="GitHub usernames or organization/team names" placeholder="@username" autoCapitalize="none" spellCheck={false} value={reviewer} maxLength={1_500} onChange={event => setReviewer(event.target.value)} />
           <p className="text-xs text-muted-foreground">Separate names with spaces or commas.</p>
-          <div className="flex justify-end gap-2 border-t pt-3">
+          <div className="flex justify-end gap-2 border-t border-border/30 pt-3">
             <Button type="button" size="sm" variant="ghost" onClick={() => setReviewersOpen(false)}>Cancel</Button>
             <Button type="submit" size="sm" disabled={disabled || detail.state !== "open" || !reviewer.trim()}>Request review</Button>
           </div>
