@@ -1,3 +1,4 @@
+import type { TurnReview } from "@/features/Sessions"
 import { ChatPreviewLinks, PreviewLinks } from "@/shared/previewLinks"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
@@ -72,7 +73,7 @@ type Props = {
   send: SendPrompt
   editFrom?: (turnId: string, prompt: string) => Promise<void>
   stop: () => void
-  reviewChanges: () => void
+  reviewChanges: (review?: TurnReview) => void
   createSideChat?: (modelId?: string) => void
   isSideChat?: boolean
 }
@@ -481,7 +482,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       <div className="mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] px-(--thread-gutter) pt-6 pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
         <ChatPreviewLinks.Provider value={openPreview ? openPreviewLink : undefined}><MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
-          readPatch={runner?.readTurnPatch} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
+          reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />}
           planDecision={inlinePlan ? () => runtimeRequests?.planActions(inlinePlan) : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
@@ -509,7 +510,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         {ready && changeCount > 0 && !(childTask && isSideChat) && <div className="mt-5 flex flex-wrap items-center gap-2 rounded-md border border-border/30 bg-card px-3 py-2.5">
           <Icon icon={GitPullRequestIcon} />
           <div className="min-w-0 flex-[1_1_110px]"><strong className="font-medium">Changes ready to review</strong><p className="text-[length:12px] text-muted-foreground">{changeCount} {changeCount === 1 ? "file" : "files"} changed</p></div>
-          <Button size="sm" variant="outline" onClick={reviewChanges}>View changes</Button>
+          <Button size="sm" variant="outline" onClick={() => reviewChanges()}>View changes</Button>
         </div>}
       </div>
     </div>

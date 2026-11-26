@@ -8,7 +8,7 @@ import { WorkspaceAccessContext } from "../Workspace/workspaceAccess"
 import type { DelegationView } from "@/shared/delegation"
 import type { WorkspaceAccess } from "@/shared/hosts"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
-import { useSourceChat } from "./useSourceChat"
+import type { useSourceChat } from "./useSourceChat"
 import { Button } from "@/components/ui/button"
 
 type Props = Pick<ComponentProps<typeof AssistantWorkspace>, "session" | "directory" | "computer" | "runner" | "running" | "updatingFiles" | "runtimeRequests" | "changeCount" | "reviewChanges" | "edit" | "editFrom" | "send" | "stop" | "openDelegation" | "routeControls"> & {
@@ -18,15 +18,14 @@ type Props = Pick<ComponentProps<typeof AssistantWorkspace>, "session" | "direct
   targetPending?: boolean
   targetError?: string
   retryTarget?: () => void
-  read?: import("@/shared/imports").ReadSourceChat
+  source: ReturnType<typeof useSourceChat>
 }
 
 const unavailable = async () => { throw new Error("The side chat’s computer is unavailable.") }
 const unavailableAccess: WorkspaceAccess = { id: "side-chat-unavailable", remote: () => true,
   invoke: unavailable, preview: unavailable, label: () => "Computer unavailable" }
 
-export function SideChatPane({ session, read, delegation, access, workingTrees, targetPending, targetError, retryTarget, routeControls, ...workspace }: Props) {
-  const source = useSourceChat(session, read, true)
+export function SideChatPane({ session, source, delegation, access, workingTrees, targetPending, targetError, retryTarget, routeControls, ...workspace }: Props) {
   const roots = useContext(ProjectRoots)
   const [fileError, setFileError] = useState("")
   const computer = workspace.computer
