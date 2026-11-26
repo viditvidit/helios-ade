@@ -49,7 +49,7 @@ import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, selectWorkbenchT
 import type { DesktopState, SessionEdit } from "@/features/Sessions"
 
 import { workbenchParent } from "@/features/Sessions"
-import type { DelegationView } from "@/shared/delegation"
+import { delegationWait, type DelegationView } from "@/shared/delegation"
 
 function openChat(project: Project, id: string, delegations: readonly DelegationView[] = []): Project {
   const parent = workbenchParent(project, project.sessions.find(chat => chat.id === id), delegations)
@@ -110,10 +110,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     setDesktop(state => {
       let changed = false
       const projects = state.projects.map(project => {
-        const added = tasks.filter(task => project.sessions.some(chat => chat.id === task.parentThreadId) &&
-          !project.sessions.some(session => session.id === task.child.id))
-        if (added.length) changed = true
-        const sessions = [...project.sessions, ...added.map(task => ({ ...task.child, draft: "" }))]
+        const sessions = [...project.sessions]
+        for (const task of tasks) {
+          if (project.sessions.some(chat => chat.id === task.parentThreadId) && !sessions.some(chat => chat.id === task.child.id)) {
+            sessions.push({ ...task.child, draft: "" })
+            changed = true
+          }
+        }
         return { ...project, sessions: sessions.map(session => {
           const updates = runs.filter(r => r.threadId === session.id)
           if (!updates.length) return session
@@ -198,12 +201,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     mode: project?.defaultMode ?? defaultMode, modelId: project?.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault,
   }) : undefined
   const selectedSession = drafting ? undefined : visibleSelection
-  const delegationParents = new Map(delegations.map(task => [task.child.id, task.parentThreadId]))
+  const delegationByChild = new Map(delegations.map(task => [task.child.id, task]))
+  const workingChats = new Set(running)
+  for (const task of delegations) {
+    const request = pendingApprovals.get(task.child.id)
+    if (delegationWait(task) === "waiting" && (!request || request.sending)) workingChats.add(task.parentThreadId)
+  }
   const sidebarProjects = registeredProjects.map(item => ({
     ...item,
     sessions: item.sessions.flatMap(chat => {
       if (!chatVisible(chat, showAgentNativeThreads)) return []
-      const parentThreadId = delegationParents.get(chat.id)
+      const parentThreadId = delegationByChild.get(chat.id)?.parentThreadId
       if (parentThreadId) return item.sessions.some(parent => parent.id === parentThreadId && chatVisible(parent, showAgentNativeThreads)) ? [{ ...chat, parentThreadId }] : []
       return /^delegate-[0-9a-f]{40}$/.test(chat.id) ? [] : [chat]
     }),
@@ -228,14 +236,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const localFolder = checkoutComputer?.kind === "local" ? checkoutComputer.projectFolder : undefined
   const offlineWorkspace = useMemo(() => localFolder && directory && localFolder !== directory
     ? localFolderAccess(inheritedWorkspace, directory, localFolder) : undefined, [inheritedWorkspace, directory, localFolder])
-  const mainDelegation = delegations.find(task => task.child.id === session?.id)
+  const mainDelegation = session && delegationByChild.get(session.id)
   const activeTab = session && activeWorkbenchTab(session, tabs)
   const activeView = tabs.find(tab => tab.id === activeTab)
   const visibleSideChatId = sidePane && activeView?.kind === "side-chat" ? activeView.chatId : undefined
   const hiddenDelegations = delegations.filter(task => task.child.id !== visibleSideChatId && relatedChats.some(chat => chat.id === task.child.id))
   const paneChat = sidePane ? relatedChats.find(chat => chat.id === visibleSideChatId ||
     (activeTab === "changes" && chat.id === reviewChatId)) : undefined
-  const paneDelegation = delegations.find(task => task.child.id === paneChat?.id)
+  const paneDelegation = paneChat && delegationByChild.get(paneChat.id)
   const paneHost = paneChat && preferences.sideChatComputers?.[paneChat.id]
   const paneRoute = useSideChatRoute({ chat: paneChat, runner, projectId, directory, projectFolders,
     selectedHost: paneHost, delegatedDirectory: paneDelegation?.directory })
@@ -866,7 +874,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 
   function isChatWorking(chat: Session) {
     const request = pendingApprovals.get(chat.id)
-    return running.has(chat.id) && chat.turns.at(-1)?.runState !== "uncertain" && (!request || request.sending)
+    return workingChats.has(chat.id) && chat.turns.at(-1)?.runState !== "uncertain" && (!request || request.sending)
   }
 
   const workspaceAlerts = <>
@@ -905,7 +913,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
               <ProjectSidebar chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
                 remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
-                connected={Boolean(runner)} running={running}
+                connected={Boolean(runner)} running={workingChats}
                 onProjectAction={(project, action, trigger) => {
                   if (action === "settings") {
                     openSettings("project")

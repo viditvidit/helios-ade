@@ -1,5 +1,5 @@
-import type { SavedThread } from "./hub.js"
-import type { RunState } from "./runtime.js"
+import type { SavedThread, SavedTurn } from "./hub.js"
+import type { RunState, RunSteer, RunView } from "./runtime.js"
 
 export const delegationContinuationId = (id: string) => `${id}-result`
 
@@ -7,6 +7,7 @@ export type DelegationInput = {
   id: string
   threadId: string
   prompt: string
+  continueTaskId?: string | null
   computerId?: string
   projectFolder?: string
   modelId?: string
@@ -19,6 +20,7 @@ export type DelegationView = {
   id: string
   parentThreadId: string
   parentRunId: string
+  parentPosition?: NonNullable<RunSteer["position"]> & { steerCount: number }
   prompt?: string
   finishedAt?: number
   projectDirectory: string
@@ -30,11 +32,38 @@ export type DelegationView = {
   state: RunState | "queued" | "preparing"
   error?: string
   result?: string
+  inlineResult?: true
   continuation?: "ready" | "held" | "sent" | "discarded"
   continuationError?: string
 }
 
-export type DelegationAction = "stop" | "reconcile" | "resume" | "discard"
+export function delegationWait(task: DelegationView): "waiting" | "held" | undefined {
+  if (task.state === "queued" || task.state === "preparing" || task.state === "starting" || task.state === "running") return "waiting"
+  if (task.state === "uncertain" || task.continuation === "held") return "held"
+  if (task.continuation === "ready" && !task.inlineResult) return "waiting"
+}
+
+export function responseTurnRoots(turns: readonly Pick<SavedTurn, "id" | "continuationOf">[], tasks: readonly DelegationView[]) {
+  const returns = new Map(tasks.map(task => [delegationContinuationId(task.id), task.parentRunId]))
+  const roots = new Map<string, string>()
+  for (const turn of turns) {
+    const parent = turn.continuationOf ?? returns.get(turn.id)
+    roots.set(turn.id, parent ? roots.get(parent) ?? parent : turn.id)
+  }
+  return roots
+}
+
+export function delegatedResponseInProgress(run: RunView, runs: readonly RunView[], delegations: readonly DelegationView[]) {
+  const tasks = delegations.filter(task => task.parentThreadId === run.threadId)
+  if (!tasks.length) return false
+  const chatRuns = runs.filter(other => other.threadId === run.threadId && !other.assignmentId)
+  const roots = responseTurnRoots(chatRuns.map(other => other.turn), tasks)
+  const root = roots.get(run.id)
+  return tasks.some(task => roots.get(task.parentRunId) === root && (task.state === "uncertain" || delegationWait(task) === "waiting")) ||
+    chatRuns.some(other => roots.get(other.id) === root && (other.state === "starting" || other.state === "running"))
+}
+
+export type DelegationAction = "stop" | "pause" | "reconcile" | "resume" | "discard"
 export type DelegationAccess = {
   views: () => DelegationView[]
   run: (task: DelegationView) => import("./runtime.js").RunView | undefined

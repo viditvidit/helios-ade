@@ -1,6 +1,7 @@
 import { ChatPreviewLinks, PreviewLinks } from "@/shared/previewLinks"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
+import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 import { antigravityPlanCommand, cursorPlanRequest, type Approval } from "@/shared/runtime"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
@@ -12,7 +13,8 @@ import { SourceImageContext } from "./Attachments/ChatImage"
 import { PromptMentions } from "./Composer/PromptMentions"
 import { nativeCommandPrompt } from "./Composer/promptTokens"
 import { useComposerCommands } from "./Composer/useComposerCommands"
-import { DelegationResults } from "./Transcript/DelegationControls"
+import { DelegationCard } from "./Transcript/DelegationControls"
+import { DelegationPreview } from "./DelegationPreview"
 import type { ReactNode } from "react"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
@@ -75,7 +77,7 @@ type Props = {
   isSideChat?: boolean
 }
 
-export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, branch, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
+export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, branch, session, runner, running: nativeRunning, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
   function openPreviewLink(url: string, runId?: string) {
@@ -83,7 +85,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     const root = recorded || { computerId: commandComputer?.id ?? "local", directory: commandComputer?.directory ?? directory }
     openPreview?.({ ...root, url })
   }
-  const approvalActivity = useContext(PendingApprovals).get(session.id)
+  const approvals = useContext(PendingApprovals)
+  const approvalActivity = approvals.get(session.id)
   const waitingForApproval = approvalActivity && !approvalActivity.sending
   const workspaceAccess = useWorkspaceAccess()
   const { preferences } = usePreferences()
@@ -99,6 +102,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const { scroller, transcript, footer, atLatest, atTop, unread, latest, events } = useChatScroll(session.id, empty, reply)
   const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
+  const [changingDelegation, setChangingDelegation] = useState(false)
   const accountOf = (modelId?: string) => modelId?.split("/")[0]
   const account = accountOf(session.modelId)
   const historyOnlyAcp = sourceOnly && session.importInfo?.providerKind !== undefined && session.importInfo.providerKind !== "codex"
@@ -119,6 +123,19 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const delegationViews = runner?.delegations?.views() ?? []
   const childTask = delegationViews.find(task => task.child.id === session.id)
   const childTasks = delegationViews.filter(task => task.parentThreadId === session.id)
+  const pendingTask = childTasks.find(task => task.state === "running" || task.state === "starting") ??
+    childTasks.find(task => delegationWait(task) === "waiting") ?? childTasks.find(task => task.state === "uncertain")
+  const parentExecuting = nativeRunning && (lastTurn?.pendingAdmission || lastTurn?.runState === "starting" || lastTurn?.runState === "running")
+  const parked = Boolean(pendingTask && !parentExecuting)
+  const running = nativeRunning || Boolean(pendingTask)
+  const returnedTask = nativeRunning && lastTurn && (lastTurn.runState === "starting" || lastTurn.runState === "running")
+    ? childTasks.filter(task => delegationContinuationId(task.id) === lastTurn.id || task.parentRunId === lastTurn.id && task.inlineResult).at(-1) : undefined
+  const visibleTask = pendingTask ?? returnedTask
+  const childRequest = visibleTask && approvals.get(visibleTask.child.id)
+  const childNeedsInput = childRequest && !childRequest.sending
+  const delegationStatus = childNeedsInput ? "Delegated agent needs your input." : pendingTask?.state === "uncertain" ? "Delegated work needs reconciliation." :
+    !pendingTask || pendingTask.continuation === "ready" ? "Continuing with the delegated result…" :
+    pendingTask.continuation === "held" ? "Pausing delegated work…" : parked ? "Waiting for delegated work. Follow-ups will queue." : "Delegated work in progress…"
   const canRun = !!runner && (!childTask || session.turns.length > 0) && computer?.available !== false && participantReady && !running && !updatingFiles
   const sideChat = Boolean(isSideChat || session.parentThreadId)
   const commandModel = commandComputer?.available === false ? undefined :
@@ -166,24 +183,42 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const followUp = prompt.trim()
   const activeModel = lastTurn?.modelId ? runner?.models?.find(model => model.id === lastTurn.modelId) : selectedModel
   const canFollowUp = running && !sendingFollowUp && !attachments.busy && !attachmentBlock && !files.length && Boolean(followUp)
-  const canQueue = canFollowUp && (lastTurn?.runState === "running" || lastTurn?.runState === "starting") &&
+  const queueRunId = parked ? pendingTask?.parentRunId : lastTurn?.id
+  const canQueue = canFollowUp && (parked || lastTurn?.runState === "running" || lastTurn?.runState === "starting") &&
     Boolean(runner?.queueFollowUp || (native && memberModel && !queued))
-  const activeSteerRunId = running && !sendingFollowUp && lastTurn?.runState === "running" && runner?.steer && activeModel?.capabilities?.steer &&
+  const activeSteerRunId = nativeRunning && !parked && !sendingFollowUp && lastTurn?.runState === "running" && runner?.steer && activeModel?.capabilities?.steer &&
     !lastTurn.steers?.some(steer => steer.state === "sending") ? lastTurn.id : undefined
   const canSteer = canFollowUp && !!activeSteerRunId && !followUp.startsWith("/")
   const primaryFollowUp = preferences.runningMessageAction === "steer" && canSteer ? "steer" : "queue"
   const alternateFollowUp = preferences.runningMessageAction === "steer" ? "queue" : "steer"
   const canSubmit = canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
   const showPause = running && !canSubmit
+  const pauseTask = parked ? pendingTask : undefined
+  const pauseUnavailable = pauseTask?.state === "preparing" ? "Preparing the delegated checkout" :
+    pauseTask?.state === "uncertain" ? "Reconcile the delegated task first" : undefined
   const sendLabel = !running || canSend ? "Send prompt" : primaryFollowUp === "steer" ? "Steer current turn" : "Queue follow-up"
   const sendIcon = running && !canSend && primaryFollowUp === "steer" ? FlashIcon : ArrowUp02Icon
-  const resumableTurnId = !running && lastTurn?.stopped && !session.draft.trim() && !files.length ? lastTurn.id : undefined
+  const showResume = !running && !session.draft.trim() && !files.length
+  const roots = responseTurnRoots(session.turns, childTasks)
+  const heldTask = lastTurn && childTasks.find(task => task.continuation === "held" && task.result !== undefined &&
+    roots.get(task.parentRunId) === roots.get(lastTurn.id))
+  const resumableTask = showResume ? heldTask : undefined
+  const resumableTurnId = showResume && !resumableTask && lastTurn?.stopped ? lastTurn.id : undefined
+  async function controlDelegation(task: DelegationView, action: "pause" | "resume") {
+    if (changingDelegation || !runner?.delegations) return
+    setChangingDelegation(true)
+    setComposerNotice(undefined)
+    try { await runner.delegations.action(task.id, action) }
+    catch (error) { setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }) }
+    finally { setChangingDelegation(false) }
+  }
   function resumeResponse(turnId: string) {
     setComposerNotice(undefined)
     void send("", undefined, undefined, true, undefined, turnId).catch(error => {
       setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
     })
   }
+  const resume = resumableTurnId ? () => resumeResponse(resumableTurnId) : resumableTask ? () => void controlDelegation(resumableTask, "resume") : undefined
   const sameTarget = queued?.modelId === memberModel && queued?.computerId === computer?.id &&
     queued?.participantId === selectedId && queued?.agentMode === agentMode
   useEffect(() => {
@@ -207,7 +242,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     setSendingFollowUp(true)
     try {
       if (action === "steer") await runner!.steer!({ id, runId: lastTurn.id, prompt: followUp })
-      else await runner!.queueFollowUp!(id, lastTurn.id, followUp)
+      else await runner!.queueFollowUp!(id, queueRunId!, followUp)
       edit(current => current.draft === draft ? { draft: "" } : {})
     } catch (error) {
       setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
@@ -259,6 +294,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
     <div className="mx-2.5 -mb-2 flex min-w-0 flex-col gap-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] empty:hidden">
       {routeControls && <div className="flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} role="group" aria-label="Execution computer and branch">{routeControls}</div>}
+      {visibleTask && <button type="button" className="flex min-w-0 items-center gap-1.5 rounded px-1 py-1 text-start hover:enabled:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        disabled={!openDelegation} onClick={() => openDelegation?.(visibleTask.child.id)} title={delegationStatus}>
+        <span className="sr-only">Open delegated chat. </span>
+        <span role="status" className="sr-only">{delegationStatus}</span>
+        {childNeedsInput || visibleTask.state === "uncertain" ? <Icon icon={HelpCircleIcon} className="shrink-0" size={16} /> : <HeliosMark cubesOnly size={16} decorative loading monochrome={sideChat} />}
+        <DelegationPreview task={visibleTask} run={runner?.delegations?.run(visibleTask)} models={runner?.models} computerName={delegationComputerName ?? runner?.computerName} />
+      </button>}
       {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue} activeSteerRunId={activeSteerRunId}
         onEdit={item => restoreQueuedFollowUp(item.prompt, () => hubQueue.change({ id: item.id, action: "discard" }))} />}
       <QueuedFollowUps activeSteerRunId={activeSteerRunId} items={queued ? [{ id: queued.afterTurn, prompt: queued.prompt, state: localQueueHeld ? "held" : "waiting",
@@ -323,7 +365,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           recentFiles={() => runner?.recentFileChanges?.(session.id) ?? []}
           commands={menuCommands} loadSkills={commandModel && commandModel?.capabilities?.skills && discoverSkills && skillModel ? loadSkills : undefined}
           autoFocus={empty}
-          placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" : "Send a follow-up…"}
+          placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
+            visibleTask ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}
           value={session.draft} readOnly={sendingFollowUp}
           onPasteFiles={canAttach ? incoming => { void attachments.add(incoming, true) } : undefined}
           change={draft => { setComposerNotice(undefined); edit({ draft }) }}
@@ -374,12 +417,15 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           <ModelPicker expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel} disabled={running}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => edit({ reasoningEffort }) }} />
-          {showPause ? <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" type="button" aria-label="Pause response" title="Interrupt the current turn" onClick={stop}><Icon icon={PauseIcon} /></InputGroupButton> : <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default"
-            type={resumableTurnId ? "button" : "submit"} disabled={resumableTurnId ? !canRun || attachments.busy : !canSubmit}
-            aria-label={resumableTurnId ? "Resume response" : sendLabel} title={running ? sendLabel : undefined}
+          {showPause ? <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" type="button"
+            disabled={changingDelegation || Boolean(pauseUnavailable)} aria-label={pauseTask ? "Pause delegated work" : "Pause response"}
+            title={pauseUnavailable ?? (pauseTask ? "Pause delegated work" : "Interrupt the current turn")}
+            onClick={pauseTask ? () => void controlDelegation(pauseTask, "pause") : stop}><Icon icon={PauseIcon} /></InputGroupButton> : <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default"
+            type={resume ? "button" : "submit"} disabled={resume ? changingDelegation || attachments.busy || Boolean(resumableTurnId && !canRun) : !canSubmit}
+            aria-label={resumableTask ? "Resume parent response" : resume ? "Resume response" : sendLabel} title={resumableTask ? "Resume parent response" : running ? sendLabel : undefined}
             aria-description={!runner ? "Runner disconnected" : undefined}
-            onClick={resumableTurnId ? () => resumeResponse(resumableTurnId) : undefined}>
-            <Icon icon={resumableTurnId ? PlayIcon : sendIcon} />
+            onClick={resume}>
+            <Icon icon={resume ? PlayIcon : sendIcon} />
           </InputGroupButton>}
         </InputGroupAddon>
       </form>
@@ -396,18 +442,15 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const canDecide = runner && commandModel?.capabilities?.readOnlyPlan && participantReady && !running &&
     lastTurn && (!lastTurn.providerKind || lastTurn.providerKind === "codex") &&
     !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
-  const ready = sessionStatus(session, running).tone === "success"
+  const ready = !heldTask && sessionStatus(session, running).tone === "success"
   return <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
     <div className="relative flex min-h-0 flex-1 data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:bg-linear-to-b data-fade-top:before:from-background data-fade-top:before:to-transparent" data-fade-top={!atTop || undefined}>
     <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-none scroll-pt-6 scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] px-(--thread-gutter) pt-6 pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
-        <ChatPreviewLinks.Provider value={openPreview ? openPreviewLink : undefined}><MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} running={running} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
-          readPatch={runner?.readTurnPatch} delegations={childTasks} delegationsFor={id => {
-            const tasks = childTasks.filter(task => task.parentRunId === id)
-            return tasks.length && openDelegation && runner?.delegations ? <DelegationResults tasks={tasks} access={runner.delegations}
-              open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} /> : null
-          }}
+        <ChatPreviewLinks.Provider value={openPreview ? openPreviewLink : undefined}><MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
+          readPatch={runner?.readTurnPatch} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
+            open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />}
           planDecision={inlinePlan ? () => runtimeRequests?.planActions(inlinePlan) : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
