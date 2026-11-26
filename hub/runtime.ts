@@ -1,4 +1,5 @@
 import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
+import { responseTurnRoots, type DelegationView } from "../src/shared/delegation.ts"
 import { codexPermissionRequest, cursorPlanRequest, participantLabel } from "../src/shared/runtime.ts"
 import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivity.ts"
 import { deviceKind } from "./deviceKind.ts"
@@ -69,6 +70,7 @@ export class Runtime {
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
   delegationEvidence: (runId: string) => string | undefined = () => undefined
+  delegationTasks: (threadId: string) => DelegationView[] = () => []
   delegationBarrier: (threadId: string, afterRunId?: string) => "waiting" | "held" | undefined = () => undefined
   processDelegations: () => void = () => {}
   recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
@@ -127,7 +129,7 @@ export class Runtime {
   }
   constructor(store: Store, directory: string, hosts?: Hosts, devices?: Devices) {
     this.agentSetup = new AgentSetup(store, directory)
-    this.followUps = new QueuedRuns(store)
+    this.followUps = new QueuedRuns(store, threadId => responseTurnRoots(this.recordedTurns(threadId), this.delegationTasks(threadId)))
     this.store = store; this.directory = directory; this.devices = devices; this.executionHosts = hosts
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
