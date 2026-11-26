@@ -11,7 +11,7 @@ export type RemoteItem = {
   mergeable_state?: string; changed_files?: number; additions?: number; deletions?: number; commits?: number; requested_reviewers?: User[]; requested_teams?: { slug: string }[]
 }
 export type RemoteRepo = { id: number; full_name: string; default_branch: string; permissions?: { push?: boolean }; allow_merge_commit?: boolean; allow_squash_merge?: boolean; allow_rebase_merge?: boolean }
-type RemoteActivity = { id?: number; user?: User; actor?: User; body?: string | null; created_at?: string; submitted_at?: string; state?: string; event?: string; html_url?: string; path?: string; line?: number; source?: { issue?: RemoteItem & { repository_url?: string } } }
+type RemoteActivity = { id?: number; node_id?: string; in_reply_to_id?: number; pull_request_review_id?: number; original_line?: number; user?: User; actor?: User; body?: string | null; created_at?: string; submitted_at?: string; state?: string; event?: string; html_url?: string; path?: string; line?: number; source?: { issue?: RemoteItem & { repository_url?: string } } }
 type RemoteFile = { filename: string; previous_filename?: string; status: string; additions: number; deletions: number; patch?: string }
 type RemoteCommit = { sha: string; author?: User; commit: { message: string; author?: { name?: string; date?: string } } }
 
@@ -99,10 +99,11 @@ export async function githubSearch(connection: GitHubConnection, repo: string, k
   }), more }
 }
 
-const activityEntry = (entry: RemoteActivity, prefix: string, index: number): GitHubActivity => ({
-  id: `${prefix}-${entry.id ?? index}`, body: entry.body?.slice(0, 32_000) ?? "", author: entry.user?.login ?? entry.actor?.login ?? "GitHub",
+const activityEntry = (entry: RemoteActivity, prefix: "event" | "comment" | "review" | "inline", index: number, editable?: Set<string>): GitHubActivity => ({
+  id: `${prefix}-${entry.id ?? index}`, body: entry.body ?? "", author: entry.user?.login ?? entry.actor?.login ?? "GitHub",
   state: entry.state ?? (entry.event?.replaceAll("_", " ").replaceAll("-", " ")), at: entry.submitted_at ?? entry.created_at ?? "",
-  url: entry.html_url, path: entry.path, line: entry.line,
+  ...(prefix !== "event" && entry.id && { comment: { kind: prefix, id: entry.id }, canEdit: Boolean(entry.node_id && editable?.has(entry.node_id)) }),
+  replyTo: entry.in_reply_to_id, reviewId: entry.pull_request_review_id, originalLine: entry.original_line, url: entry.html_url, path: entry.path, line: entry.line,
 })
 
 const viewedFields = `query PullFileViews($owner: String!, $repo: String!, $number: Int!, $after: String) {
@@ -147,14 +148,20 @@ export async function githubDetail(connection: GitHubConnection, repo: RemoteRep
     const source = entry.source?.issue
     if (source?.pull_request && source.repository_url === `https://api.github.com/repos/${repo.full_name}`) linked.set(String(source.number), githubRow(name, "pull", source))
   }
+  const ids = [raw, ...comments, ...reviews, ...inline].flatMap(entry => entry.node_id ? [entry.node_id] : [])
+  const permissions = ids.length ? await connection.graph<{ nodes: ({ id: string; viewerCanUpdate?: boolean } | null)[] }>(
+    "query EditPermissions($ids: [ID!]!) { nodes(ids: $ids) { id ... on Updatable { viewerCanUpdate } } }", { ids }
+  ).catch(() => undefined) : undefined
+  const editable = new Set(permissions?.nodes.flatMap(node => node?.viewerCanUpdate ? [node.id] : []))
   const activity = [
-    ...comments.map((entry, index) => activityEntry(entry, "comment", index)),
+    ...comments.map((entry, index) => activityEntry(entry, "comment", index, editable)),
     ...timeline.filter(entry => ["closed", "reopened", "merged", "ready_for_review", "review_requested", "assigned", "unassigned", "labeled", "unlabeled", "cross-referenced"].includes(entry.event ?? "")).map((entry, index) => activityEntry(entry, "event", index)),
-    ...reviews.filter(entry => entry.state !== "PENDING").map((entry, index) => activityEntry(entry, "review", index)),
-    ...inline.map((entry, index) => activityEntry(entry, "inline", index)),
+    ...reviews.filter(entry => entry.state !== "PENDING").map((entry, index) => activityEntry(entry, "review", index, editable)),
+    ...inline.map((entry, index) => activityEntry(entry, "inline", index, editable)),
   ].sort((a, b) => a.at.localeCompare(b.at))
   const mergeMethods = [repo.allow_merge_commit && "merge", repo.allow_squash_merge && "squash", repo.allow_rebase_merge && "rebase"].filter(Boolean) as GitHubMergeMethod[]
-  return { ...githubRow(name, kind, raw), body: raw.body?.slice(0, 64_000) ?? "", account: connection.account,
+  return { ...githubRow(name, kind, raw), body: raw.body ?? "", canEdit: Boolean(raw.node_id && editable.has(raw.node_id)),
+    editPermissionsUnavailable: ids.length > 0 && !permissions, account: connection.account,
     assignees: logins(raw.assignees), labelsAvailable: labels.map(label => label.name), linked: [...linked.values()], activity,
     defaultBranch: repo.default_branch, canPush: repo.permissions?.push === true,
     ...(raw.head && raw.base && { pull: { head: raw.head.sha, base: raw.base.sha, headRef: raw.head.ref, baseRef: raw.base.ref, headRepo: raw.head.repo?.full_name.toLowerCase(),

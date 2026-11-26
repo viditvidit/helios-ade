@@ -6,10 +6,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Icon } from "@/components/ui/icon"
 import { WebLink } from "@/components/WebLink"
 import { gitHubItemUrl, type GitHubCheck, type GitHubDetail as ItemDetail, type GitHubDiffLine, type GitHubMergeMethod, type GitHubScope, type GitHubTarget } from "@/shared/github"
-import { GitHubErrorMessage, GitHubMarkdown, GitHubSelect } from "./GitHubControls"
+import { GitHubErrorMessage, GitHubSelect } from "./GitHubControls"
 import { GitHubCommits } from "./GitHubCommits"
 import { GitHubFiles } from "./GitHubFiles"
-import { GitHubActivity, GitHubItemHeader, type SendGitHubWrite } from "./GitHubItemSummary"
+import { GitHubDescription, type SendGitHubWrite } from "./GitHubBodyEditor"
+import { GitHubActivity, GitHubItemHeader } from "./GitHubItemSummary"
 import { GitHubReview, useGitHubReview } from "./GitHubReview"
 import { useGitHubPullPrefetch } from "./githubPrefetch"
 import { useGitHubRead, type GitHubGateway } from "./githubClient"
@@ -106,10 +107,7 @@ export function GitHubPullReview({ gateway, target, scope, detail, anchor, send,
         <div className="mx-auto max-w-6xl"><div className="grid gap-6 @min-[650px]:grid-cols-[minmax(0,1fr)_minmax(150px,22%)] @min-[650px]:gap-8">
           <div className="min-w-0 space-y-5">
             <GitHubItemHeader detail={detail} />
-            <section className="space-y-2" aria-label="Summary">
-              <h3 className="text-base font-semibold">Summary</h3>
-              {detail.body ? <GitHubMarkdown text={detail.body.replace(/^\s*#{1,6}\s+Summary[ \t]*\r?\n/i, "")} /> : <p className="text-sm text-muted-foreground">No description.</p>}
-            </section>
+            <GitHubDescription detail={detail} disabled={disabled} send={send} />
             <GitHubActivity detail={detail} anchor={anchor} send={send} disabled={disabled} />
           </div>
           <aside className="min-w-0 divide-y divide-border/30 text-sm" aria-label="Pull request details">

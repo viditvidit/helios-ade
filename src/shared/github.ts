@@ -18,7 +18,8 @@ export type GitHubRow = GitHubItem & {
   title: string; author: string; state: string; updatedAt: string; createdAt?: string; draft?: boolean; labels: string[]
   reviewStatus?: "attention" | "ready" | "progress"; reviewRequested?: boolean
 }
-export type GitHubActivity = { id: string; author: string; body: string; at: string; state?: string; url?: string; path?: string; line?: number }
+export type GitHubComment = { kind: "comment" | "review" | "inline"; id: number }
+export type GitHubActivity = { comment?: GitHubComment; replyTo?: number; reviewId?: number; originalLine?: number; canEdit?: boolean; id: string; author: string; body: string; at: string; state?: string; url?: string; path?: string; line?: number }
 export type GitHubFile = { path: string; previousPath?: string; state: string; additions: number; deletions: number; patch?: string; viewed?: string }
 export type GitHubCheck = { id: string; name: string; state: string; url?: string }
 export const gitHubWatchEvents = ["checks", "reviews", "comments", "conflicts", "closure"] as const
@@ -35,7 +36,7 @@ export type GitHubDiffLine = { path: string; side: "LEFT" | "RIGHT"; line: numbe
 export type GitHubReviewLine = GitHubDiffLine & { body: string }
 export type GitHubReviewDraft = { head: string; base: string; body: string; comments: GitHubReviewLine[]; event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES" }
 export type GitHubDetail = GitHubRow & {
-  body: string; account: GitHubAccount; assignees: string[]; labelsAvailable: string[]; linked: GitHubRow[]; activity: GitHubActivity[]
+  body: string; canEdit?: boolean; editPermissionsUnavailable?: boolean; account: GitHubAccount; assignees: string[]; labelsAvailable: string[]; linked: GitHubRow[]; activity: GitHubActivity[]
   defaultBranch: string; canPush: boolean; pull?: {
     head: string; base: string; headRef: string; baseRef: string; headRepo?: string; mergeable: boolean | null
     mergeState: string; reviewers: string[]; reviewerTeams?: string[]; changes: number; additions?: number; deletions?: number
@@ -56,6 +57,8 @@ export type GitHubRead =
   | { kind: "watch-snapshot"; number: number }
 export type GitHubItemTarget = { item: GitHubKind; number: number }
 export type GitHubWrite =
+  | ({ kind: "edit-body"; comment?: GitHubComment; body: string; previousBody: string; title?: string; previousTitle?: string } & GitHubItemTarget)
+  | { kind: "reply"; number: number; commentId: number; body: string }
   | ({ kind: "comment"; body: string } & GitHubItemTarget)
   | { kind: "issue"; number: number; state?: "open" | "closed"; labels?: string[]; assignees?: string[] }
   | { kind: "create"; title: string; body: string; headRepo: string; headRef: string; baseRef: string; draft: boolean; head: string }
