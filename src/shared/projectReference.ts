@@ -3,6 +3,9 @@ import { codeFences } from "./codeFences.ts"
 
 export type ProjectReference = ProjectFolder & { path: string }
 
+export const containsDirectory = (root: string, folder: string) => root === folder || folder.startsWith(root.endsWith("/") ? root : root + "/")
+export const overlappingDirectories = (one: string, other: string) => containsDirectory(one, other) || containsDirectory(other, one)
+
 export function projectReferenceToken(kind: "file" | "folder", { hostId, directory, path }: ProjectReference) {
   const encode = (value: string) => encodeURIComponent(value).replace(/[!'()*]/g, char => "%" + char.charCodeAt(0).toString(16))
   return `@project-${kind}:${hostId}/${encode(directory)}/${encode(path)}`

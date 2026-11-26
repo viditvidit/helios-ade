@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs"
-import type { QueuedRun, QueuedRunAction, RunRequest } from "../src/shared/runtime.ts"
-import { activeRun } from "../src/shared/runtime.ts"
+import type { QueuedRun, QueuedRunAction, QueuedTurnSettings, RunRequest } from "../src/shared/runtime.ts"
+import { activeRun, sameAgentSettings } from "../src/shared/runtime.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
 import type { Store } from "./store.ts"
 
@@ -17,7 +17,9 @@ function readQueueTarget(value: unknown): QueueTarget {
 function canSteerInto(row: Queued, run?: StoredRun) {
   return run?.state === "running" && !run.stopRequested && !run.assignmentId &&
     row.state !== "held" && !row.prompt.trimStart().startsWith("/") && row.threadId === run.threadId &&
-    row.request.participantId === run.participantId && row.request.modelId === run.request.modelId &&
+    row.request.participantId === run.participantId &&
+    sameAgentSettings({ ...row.request, agentMode: row.request.agentMode ?? run.request.agentMode ?? run.agentMode },
+      { ...run.request, agentMode: run.agentMode ?? run.request.agentMode }) &&
     row.request.computerId === (run.hostId ?? "local") &&
     (row.originRunId === run.id || row.checkout === (run.executionDirectory ?? run.request.directory))
 }
@@ -63,10 +65,16 @@ export class QueuedRuns {
     })
   }
 
-  add(id: string, prompt: string, previous: StoredRun) {
+  add(id: string, prompt: string, previous: StoredRun, selection?: { settings: QueuedTurnSettings; checkout: string }) {
     const { id: _id, prompt: _prompt, operation: _operation, resumeOf: _resumeOf, ...target } = previous.request
     const request: RunRequest = { ...target, replacesTurnId: undefined, attachments: undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
-    const checkout = previous.executionDirectory ?? realpathSync(previous.request.directory)
+    const previousCheckout = previous.executionDirectory ?? realpathSync(previous.request.directory)
+    const checkout = selection?.checkout ?? previousCheckout
+    if (selection) {
+      Object.assign(request, selection.settings)
+      if (request.modelId.split("/")[0] !== previous.accountId || request.computerId !== (previous.hostId ?? "local") ||
+          checkout !== previousCheckout) request.participantId = undefined
+    }
     const encode = () => JSON.stringify({ request, checkout, originRunId: previous.id })
     const db = this.store.db
     db.exec("BEGIN IMMEDIATE")
@@ -75,7 +83,7 @@ export class QueuedRuns {
       if (existing) {
         const { originalPrompt, ...saved } = readQueueTarget(existing.request)
         if (originalPrompt !== undefined) saved.request.prompt = originalPrompt
-        if (previous.turn.implementationPlanId) request.agentMode = saved.request.agentMode
+        if (!selection && previous.turn.implementationPlanId) request.agentMode = saved.request.agentMode
         if (JSON.stringify(saved) !== encode()) throw new Error("Queued follow-up identity reused")
       } else {
         if (db.prepare("SELECT 1 FROM runs WHERE id=?").get(id)) throw new Error("Run identity already exists")
@@ -85,7 +93,7 @@ export class QueuedRuns {
         // A delegated continuation may already have started since the composer last refreshed.
         const after = String(last?.id ?? this.responseRunIds(previous.threadId, previous.id).at(-1) ?? previous.id)
         const held = needsHold(previous) || last?.state === "held"
-        if (previous.turn.implementationPlanId) request.agentMode = previous.agentMode
+        if (!selection && previous.turn.implementationPlanId) request.agentMode = previous.agentMode
         db.prepare("INSERT INTO orchestration_queue(id,thread_id,after_run_id,request,state,reason) VALUES (?,?,?,?,?,?)")
           .run(id, previous.threadId, after, encode(), held ? "held" : "waiting", held ? "Previous work is on hold." : null)
         this.store.orchestration.append(previous.threadId, previous.id, "queue.added", { request, checkout, after })

@@ -8,12 +8,12 @@ import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/h
 import type { DeviceCatalog } from "@/shared/devices"
 import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView } from "@/shared/runtime"
 import { activeRun, CATALOG_VERSION } from "@/shared/runtime"
-import { resolveReasoningEffort, type Model, type WorkspaceRunner } from "@/shared/runner"
+import { modelTurnSettings, type Model, type WorkspaceRunner } from "@/shared/runner"
 import { desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
 import type { HubSnapshot, ProjectFolderListing, SavedProject } from "@/shared/hub"
 import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
 import { HubUsage } from "./usage"
-import { projectRelativePath, type ProjectReference } from "@/shared/projectReference"
+import { overlappingDirectories, projectRelativePath, type ProjectReference } from "@/shared/projectReference"
 
 class ChatDeletionBusy extends Error {}
 class DuplicateProjectFolders extends Error {}
@@ -32,6 +32,9 @@ export class HubClient implements WorkspaceRunner {
     invoke: this.localInvoke,
   }
   workspace = this.localWorkspace
+  checkoutInUse = (computerId: string, directory: string) => this.runtime.runs.some(run =>
+    activeRun(run.state) && (run.hostId ?? "local") === computerId &&
+    (run.workspaceRoots ?? [run.executionDirectory ?? run.projectDirectory]).some(root => root && overlappingDirectories(root, directory)))
   async refreshHosts() { return this.hosts = await this.api<HostCatalog>("/hosts") }
   computerName = (id: string) => this.hosts.hosts.find(host => host.id === id)?.name
   computers = async (projectId: string, checkHostId?: string): Promise<WorkspaceComputer[]> =>
@@ -112,9 +115,10 @@ export class HubClient implements WorkspaceRunner {
     }
   }
   remoteExecutionHost = (_directory: string, threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
+    if (computer) return computer.kind === "local" ? undefined : computer.name
     const runs = this.runtime.runs.filter(run => run.threadId === threadId && (!participantId || run.participantId === participantId))
-    const current = this.runtime.runs.find(run => run.threadId === threadId && activeRun(run.state) && !run.assignmentId)
-    if (!current && computer) return computer.kind === "local" ? undefined : computer.name
+    const current = this.runtime.runs.find(run => run.threadId === threadId && activeRun(run.state) && !run.assignmentId &&
+      (!modelId || run.accountId === modelId.split("/")[0]))
     const last = runs.at(-1)
     const recorded = current ?? (participantId || !modelId ? last : runs.filter(run => run.accountId === modelId.split("/")[0]).at(-1))
     const account = modelId?.split("/")[0] ?? last?.accountId ?? this.models[0]?.id.split("/")[0]
@@ -137,7 +141,7 @@ export class HubClient implements WorkspaceRunner {
   }
   computerFor: NonNullable<WorkspaceRunner["computerFor"]> = async (directory, threadId, participantId, modelId) => {
     const runs = this.runtime.runs.filter(run => run.threadId === threadId && !run.assignmentId)
-    const current = runs.find(run => activeRun(run.state))
+    const current = runs.find(run => activeRun(run.state) && (!modelId || run.accountId === modelId.split("/")[0]))
     const last = runs.filter(run => !participantId || run.participantId === participantId).at(-1)
     const account = modelId?.split("/")[0] ?? last?.accountId
     const recorded = current ?? runs.slice().reverse().find(run => run.accountId === account &&
@@ -329,8 +333,8 @@ export class HubClient implements WorkspaceRunner {
     if (!this.poll) { void this.refreshRuntime(); this.poll = setInterval(() => void this.refreshRuntime(), 1000) }
     return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearInterval(this.poll); this.poll = undefined } }
   }
-  queueFollowUp: NonNullable<WorkspaceRunner["queueFollowUp"]> = async (id, runId, prompt) => {
-    await this.api("/runs/queue", { id, runId, prompt })
+  queueFollowUp: NonNullable<WorkspaceRunner["queueFollowUp"]> = async (id, runId, prompt, settings) => {
+    await this.api("/runs/queue", { id, runId, prompt, settings })
     await this.refreshRuntime()
   }
   async changeQueuedFollowUp(input: QueuedRunAction) {
@@ -357,8 +361,7 @@ export class HubClient implements WorkspaceRunner {
     const modelId = request.modelId ?? this.models.find(model => !previous || model.id.startsWith(`${previous.accountId}/`))?.id
     if (!modelId || !request.turnId) throw new Error("Connect a coding agent in Settings → Agent, or select an authenticated account and model")
     const model = this.models.find(model => model.id === modelId)
-    const reasoningEffort = resolveReasoningEffort(model, request.reasoningEffort)
-    const serviceTier = model?.supportsFast && request.fast !== undefined ? request.fast ? "priority" : "default" : undefined
+    const { reasoningEffort, serviceTier } = modelTurnSettings(model, request)
     const input = { id: request.turnId, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
     await this.api("/runs", input)
     void this.refreshRuntime()

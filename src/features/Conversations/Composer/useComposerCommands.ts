@@ -30,7 +30,7 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
   const command = available.find(entry => entry.name === match?.[1].toLowerCase())
 
   function unavailable(name: CommandName) {
-    if (running) return "Finish or stop the current turn first."
+    if (running && name !== "plan" && name !== "fast") return "Finish or stop the current turn first."
     if (name === "fast" && !model?.supportsFast) return "This model does not offer Fast mode."
     if (name === "goal" || name === "compact" || name === "review") {
       if (!nativeCommands) return "Use local execution or a device-owned account."
@@ -60,7 +60,7 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
       }
       case "plan":
         if (args) {
-          if (!canRun) { setNotice({ text: "Select an available agent before sending a plan prompt.", error: true }); return }
+          if (!canRun) { setNotice({ text: running ? "Select Plan in the composer and queue your prompt." : "Select an available agent before sending a plan prompt.", error: true }); return }
           edit({ draft: "" })
           void send(args, "plan")
         } else {
