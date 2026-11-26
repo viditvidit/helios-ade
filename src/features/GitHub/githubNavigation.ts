@@ -1,3 +1,3 @@
-import type { GitHubItem, GitHubKind, GitHubTarget } from "@/shared/github"
+import type { GitHubItem, GitHubKind, GitHubReference, GitHubTarget } from "@/shared/github"
 
-export type GitHubLocation = { kind: GitHubKind; item?: GitHubItem; target?: GitHubTarget; create?: true }
+export type GitHubLocation = { kind: GitHubKind; item?: GitHubItem; reference?: GitHubReference; linkedRepo?: string; target?: GitHubTarget; create?: true }

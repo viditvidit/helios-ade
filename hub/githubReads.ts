@@ -189,17 +189,18 @@ export async function githubCommits(connection: GitHubConnection, path: string, 
   return { rows: result.data.map(githubCommitRow), more: result.more }
 }
 
-export async function githubCommit(connection: GitHubConnection, repo: string, number: number, sha: string, page: number): Promise<GitHubCommitDetail> {
-  if (!gitHubSha.test(sha)) throw new GitHubError("bad-input", "Choose a GitHub commit.")
+export async function githubCommit(connection: GitHubConnection, repo: string, number: number | undefined, sha: string, page: number): Promise<GitHubCommitDetail> {
+  if (typeof sha !== "string" || !/^[a-f0-9]{7,40}$/.test(sha)) throw new GitHubError("bad-input", "Choose a valid GitHub commit hash.")
   const read = (name: string) => connection.request<RemoteCommit & { stats?: { additions: number; deletions: number }; files?: RemoteFile[] }>(
     `/repos/${name}/commits/${sha}?${pageQuery(page)}`)
   const result = await read(repo).catch(async error => {
-    if (!(error instanceof GitHubError) || error.code !== "not-found") throw error
+    if (!number || !(error instanceof GitHubError) || error.code !== "not-found") throw error
     const pull = await connection.get<RemoteItem>(`/repos/${repo}/pulls/${number}`)
     const fork = pull.head?.repo?.full_name.toLowerCase()
     if (!fork || fork === repo || !gitHubRepository.test(fork)) throw error
     return read(fork)
   })
+  if (!gitHubSha.test(result.data.sha) || !result.data.sha.startsWith(sha)) throw new GitHubError("not-found", "Could not resolve this commit. Use its full commit hash.")
   const commit = githubCommitRow(result.data)
   return { ...commit, body: result.data.commit.message.slice(commit.title.length).trim().slice(0, 32_000),
     additions: result.data.stats?.additions, deletions: result.data.stats?.deletions,

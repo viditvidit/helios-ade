@@ -81,6 +81,7 @@ Keep runtime recovery available for paired devices whose service is down. Bundle
 ## UI rules
 
 - Keep input surfaces and borders steady on focus. Use keyboard underlines, selected fills, or control-specific cues for other controls.
+- Open PR, issue, and commit references in agent prose in the GitHub reader. Resolve shorthand through the reply’s recorded checkout, including delegated worktrees. Return to the originating chat and scroll position from Chats.
 - Open GitHub across registered projects and route each item through its verified checkout and account. Put Inbox settings beside the sidebar when there is room. Anchor review forms to their controls and start loading Changes when a PR opens. Confirm merges against the displayed head and target branch. [GitHub workflow](src/features/GitHub/README.md)
 
 - Use one collapsed activity row per turn in main, side, and delegated chats. Show only elapsed work time in the live activity header, whether expanded or collapsed. Keep the timer close to the first response block. While the run is active, show compact tool summaries beneath the commentary they follow, even with work details collapsed. Expanding the row shows the tool history in transcript order. Keep command output and full paths available within the history. Reserve the Helios mark for live work. Use action-specific icons in the expanded history and show the recorded duration with a chevron after completion.

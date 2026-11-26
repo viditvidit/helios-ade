@@ -110,8 +110,11 @@ async function requestGitHub({ target, action, scope, refresh }: GitHubRequest) 
   if (process.env.HELIOS_DEVICE === "1") throw new Error("Open GitHub from the coordinating desktop.")
   if (!target || typeof target.projectId !== "string" || typeof target.hostId !== "string" || typeof target.directory !== "string") throw new Error("Choose a project checkout for GitHub.")
   const worktree = typeof target.threadId === "string" && gitHubWorktrees.binding(target.threadId)
-  const folder = worktree && worktree.projectId === target.projectId && worktree.hostId === target.hostId && worktree.directory === target.directory
-    ? worktree.directory : store.projectFolder(target.projectId, target.hostId, target.directory)
+  const delegated = typeof target.threadId === "string" && runtime.delegatedWorkspace(target.threadId)
+  const worker = delegated && delegated.computerId === target.hostId && delegated.directory === target.directory &&
+    store.db.prepare("SELECT 1 FROM threads WHERE id=? AND project_id=?").get(target.threadId!, target.projectId)
+  const linked = worktree && worktree.projectId === target.projectId && worktree.hostId === target.hostId && worktree.directory === target.directory
+  const folder = worker || linked ? target.directory : store.projectFolder(target.projectId, target.hostId, target.directory)
   if (target.hostId === "local") return gitHubWorkspace.request(folder, { action, scope, refresh })
   if (devices.connection(target.hostId).status !== "connected") throw new Error("Reconnect this computer in Settings → Devices to use GitHub.")
   return devices.call<GitHubResult<unknown>>(target.hostId, "/device/github", { directory: folder, action, scope, refresh }).catch(() => {

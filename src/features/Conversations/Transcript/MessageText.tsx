@@ -1,5 +1,8 @@
 import { MarkdownSurface } from "@/components/MarkdownSurface"
 import { BubbleChatIcon } from "@hugeicons/core-free-icons"
+import { gitHubReferenceFromUrl, type GitHubReference } from "@/shared/github"
+import { ReplyGitHubLink } from "./ReplyGitHubLink"
+import { githubMentions } from "./githubMentions"
 import { WebLink } from "@/components/WebLink"
 import { Children, createContext, memo, useContext, useMemo } from "react"
 import type { ReactNode } from "react"
@@ -158,8 +161,8 @@ function ThreadMention({ href, children }: { href: string; children: ReactNode }
 
 // Stable component types keep file chips mounted during polling and scroll updates.
 // Remounting them can briefly shorten the document and clamp WebKit's scrollTop.
-const markdownComponents: Components = {
-  a: ({ href, children }) => {
+const markdownComponents = {
+  a: ({ href, children }: { href?: string; children?: ReactNode }) => {
     if (href?.startsWith("helios-mention:")) {
       try {
         const mention = promptTokens(decodeURIComponent(href.slice("helios-mention:".length)))[0]
@@ -182,13 +185,20 @@ const markdownComponents: Components = {
     // The Markdown renderer adds a newline after the source for its default pre element.
     return <MessageCode text={source.value.replace(/\n$/, "")} language={typeof language === "string" ? language.slice("language-".length) : undefined} />
   },
-}
+} satisfies Components
 const transformUrl = (url: string, key: string) =>
   (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:"))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
 
-export const MessageText = memo(function MessageText({ text, inBubble, skillNames }: { text: string; inBubble?: boolean; skillNames?: readonly string[] }) {
-  const plugins = useMemo(() => [remarkGfm, () => mentionLinks(skillNames)], [skillNames])
+const replyComponents: Components = { ...markdownComponents, a: props => {
+  const token = props.node?.properties["data-github-reference"]
+  const ref = typeof token === "string" ? JSON.parse(token) as GitHubReference : props.href && gitHubReferenceFromUrl(props.href)
+  if (ref) return <ReplyGitHubLink reference={ref} href={token ? undefined : props.href}>{props.children}</ReplyGitHubLink>
+  return markdownComponents.a(props)
+} }
+
+export const MessageText = memo(function MessageText({ text, inBubble, skillNames, agentReply }: { text: string; agentReply?: boolean; inBubble?: boolean; skillNames?: readonly string[] }) {
+  const plugins = useMemo(() => [remarkGfm, () => mentionLinks(skillNames), ...(agentReply ? [githubMentions] : [])], [skillNames, agentReply])
   return <MarkdownSurface className={inBubble ? "[&>:first-child]:mt-0! [&>:last-child]:mb-0!" : undefined}>
-    <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={markdownComponents}>{text}</Markdown>
+    <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={agentReply ? replyComponents : markdownComponents}>{text}</Markdown>
   </MarkdownSurface>
 })

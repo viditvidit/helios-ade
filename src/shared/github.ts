@@ -50,7 +50,8 @@ export type GitHubRead =
   | { kind: "search"; item: GitHubKind; filter: GitHubFilter; page: number }
   | ({ kind: "detail" } & GitHubItemTarget)
   | { kind: "files" | "commits"; number: number; page: number; head: string; base: string }
-  | { kind: "commit"; number: number; sha: string; page: number }
+  | { kind: "item-kind"; number: number }
+  | { kind: "commit"; number?: number; sha: string; page: number }
   | { kind: "checks"; number: number; head: string }
   | { kind: "watch-snapshot"; number: number }
 export type GitHubItemTarget = { item: GitHubKind; number: number }
@@ -74,9 +75,27 @@ export function gitHubItemUrl(item: GitHubItem) {
 }
 
 export function gitHubItemFromUrl(value: string): GitHubItem | undefined {
-  const match = /^https:\/\/github\.com\/([^/#?]+\/[^/#?]+)\/(issues|pull)\/([1-9]\d*)(#[-\w]+|\/(?:files|checks|commits)(?:#[-\w]+)?)?$/i.exec(value)
+  const match = /^https:\/\/github\.com\/([^/#?]+\/[^/#?]+)\/(issues|pull)\/([1-9]\d*)(#[-\w]+|\/(?:files|checks|commits(?:\/[a-f0-9]{7,40})?)(?:#[-\w]+)?)?$/i.exec(value)
   if (!match || !gitHubRepository.test(match[1]) || !Number.isSafeInteger(Number(match[3]))) return
   return { kind: match[2] === "issues" ? "issue" : "pull", repo: match[1].toLowerCase(), number: Number(match[3]), anchor: match[4] }
+}
+
+/** A reply may supply the repository or item kind only when its link is opened. */
+export type GitHubReference =
+  | { kind: GitHubKind | "number"; number: number; repo?: string; anchor?: string }
+  | { kind: "commit"; sha: string; repo?: string }
+
+export function gitHubReferenceFromUrl(url: string): GitHubReference | undefined {
+  const item = gitHubItemFromUrl(url)
+  if (item) return item
+  const match = /^https:\/\/github\.com\/([^/#?]+\/[^/#?]+)\/commit\/([a-f0-9]{7,40})\/?$/i.exec(url)
+  if (match && gitHubRepository.test(match[1])) return { kind: "commit", repo: match[1].toLowerCase(), sha: match[2].toLowerCase() }
+}
+
+export function gitHubReferenceUrl(ref: GitHubReference, repo = ref.repo) {
+  if (!repo) return
+  if (ref.kind === "commit") return `https://github.com/${repo}/commit/${ref.sha}`
+  return gitHubItemUrl({ ...ref, kind: ref.kind === "number" ? "issue" : ref.kind, repo })
 }
 
 export function sameGitHubItem(a: GitHubItem, b: GitHubItem) {

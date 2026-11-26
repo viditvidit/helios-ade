@@ -50,8 +50,13 @@ export class GitHub {
         !["all", "mine", "assigned", "reviewing"].includes(action.filter.involvement) || !["updated", "created"].includes(action.filter.sort)) throw new GitHubError("bad-input", "Choose valid GitHub filters.")
       return githubSearch(connection, scope.repo, githubKind(action.item), action.filter, Math.min(33, githubNumber(action.page)))
     }
+    if (action.kind === "commit") return githubCommit(connection, scope.repo,
+      action.number === undefined ? undefined : githubNumber(action.number), action.sha, Math.min(100, githubNumber(action.page)))
     const number = githubNumber(action.number)
-    if (action.kind === "commit") return githubCommit(connection, scope.repo, number, action.sha, Math.min(100, githubNumber(action.page)))
+    if (action.kind === "item-kind") {
+      const item = await connection.get<{ pull_request?: unknown }>(`${endpoint}/issues/${number}`)
+      return item.pull_request ? "pull" : "issue"
+    }
     if (action.kind === "detail") return githubDetail(connection, repo, githubKind(action.item), number)
     if (action.kind === "files") return githubFiles(connection, scope.repo, number, Math.min(100, githubNumber(action.page)), action.head, action.base)
     if (action.kind === "commits") return githubCommits(connection, `${endpoint}/pulls/${number}`, Math.min(100, githubNumber(action.page)), action.head, action.base)

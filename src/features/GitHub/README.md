@@ -6,6 +6,12 @@ The settings popover opens to the right of the inbox when there is room. Its dro
 
 **Settings → Git → Pull request view** remembers your choice. **Review status**, the default, groups the current page by action needed, including failed checks, requested changes, and direct review requests. **My work** groups PRs you opened, PRs waiting for your review, drafts, and other PRs. **Recent** keeps one list in the selected sort order, which defaults to last updated. **Inbox settings** can also change the view.
 
+## Open a reference from a reply
+
+Select **PR #42**, **issue #17**, **owner/repo#42**, or a hash following “commit” in an agent reply. GitHub URLs and Markdown links open the same readers. Helios uses the computer and checkout recorded for that reply. If the checkout has several GitHub repositories, a linked repository supplies the context or the reader asks you to choose one. Return with **Chats**.
+
+For an SSH checkout, update its device runtime in **Settings → Updates** to enable direct commit and numbered-reference lookup. A repository commit opens its message and changed files directly. A PR commit URL opens **Changes → Commits** at that revision. **Open on GitHub** opens the destination in your browser.
+
 ## Work from an issue or pull request
 
 Select **Work on issue** or **Work on PR** in the **Actions** menu to fill a new chat draft with a link and quoted GitHub context. **New worktree** prepares an isolated checkout on first send. An issue starts from the source checkout’s commit. A pull request starts from its displayed head. The chat keeps that worktree and computer on later turns. Use **Link to current chat** to attach the item to a saved chat. Issue details support comments, labels, assignment, and reopening or closing the issue.
