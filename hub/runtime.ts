@@ -641,7 +641,8 @@ export class Runtime {
   /** Registers the computer's signed-in Claude Code login. The CLI answers locally, without the adapter. */
   private async detectClaude() {
     if (this.accounts(true).some(account => account.providerKind === "claude" && account.source === "detected")) return
-    const home = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"))
+    let home: string
+    try { home = realpathSync(resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"))) } catch { return }
     const native: AcpAccount = { id: "", name: "Local Claude Code", providerKind: "claude", source: "detected", home }
     try {
       if (!statSync(home).isDirectory() || !(await this.claudeLogin(native)).authenticated) return
@@ -651,7 +652,7 @@ export class Runtime {
     this.store.db.exec("BEGIN IMMEDIATE")
     try {
       this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, native.name)
-      this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, realpathSync(home))
+      this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
       this.agentSetup.add(id, "claude", undefined)
       this.store.db.exec("COMMIT")
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error }

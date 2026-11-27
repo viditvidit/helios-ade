@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
+import { realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { promisify } from "node:util"
 import { record, records, string } from "./acp.ts"
 import type { AcpApproval } from "./acp.ts"
@@ -10,10 +13,14 @@ export const claudeSteer = "_session/steering"
 // Variables that describe the Claude Code session hosting Helios rather than the agent Helios starts.
 const hostSession = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_EXECUTABLE", "ELECTRON_RUN_AS_NODE"]
 
-export function claudeEnvironment(env: NodeJS.ProcessEnv, home: string | undefined) {
+export function claudeEnvironment(env: NodeJS.ProcessEnv, home: string) {
   for (const name of hostSession) delete env[name]
-  // Changing HOME would hide the Keychain login, so a managed account only moves the config directory.
-  return home ? { ...env, CLAUDE_CONFIG_DIR: home } : env
+  // Pin the account to its recorded config directory. The default directory leaves CLAUDE_CONFIG_DIR unset, which keeps
+  // its Keychain login; changing HOME would hide that login, so only the config directory moves.
+  let standard = join(homedir(), ".claude")
+  try { standard = realpathSync(standard) } catch { /* No default directory exists. */ }
+  const { CLAUDE_CONFIG_DIR: _inherited, ...rest } = env
+  return home === standard ? rest : { ...rest, CLAUDE_CONFIG_DIR: home }
 }
 
 /** The plan Claude proposes when it leaves plan mode, if this permission request is for ExitPlanMode. */
@@ -23,7 +30,7 @@ export function claudePlan(params: Record<string, unknown>) {
   return string(record(record(params.toolCall).rawInput).plan)
 }
 
-type Field = { id: string; question: string; multiple: boolean; options?: { id: string; label: string; description?: string }[] }
+type Field = { id: string; question: string; multiple: boolean; custom: boolean; options?: { id: string; label: string; description?: string }[] }
 
 /** AskUserQuestion and MCP elicitations arrive as ACP form elicitations. */
 export function claudeQuestion(params: Record<string, unknown>): AcpApproval | undefined {
@@ -41,19 +48,25 @@ export function claudeQuestion(params: Record<string, unknown>): AcpApproval | u
     })
     if (schema.type !== "string" && !multiple) return []
     const question = (single ? string(params.message) : undefined) ?? string(schema.description) ?? string(schema.title) ?? string(params.message) ?? id
-    return [{ id, question, multiple, options: choices.length ? choices : undefined }]
+    const custom = choices.length > 0 && properties.some(([other]) => other === `${id}_custom`)
+    return [{ id, question, multiple, custom, options: choices.length ? choices : undefined }]
   })
   if (!fields.length) return
   return {
     method: "elicitation/create", details: string(params.message) ?? "",
-    questions: fields.map(({ id, question, multiple, options }) => ({ id, question, multiple, options: options ?? null })),
+    questions: fields.map(({ id, question, multiple, custom, options }) => ({ id, question, multiple, allowsOther: custom || undefined, options: options ?? null })),
     respond: input => {
       if (input.decision === "cancel") return { action: "cancel" }
       if (input.decision === "decline") return { action: "decline" }
       const content = Object.fromEntries(fields.flatMap(field => {
         const answers = input.answers?.[field.id]?.answers.filter(Boolean) ?? []
-        if (!answers.length) return []
-        return [[field.id, field.multiple ? answers : answers[0]]]
+        // A value that matches no offered choice is the user's own answer for the companion field.
+        const picks = field.options ? answers.filter(answer => field.options!.some(option => option.id === answer)) : answers
+        const own = field.custom ? answers.find(answer => !picks.includes(answer)) : undefined
+        return [
+          ...(picks.length ? [[field.id, field.multiple ? picks : picks[0]]] : []),
+          ...(own ? [[`${field.id}_custom`, own]] : []),
+        ]
       }))
       return { action: "accept", content }
     },
