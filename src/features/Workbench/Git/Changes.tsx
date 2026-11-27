@@ -2,8 +2,9 @@ import { DiffCounts } from "./DiffCounts"
 import { Add01Icon, ArrowRight01Icon, ArrowUpRight01Icon, MinusSignIcon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react"
 import { useWorkbenchViewState } from "../useWorkbenchViewState"
-import { useId, useMemo } from "react"
+import { useEffect, useId, useMemo, useRef } from "react"
 import { Icon } from "@/components/ui/icon"
+import { CopyButton } from "@/components/CopyButton"
 import { IconButton } from "@/components/IconButton"
 import { ScrollEdges } from "@/components/ScrollEdges"
 import { WorkspaceAccessContext } from "@/features/Hub"
@@ -11,7 +12,7 @@ import { projectName } from "@/features/Sessions"
 import { fileRootKey } from "../projectRoots"
 import type { FileRoot } from "@/features/Sessions"
 import type { Change } from "@/shared/runner"
-import { FileDiff } from "../Files/FileDiff"
+import { ReviewDiff } from "./ReviewFind"
 import type { ChangeStage, FileRevision } from "../Files/FileDiff"
 import { FileTypeIcon, fileName } from "../Files/FileTypeIcon"
 import type { Counts, GitChange, GitChanges, IndexAction, WorkingTree } from "./projectGit"
@@ -63,8 +64,8 @@ function moveIndexEntry(entries: ChangedFile[], { kind, path }: IndexAction): Ch
   })
 }
 
-function ExpandedDiff({ id, directory, entry, refreshKey }: {
-  id: string; directory: string; entry: ChangedFile; refreshKey: number
+function ExpandedDiff({ wrap, group, order, id, directory, entry, refreshKey }: {
+  group: number; order: number; wrap: boolean; id: string; directory: string; entry: ChangedFile; refreshKey: number
 }) {
   const reduceMotion = useReducedMotion()
   const present = useIsPresent()
@@ -73,13 +74,13 @@ function ExpandedDiff({ id, directory, entry, refreshKey }: {
     initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }}
     exit={{ height: 0, opacity: 0 }} transition={transition}>
     <div className="min-h-0 overflow-auto overscroll-contain border-t border-border/30 pb-1" role="region" aria-label={"Diff for " + entry.path}>
-      <FileDiff wrap key={refreshKey} directory={directory} path={entry.path} revision={entry.revision} />
+      <ReviewDiff group={group} order={order} wrap={wrap} key={refreshKey} directory={directory} path={entry.path} revision={entry.revision} />
     </div>
   </motion.div>
 }
 
-function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile, stageFile, busy, updatingIndex }: {
-  directory: string; entry: ChangedFile; expanded: boolean; refreshKey: number
+function ChangeRow({ wrap, group, order, directory, entry, expanded, refreshKey, toggle, openFile, stageFile, busy, updatingIndex }: {
+  group: number; order: number; wrap: boolean; directory: string; entry: ChangedFile; expanded: boolean; refreshKey: number
   toggle: () => void; openFile: (path: string, revision: FileRevision) => void
   stageFile?: () => void; busy: boolean; updatingIndex: boolean
 }) {
@@ -92,13 +93,14 @@ function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile, s
     <div className="group/change-row relative isolate flex min-h-7 items-center gap-[3px] rounded-[calc(var(--radius-lg)-1px)] px-2.5 group-data-expanded/change-card:rounded-b-none has-[[data-change-action]:hover]:bg-accent">
       <button type="button" data-change-action className="absolute inset-0 cursor-pointer rounded-[inherit]" aria-labelledby={id + "-name"} aria-description={pathHint}
         aria-expanded={expanded} aria-controls={expanded ? id : undefined} onClick={toggle} />
-      <span className="pointer-events-none relative flex min-w-0 items-center gap-1.5 text-[length:13px]/[18px]">
+      <span className="pointer-events-none relative flex min-w-0 items-center gap-1.5 select-none text-[length:13px]/[18px]">
         <FileTypeIcon path={entry.path} />
         <span className="flex min-w-0 items-baseline">
           {expanded && folder && <span className="min-w-0 overflow-hidden text-ellipsis text-muted-foreground" aria-hidden="true">{folder}</span>}
           <span id={id + "-name"} className={`min-w-0 truncate ${expanded && folder ? "max-w-[65%] shrink-0" : ""}`}>{name}</span>
         </span>
       </span>
+      <span className="relative opacity-0 group-hover/change-row:opacity-100 group-focus-within/change-row:opacity-100"><CopyButton content="file path" text={entry.path} /></span>
       {entry.canOpen && <IconButton data-change-action className="relative z-1 [&:not(:hover,:focus-visible)]:text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover,:focus-within)]/change-row:pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover,:focus-within)]/change-row:opacity-0" label={"Open " + name} size="icon-xs" disabled={updatingIndex} onClick={() => openFile(entry.path, entry.revision)}>
         <Icon icon={ArrowUpRight01Icon} size={14} />
       </IconButton>}
@@ -115,7 +117,7 @@ function ChangeRow({ directory, entry, expanded, refreshKey, toggle, openFile, s
     </div>
     <AnimatePresence initial={false}>
       {expanded && (updatingIndex ? <p id={id} role="status" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Updating Git index…</p>
-        : <ExpandedDiff id={id} directory={directory} entry={entry} refreshKey={refreshKey} />)}
+        : <ExpandedDiff group={group} order={order} wrap={wrap} id={id} directory={directory} entry={entry} refreshKey={refreshKey} />)}
     </AnimatePresence>
   </li>
 }
@@ -124,7 +126,8 @@ function entryKey(entry: ChangedFile) {
   return entry.revision.stage + ":" + entry.path
 }
 
-export function Changes({ viewKey, reported, openFile, trees, stageFilter }: {
+export function Changes({ viewKey, reported, openFile, trees, stageFilter, bulk, wrap, finding }: {
+  bulk?: { expanded: boolean }; wrap: boolean; finding: boolean
   stageFilter?: ChangeStage
   viewKey: string
   reported: Change[]
@@ -144,7 +147,7 @@ export function Changes({ viewKey, reported, openFile, trees, stageFilter }: {
       {trees.map((tree, index) => <WorkspaceAccessContext.Provider key={fileRootKey(tree.root)} value={tree.access}>
         <section aria-label={tree.root.directory}>
           {trees.length > 1 && <h3 className="px-3 pt-3 text-xs font-medium" title={tree.root.directory}>{projectName(tree.root.directory)}</h3>}
-          <CheckoutChanges stageFilter={stageFilter} workingTree={tree} viewKey={viewKey + fileRootKey(tree.root)} query={query}
+          <CheckoutChanges checkoutIndex={index} finding={finding} wrap={wrap} bulk={bulk} stageFilter={stageFilter} workingTree={tree} viewKey={viewKey + fileRootKey(tree.root)} query={query}
             reported={index === 0 ? reported : []} openFile={(path, revision) => openFile(path, revision, tree.root)} />
         </section>
       </WorkspaceAccessContext.Provider>)}
@@ -152,7 +155,9 @@ export function Changes({ viewKey, reported, openFile, trees, stageFilter }: {
   </div>
 }
 
-function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stageFilter }: {
+function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stageFilter, bulk, wrap, checkoutIndex, finding }: {
+  checkoutIndex: number
+  bulk?: { expanded: boolean }; wrap: boolean; finding: boolean
   stageFilter?: ChangeStage
   workingTree: WorkingTree; viewKey: string; reported: Change[]; query: string
   openFile: (path: string, revision: FileRevision) => void
@@ -167,6 +172,13 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stag
     path: file.file, revision: { stage: "unstaged", reportedPatch: file.patch }, counts: file,
     deleted: file.status === "deleted", canOpen: file.status !== "deleted",
   })) : (data?.entries ?? []).flatMap(changedFiles), [data?.entries, reported, useReported])
+  const appliedBulk = useRef<typeof bulk>(undefined)
+  useEffect(() => {
+    if (!bulk || appliedBulk.current === bulk || !savedEntries.length) return
+    appliedBulk.current = bulk
+    setExpanded(new Set(bulk.expanded ? savedEntries.map(entryKey) : []))
+    setCollapsed(new Set())
+  }, [bulk, savedEntries, setCollapsed, setExpanded])
   const entries = staging.reduce(moveIndexEntry, savedEntries).filter(entry => !stageFilter || entry.revision.stage === stageFilter)
   const paths = useMemo(() => [...new Set(savedEntries.filter((entry) => !entry.deleted).map((entry) => entry.path))], [savedEntries])
   const { term, scope } = parseProjectSearch(query)
@@ -185,7 +197,7 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stag
       {visible.length > 0 ? stages.map(({ stage, label }) => {
         const files = visible.filter((entry) => entry.revision.stage === stage)
         if (!files.length) return null
-        const groupOpen = !collapsed.has(stage)
+        const groupOpen = finding || !collapsed.has(stage)
         const group = groupId + "-" + stage
         return <section key={stage}>
           <div className="mx-2 flex min-h-[30px] items-center rounded-md">
@@ -200,9 +212,9 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stag
             </button>
           </div>
           <ul id={group} className="px-2 pt-0.5 pb-2" hidden={!groupOpen}>
-            {files.map((entry) => {
+            {files.map((entry, order) => {
               const key = entryKey(entry)
-              return <ChangeRow key={key} directory={directory} entry={entry} refreshKey={revision} expanded={expanded.has(key)}
+              return <ChangeRow group={checkoutIndex * 2 + Number(stage === "unstaged")} order={order} wrap={wrap} key={key} directory={directory} entry={entry} refreshKey={revision} expanded={finding || expanded.has(key)}
                 toggle={() => setExpanded((current) => {
                   const next = new Set(current)
                   if (next.has(key)) next.delete(key)

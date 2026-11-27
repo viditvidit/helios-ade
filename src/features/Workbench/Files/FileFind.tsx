@@ -6,15 +6,21 @@ import { Input } from "@/components/ui/input"
 import { IconButton } from "@/components/IconButton"
 import type { SourceMatch } from "./CodeLines"
 
-export function FileFind({ text, showSource, onMatch }: {
+export function FileFind({ text, showSource, onMatch, label = "Find in file", open: controlledOpen, onOpenChange, onQueryActive }: {
+  label?: string
+  open?: boolean
+  onQueryActive?: (active: boolean) => void
+  onOpenChange?: (open: boolean) => void
   text: string
-  showSource: () => void
+  showSource?: () => void
   onMatch: (match?: SourceMatch) => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [localOpen, setOpen] = useState(false)
+  const open = controlledOpen ?? localOpen
   const [query, setQuery] = useState("")
   const [index, setIndex] = useState(0)
 
+  useEffect(() => onQueryActive?.(open && !!query), [open, query, onQueryActive])
   const matches = useMemo(() => {
     if (!query || !open) return []
     const literal = query.replace(/[.*+?^{}()|[\]\\$]/g, "\\$&")
@@ -30,14 +36,15 @@ export function FileFind({ text, showSource, onMatch }: {
 
   return <Popover.Root open={open} onOpenChange={(next) => {
     setOpen(next)
-    if (next) showSource()
+    onOpenChange?.(next)
+    if (next) showSource?.()
   }}>
     <Popover.Trigger asChild>
-      <IconButton label="Find in file" size="icon-xs" disabled={!text}><Icon icon={Search01Icon} /></IconButton>
+      <IconButton label={label} size="icon-xs" title={label} disabled={!text && controlledOpen === undefined}><Icon icon={Search01Icon} /></IconButton>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content data-slot="code-find" className="z-50 flex w-[335px] max-w-[calc(100vw-20px)] items-center gap-1 rounded-lg border bg-popover p-1.5" align="end" sideOffset={6} aria-label="Find in file">
-        <Input className="h-7 flex-1 border-border shadow-none transition-none" aria-label="Search file contents" placeholder="Find in file…" value={query} onChange={(event) => {
+      <Popover.Content data-slot="code-find" className="z-50 flex w-[335px] max-w-[calc(100vw-20px)] items-center gap-1 rounded-lg border bg-popover p-1.5" align="end" sideOffset={6} aria-label={label}>
+        <Input className="h-7 flex-1 border-border shadow-none transition-none" aria-label={label} placeholder={label + "…"} value={query} onChange={(event) => {
           setQuery(event.currentTarget.value)
           setIndex(0)
         }} onKeyDown={(event) => {
