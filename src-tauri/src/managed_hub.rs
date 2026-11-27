@@ -44,7 +44,7 @@ impl ManagedHub {
         }
         let home = app.path().home_dir().ok()?;
         let token = std::fs::read_to_string(home.join(".helios/hub/.env.helios-dev")).ok()?;
-        let port = std::env::var("HELIOS_HUB_PORT").ok()?.parse().unwrap_or(1421);
+        let port = std::env::var("HELIOS_HUB_PORT").ok().and_then(|port| port.parse().ok()).unwrap_or(1421);
         Some((port, token.trim().to_owned()))
     }
 
