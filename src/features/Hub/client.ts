@@ -9,7 +9,7 @@ import type { DeviceCatalog } from "@/shared/devices"
 import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView } from "@/shared/runtime"
 import { activeRun, CATALOG_VERSION } from "@/shared/runtime"
 import { modelTurnSettings, type Model, type WorkspaceRunner } from "@/shared/runner"
-import { desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
+import { desktopStartedAt, desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
 import type { HubSnapshot, ProjectFolderListing, SavedProject } from "@/shared/hub"
 import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
 import { HubUsage } from "./usage"
@@ -107,6 +107,7 @@ export class HubClient implements WorkspaceRunner {
     const host = run.hostId ?? run.runtimeHostId
     const model = this.models.find(option => option.id === run.modelId)
     return {
+      hostId: host ?? "local",
       device: host && host !== "local" ? this.computerName(host) ?? host : "This computer",
       directory: run.executionDirectory ?? run.projectDirectory, branch: run.branch,
       access: run.runtimeHostId ? this.workspaceFor(id, run.participantId, run.modelId) :
@@ -363,7 +364,7 @@ export class HubClient implements WorkspaceRunner {
     if (!modelId || !request.turnId) throw new Error("Connect a coding agent in Settings → Agent, or select an authenticated account and model")
     const model = this.models.find(model => model.id === modelId)
     const { reasoningEffort, serviceTier } = modelTurnSettings(model, request)
-    const input = { id: request.turnId, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
+    const input = { id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
     await this.api("/runs", input)
     void this.refreshRuntime()
     return new Promise<void>((resolve, reject) => {
@@ -461,7 +462,7 @@ export class HubClient implements WorkspaceRunner {
     })
   }
   async connect(local: DesktopState): Promise<DesktopState> {
-    let snapshot = await this.request("/snapshot")
+    let snapshot = await this.request("/desktop/session", { startedAt: desktopStartedAt })
     this.revision = snapshot.revision
     for (const p of snapshot.projects) this.rememberProject(p)
     // Existing hub threads win. Local-only threads are imported once by identity.

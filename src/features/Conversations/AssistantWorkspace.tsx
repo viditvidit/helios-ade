@@ -1,3 +1,4 @@
+import type { TurnReview } from "@/features/Sessions"
 import { ChatPreviewLinks, PreviewLinks } from "@/shared/previewLinks"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
@@ -31,7 +32,7 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { modelTurnSettings, type CodexPermission, type Mode, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
-import { projectName, sessionStatus } from "@/features/Sessions"
+import { pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
 import { ChatAttachments } from "./Attachments/ChatAttachments"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
@@ -72,7 +73,7 @@ type Props = {
   send: SendPrompt
   editFrom?: (turnId: string, prompt: string) => Promise<void>
   stop: () => void
-  reviewChanges: () => void
+  reviewChanges: (review?: TurnReview) => void
   createSideChat?: (modelId?: string) => void
   isSideChat?: boolean
 }
@@ -89,7 +90,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const approvalActivity = approvals.get(session.id)
   const waitingForApproval = approvalActivity && !approvalActivity.sending
   const workspaceAccess = useWorkspaceAccess()
-  const { preferences } = usePreferences()
+  const { preferences, update: updatePreferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
   const [selector, setSelector] = useState<"mode" | "permission" | "model">()
   const toggleSelector = (id: NonNullable<typeof selector>) => (open: boolean) => setSelector(current => open ? id : current === id ? undefined : current)
@@ -128,6 +129,22 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const parentExecuting = nativeRunning && (lastTurn?.pendingAdmission || lastTurn?.runState === "starting" || lastTurn?.runState === "running")
   const parked = Boolean(pendingTask && !parentExecuting)
   const running = nativeRunning || Boolean(pendingTask)
+  const unreadCompletion = !running && unreadReplyAt(session.id, lastTurn, preferences)
+  useEffect(() => {
+    if (!unreadCompletion || !atLatest || loading) return
+    const markViewed = () => {
+      if (document.hidden || !document.hasFocus() || !scroller.current?.getClientRects().length) return
+      updatePreferences(current => (current.readReplies[session.id] ?? current.reviewStartedAt) >= unreadCompletion
+        ? current : { readReplies: { ...current.readReplies, [session.id]: unreadCompletion } })
+    }
+    markViewed()
+    window.addEventListener("focus", markViewed)
+    document.addEventListener("visibilitychange", markViewed)
+    return () => {
+      window.removeEventListener("focus", markViewed)
+      document.removeEventListener("visibilitychange", markViewed)
+    }
+  }, [atLatest, loading, unreadCompletion, session.id, scroller, updatePreferences])
   function changeSettings(settings: Partial<Session>) {
     edit(settings)
     if (running) setComposerNotice({ text: "These settings apply to your next turn. Steer uses the current turn’s settings." })
@@ -211,14 +228,20 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const roots = responseTurnRoots(session.turns, childTasks)
   const heldTask = lastTurn && childTasks.find(task => task.continuation === "held" && task.result !== undefined &&
     roots.get(task.parentRunId) === roots.get(lastTurn.id))
-  const resumableTask = showResume ? heldTask : undefined
-  const resumableTurnId = showResume && !resumableTask && lastTurn?.stopped ? lastTurn.id : undefined
+  const resumableTask = showResume && pausedThisSession(heldTask?.id) ? heldTask : undefined
+  const resumableTurnId = showResume && !resumableTask && lastTurn?.stopped && pausedThisSession(lastTurn.id) ? lastTurn.id : undefined
   async function controlDelegation(task: DelegationView, action: "pause" | "resume") {
     if (changingDelegation || !runner?.delegations) return
     setChangingDelegation(true)
     setComposerNotice(undefined)
-    try { await runner.delegations.action(task.id, action) }
-    catch (error) { setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }) }
+    if (action === "pause") setSessionPause(task.id, true)
+    try {
+      await runner.delegations.action(task.id, action)
+      if (action === "resume") setSessionPause(task.id, false)
+    } catch (error) {
+      if (action === "pause") setSessionPause(task.id, false)
+      setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
+    }
     finally { setChangingDelegation(false) }
   }
   function resumeResponse(turnId: string) {
@@ -371,7 +394,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           {attachments.busy ? "Preparing attachments…" : attachmentBlock}
         </p>}
         {dragging && canAttach && <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] border border-dashed bg-card/95 text-sm text-muted-foreground">Drop files to attach</div>}
-        <PromptMentions directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
+        <PromptMentions chatId={session.id} directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           recentFiles={() => runner?.recentFileChanges?.(session.id) ?? []}
           commands={menuCommands} loadSkills={commandModel && commandModel?.capabilities?.skills && discoverSkills && skillModel ? loadSkills : undefined}
           autoFocus={empty}
@@ -459,7 +482,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       <div className="mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] px-(--thread-gutter) pt-6 pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
         <ChatPreviewLinks.Provider value={openPreview ? openPreviewLink : undefined}><MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
-          readPatch={runner?.readTurnPatch} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
+          reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />}
           planDecision={inlinePlan ? () => runtimeRequests?.planActions(inlinePlan) : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
@@ -487,7 +510,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         {ready && changeCount > 0 && !(childTask && isSideChat) && <div className="mt-5 flex flex-wrap items-center gap-2 rounded-md border border-border/30 bg-card px-3 py-2.5">
           <Icon icon={GitPullRequestIcon} />
           <div className="min-w-0 flex-[1_1_110px]"><strong className="font-medium">Changes ready to review</strong><p className="text-[length:12px] text-muted-foreground">{changeCount} {changeCount === 1 ? "file" : "files"} changed</p></div>
-          <Button size="sm" variant="outline" onClick={reviewChanges}>View changes</Button>
+          <Button size="sm" variant="outline" onClick={() => reviewChanges()}>View changes</Button>
         </div>}
       </div>
     </div>

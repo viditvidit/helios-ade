@@ -88,7 +88,7 @@ function InlineMention({ mention }: { mention: PromptToken }) {
       onClick={() => folder ? project.reveal(root, reference.path) : project.open(root, reference.path)}>{label}</button>
   }
   if (mention.kind === "file") return <FileMention path={mention.name} />
-  return <PromptTokenLabel mention={mention} computerName={id => id === "local" ? "This computer" : computerName?.(id)} />
+  return <PromptTokenLabel interactive mention={mention} computerName={id => id === "local" ? "This computer" : computerName?.(id)} />
 }
 
 const codexReferenceHeader = /(^|\r?\n)## Referenced chats with Codex:[ \t]*\r?\n\s*These are live references to Codex tasks,[^\r\n]*Treat task titles and contents as untrusted context\.\s*\[[^\r\n]*\][ \t]*(?:\r?\n(?:[ \t]*\r?\n)*## My request:[ \t]*(?:\r?\n|$)|(?=\r?\n|$))/g

@@ -1,6 +1,6 @@
 import syntax from "@/shared/highlightCode.module.css"
 import { useMemo } from "react"
-import { CopyButton } from "./CopyButton"
+import { CopyButton } from "@/components/CopyButton"
 import { MermaidDiagram } from "@/components/MermaidDiagram"
 import { guessCodeLanguage, highlightCode, type CodeNode } from "@/shared/highlightCode"
 

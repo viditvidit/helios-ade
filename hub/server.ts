@@ -125,7 +125,7 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
 deviceRuns.handle = async (hostId, runId, path, input) => {
   const caller = runtime.recordedRun(runId)
   if (!caller || caller.runtimeHostId !== hostId || caller.state !== "running" || caller.stopRequested) throw new Error("Shared context access expired")
-  return path === "read" ? runtime.context.read(caller.threadId, input) : coordinationTool(caller, input as Parameters<typeof coordinationTool>[1])
+  return path === "read" ? runtime.readContext(caller, input) : coordinationTool(caller, input as Parameters<typeof coordinationTool>[1])
 }
 const remoteImports = new RemoteImports(store, hosts, devices)
 const imports = new Imports(store, runtime, remoteImports)
@@ -201,7 +201,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/desktop/session", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -315,8 +315,12 @@ const server = createServer(async (request, response) => {
           }
           case "/context/read": {
             const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
-            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "read", input) : await runtime.context.read(caller.threadId, input); break
+            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "read", input) : await runtime.readContext(caller, input); break
           }
+          case "/desktop/session":
+            delegations.openDesktop(input.startedAt)
+            result = store.snapshot()
+            break
           case "/workspace": result = store.save(input); break
           case "/accounts": result = await runtime.addAccount(input.name, input.kind, input.hostId, input.key, input.home); break
           case "/imports/preview": result = await history.preview(input); break

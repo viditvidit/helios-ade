@@ -1,8 +1,10 @@
 import { Delete02Icon, Edit03Icon } from "@hugeicons/core-free-icons"
-import { useState } from "react"
+import { useContext, useState } from "react"
 import { IconButton } from "@/components/IconButton"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
+import { chatMentions } from "@/shared/chatMentions"
+import { ChatMentionCatalog } from "./chatMentionCatalog"
 import type { QueuedRun, QueuedRunAction } from "@/shared/runtime"
 
 const actionClass = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,scale] motion-safe:duration-150 motion-safe:ease-out motion-safe:enabled:active:scale-[0.96]"
@@ -12,6 +14,17 @@ type QueueItem = Omit<QueuedRun, "threadId">
 export type QueueControls = {
   items: readonly QueueItem[]
   change: (input: Exclude<QueuedRunAction, { action: "edit" }>) => Promise<void>
+}
+
+function QueuedPrompt({ prompt }: { prompt: string }) {
+  const listChats = useContext(ChatMentionCatalog)
+  let preview = "", offset = 0
+  for (const { name, start, token } of chatMentions(prompt)) {
+    preview += prompt.slice(offset, start) + "@" + (listChats().get(name)?.title ?? "Unavailable chat")
+    offset = start + token.length
+  }
+  preview += prompt.slice(offset)
+  return <p className="min-w-0 flex-1 truncate" title={preview}>{preview}</p>
 }
 
 export function QueuedFollowUps({ items, change, onEdit, activeSteerRunId, resumeLabel = "Resume" }: QueueControls & {
@@ -36,7 +49,7 @@ export function QueuedFollowUps({ items, change, onEdit, activeSteerRunId, resum
   return <section className="min-w-0 text-sm" aria-label="Queued follow-ups">
     <ul className="max-h-28 overflow-auto overscroll-contain">
       {items.map(item => <li key={item.id} className="flex min-w-0 items-center gap-1.5 px-2 py-0.5">
-        <p className="min-w-0 flex-1 truncate" title={item.prompt}>{item.prompt}</p>
+        <QueuedPrompt prompt={item.prompt} />
         <span className="shrink-0 text-xs text-muted-foreground" title={item.reason}>{item.state === "held" ? "Held" : "Queued"}
           {item.reason && <span className="sr-only">. {item.reason}</span>}</span>
         {item.state === "held" && <Button type="button" size="xs" variant="ghost" className={actionClass} disabled={busy} onClick={() => void update(() => change({ id: item.id, action: "resume" }))}>{resumeLabel}</Button>}

@@ -4,7 +4,7 @@ import { WebLink } from "@/components/WebLink"
 import { prColor, prIcons } from "@/features/Workbench"
 import { useChatGitStatus, type GitQuery } from "./useChatGitStatus"
 
-export function ChatGitRows({ query, visible }: { query: GitQuery; visible: boolean }) {
+export function ChatGitRows({ query, visible, iconOnly }: { query: GitQuery; visible: boolean; iconOnly?: boolean }) {
   const status = useChatGitStatus(query)
   if (!visible || (status && status.data === undefined && status.nextRead === 0)) return null
   const { path } = query
@@ -17,6 +17,13 @@ export function ChatGitRows({ query, visible }: { query: GitQuery; visible: bool
     return [state]
   })
   const state = states.find(state => state === "open" || state === "draft") ?? states[0]
+  if (iconOnly) {
+    if (!state) return null
+    const label = `${path} · ${state} pull request`
+    return <span role="img" title={label} aria-label={label} className="inline-flex shrink-0">
+      <Icon icon={prIcons[state]} size={14} className={`size-3.5 ${prColor(state)}`} />
+    </span>
+  }
   if (explicit) return <div className="flex min-w-0 items-center gap-2" title={state ? `${state} pull request` : "Pull request status unavailable"}>
     <Icon icon={prIcons[state ?? "open"]} className={`shrink-0 ${prColor(state)}`} />
     <span className="sr-only">{state ?? "Unknown status"} pull request</span>

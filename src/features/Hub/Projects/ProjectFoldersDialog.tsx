@@ -214,7 +214,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
           {selectedFolders.map(folder => <li key={JSON.stringify(folder)} className="flex min-w-0 items-center gap-2 p-2">
             <Icon icon={Folder01Icon} className="shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-1 text-sm"><DeviceIcon kind={folder.hostId === "local" ? "computer" : "server"} />{computerName(folder.hostId)}</p>
+              <p className="flex items-center gap-1 text-sm"><DeviceIcon computerId={folder.hostId} kind={folder.hostId === "local" ? "computer" : "server"} />{computerName(folder.hostId)}</p>
               <p className="text-xs text-muted-foreground wrap-anywhere">{folder.directory}</p>
             </div>
             <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={`Remove ${folder.directory} on ${computerName(folder.hostId)}`}

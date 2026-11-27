@@ -1,10 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState } from "react"
 import type { PropsWithChildren } from "react"
+import type { DeviceKind } from "./devices"
 import type { Mode } from "./runner"
 
 export type Preferences = {
   theme: "system" | "light" | "dark"
   density: "comfortable" | "compact"
+  sidebarView: "project" | "activity"
+  deviceIcons: Record<string, DeviceKind>
+  reviewStartedAt: number
+  readReplies: Record<string, number>
+  collapsedActivityGroups: string[]
   sidebarVisible: boolean
   expandedProjects: string[]
   temporaryHours: "1" | "3" | "5"
@@ -31,6 +37,11 @@ export type Preferences = {
 const defaults: Preferences = {
   theme: "system",
   density: "comfortable",
+  sidebarView: "project",
+  deviceIcons: {},
+  reviewStartedAt: Date.now(),
+  readReplies: {},
+  collapsedActivityGroups: [],
   sidebarVisible: true,
   expandedProjects: [],
   temporaryHours: "1", expiresAt: {}, archivedChats: [],
@@ -57,6 +68,10 @@ function readPreferences(): Preferences {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null")
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
       const { palette: _previousPalette, ...preferences } = saved
+      const groups = preferences.collapsedActivityGroups
+      if (Array.isArray(groups) && groups.includes("Needs Input")) {
+        preferences.collapsedActivityGroups = groups.map(group => group === "Needs Input" ? "Needs Attention" : group)
+      }
       return { ...defaults, ...preferences }
     }
   } catch {
@@ -111,7 +126,7 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
     <PreferencesContext.Provider value={{
       preferences, dark, storageError,
       update,
-      reset: () => setPreferences(defaults),
+      reset: () => setPreferences(current => ({ ...defaults, reviewStartedAt: current.reviewStartedAt, readReplies: current.readReplies })),
     }}>{children}</PreferencesContext.Provider>
   )
 }
