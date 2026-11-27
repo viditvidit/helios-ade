@@ -122,6 +122,16 @@ async function main() {
     return text(input.path)
   }
   if(input.command==='chat_image'){const path=await safe(input.path),info=await stat(path);if(!info.isFile()||info.size>8*1024*1024)throw Error('Image is unavailable or exceeds 8 MB');const b=await readFile(path);if(b.length>8*1024*1024)throw Error('Image exceeds 8 MB');return [...b]}
+  if (input.command === 'project_history' || input.command === 'project_diff' && input.commit != null) {
+    if (input.commit == null) return git(['log', '-50', '--format=%H%x09%s', '--', '.'])
+    if (typeof input.commit !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(input.commit)) throw Error('Invalid commit ID')
+    const args = ['--literal-pathspecs', 'show', '--format=', '--diff-merges=first-parent', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', '--relative']
+    const revision = input.commit + '^{commit}'
+    if (input.command === 'project_history') return git([...args, '--numstat', '-z', revision, '--', '.'])
+    if (typeof input.path !== 'string' || !input.path || input.path.split('/').some(part => !part || part === '..' || part === '.git')) throw Error('Invalid file path')
+    const patch = await git([...args, revision, '--', input.path])
+    return {patch:patch.slice(0,131072),preview:null,truncated:patch.length>131072}
+  }
   if(input.command==='project_diff') {
     await safe(input.path,true);if(input.previousPath)await safe(input.previousPath,true)
     if(input.untracked)return {patch:'',preview:await text(input.path),truncated:false}
@@ -140,6 +150,22 @@ async function main() {
       entries.push({path,previous_path,index,worktree,deleted:index==='D'||worktree==='D',staged_counts:null,unstaged_counts:null})
     }
     const visibleEntries = entries.slice(0, 2000)
+    const byPath = new Map(visibleEntries.map(entry => [entry.path, entry]))
+    for (const staged of [true, false]) {
+      if (!visibleEntries.some(entry => ![' ', '?'].includes(staged ? entry.index : entry.worktree))) continue
+      const stats = await git(['diff', '--numstat', '-z', '--relative', '--find-renames', '--no-ext-diff', '--no-textconv', ...(staged ? ['--cached'] : []), '--', '.'])
+      const rows = stats.split('\0')
+      for (let i = 0; i < rows.length; i++) {
+        const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(rows[i])
+        if (!match) continue
+        // A rename stores its old and new paths as two more NUL-separated fields.
+        const path = match[3] || rows[i += 2]
+        const entry = byPath.get(path)
+        if (entry && match[1] !== '-' && match[2] !== '-') {
+          entry[staged ? 'staged_counts' : 'unstaged_counts'] = { additions: Number(match[1]), deletions: Number(match[2]) }
+        }
+      }
+    }
     for (const entry of visibleEntries) {
       if (entry.index !== '?') continue
       const preview = await text(entry.path).catch(() => undefined)
