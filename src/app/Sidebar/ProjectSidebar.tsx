@@ -9,11 +9,13 @@ import {
   MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon,
 } from "@hugeicons/core-free-icons"
 import { ChatHoverDetails } from "./ChatHoverDetails"
+import { chatGitQueries } from "./chatGitQueries"
+import { preloadChatGitStatus, type GitQuery } from "./useChatGitStatus"
 import type { TerminalTabs } from "@/features/Terminal"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { accountDevice } from "@/shared/devices"
 import { DropdownMenu } from "radix-ui"
-import { useContext, useId, useRef, useState } from "react"
+import { useContext, useEffect, useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Kbd } from "@/components/ui/kbd"
@@ -88,6 +90,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
   const { expandedProjects, pinnedChats, archivedChats, expiresAt, sidebarView, collapsedActivityGroups } = preferences
   const id = useId()
   const [previewChat, setPreviewChat] = useState<string | null>(null)
+  const [showOlder, setShowOlder] = useState(false)
   const current = project?.sessions.find(session => session.id === project.active)
   const currentHost = project && current && remoteHost(project, current)
   const expanded = new Set(expandedProjects)
@@ -117,6 +120,15 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
   }
 
   const activityRows = sidebarView === "activity" ? activityGroups(projects, archived, running, pendingApprovals, delegations, queue, preferences) : undefined
+  const olderThan = Date.now() - 48 * 60 * 60 * 1000
+  const visibleActivity = activityRows?.filter(row => showOlder || row.status !== "Completed" || row.updatedAt >= olderThan)
+  const hasOlder = activityRows?.some(row => row.status === "Completed" && row.updatedAt < olderThan)
+  // Collapsed groups still load their pull request icons, so expanding one does not pop them in late.
+  const preload = (visibleActivity ?? []).slice(0, 80).flatMap(row => chatGitQueries(row.project, row.source, lastChatRun).indicator ?? [])
+  const preloadQueries = useRef<GitQuery[]>(preload)
+  preloadQueries.current = preload
+  const preloadKey = preload.map(query => `${query.directory}\n${query.path}`).join("\0")
+  useEffect(() => preloadChatGitStatus(preloadQueries.current), [preloadKey])
 
   function chatRow(item: Project, session: Session, entry?: ActivityRow) {
     const host = !entry && remoteHost(item, session)
@@ -226,8 +238,9 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
     <ScrollEdges sidebar transcriptFade role="navigation" label={activityRows ? "Activity" : "Projects"} viewportClassName="scroll-py-6 px-2.5 py-2">
       {activityRows ? <>
         {activityStatuses.map((group, index) => {
-          const rows = activityRows.filter(row => row.status === group)
-          if (!rows.length) return null
+          const rows = visibleActivity?.filter(row => row.status === group) ?? []
+          const olderControl = group === "Completed" && hasOlder
+          if (!rows.length && !olderControl) return null
           const expanded = !collapsedActivityGroups.includes(group)
           const listId = `${id}-activity-${index}`
           return <section key={group} aria-label={group}>
@@ -236,7 +249,12 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
                 !expanded && "text-foreground")}
               onClick={() => update(current => ({ collapsedActivityGroups: current.collapsedActivityGroups.includes(group)
                 ? current.collapsedActivityGroups.filter(name => name !== group) : [...current.collapsedActivityGroups, group] }))}>{group}</button></h2>
-            <div id={listId} hidden={!expanded}>{expanded && <ul>{rows.map(row => chatRow(row.project, row.chat, row))}</ul>}</div>
+            <div id={listId} hidden={!expanded}>{expanded && <>
+              <ul>{rows.map(row => chatRow(row.project, row.chat, row))}</ul>
+              {olderControl && <button type="button" aria-expanded={showOlder}
+                className="min-h-7 px-[9px] text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground"
+                onClick={() => setShowOlder(visible => !visible)}>{showOlder ? "Hide older" : "Show older"}</button>}
+            </>}</div>
           </section>
         })}
         {!activityRows.length && <p className="px-[9px] py-2 text-xs text-muted-foreground">No chat activity yet</p>}
