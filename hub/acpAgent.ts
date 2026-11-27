@@ -251,9 +251,9 @@ export class AcpAgent {
     this.stopping = setTimeout(() => void this.rpc.close().catch(() => {}), 10_000)
   }
 
-  close() {
+  close(graceful = false) {
     clearTimeout(this.stopping)
-    return this.rpc.close()
+    return this.rpc.close(graceful)
   }
 }
 
