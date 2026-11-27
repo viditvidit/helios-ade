@@ -46,7 +46,7 @@ export interface WorkspaceRunner {
   recentFileChanges?: (threadId: string) => import("./projectReference.js").ProjectReference[]
   resolvePreview?: (projectId: string, route: import("./previewPorts.js").PreviewRoute) => Promise<string>
   previewRunRoot?: (chatId: string, runId: string) => { computerId: string; directory: string } | undefined
-  lastChatRun?: (id: string) => { access?: import("./hosts.js").WorkspaceAccess; device: string; directory?: string; branch?: string; model?: string; provider?: import("./runtime.js").ProviderKind } | undefined
+  lastChatRun?: (id: string) => { hostId?: string; access?: import("./hosts.js").WorkspaceAccess; device: string; directory?: string; branch?: string; model?: string; provider?: import("./runtime.js").ProviderKind } | undefined
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computerName?: (id: string) => string | undefined
   computers?: (projectId: string, checkHostId?: string) => Promise<import("./hosts.js").WorkspaceComputer[]>
@@ -66,7 +66,7 @@ export interface WorkspaceRunner {
   modelCatalogReady?: boolean
   models?: readonly Model[]
   run(
-    request: { computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; replacesTurnId?: string; resumeOf?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
+    request: { mentionedChatIds?: string[]; computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; replacesTurnId?: string; resumeOf?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }

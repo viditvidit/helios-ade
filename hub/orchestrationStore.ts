@@ -6,6 +6,8 @@ import type { TranscriptPart } from "../src/shared/runner.ts"
 import type { Approval, NativeItem, RunRequest, RunView } from "../src/shared/runtime.ts"
 
 export type StoredRun = RunView & {
+  chatReferences?: string[]
+  steerChatReferences?: Record<string, string[]>
   workspaceRoots?: string[]
   request: RunRequest; items: NativeItem[]; injectedContext?: string; deviceSequence?: number
   resumeInput?: Pick<RunRequest, "prompt" | "attachments">

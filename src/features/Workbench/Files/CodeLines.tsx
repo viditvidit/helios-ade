@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef } from "react"
 import type { CSSProperties, ReactNode } from "react"
 
 export type SourceMatch = { start: number; end: number }
-export type CodeLine = { text: string; number?: number; kind?: "hunk" | "insert" | "delete" | "meta" }
+export type CodeLine = { text: string; number?: number; kind?: "hunk" | "gap" | "insert" | "delete" | "meta" }
 
 export function markMatch(text: string, match?: SourceMatch, offset = 0) {
   if (!match || match.end <= offset || match.start >= offset + text.length) return text
@@ -46,19 +46,23 @@ export function CodeLines({ lines, view = "source", viewer = false, label, wrap,
   let offset = 0
   return <div ref={viewport} className={`select-text font-mono text-[length:12px]/[1.65] [tab-size:4] data-viewer:min-h-0 data-viewer:flex-auto data-viewer:overflow-auto data-viewer:overscroll-contain data-viewer:bg-background data-viewer:py-2 data-diff:max-w-full data-diff:overflow-x-auto data-diff:bg-card! [&_mark]:rounded-[2px] [&_mark]:bg-accent [&_mark]:text-inherit ${syntax.syntax}`} data-viewer={viewer || undefined} data-diff={view === "diff" || undefined} style={{ "--code-gutter": `calc(${gutter}ch + 18px)` } as CSSProperties}
     data-wrap={wrap || undefined} tabIndex={0} role="region" aria-label={label}>
-    <code className={cn("block bg-inherit [font:inherit]", !wrap && "min-w-max")}>{lines.map((line, index) => {
+    <code className={cn("block bg-inherit [font:inherit]", wrap ? "w-full min-w-0" : "min-w-max")}>{lines.map((line, index) => {
       const start = offset
       offset += line.text.length + 1
       const hit = match && match.end > start && match.start < offset - 1
         ? { start: match.start - start, end: match.end - start }
         : undefined
+      if (line.kind === "gap") return <span key={index} className="mx-2 my-1.5 block rounded-md bg-muted px-2.5 py-1 font-sans text-xs text-muted-foreground">{markMatch(line.text, hit)}</span>
       return <span key={index} className={cn("grid min-h-[1lh] grid-cols-[var(--code-gutter)_minmax(0,1fr)] bg-inherit",
-        view === "diff" && line.kind === "insert" && "bg-(--success-background) text-(--success)",
-        view === "diff" && line.kind === "delete" && "bg-(--destructive-background) text-destructive",
+        view === "diff" && line.kind === "insert" && "bg-(--success-background)",
+        view === "diff" && line.kind === "delete" && "bg-(--destructive-background)",
         view === "diff" && line.kind === "meta" && "text-muted-foreground",
         view === "diff" && line.kind === "hunk" && "bg-muted text-muted-foreground")} data-slot="code-row" data-kind={line.kind}>
-        <span className={cn("sticky start-0 bg-inherit ps-1.5 pe-2 text-end text-muted-foreground select-none", line.kind === "hunk" && "hidden")} aria-hidden="true">{line.number}</span>
-        <span className={cn("px-2", wrap ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre", line.kind === "hunk" && "col-span-full")}>{renderLine?.(index, hit) ?? markMatch(line.text, hit)}</span>
+        <span className={cn("sticky start-0 border-s-2 border-transparent bg-inherit ps-1.5 pe-2 text-end text-muted-foreground select-none",
+          line.kind === "insert" && "border-(--diff-additions) text-(--diff-additions)",
+          line.kind === "delete" && "border-(--diff-deletions) text-(--diff-deletions)",
+          line.kind === "hunk" && "hidden")} aria-hidden="true">{line.number}</span>
+        <span className={cn("px-2", wrap ? "min-w-0 whitespace-pre-wrap wrap-anywhere" : "whitespace-pre", line.kind === "hunk" && "col-span-full")}>{renderLine?.(index, hit) ?? markMatch(line.text, hit)}</span>
       </span>
     })}</code>
   </div>

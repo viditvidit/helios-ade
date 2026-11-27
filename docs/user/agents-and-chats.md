@@ -63,6 +63,12 @@ Type `@` to find project files, folders, and other computers. Type `/` at the st
 
 **New session** opens a local draft. The chat appears in the sidebar when you send the first message. You can type and paste Markdown, or use **Attach files** to choose files. Paste and drop accept the same supported files. Click images and text attachments in the conversation to open them. Images require support from the selected agent.
 
+## Reference another chat
+
+Type `@`, choose **Chats**, and enter part of the title. The current project appears first. Use the project and parent titles to distinguish similar results. For example, mention a Cursor investigation from a Codex chat and ask which files the investigation identified. Click the chip in a sent message to open the source.
+
+The agent can read the referenced conversation a page at a time on local or SSH runs. A queued message, retry, or resumed response carries its references. Accepted steering can add a reference to work already underway. If the source was removed or its native history is unavailable, the reader reports the gap.
+
 ## Send a follow-up while work runs
 
 While a response runs, typing a sendable follow-up replaces Pause with the follow-up action. Clear the draft to bring back Pause and interrupt the response. With an empty composer, select the play icon to continue beneath the original prompt. If the turn stopped before reaching the agent, Play sends the original message and attachments. Type a follow-up to bring back the send arrow.

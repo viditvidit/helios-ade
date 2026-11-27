@@ -122,6 +122,25 @@ async function main() {
     return text(input.path)
   }
   if(input.command==='chat_image'){const path=await safe(input.path),info=await stat(path);if(!info.isFile()||info.size>8*1024*1024)throw Error('Image is unavailable or exceeds 8 MB');const b=await readFile(path);if(b.length>8*1024*1024)throw Error('Image exceeds 8 MB');return [...b]}
+  if (input.command === 'project_history' || input.command === 'project_diff' && input.commit != null) {
+    if (input.commit == null) {
+      const name = input.branch ?? (await git(['symbolic-ref', '--quiet', '--short', 'HEAD'])).trim()
+      if (typeof name !== 'string' || !name) throw Error('Choose a branch.')
+      const branch = 'refs/heads/' + name
+      await git(['check-ref-format', branch])
+      let base = (await git(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).catch(() => '')).trim()
+      if (!base) base = (await git(['for-each-ref', '--format=%(refname)', 'refs/heads/main', 'refs/heads/master'])).split('\n')[0]
+      const baseName = base.replace(/^refs\/(?:heads|remotes\/origin)\//, '')
+      return git(['log', '--first-parent', '-50', '--format=%H%x09%s', branch, ...(base && baseName !== name ? ['^' + base] : []), '--', '.'])
+    }
+    if (typeof input.commit !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(input.commit)) throw Error('Invalid commit ID')
+    const args = ['--literal-pathspecs', 'show', '--format=', '--diff-merges=first-parent', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', '--relative']
+    const revision = input.commit + '^{commit}'
+    if (input.command === 'project_history') return git([...args, '--numstat', '-z', revision, '--', '.'])
+    if (typeof input.path !== 'string' || !input.path || input.path.split('/').some(part => !part || part === '..' || part === '.git')) throw Error('Invalid file path')
+    const patch = await git([...args, revision, '--', input.path])
+    return {patch:patch.slice(0,131072),preview:null,truncated:patch.length>131072}
+  }
   if(input.command==='project_diff') {
     await safe(input.path,true);if(input.previousPath)await safe(input.previousPath,true)
     if(input.untracked)return {patch:'',preview:await text(input.path),truncated:false}
@@ -140,6 +159,22 @@ async function main() {
       entries.push({path,previous_path,index,worktree,deleted:index==='D'||worktree==='D',staged_counts:null,unstaged_counts:null})
     }
     const visibleEntries = entries.slice(0, 2000)
+    const byPath = new Map(visibleEntries.map(entry => [entry.path, entry]))
+    for (const staged of [true, false]) {
+      if (!visibleEntries.some(entry => ![' ', '?'].includes(staged ? entry.index : entry.worktree))) continue
+      const stats = await git(['diff', '--numstat', '-z', '--relative', '--find-renames', '--no-ext-diff', '--no-textconv', ...(staged ? ['--cached'] : []), '--', '.'])
+      const rows = stats.split('\0')
+      for (let i = 0; i < rows.length; i++) {
+        const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(rows[i])
+        if (!match) continue
+        // A rename stores its old and new paths as two more NUL-separated fields.
+        const path = match[3] || rows[i += 2]
+        const entry = byPath.get(path)
+        if (entry && match[1] !== '-' && match[2] !== '-') {
+          entry[staged ? 'staged_counts' : 'unstaged_counts'] = { additions: Number(match[1]), deletions: Number(match[2]) }
+        }
+      }
+    }
     for (const entry of visibleEntries) {
       if (entry.index !== '?') continue
       const preview = await text(entry.path).catch(() => undefined)
@@ -201,21 +236,7 @@ async function main() {
       request.child.stdin.end()
       return (await request).stdout
     }
-    const a=input.action;let args
-    if(a.kind==='stage'||a.kind==='unstage') {
-      const files = [a.path, ...(a.previousPath == null || (!localGit && !a.previousPath) ? [] : [a.previousPath])]
-      for (const file of files) {
-        if (localGit) {
-          if (typeof file !== 'string' || !file || isAbsolute(file) || file.split('/').some(part => part === '..' || part === '.git') || file.startsWith('./') || file === '.') throw Error('Choose a file inside the project')
-        } else await safe(file, true)
-      }
-      const staged = a.kind === 'stage' ? ['add', '-A'] : (await git(['rev-parse', '--verify', 'HEAD']).then(() => true, () => false) ? ['restore', '--staged'] : ['rm', '--cached', '-f'])
-      args = [...staged, '--', ...files]
-    }
-    else if(a.kind==='commit'){if(typeof a.message!=='string'||!a.message.trim())throw Error('Enter a commit message');args=['commit','-m',localGit?a.message.trim():a.message]}
-    else if(a.kind==='fetch')args=localGit?['fetch','--all']:['fetch']
-    else if(a.kind==='pull')args=localGit?['pull','--ff-only','--no-rebase','--no-autostash','--no-recurse-submodules']:['pull','--ff-only']
-    else if(a.kind==='push'){
+    async function pushBranch() {
       const branch=(await git(['symbolic-ref','--quiet','HEAD'])).trim(),name=branch.replace(/^refs\/heads\//,''),remotes=(await git(['remote'])).trim().split('\n').filter(Boolean)
       const configured=(await git(['config','--get',`branch.${name}.remote`]).catch(()=>'' )).trim(),remote=remotes.includes(configured)?configured:remotes.includes('origin')?'origin':remotes.length===1?remotes[0]:null
       if(!remote)throw Error('Configure a Git remote before pushing')
@@ -232,6 +253,42 @@ async function main() {
       }
       return null
     }
+    const a=input.action;let args
+    if(a.kind==='stage'||a.kind==='unstage') {
+      const files = [a.path, ...(a.previousPath == null || (!localGit && !a.previousPath) ? [] : [a.previousPath])]
+      for (const file of files) {
+        if (localGit) {
+          if (typeof file !== 'string' || !file || isAbsolute(file) || file.split('/').some(part => part === '..' || part === '.git') || file.startsWith('./') || file === '.') throw Error('Choose a file inside the project')
+        } else await safe(file, true)
+      }
+      const staged = a.kind === 'stage' ? ['add', '-A'] : (await git(['rev-parse', '--verify', 'HEAD']).then(() => true, () => false) ? ['restore', '--staged'] : ['rm', '--cached', '-f'])
+      args = [...staged, '--', ...files]
+    }
+    else if (a.kind === 'commitChanges') {
+      if (typeof a.message !== 'string' || !a.message.trim()) throw Error('Enter a commit message')
+      const current = await git(['symbolic-ref','--quiet','--short','HEAD']).catch(() => git(['rev-parse','--short','HEAD']))
+      if (current.trimEnd() !== a.expectedBranch) throw Error('The checkout branch changed. Reopen the action.')
+      if (a.newBranch != null) {
+        if (typeof a.newBranch !== 'string' || !a.newBranch || a.newBranch.startsWith('-')) throw Error('Enter a valid branch name')
+        await git(['check-ref-format','refs/heads/' + a.newBranch])
+        await git(['switch','--no-overwrite-ignore','--no-recurse-submodules','-c',a.newBranch])
+      }
+      try { await git(['commit','-m',a.message.trim()]) }
+      catch (error) {
+        if (!a.newBranch) throw error
+        throw Object.assign(error, {stderr: 'Created ' + a.newBranch + '. Commit failed: ' + (error.stderr || error.message)})
+      }
+      if (a.push === true) {
+        try { await pushBranch() } catch (error) {
+          throw Object.assign(error, {stderr: 'Committed locally. ' + (error.stderr || error.message)})
+        }
+      }
+      return null
+    }
+    else if(a.kind==='commit'){if(typeof a.message!=='string'||!a.message.trim())throw Error('Enter a commit message');args=['commit','-m',localGit?a.message.trim():a.message]}
+    else if(a.kind==='fetch')args=localGit?['fetch','--all']:['fetch']
+    else if(a.kind==='pull')args=localGit?['pull','--ff-only','--no-rebase','--no-autostash','--no-recurse-submodules']:['pull','--ff-only']
+    else if(a.kind==='push') return pushBranch()
     else if(['switchBranch','createBranch','renameBranch','deleteBranch'].includes(a.kind)){
       const name=a.name;if(typeof name!=='string'||name.startsWith('-'))throw Error('Enter a valid branch name')
       const ref=`refs/${a.kind==='switchBranch' && a.remote?'remotes':'heads'}/${name}`;await git(['check-ref-format',ref])

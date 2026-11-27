@@ -1,3 +1,4 @@
+import { mentionedChatIds } from "../src/shared/chatMentions.ts"
 import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
 import { responseTurnRoots, type DelegationView } from "../src/shared/delegation.ts"
 import { codexPermissionRequest, cursorPlanRequest, participantLabel } from "../src/shared/runtime.ts"
@@ -59,6 +60,11 @@ function validateTurnSettings(input: Pick<RunRequest, "mode" | "modelId" | "perm
   if (input.agentMode !== undefined && (typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
   if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
   if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) throw new Error("Invalid project folder")
+}
+
+function referencedChats(run: StoredRun) {
+  const steers = (run.turn.steers ?? []).filter(item => item.state === "accepted")
+  return [...new Set([...(run.chatReferences ?? []), ...steers.flatMap(item => run.steerChatReferences?.[item.id] ?? [])])]
 }
 
 const resumePrompt = "Continue the interrupted response from where you left off."
@@ -209,7 +215,7 @@ export class Runtime {
           if (directory !== checkout) throw new Error("The original checkout changed. Send a new follow-up to the selected workspace.")
           if (request.participantId && !this.participants.list(request.threadId).some(member =>
             member.id === request.participantId && member.accountId === request.modelId.split("/")[0])) throw new Error("The original participant is unavailable.")
-          this.start(request)
+          this.start(request, { userReferences: mentionedChatIds(request.prompt) })
         })
         this.processDelegations()
       } catch (error) { process.stderr.write(`Helios could not process queued follow-ups: ${String(error)}\n`) }
@@ -222,8 +228,9 @@ export class Runtime {
     if (!run || !activeRun(run.state) || run.state === "uncertain") throw new Error("Context access expired; resume the participant before reading")
     return run
   }
-  async readContext(token: string, args: unknown) {
-    return this.context.read(this.contextCaller(token).threadId, args)
+  readContext(caller: string | StoredRun, args: unknown) {
+    const run = typeof caller === "string" ? this.contextCaller(caller) : caller
+    return this.context.read(run.threadId, args, referencedChats(run))
   }
   private runDigest(request: RunRequest) {
     return createHash("sha256").update(JSON.stringify(request)).digest("hex")
@@ -266,7 +273,7 @@ export class Runtime {
       })) : [])
   }
 
-  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, resumeInput: _resumeInput, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, resumeInput: _resumeInput, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
@@ -802,12 +809,16 @@ export class Runtime {
     return (await this.skillCatalog(account, this.delegatedWorkspace(input.threadId)?.directory ?? projectFolder("local"), true)).map(({ name, description }) => ({ name, description }))
   }
   startInteractive(input: RunRequest) {
-    return this.start(input, { allowFolderSwitch: true })
+    const ids = input?.mentionedChatIds
+    if (ids !== undefined && (!Array.isArray(ids) || ids.some(id => typeof id !== "string"))) throw new Error("Invalid chat mentions")
+    const submitted = new Set(ids)
+    const userReferences = submitted.size && typeof input.prompt === "string" ? mentionedChatIds(input.prompt).filter(id => submitted.has(id)) : []
+    return this.start(input, { allowFolderSwitch: true, userReferences })
   }
 
-  start(input: RunRequest, { injectedContext, deviceChat, parentRunId, allowFolderSwitch, continuationOf }: {
+  start(input: RunRequest, { injectedContext, deviceChat, parentRunId, allowFolderSwitch, continuationOf, userReferences }: {
     injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean; projectHostId?: string; projectScope?: StoredRun["projectScope"]; directory?: string; workspaceRoots?: string[] }
-    parentRunId?: string; allowFolderSwitch?: boolean; continuationOf?: string
+    parentRunId?: string; allowFolderSwitch?: boolean; continuationOf?: string; userReferences?: string[]
   } = {}) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || typeof input.directory !== "string") throw new Error("Invalid run request")
     validateTurnSettings(input)
@@ -865,6 +876,7 @@ export class Runtime {
       const history = visibleConversationTurns([...this.store.orchestration.history(input.threadId), ...chatRuns.map(run => run.turn)])
       const original = history.find(turn => turn.id === input.replacesTurnId)
       if (!original || original.continuationOf || original.senderName || (!original.prompt && !original.attachments?.length)) throw new Error("This message can no longer be resent")
+      if (original.prompt === input.prompt) userReferences = this.runs.get(original.id)?.chatReferences
     }
     const accountId = input.modelId.split("/")[0]
     if (this.changingCodexHomes.has(accountId)) throw new AdmissionBusyError("Wait for the Codex home update to finish")
@@ -957,7 +969,9 @@ export class Runtime {
       (source?.source_directory && source.source_directory !== physicalDirectory))) throw new Error("Select the original session’s computer, folder, and account")
     this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
     const previousMember = previousRuns[0]
-    const run: StoredRun = { workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, resumeInput, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+    const origin = continuationOf && this.runs.get(continuationOf)
+    const references = origin && origin.threadId === input.threadId ? referencedChats(origin) : userReferences
+    const run: StoredRun = { chatReferences: references?.length ? references : undefined, workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, resumeInput, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(!input.replacesTurnId && previousMember && (previousMember.accountId !== accountId || previousMember.hostId !== execution?.hostId || !codex && previousMember.participantId !== member.id) ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
@@ -986,6 +1000,9 @@ export class Runtime {
       run.context.text += `\nOriginal request (quoted): ${JSON.stringify(origin?.request.prompt.slice(0, 12_000) ?? "")}`
       if (steering.length) run.context.text += `\nUser steering for that request, in order (quoted): ${JSON.stringify(steering.join("\n").slice(-12_000))}`
       run.context.text += `\nDelegated result (quoted evidence): ${JSON.stringify(evidence)}`
+    }
+    if (run.chatReferences?.length) {
+      run.context.text += `\nExplicit chat references for this request: ${JSON.stringify(run.chatReferences)}. Use helios_context_read with the chat ID as sourceThreadId to read quoted history.`
     }
     if (run.state !== "starting") return
     run.contextStatus = "ready"; this.persist(run)
@@ -1425,11 +1442,14 @@ export class Runtime {
     if (consumeQueued && run.runtimeHostId && this.devices!.connection(run.runtimeHostId).status !== "connected") throw new Error("The queued message’s computer is unavailable.")
     if (!run.runtimeHostId && !providerSteer && (!agent?.capabilities.steer || this.stoppingAcp.has(run.id))) throw new Error("This turn is not accepting live follow-ups")
     const steer: RunSteer = { id: input.id, prompt: input.prompt, state: "sending", position: steerPosition(run.turn.parts) }
-    if (consumeQueued || !run.runtimeHostId) {
+    const references = mentionedChatIds(input.prompt)
+    if (consumeQueued || !run.runtimeHostId || references.length) {
+      const previousReferences = run.steerChatReferences
+      if (references.length) run.steerChatReferences = { ...previousReferences, [input.id]: references }
       const previous = run.turn.steers
       run.turn.steers = [...(previous ?? []), steer]
       try { this.persist(run, undefined, undefined, consumeQueued) }
-      catch (error) { run.turn.steers = previous; throw error }
+      catch (error) { run.turn.steers = previous; run.steerChatReferences = previousReferences; throw error }
     }
     if (run.runtimeHostId) {
       try {
@@ -1440,7 +1460,7 @@ export class Runtime {
         this.acceptDevice(run.runtimeHostId, result)
       } catch (error) {
         const pending = run.turn.steers?.find(item => item.id === steer.id)
-        if (consumeQueued && pending?.state === "sending") { pending.state = "uncertain"; this.persist(run) }
+        if ((consumeQueued || references.length) && pending?.state === "sending") { pending.state = "uncertain"; this.persist(run) }
         throw error
       }
       return this.view()

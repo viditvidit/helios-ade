@@ -28,6 +28,8 @@ New remote turns use a device-owned account. Earlier **Use local account** runs 
 
 ## Sign in to GitHub on a device
 
+In **Settings → Devices**, select an icon for **This computer** or expand a remote device to choose its icon. The sidebar and workspace use that choice on this desktop.
+
 For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to see its active GitHub CLI account. Install GitHub CLI (`gh`) on the device if Helios reports that it is missing. Choose **Sign in to GitHub**, copy the one-time code, and enter it on the GitHub page Helios opens in your local browser. The login and Git credential helper are configured on the remote device. If you signed in outside Helios and Git still needs credentials, run `gh auth setup-git --hostname github.com` as the same SSH user.
 
 ## Use the composer dock computer selector
