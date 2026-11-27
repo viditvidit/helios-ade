@@ -28,7 +28,7 @@ export function TerminalSourceMenu({ options, disabled, open }: {
       <WorkspaceMenu variant="computer" align="start" sideOffset={5}>
         {options.map(({ root, computer, source }) => <DropdownMenu.Item key={fileRootKey(root)} disabled={!source}
           textValue={`${projectName(root.directory)} on ${computer}`} onSelect={() => { if (source) open(source) }} title={root.directory}>
-          <DeviceIcon kind={root.computerId === "local" ? "computer" : "server"} />
+          <DeviceIcon computerId={root.computerId} kind={root.computerId === "local" ? "computer" : "server"} />
           <span className="min-w-0">
             <span className="block truncate">{projectName(root.directory)} · {computer}</span>
             <span className="block truncate text-xs text-muted-foreground">{source ? root.directory : `${root.directory} · Unavailable`}</span>

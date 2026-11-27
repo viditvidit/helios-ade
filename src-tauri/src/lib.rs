@@ -57,6 +57,7 @@ pub fn run() {
             project::project_search,
             project::project_changes,
             project::project_diff,
+            project::history::project_history,
             project::git_actions::project_branch_prs,
             project::git_actions::project_branches,
             project::git_actions::project_git_action,

@@ -4,6 +4,8 @@ Project-specific views live in [Projects](Projects), with shared settings rows a
 
 [SettingsPage](SettingsPage.tsx) displays app preferences and the panels provided by the [Hub feature](../Hub/README.md). It shares the workspace title bar color, and the project sidebar retains its width when you return to the workspace. Devices, Connections, and Imports mount when Settings opens and keep their results while the user changes tabs. The Appearance control uses icons for System, Light, and Dark.
 
+**General → Sidebar view** selects Project (the default project tree) or Activity (status groups across projects). The preference is stored on this device. In **Devices**, select an icon for **This computer** or expand an SSH device to choose its icon. Computer, laptop, and server icons are saved locally by device ID. Select **Default** to restore the standard icon.
+
 **General → Show agent-native threads** defaults to off. Enable it to show linked source-only chats in the sidebar, Spotlight, and side-chat menus. Chats with Helios-run turns stay visible.
 
 **General → Follow-ups during a run** defaults to Queue. Enter and the send button use this preference, with Queue available when the turn cannot accept steering. Command+Enter on macOS or Ctrl+Enter elsewhere selects the opposite action. **Send prompt with** controls the idle composer shortcut.

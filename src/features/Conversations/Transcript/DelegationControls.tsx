@@ -1,5 +1,6 @@
+import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext, useState } from "react"
-import { ArrowUpRight01Icon, ComputerIcon, HelpCircleIcon } from "@hugeicons/core-free-icons"
+import { ArrowUpRight01Icon, HelpCircleIcon } from "@hugeicons/core-free-icons"
 import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
 import { AgentIcon } from "@/components/AgentIcon"
 import { FadingText } from "@/components/FadingText"
@@ -60,7 +61,7 @@ export function DelegationCard({ access, task, open, models, computerName }: {
           <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground group-data-[stoppable]:flex-nowrap group-data-[stoppable]:overflow-hidden group-data-[stoppable]:whitespace-nowrap">
             <span className="inline-flex items-center gap-1">{agent && <AgentIcon agent={agent} size={13} />}{agent ? participantLabel(undefined, agent) : model?.provider ?? "Agent"}</span>
             {modelId && <span>{[model?.name ?? modelId.split("/").at(-1), effort && effortLabel(effort)].filter(Boolean).join(" · ")}</span>}
-            <span className="inline-flex items-center gap-1"><Icon icon={ComputerIcon} size={13} />{computer}</span>
+            <span className="inline-flex items-center gap-1"><DeviceIcon computerId={task.computerId} size={13} />{computer}</span>
             {run?.branch && <span className="min-w-0 truncate" title={run.branch}><WorkspaceBranch branch={run.branch} /></span>}
           </span>
         </span>
@@ -80,6 +81,7 @@ export function DelegationCard({ access, task, open, models, computerName }: {
     </div>
     {task.error && <p className="px-3 pb-2 text-xs text-destructive">{task.error}</p>}
     {actionError && <p role="alert" className="px-3 pb-2 text-xs text-destructive">{actionError}</p>}
+    {task.continuation === "stopped" && <p className="px-3 pb-2 text-xs text-muted-foreground">Parent response stopped</p>}
     {held && <p className="px-3 pb-2 text-xs text-muted-foreground">{task.continuationError ?? "Parent follow-up is held."}</p>}
     {(task.state === "uncertain" || held) && <div className="flex flex-wrap gap-2 px-2 pb-1">
       {task.state === "uncertain" && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act("reconcile")}>Reconcile</Button>}
