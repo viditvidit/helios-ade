@@ -18,7 +18,10 @@ function editFrom(value: unknown, codex: boolean): Edit | undefined {
   if (!value || typeof value !== "object" || !("path" in value) || typeof value.path !== "string" || !value.path) return
   const path = value.path
   if (!codex) {
-    if (!("type" in value) || value.type !== "diff" || !("newText" in value) || typeof value.newText !== "string") return
+    if (!("type" in value) || value.type !== "diff") return
+    // Oversized edits are stored as a patch instead of both file texts.
+    if ("patch" in value && typeof value.patch === "string" && !("newText" in value)) return { path, patch: value.patch }
+    if (!("newText" in value) || typeof value.newText !== "string") return
     const before = "oldText" in value ? value.oldText : undefined
     return { path, before: typeof before === "string" ? before : "", after: value.newText }
   }
@@ -84,7 +87,9 @@ export function turnFileChanges(turn: SavedTurn, checkout?: string): FileChanges
   })
   return Array.from(edits).flatMap<FileChanges>(([path, history]) => {
     const only = history.length === 1 ? history[0] : undefined
-    if (only?.before !== undefined && only.before === only.after && only.before !== "") return []
+    // Edits that restore the original text leave nothing to review.
+    const first = history[0], last = history[history.length - 1]
+    if (first.before !== undefined && first.before !== "" && first.before === last.after && history.every(edit => edit.before !== undefined && edit.after !== undefined)) return []
     const patches = history.map(patchFor).filter((p): p is string => !!p)
     return [{ path, patches, ...(only && patches.length ? lineCounts(patches[0]) : undefined) }]
   })

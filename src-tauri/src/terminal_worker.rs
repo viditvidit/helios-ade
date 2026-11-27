@@ -36,7 +36,7 @@ enum Reply {
     Done(Result<(), String>),
 }
 
-fn socket(id: &str) -> io::Result<PathBuf> {
+fn socket_root() -> io::Result<PathBuf> {
     // Keep sun_path below the macOS limit even with a long home directory.
     let uid = unsafe { libc::geteuid() };
     let profile = if cfg!(debug_assertions) { "d" } else { "a" };
@@ -51,7 +51,42 @@ fn socket(id: &str) -> io::Result<PathBuf> {
             "Terminal socket directory is not private.",
         ));
     }
-    Ok(root.join(id))
+    Ok(root)
+}
+
+fn socket(id: &str) -> io::Result<PathBuf> {
+    Ok(socket_root()?.join(id))
+}
+
+/// Ends every shell this profile's workers own, with its background jobs. Runs when the desktop
+/// quits, and at launch to clear workers that a crashed or force-quit desktop left running.
+pub(crate) fn close_all() {
+    let Ok(entries) = socket_root().and_then(fs::read_dir) else {
+        return;
+    };
+    let (done, finished) = std::sync::mpsc::channel();
+    let mut count = 0;
+    for id in entries
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|id| crate::session_key(id).is_ok())
+    {
+        count += 1;
+        let done = done.clone();
+        thread::spawn(move || {
+            let _ = control(&id, None, TerminalAction::Close);
+            let _ = done.send(());
+        });
+    }
+    // A worker that does not answer must not keep the desktop from quitting.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    for _ in 0..count {
+        let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            break;
+        };
+        if finished.recv_timeout(left).is_err() {
+            break;
+        }
+    }
 }
 
 fn send(stream: &UnixStream, value: &impl Serialize) -> io::Result<()> {
@@ -97,6 +132,9 @@ pub(super) fn attach(
         Err(e) if e.kind() == io::ErrorKind::NotFound && !resume => {
             start(&path).map_err(|e| e.to_string())?;
             UnixStream::connect(path).map_err(|e| e.to_string())?
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err("This shell ended when Helios quit. Choose Restart to open a new shell.".into())
         }
         Err(e) => {
             return Err(format!(

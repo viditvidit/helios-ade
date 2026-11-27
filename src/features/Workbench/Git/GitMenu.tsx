@@ -46,7 +46,9 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
   const searchInput = useRef<HTMLInputElement>(null)
   const formId = useId()
   const { data, revision, busy } = selected ?? {}
-  const branches = useProjectRead<GitBranches>("project_branches", open ? directory : undefined, "", undefined, revision, selected?.access)
+  // Hovering or focusing the trigger starts the reads, so the list is usually ready by the time the menu opens.
+  const [warm, setWarm] = useState(false)
+  const branches = useProjectRead<GitBranches>("project_branches", open || warm ? directory : undefined, "", undefined, revision, selected?.access)
   const prs = useProjectRead<string>("project_branch_prs", branches.data?.has_remote ? directory : undefined, "", undefined, revision, selected?.access)
   const states = useMemo(() => {
     const result = new Map<string, keyof typeof prIcons>()
@@ -133,7 +135,7 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
     }
   }}>
     <Popover.Trigger asChild>
-      <Button type="button" variant="ghost" size="sm" className="h-[26px] min-w-0 flex-[0_1_auto] rounded-full px-2 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]" aria-label={`Git, ${label}`}>
+      <Button type="button" variant="ghost" size="sm" onPointerEnter={() => setWarm(true)} onFocus={() => setWarm(true)} className="h-[26px] min-w-0 flex-[0_1_auto] rounded-full px-2 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]" aria-label={`Git, ${label}`}>
         {branch && !detached && states.has(branch) ? <><Icon icon={prIcons[states.get(branch)!]} className={prColor(states.get(branch))} /><span className="truncate">{label}</span></> : <WorkspaceBranch variant="detail" branch={label} />}
         <Icon icon={ArrowDown01Icon} size={12} />
       </Button>

@@ -3,7 +3,7 @@ import type { WorkspaceAccess } from '@/shared/hosts'
 import type { HubClient } from '../client'
 
 export function deviceWorkspace(client: HubClient, scope: { threadId: string; participantId?: string; modelId?: string; hostId?: string; projectFolder?: string; projectDirectory?: string; projectId?: string }, hostId: string, identity: string): WorkspaceAccess {
-  const polls = new Map<string, { owner: number; timer: ReturnType<typeof setInterval> }>()
+  const polls = new Map<string, { owner: number; stop: () => void }>()
   const attaching = new Map<string, number>()
   const folderKey = scope.projectFolder && terminalFolderKey(scope.projectFolder)
   const terminalId = async (id: unknown) => `${id}_${scope.hostId ? `checkout_${hostId}${folderKey ? "-" + await folderKey : ""}` : scope.participantId ?? hostId}`
@@ -15,7 +15,7 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
     async invoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
       const sessionId = command.startsWith("terminal_") ? (args.pinned ? String(args.sessionId) : await terminalId(args.sessionId)) : ""
       if (command === 'terminal_attach') {
-        const old = polls.get(sessionId); if (old) clearInterval(old.timer)
+        polls.get(sessionId)?.stop()
         const owner = Number(args.owner), output = args.output as { onmessage: (event: unknown) => void }
         attaching.set(sessionId, owner)
         try {
@@ -25,28 +25,38 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
           if (attaching.get(sessionId) === owner) attaching.delete(sessionId)
         }
         let replay = args.resumeOnly === true
-        let after = 0, busy = false, disconnected = false
-        const refresh = async () => {
-          if (busy) return
-          busy = true
-          try {
-            const result = await client.api<{ events: { sequence: number; type: string }[]; gap: boolean }>('/devices/terminal/read', { sessionId, owner, after })
-            if (polls.get(sessionId)?.owner !== owner) return
-            if (result.gap || disconnected) output.onmessage({ type: 'data', replay: true, bytes: [...new TextEncoder().encode(disconnected ? '\r\n[Device reconnected]\r\n' : '\r\n[Earlier output unavailable]\r\n')] })
-            disconnected = false
-            for (const event of result.events) { output.onmessage(replay && event.type === "data" ? { ...event, replay: true } : event); after = event.sequence }
-            replay = false
-          } catch {
-            if (!disconnected && polls.get(sessionId)?.owner === owner) output.onmessage({ type: 'data', replay: true, bytes: [...new TextEncoder().encode('\r\n[Device disconnected; reconnecting. Input is not replayed.]\r\n')] })
-            disconnected = true
-          } finally { busy = false }
-        }
-        polls.set(sessionId, { owner, timer: setInterval(() => void refresh(), 1000) }); void refresh()
+        let after = 0, disconnected = false
+        const controller = new AbortController()
+        polls.set(sessionId, { owner, stop: () => controller.abort() })
+        const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+        const emit = (text: string) => output.onmessage({ type: 'data', replay: true, bytes: [...new TextEncoder().encode(text)] })
+        // The device holds each read open until output arrives, so typing echoes without a polling delay.
+        void (async () => {
+          while (polls.get(sessionId)?.owner === owner) {
+            const started = Date.now()
+            try {
+              const result = await client.api<{ events: { sequence: number; type: string }[]; gap: boolean }>('/devices/terminal/read', { sessionId, owner, after, wait: 20_000 },
+                AbortSignal.any([controller.signal, AbortSignal.timeout(70_000)]))
+              if (polls.get(sessionId)?.owner !== owner) return
+              if (result.gap || disconnected) emit(disconnected ? '\r\n[Device reconnected]\r\n' : '\r\n[Earlier output unavailable]\r\n')
+              disconnected = false
+              for (const event of result.events) { output.onmessage(replay && event.type === "data" ? { ...event, replay: true } : event); after = event.sequence }
+              replay = false
+              // Runtimes that predate long reads answer immediately, so keep their one-second cadence.
+              if (!result.events.length && Date.now() - started < 500) await pause(1000)
+            } catch {
+              if (controller.signal.aborted || polls.get(sessionId)?.owner !== owner) return
+              if (!disconnected) emit('\r\n[Device disconnected; reconnecting. Input is not replayed.]\r\n')
+              disconnected = true
+              await pause(1000)
+            }
+          }
+        })()
         return undefined as T
       }
       if (command === 'terminal_control') {
         const action = args.action as { kind: string }, poll = polls.get(sessionId)
-        if (poll && poll.owner === args.owner && ['detach', 'close'].includes(action.kind)) { clearInterval(poll.timer); polls.delete(sessionId) }
+        if (poll && poll.owner === args.owner && ['detach', 'close'].includes(action.kind)) { poll.stop(); polls.delete(sessionId) }
         return client.api<T>('/devices/terminal/control', { ...args, sessionId, id: crypto.randomUUID() })
       }
       return client.api<T>('/devices/workspace', { ...args, ...scope, command, ...(command === 'project_git_action' ? { id: crypto.randomUUID() } : {}) })

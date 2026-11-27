@@ -11,6 +11,7 @@ export type StoredRun = RunView & {
   workspaceRoots?: string[]
   request: RunRequest; items: NativeItem[]; injectedContext?: string; deviceSequence?: number
   resumeInput?: Pick<RunRequest, "prompt" | "attachments">
+  acpOutcome?: "completed" | "interrupted" | "failed"
   context?: ContextPacket; runtimePid?: number; dispatched?: boolean; goalStatus?: string; goalTurnActive?: boolean
   parentRunId?: string; sideChatRootId?: string; stopRequested?: boolean; projectHostId?: string
   projectScope?: readonly [coordinatorId: string, projectId: string]

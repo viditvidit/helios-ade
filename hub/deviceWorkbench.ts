@@ -64,6 +64,16 @@ export class DeviceWorkbench {
     this.store.db.prepare('INSERT OR IGNORE INTO device_terminals VALUES (?,?,?)').run(input.sessionId, location.hostId, location.directory)
     return this.devices.call(location.hostId, '/device/terminal/attach', { ...input, directory: location.directory })
   }
+  /** Ends every device shell opened from this hub. Used when the desktop quits. */
+  async closeAll() {
+    const hosts = this.store.db.prepare('SELECT DISTINCT host_id FROM device_terminals').all().map(row => String(row.host_id))
+    await Promise.allSettled(hosts.map(async hostId => {
+      if (this.devices.connection(hostId).status !== 'connected') return
+      await this.devices.call(hostId, '/device/terminal/close-all', {}, 8_000)
+      this.store.db.prepare('DELETE FROM device_terminals WHERE host_id=?').run(hostId)
+    }))
+    return {}
+  }
   async terminal(path: string, input: { sessionId: string; [key: string]: unknown }) {
     const row = this.store.db.prepare('SELECT host_id FROM device_terminals WHERE id=?').get(input.sessionId)
     if (!row && path === 'control' && (input.action as {kind?: string})?.kind === 'close') return {}

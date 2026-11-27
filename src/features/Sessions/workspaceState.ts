@@ -1,5 +1,5 @@
 import { visibleConversationTurns } from "@/shared/conversationHistory"
-import type { Change, CodexPermission, Mode, TranscriptPart } from "@/shared/runner"
+import type { Change, ChatPermission, Mode, TranscriptPart } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 
 export type Turn = {
@@ -55,7 +55,7 @@ export type Session = {
   draft: string
   draftAttachments?: ChatAttachment[]
   mode: Mode
-  permission?: CodexPermission
+  permission?: ChatPermission
   modelId?: string
   reasoningEffort?: string
   agentMode?: string

@@ -7,45 +7,11 @@ import { Icon } from "@/components/ui/icon"
 import type { TerminalTabs } from "@/features/Terminal"
 import type { ActivityStatus } from "./activityGroups"
 import { SessionTime, sideChatParent, type Project, type Session } from "@/features/Sessions"
-import { localWorkspaceAccess } from "@/features/Hub"
-import { visibleConversationTurns } from "@/shared/conversationHistory"
 import type { GitQuery } from "./useChatGitStatus"
 import { ChatGitRows } from "./ChatGitRows"
+import { chatGitQueries } from "./chatGitQueries"
 import { participantLabel } from "@/shared/runtime"
 import type { WorkspaceRunner } from "@/shared/runner"
-
-function transcriptBranch(turns: Session["turns"]) {
-  let branch: string | undefined
-  let branchTurn: string | undefined
-  for (const turn of turns) {
-    for (const part of turn.parts) {
-      if (part.type !== "tool") continue
-      for (const match of part.output.matchAll(/^(?:On branch ([^\s]+)|Switched to (?:a new )?branch '([^']+)'|## ([^\s]+?)\.\.\.[^\s]+)(?:\s|$|\.\.\.)/gm)) {
-        branchTurn = turn.id
-        branch = match[1] ?? match[2] ?? match[3]
-      }
-    }
-  }
-  return { branch, branchTurn }
-}
-
-function linkedPullRequests(turns: Session["turns"]) {
-  const links = new Set<string>()
-  for (const turn of visibleConversationTurns(turns.filter(turn => !turn.replacesTurnId || !turn.pendingAdmission))) {
-    const messages = [
-      turn.prompt,
-      ...(turn.steers ?? []).map(steer => steer.prompt),
-      ...turn.parts.flatMap(part => part.type === "text" && part.phase !== "reasoning" ? [part.text] : []),
-    ]
-    for (const text of messages) {
-      for (const match of text.matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/gi)) {
-        links.delete(match[0])
-        links.add(match[0])
-      }
-    }
-  }
-  return links
-}
 
 export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals, activity, open, onOpenChange, children }: {
   chatTerminals: Record<string, TerminalTabs>
@@ -76,11 +42,11 @@ export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals,
   const device = run?.device ?? (source?.sourceHost === "local" ? "This computer" : source?.sourceHost)
   const provider = run?.provider ?? session.turns.at(-1)?.providerKind ?? source?.providerKind ?? (source ? "codex" : undefined)
   const lastTurn = session.turns.at(-1)
-  const { queries, terminalDevices, indicatorQuery } = useMemo(() => {
+  const indicatorQuery = useMemo(() => chatGitQueries(project, session, lastChatRun).indicator, [project, session, lastChatRun])
+  const { queries, terminalDevices } = useMemo(() => {
     const queries = new Map<string, GitQuery>()
     const terminalDevices = new Map<string, string>()
-    let indicatorQuery: GitQuery | undefined
-    if (!visible && !open) return { queries, terminalDevices, indicatorQuery }
+    if (!visible && !open) return { queries, terminalDevices }
     const family = new Set([session])
     for (const parent of family) {
       for (const child of project.sessions) {
@@ -91,28 +57,16 @@ export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals,
       for (const shell of chatTerminals[chat.id]?.shells ?? []) {
         if (shell.attached && !shell.unavailable) terminalDevices.set(shell.root.computerId, shell.computer)
       }
-      const receipt = lastChatRun?.(chat.id)
-      const directory = receipt?.directory ?? chat.importInfo?.sourceDirectory ?? project.directory
-      const host = receipt?.hostId ?? chat.importInfo?.sourceHost ?? project.hostId ?? "local"
-      const access = receipt?.access ?? (host === "local" ? localWorkspaceAccess : undefined)
-      const git = transcriptBranch(chat.turns)
-      const branch = git.branchTurn && git.branchTurn === chat.turns.at(-1)?.id ? git.branch : receipt?.branch ?? git.branch
-      if (branch && !["main", "master", "HEAD"].includes(branch)) {
-        const query = { path: branch, directory, access }
-        queries.set(JSON.stringify([receipt?.device ?? host, directory, branch]), query)
-        if (chat.id === session.id) indicatorQuery = query
-      }
-      if (chat.id === session.id) {
-        for (const url of linkedPullRequests(chat.turns)) {
-          indicatorQuery = { path: url, directory, access }
-          queries.set(url, indicatorQuery)
-        }
+      const own = chatGitQueries(project, chat, lastChatRun).queries
+      for (const [key, query] of own) {
+        // Only the hovered chat lists its linked pull requests.
+        if (chat.id === session.id || !key.startsWith("https://")) queries.set(key, query)
       }
     }
-    return { queries, terminalDevices, indicatorQuery }
+    return { queries, terminalDevices }
   }, [project, session, lastChatRun, chatTerminals, visible, open])
 
-  const gitRows = Array.from(queries, ([key, query]) => !open && activity && query === indicatorQuery
+  const gitRows = Array.from(queries, ([key, query]) => !open && activity && query.path === indicatorQuery?.path && query.directory === indicatorQuery.directory
     ? null : <ChatGitRows key={key} query={query} visible={open} />)
 
   function containsTarget(target: EventTarget | null) {

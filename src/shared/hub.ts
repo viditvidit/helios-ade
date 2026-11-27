@@ -1,8 +1,8 @@
-import { codexPermissions, toolActionKinds, type Change, type CodexPermission, type Mode, type TranscriptPart } from "./runner.ts"
+import { chatPermissions, toolActionKinds, type Change, type ChatPermission, type Mode, type TranscriptPart } from "./runner.ts"
 import { validateChatAttachments, type ChatAttachment } from "./chatAttachments.ts"
 
 export type SavedTurn = { skillNames?: string[]; replacesTurnId?: string; continuationOf?: string; implementationPlanId?: string; fileChanges?: import("./runner.ts").TurnFileChange[]; modelId?: string; reasoningEffort?: string; steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; startedAt?: number; finishedAt?: number; error?: string; stopped?: true }
-export type SavedThread = { agentMode?: string; permission?: CodexPermission; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
+export type SavedThread = { agentMode?: string; permission?: ChatPermission; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type ProjectFolder = { hostId: string; directory: string }
 export type ProjectFolderListing = { directory: string; folders: string[]; truncated: boolean }
 export const sameProjectFolder = (a: ProjectFolder, b: ProjectFolder) => a.hostId === b.hostId && a.directory === b.directory
@@ -77,7 +77,7 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
       if (t.mode !== "plan" && t.mode !== "build") throw new Error("Invalid mode")
       if (t.modelId !== undefined) string(t.modelId)
       if (t.agentMode !== undefined) string(t.agentMode)
-      if (t.permission !== undefined && !codexPermissions.some(permission => permission === t.permission)) throw new Error("Invalid Codex permission")
+      if (t.permission !== undefined && !chatPermissions.some(permission => permission === t.permission)) throw new Error("Invalid chat permission")
       if (t.reasoningEffort !== undefined) string(t.reasoningEffort)
       if (t.fast !== undefined && typeof t.fast !== "boolean") throw new Error("Invalid Fast setting")
       if (t.participantId !== undefined) string(t.participantId)

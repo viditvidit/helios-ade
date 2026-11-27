@@ -745,7 +745,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const isAcp = isAcpKind(selected?.providerKind)
     const mode = isAcp ? "build" : requestedMode ?? session.mode
     const agentMode = isAcp && !requestedMode && selected.capabilities?.modes.some(mode => mode.id === session.agentMode) ? session.agentMode : undefined
-    const permission = !isAcp && mode === "build" && !operation ? session.permission : undefined
     const id = session.id
     const ownerId = projectId
     const turn: Turn = { id: uid(), replacesTurnId, continuationOf: resumeOf, prompt, attachments, parts: [], providerKind: selected?.providerKind, startedAt: Date.now(), pendingAdmission: true }
@@ -825,6 +824,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       }
       if (controller.signal.aborted) return
       const modelId = binding?.modelId ?? session.modelId
+      const permission = mode === "build" && !operation ? session.permission : undefined
       const participantId = binding?.participantId ?? session.participantId
       const executionComputer = target ?? await runner.computerFor?.(directory, id, participantId ?? session.turns.at(-1)?.participantId, modelId)
       if (controller.signal.aborted) return

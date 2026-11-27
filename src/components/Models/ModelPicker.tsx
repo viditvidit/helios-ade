@@ -28,6 +28,7 @@ type Props = {
   disabled?: boolean
   choose: (model?: string) => void
   label?: string
+  computerName?: string
   inline?: boolean
   expanded?: boolean
   onExpandedChange?: (open: boolean) => void
@@ -36,7 +37,7 @@ type Props = {
   onAgentSettings?: () => void
 }
 
-export function ModelPicker({ usage, models, model, disabled, choose, label = "Model", inline = false, effort, fast, onAgentSettings, expanded, onExpandedChange }: Props) {
+export function ModelPicker({ usage, models, model, disabled, choose, label = "Model", inline = false, computerName, effort, fast, onAgentSettings, expanded, onExpandedChange }: Props) {
   const [localOpen, setLocalOpen] = useState(false)
   const open = expanded ?? localOpen
   const setOpen = onExpandedChange ?? setLocalOpen
@@ -71,11 +72,13 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
   const activeTab = tabs.find(tab => tab.key === accountTab) ?? defaultTab
   const selectedAgent = selected?.providerKind ?? "codex"
   const showAccount = Boolean(selectedTab?.multiple)
+  const prefix = computerName ? `${computerName} · ` : undefined
+  const accountLabel = prefix && selectedTab?.name.startsWith(prefix) ? selectedTab.name.slice(prefix.length) : selectedTab?.name
   const selectionLabel = showAccount && selected && selectedTab
-    ? `${selectedTab.name} · ${selected.name}`
+    ? `${accountLabel} · ${selected.name}`
     : selected?.name ?? label
   const accessibleLabel = selected
-    ? [showAccount ? selectedTab?.name : undefined, agents[selectedAgent], selected.name, reasoning && `reasoning effort ${reasoning}`].filter(Boolean).join(", ")
+    ? [showAccount ? accountLabel : undefined, agents[selectedAgent], selected.name, reasoning && `reasoning effort ${reasoning}`].filter(Boolean).join(", ")
     : label
   const fastIcon = fast && <><Icon icon={FlashIcon} className="shrink-0" /><span className="sr-only">Fast</span></>
 
@@ -89,9 +92,9 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
     setOpen(next)
   }}>
     <Popover.Trigger asChild>
-      <Button type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "min-w-0 rounded-full border-transparent bg-transparent px-1.5 font-normal hover:enabled:bg-secondary data-[state=open]:enabled:bg-secondary disabled:bg-transparent disabled:text-muted-foreground" : "min-w-0"} disabled={disabled} aria-label={accessibleLabel} title={showAccount ? selectionLabel : undefined}>
+      <Button type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "min-w-0 shrink rounded-full border-transparent bg-transparent px-1.5 font-normal hover:enabled:bg-secondary data-[state=open]:enabled:bg-secondary disabled:bg-transparent disabled:text-muted-foreground" : "min-w-0"} disabled={disabled} aria-label={accessibleLabel} title={showAccount ? selectionLabel : undefined}>
         {selected && <AgentIcon agent={selectedAgent} compact size={16} />}{fastIcon}<span className="truncate">{selectionLabel}</span>
-        {reasoning && <span className="shrink-0 text-xs text-muted-foreground">{reasoning}</span>}
+        {reasoning && <span className={`shrink-0 text-xs text-muted-foreground ${inline ? "@max-[24rem]/composer:hidden" : ""}`}>{reasoning}</span>}
         <Icon icon={ArrowDown01Icon} data-icon="inline-end" />
       </Button>
     </Popover.Trigger>

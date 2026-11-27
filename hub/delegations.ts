@@ -234,6 +234,8 @@ export class Delegations {
     }
     const reasoningEffort = input.reasoningEffort ?? previous?.target.reasoningEffort ?? (modelId === parent.request.modelId ? parent.turn.reasoningEffort : undefined) ?? model?.defaultReasoningEffort
     const mode = input.mode ?? previous?.target.mode ?? "build"
+    const sourcePermission = previous ? previous.target.permission : parent.request.permission
+    const permission = mode === "build" && sourcePermission === "workspace-auto" ? "workspace-auto" : undefined
     if (mode === "plan" && account.providerKind && account.providerKind !== "codex") throw new Error("Choose an account that supports read-only review")
     const projectDirectory = String(thread.directory)
     const savedFolder = previous && (previous.projectFolder ?? this.store.projectFolders(String(thread.id), computerId).find(folder => folder === previous.checkout))
@@ -241,14 +243,14 @@ export class Delegations {
     const checkout = this.checkout(input.threadId, computerId, projectFolder)
     const participantId = previous && this.runtime.recordedRun(previous.target.id)?.participantId
     if (previous && (!participantId || previous.checkout !== checkout)) throw new Error("The delegated session or checkout is unavailable")
-    const child = { id: previous?.child.id ?? id, title: previous?.child.title ?? input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode, reasoningEffort, turns: [], files: [], updatedAt: Date.now() }
+    const child: Delegation["child"] = { id: previous?.child.id ?? id, title: previous?.child.title ?? input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode, permission, reasoningEffort, turns: [], files: [], updatedAt: Date.now() }
     const task: Delegation = {
       id, digest, parentThreadId: input.threadId, parentRunId: parent.id,
       parentPosition: { ...steerPosition(parent.turn.parts), steerCount: parent.turn.steers?.length ?? 0 },
       parent: { ...parent.request, replacesTurnId: undefined, resumeOf: undefined, id: delegationContinuationId(id), participantId: parent.participantId, computerId: parent.runtimeHostId ?? "local", operation: undefined },
       parentDirectory: parent.executionDirectory ?? realpathSync(parent.request.directory),
       child, projectDirectory, computerId, checkout, projectFolder, directory: previous?.directory ?? checkout, worktree: previous?.worktree ?? Boolean(input.worktree), base: previous?.base, state: "queued",
-      target: { id, threadId: child.id, participantId, computerId, projectFolder, directory: projectDirectory, modelId, reasoningEffort, prompt: input.prompt.trim(), mode },
+      target: { id, threadId: child.id, participantId, computerId, projectFolder, directory: projectDirectory, modelId, reasoningEffort, prompt: input.prompt.trim(), mode, permission },
     }
     this.store.db.exec("BEGIN IMMEDIATE")
     try {

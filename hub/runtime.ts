@@ -28,6 +28,7 @@ import type { AgentLogin, LoginStatus, QueuedRunAction } from "../src/shared/run
 import { Codex, CODEX_VERSION, MIN_CODEX_TURN_VERSION, codexAtLeast } from "./codex.ts"
 import { claudeCli, codexBinary, codexHome } from "./detection.ts"
 import { claudeCliLogin, claudePlan } from "./acpClaude.ts"
+import { projectWritesAllowed, workspaceApproval } from "./workspaceApproval.ts"
 import { AcpAgent, acpApproval, acpBinary, acpEnvironment, acpItem, isAcp } from "./acpAgent.ts"
 import type { AcpAccount } from "./acpAgent.ts"
 import { record, string } from "./acp.ts"
@@ -39,7 +40,7 @@ import { acpAttachments } from "./acpAttachments.ts"
 import { captureAcpTurnFiles, captureAcpTurnStart } from "./acpTurnFiles.ts"
 import { attachmentInputs, readChatAttachment } from "./chatAttachments.ts"
 import { validateChatAttachments } from "../src/shared/chatAttachments.ts"
-import { codexPermissions } from "../src/shared/runner.ts"
+import { chatPermissions } from "../src/shared/runner.ts"
 import { AgentSetup } from "./agentSetup.ts"
 import type { CodexAccountRead, Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
@@ -57,7 +58,7 @@ function runOverlaps(run: StoredRun, directory: string) {
 
 function validateTurnSettings(input: Pick<RunRequest, "mode" | "modelId" | "permission" | "operation" | "agentMode" | "reasoningEffort" | "serviceTier" | "projectFolder">) {
   if (!["plan", "build"].includes(input.mode) || typeof input.modelId !== "string") throw new Error("Invalid run request")
-  if (input.permission !== undefined && (!codexPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid Codex permission")
+  if (input.permission !== undefined && (!chatPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid chat permission")
   if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
   if (input.agentMode !== undefined && (typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
   if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
@@ -237,7 +238,7 @@ export class Runtime {
   private runDigest(request: RunRequest) {
     return createHash("sha256").update(JSON.stringify(request)).digest("hex")
   }
-  private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer, consumeQueued?: () => void) {
+  private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer, duringSave?: () => void) {
     if (run.stopRequested || !activeRun(run.state) || run.state === "uncertain") {
       for (const [id, approval] of this.approvals) if (approval.runId === run.id && approval.method === "helios/projectCommand") this.approvals.delete(id)
       this.projectRunEnded(run.id)
@@ -252,7 +253,7 @@ export class Runtime {
     try {
       if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId)
       this.store.orchestration.saveRun(run, event)
-      consumeQueued?.()
+      duringSave?.()
       if (answer?.decision) this.store.orchestration.recordDecision(run, answer.id, answer.decision)
       const pending = [...this.approvals.values()].filter(approval => approval.runId === run.id)
         .map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval)
@@ -275,7 +276,7 @@ export class Runtime {
       })) : [])
   }
 
-  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, resumeInput: _resumeInput, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
@@ -824,12 +825,16 @@ export class Runtime {
     if (lock === "uncertain") throw new Error(`A workspace operation in ${directory} has an unknown outcome. Inspect the checkout and review the operation in Settings → Devices.`)
     if (lock === "busy") throw new AdmissionBusyError(`A workspace operation is running in ${directory}. Wait for it to finish.`)
   }
-  workspaceActive(directory: string, readOnly = false, hostId?: string) {
+  workspaceActive(directory: string, readOnly = false, hostId?: string, requestingRunId?: string) {
     if (this.projectWorkspaceLock(directory, hostId ?? "local")) return true
     if (this.delegationPreparation(directory, hostId ?? "local")) return true
     const checkout = hostId ? directory : realpathSync(directory)
     return [...this.runs.values()].some(run => activeRun(run.state) && (run.hostId ?? "local") === (hostId ?? "local") &&
       runOverlaps(run, checkout) &&
+      // A bridge command may use its own reserved sibling checkout. Other runs and checkout operations still conflict.
+      !(run.id === requestingRunId && run.state === "running" && !run.stopRequested && run.request.permission === "workspace-auto" &&
+        projectWritesAllowed(run) && run.workspaceRoots?.includes(checkout) &&
+        !overlappingDirectories(run.executionDirectory ?? run.request.directory, checkout)) &&
       (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
   }
   activeProjectWriter(directory: string, hostId: string) {
@@ -961,7 +966,8 @@ export class Runtime {
     const hostId = device?.hostId ?? "local"
     const codex = !isAcp(account)
     const folders = deviceChat ? deviceChat.workspaceRoots ?? [physicalDirectory] : this.store.projectFolders(String(thread.project_id), hostId)
-    const workspaceRoots = codex && !delegated
+    const multiRoot = codex || input.permission === "workspace-auto"
+    const workspaceRoots = multiRoot && !delegated
       ? [...new Set([physicalDirectory, ...folders.map(folder => device ? folder : realpathSync(folder))])]
       : [physicalDirectory]
     if (device && (projectScope || codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
@@ -988,7 +994,7 @@ export class Runtime {
     for (const root of workspaceRoots) this.requireProjectWorkspaceIdle(root, hostId)
     if (locks.includes("busy") || conflicts.length) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
     if (this.logins.has(accountId)) throw new Error("Finish signing in to this account before starting work")
-    if (input.permission && isAcp(account)) throw new Error("Choose a permission mode supported by this agent")
+    if (isAcp(account) && input.permission && input.permission !== "workspace-auto" && input.permission !== "ask") throw new Error("Choose a permission mode supported by this agent")
     if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")
     if (input.mode === "plan" && !this.adapter(account.providerKind).capabilities.readOnlyPlan) throw new Error("This agent does not support Helios read-only Plan. Select a native mode instead.")
     if (input.agentMode !== undefined && !isAcp(account)) throw new Error("Invalid native agent mode")
@@ -1107,7 +1113,8 @@ export class Runtime {
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"
     const approvalPolicy = run.request.permission === "auto" || full ? "never" : "on-request"
-    const reviewer = run.request.permission === "auto-review" ? "auto_review" : "user"
+    const autoReview = run.request.permission === "auto-review" || (modern && run.request.permission === "workspace-auto")
+    const reviewer = autoReview ? "auto_review" : "user"
     if (reviewer === "auto_review" && !modern) throw new Error("This Codex runtime does not support Auto-review")
     const roots = run.workspaceRoots ?? [directory]
     const sandbox = plan ? "read-only" : full ? "danger-full-access" : "workspace-write"
@@ -1162,7 +1169,8 @@ export class Runtime {
     const { binary, env } = await this.agentSetup.prepare(account)
     if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
     const cwd = realpathSync(run.executionDirectory ?? run.request.directory)
-    const agent = new AcpAgent(account, binary, cwd, env, message => this.receiveAcp(run, agent, message))
+    const additionalDirectories = (run.workspaceRoots ?? []).filter(root => root !== cwd)
+    const agent = new AcpAgent(account, binary, cwd, env, message => this.receiveAcp(run, agent, message), additionalDirectories)
     this.acpRuns.set(run.id, agent)
     run.runtimePid = agent.rpc.pid
     this.previewRuns.add(run)
@@ -1170,11 +1178,12 @@ export class Runtime {
     this.contextTokens.set(token, run.participantId!)
     const mcp = { name: "helios_context", command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
       env: [{ name: "HELIOS_CONTEXT_TOKEN", value: token }, { name: "HELIOS_CONTEXT_URL", value: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }] }
-    let stopReason: string | undefined
-    let includedContext = false
-    let before: Awaited<ReturnType<typeof captureAcpTurnStart>>
-    const overlapping = () => [...this.runs.values()].some(other => other !== run && other.hostId === run.hostId &&
-      runOverlaps(other, cwd) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
+    // Edits can land in any registered folder the run may write to, so each one gets its own change snapshot.
+    const captureRoots = [cwd, ...additionalDirectories.flatMap(root => { try { return [realpathSync(root)] } catch { return [] } })]
+      .filter((root, index, roots) => roots.indexOf(root) === index)
+    let before: NonNullable<Awaited<ReturnType<typeof captureAcpTurnStart>>>[] | undefined
+    const overlapping = (directory: string) => [...this.runs.values()].some(other => other !== run && other.hostId === run.hostId &&
+      runOverlaps(other, directory) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
     try {
       const sessionId = await agent.open(cwd, [mcp], run.nativeThreadId, this.agentSetup.authMethod(account))
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
@@ -1183,7 +1192,7 @@ export class Runtime {
       run.turn.commands = agent.commands
       this.persist(run)
       const model = run.request.modelId.slice(run.accountId.length + 1)
-      run.agentMode = await agent.configure(model, run.request.reasoningEffort, run.request.agentMode)
+      run.agentMode = await agent.configure(model, run.request.reasoningEffort, run.request.agentMode, run.request.permission)
       run.turn.reasoningEffort = run.request.reasoningEffort ?? agent.models.find(entry => entry.id === model)?.defaultReasoningEffort
       run.turn.commands = agent.commands
       const input = run.resumeInput ?? run.request
@@ -1202,29 +1211,56 @@ export class Runtime {
       const prompt = nativeCommand ? [{ type: "text", text: input.prompt }] : [
         { type: "text", text: run.context!.text }, { type: "text", text: providerPrompt(run) }, ...attachments, ...media,
       ]
-      if (!overlapping()) before = await captureAcpTurnStart(cwd)
+      if (!captureRoots.some(overlapping)) {
+        const snapshots = await Promise.all(captureRoots.map(root => captureAcpTurnStart(root)))
+        // Partial coverage would hide edits from uncovered folders, so fall back to the provider's edit receipts.
+        if (snapshots.every(snapshot => snapshot !== undefined)) before = snapshots
+      }
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.state = "running"; run.dispatched = true
       this.persist(run)
-      stopReason = await this.promptAcp(run, agent, prompt)
-      includedContext = !nativeCommand
-      if (before && stopReason !== "cancelled" && stopReason !== "refusal" && !run.stopRequested && run.state === "running" && !overlapping()) {
-        const changes = await captureAcpTurnFiles(cwd, before, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
-        if (!run.stopRequested && run.state === "running" && !overlapping()) run.turn.fileChanges = changes
+      let stopReason = await this.promptAcp(run, agent, prompt)
+      if (before && stopReason !== "cancelled" && stopReason !== "refusal" && !run.stopRequested && run.state === "running" && !captureRoots.some(overlapping)) {
+        const snapshots = before
+        const results = await Promise.all(captureRoots.map((root, index) =>
+          captureAcpTurnFiles(root, snapshots[index], bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))))
+        if (!run.stopRequested && run.state === "running" && !captureRoots.some(overlapping) && results.every(files => files !== undefined)) {
+          const captured = new Set<string>()
+          const changes = results.flatMap((files, index) => files.flatMap(file => {
+            const absolute = join(captureRoots[index], file.path)
+            if (captured.has(absolute)) return []
+            captured.add(absolute)
+            return [index === 0 ? file : { ...file, path: absolute }]
+          }))
+          if (changes.length) run.turn.fileChanges = changes
+        }
       }
       if (this.stoppingAcp.has(run.id)) stopReason = "cancelled"
+      if (run.state === "running") {
+        if (!nativeCommand) { run.context!.delivery = "acknowledged"; run.contextStatus = "delivered" }
+        run.acpOutcome = stopReason === "cancelled" ? "interrupted" : stopReason === "refusal" ? "failed" : "completed"
+        this.persist(run)
+      }
     } finally {
       this.clearApprovals(run.id)
       this.contextTokens.delete(token)
-      await agent.close()
-      this.acpRuns.delete(run.id)
-      if (run.dispatched) this.stoppingAcp.delete(run.id)
+      try { await agent.close(Boolean(run.acpOutcome)) }
+      catch (error) {
+        if (!run.acpOutcome) throw error
+        throw new Error(`The agent returned its result, but Helios could not confirm process cleanup. Reconcile to verify it has exited. ${String(error)}`)
+      } finally {
+        this.acpRuns.delete(run.id)
+        if (run.dispatched) this.stoppingAcp.delete(run.id)
+      }
     }
-    if (run.state !== "running") return
-    if (includedContext) { run.context!.delivery = "acknowledged"; run.contextStatus = "delivered" }
-    run.state = stopReason === "cancelled" ? "interrupted" : stopReason === "refusal" ? "failed" : "completed"
+    if (run.state === "running") this.finishAcp(run)
+  }
+  private finishAcp(run: StoredRun) {
+    if (!run.acpOutcome) return
+    run.state = run.acpOutcome
+    delete run.acpOutcome
+    run.turn.error = run.state === "failed" ? "The agent refused this prompt." : undefined
     if (run.state === "interrupted") run.turn.stopped = true
-    if (run.state === "failed") run.turn.error = "The agent refused this prompt."
     this.persist(run)
   }
   private async promptAcp(run: StoredRun, agent: AcpAgent, prompt: object[]) {
@@ -1271,10 +1307,18 @@ export class Runtime {
         run.turn.parts = itemParts(run.items)
       }
       const { respond, ...details } = pending
-      const approval: PendingApproval = { ...details, acp: respond, id: randomUUID(), rpcId: message.id, accountId: run.accountId,
+      const approval: Approval = { ...details, id: randomUUID(),
         runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName,
         providerKind: kind }
-      this.approvals.set(approval.id, approval)
+      const decision = !approval.questions && workspaceApproval(run, message)
+      if (decision && approval.options?.some(option => option.id === decision)) {
+        const answer = { id: approval.id, decision }
+        recordApprovalActivity(run, approval, "Allowed once by Workspace auto")
+        this.persist(run, { method: "approval/answered" }, answer, () => this.store.orchestration.request(approval))
+        agent.rpc.reply(message.id, respond(answer))
+        return
+      }
+      this.approvals.set(approval.id, { ...approval, acp: respond, rpcId: message.id, accountId: run.accountId })
       recordApprovalActivity(run, approval, "requested")
       this.persist(run, { approval: approval.id })
       return
@@ -1349,7 +1393,7 @@ export class Runtime {
           { id: "accept", label: "Allow once" }, { id: "acceptForSession", label: "Allow for this session" }]
       }
       if (frame.method === codexPermissionRequest && (run.stopRequested || run.state !== "running" ||
-        (run.nativeTurnId && run.nativeTurnId !== p.turnId) || run.request.mode !== "build" || !["ask", "auto-review"].includes(run.request.permission ?? "ask"))) {
+        (run.nativeTurnId && run.nativeTurnId !== p.turnId) || run.request.mode !== "build" || !["ask", "workspace-auto", "auto-review"].includes(run.request.permission ?? "ask"))) {
         if (run.state === "running" && !run.stopRequested && run.nativeTurnId === p.turnId) {
           recordApprovalActivity(run, approval, "denied by mode")
           this.persist(run, frame)
@@ -1493,7 +1537,7 @@ export class Runtime {
       if (consumeQueued) this.persist(run, undefined, undefined, consumeQueued)
       return this.view()
     }
-    if (!run || run.state !== "running" || run.stopRequested) throw new Error("This turn is not accepting live follow-ups")
+    if (!run || run.state !== "running" || run.stopRequested || run.acpOutcome) throw new Error("This turn is not accepting live follow-ups")
     const providerSteer = this.adapter(run.turn.providerKind).steer
     if (!providerSteer && !isAcpKind(run.turn.providerKind)) throw new Error("This turn is not accepting live follow-ups")
     if (providerSteer && (!run.nativeTurnId || (run.goalStatus && !run.goalTurnActive))) throw new Error("This turn is not accepting live follow-ups")
@@ -1579,6 +1623,7 @@ export class Runtime {
     const run = [...this.runs.values()].find(r => r.threadId === threadId && (runId ? r.id === runId : !r.assignmentId) && activeRun(r.state))
     if (!run) return this.view()
     if (!run.assignmentId) this.holdFollowUps(run.threadId)
+    if (run.acpOutcome && run.state === "running") return this.view()
     if (!run.stopRequested) { run.stopRequested = true; this.persist(run) }
     if (run.runtimeHostId) {
       if (!run.dispatched) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run); return this.view() }
@@ -1617,6 +1662,7 @@ export class Runtime {
     if (!run.nativeThreadId) { run.state = "failed"; run.turn.error = "Stopped before a native turn could be submitted."; this.persist(run); return this.view() }
     const message = await this.adapter(run.turn.providerKind).verifyInactive(run)
     if (this.shuttingDown || run.state !== "uncertain") return this.view()
+    if (run.acpOutcome) { this.finishAcp(run); return this.view() }
     run.state = "interrupted"; run.turn.stopped = true
     run.turn.error = message
     this.preserveExpiredPlan(run)
