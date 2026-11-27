@@ -44,7 +44,8 @@ export function acpEnvironment(account: AcpAccount, credentials: NodeJS.ProcessE
     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
   ]) delete env[name]
   const managed = account.source !== "detected"
-  const native = account.providerKind === "claude" ? claudeEnvironment(env, managed ? account.home : undefined) : env
+  // A Claude account stays pinned to the config directory it was registered with, detected or managed.
+  const native = account.providerKind === "claude" ? claudeEnvironment(env, account.home) : env
   return { ...native, NO_OPEN_BROWSER: "1", ...(account.providerKind === "antigravity" && managed ? antigravityEnvironment(account) : {}), ...credentials }
 }
 
