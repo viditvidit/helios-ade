@@ -52,7 +52,7 @@ export function CodeLines({ lines, view = "source", viewer = false, label, wrap,
       const hit = match && match.end > start && match.start < offset - 1
         ? { start: match.start - start, end: match.end - start }
         : undefined
-      if (line.kind === "gap") return <span key={index} className="mx-2 my-1.5 block rounded-md bg-muted px-2.5 py-1 font-sans text-xs text-muted-foreground">{line.text}</span>
+      if (line.kind === "gap") return <span key={index} className="mx-2 my-1.5 block rounded-md bg-muted px-2.5 py-1 font-sans text-xs text-muted-foreground">{markMatch(line.text, hit)}</span>
       return <span key={index} className={cn("grid min-h-[1lh] grid-cols-[var(--code-gutter)_minmax(0,1fr)] bg-inherit",
         view === "diff" && line.kind === "insert" && "bg-(--success-background)",
         view === "diff" && line.kind === "delete" && "bg-(--destructive-background)",

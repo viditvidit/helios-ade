@@ -1,15 +1,17 @@
-import { useMemo, useState, type ComponentProps } from "react"
+import { useEffect, useMemo, useState, type ComponentProps } from "react"
 import { DropdownMenu } from "radix-ui"
-import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Copy01Icon, GitCommitHorizontalIcon, GitPullRequestIcon, MinusSignIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { TextWrapIcon, ArrowExpand01Icon, ArrowShrink01Icon, Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Copy01Icon, GitCommitHorizontalIcon, GitPullRequestIcon, MinusSignIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { WorkspaceAccessContext } from "@/features/Hub"
-import type { Session, TurnReview } from "@/features/Sessions"
+import type { FileRoot, Session, TurnReview } from "@/features/Sessions"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { turnFileChanges } from "@/shared/turnFileChanges"
-import { FileDiff } from "../Files/FileDiff"
+import { IconButton } from "@/components/IconButton"
+import { ReviewDiff, ReviewFindContext, useReviewFind } from "./ReviewFind"
+import { CommitActions } from "./CommitActions"
 import { fileRootKey } from "../projectRoots"
 import { Changes, changedFiles } from "./Changes"
 import { CommitMenuItems, useCommitFiles, type ReviewCommit } from "./CommitReview"
@@ -24,34 +26,37 @@ const sources = [
   { id: "staged", label: "Staged", icon: Add01Icon },
   { id: "unstaged", label: "Unstaged", icon: MinusSignIcon },
 ] as const
-type Source = typeof sources[number]["id"] | "reply" | ReviewCommit
+type Source = typeof sources[number]["id"] | ReviewCommit
 
-export function ChangesReview({ session, review, runner, trees, openFile, chooseLastTurn }: {
+export function ChangesReview({ session, review, runner, trees, openFile, activeRoot, chooseLastTurn }: {
+  chooseLastTurn: () => void
   session?: Session
   review?: TurnReview
   runner?: WorkspaceRunner
-  chooseLastTurn: () => void
+  activeRoot?: FileRoot
 } & Pick<ComponentProps<typeof Changes>, "trees" | "openFile">) {
   const [choice, setChoice] = useState<{ review?: TurnReview; source: Source }>()
   const last = useMemo(() => visibleConversationTurns(session?.turns ?? []).reverse().find(turn =>
     !turn.pendingAdmission && !turn.error && !turn.stopped && (!turn.runState || turn.runState === "completed")), [session?.turns])
   const selected = review ? session?.turns.find(turn => turn.id === review.turnId) : last
-  const initialSource = review && review.turnId !== last?.id ? "reply" : "turn"
-  const source = choice && choice.review === review ? choice.source : initialSource
   const turnFiles = useMemo(() => selected ? turnFileChanges(selected) : [], [selected])
-  const lastFiles = useMemo(() => selected === last ? turnFiles : last ? turnFileChanges(last) : [], [last, selected, turnFiles])
-  const commit = typeof source === "object" ? source : undefined
-  const owner = commit && trees.find(tree => fileRootKey(tree.root) === commit.rootKey)
-  const history = useCommitFiles(commit, owner)
+  const [repositoryKey, setRepositoryKey] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
+  const repository = repositories.find(tree => fileRootKey(tree.root) === repositoryKey)
+    ?? repositories.find(tree => activeRoot && fileRootKey(tree.root) === fileRootKey(activeRoot)) ?? repositories[0]
+  const candidate = choice?.review === review ? choice?.source : undefined
+  const source = typeof candidate === "object" && (candidate.rootKey !== (repository && fileRootKey(repository.root)) || candidate.branch !== repository?.data?.branch)
+    ? "turn" : candidate ?? "turn"
+  const commit = typeof source === "object" ? source : undefined
+  const owner = commit && repository
+  const history = useCommitFiles(commit, owner)
   const select = (next: Source) => {
-    if (next === "turn" && review) chooseLastTurn()
     setChoice({ review, source: next })
   }
 
   function counts(id: Source) {
     if (typeof id === "object") return <TurnDiffTotals compact files={history.files} />
-    if (id === "turn" || id === "reply") return <TurnDiffTotals compact files={id === "turn" ? lastFiles : turnFiles} />
+    if (id === "turn") return <TurnDiffTotals compact files={turnFiles} />
     if (id === "uncommitted") {
       const totals = repositories.map(tree => workingTreeTotals(tree.data!)).filter(total => total !== null)
       return totals.length ? <DiffCounts compact additions={totals.reduce((sum, t) => sum + t.additions, 0)} deletions={totals.reduce((sum, t) => sum + t.deletions, 0)} /> : null
@@ -60,39 +65,64 @@ export function ChangesReview({ session, review, runner, trees, openFile, choose
       .filter(file => file.revision.stage === id).map(file => ({ path: file.path, additions: file.counts?.additions ?? undefined, deletions: file.counts?.deletions ?? undefined })))
     return <TurnDiffTotals compact files={files} incomplete={trees.some(tree => !tree.data || tree.data.truncated)} />
   }
+  const find = useReviewFind()
+  const recorded = source === "turn" || !!commit
+  const [wrap, setWrap] = useState(true)
+  const [bulk, setBulk] = useState<{ source: Source; review?: TurnReview; expanded: boolean }>()
+  const currentBulk = bulk?.source === source && bulk.review === review ? bulk : undefined
+  const expanded = currentBulk?.expanded ?? recorded
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f" || event.defaultPrevented) return
+      const target = event.target
+      if (target instanceof Element && target !== document.body && !target.closest('[data-slot="workbench"], [data-slot="code-find"]')) return
+      event.preventDefault()
+      find.setOpen(true)
+      document.querySelector<HTMLInputElement>('[data-slot="code-find"] input')?.select()
+    }
+    window.addEventListener("keydown", shortcut)
+    return () => window.removeEventListener("keydown", shortcut)
+  }, [find.setOpen])
   const current = sources.find(option => option.id === source)
-  return <section aria-label="Review changes" className="isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-    <header className="relative z-20 flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-(--settings-surface) px-2">
+  return <ReviewFindContext.Provider value={find}><section aria-label="Review changes" className="isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+    <header className="relative z-20 flex min-h-9 shrink-0 items-center gap-1 flex-wrap border-t border-border/30 bg-(--settings-surface) px-2">
       <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" aria-label={`Review source: ${current?.label ?? commit?.subject ?? "Selected turn"}`} className="min-w-0 justify-start gap-1.5 text-xs">
+        <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" aria-label={`Review source: ${current?.label ?? commit?.subject ?? "Last turn"}`} className="min-w-0 justify-start gap-1.5 text-xs">
           <Icon icon={current?.icon ?? (commit ? GitCommitHorizontalIcon : GitPullRequestIcon)} size={14} />
-          <span className="truncate">{current?.label ?? (commit ? commit.hash.slice(0, 7) : "Selected turn")}</span>
+          <span className="truncate">{current?.label ?? (commit ? commit.hash.slice(0, 7) : "Last turn")}</span>
           {counts(source)}<Icon icon={ArrowDown01Icon} size={12} />
         </Button></DropdownMenu.Trigger>
         <DropdownMenu.Portal><WorkspaceMenu align="start" variant="project" sideOffset={4}>
           <DropdownMenu.RadioGroup value={typeof source === "string" ? source : "commit"}>
-            {sources.map(option => <DropdownMenu.RadioItem key={option.id} value={option.id} onSelect={() => select(option.id)} className="text-xs">
+            {sources.map(option => <DropdownMenu.RadioItem key={option.id} value={option.id} onSelect={() => { if (option.id === "turn" && review) chooseLastTurn(); select(option.id) }} className="text-xs">
               <Icon icon={option.icon} size={14} />{option.label}{counts(option.id)}
               <DropdownMenu.ItemIndicator className="ms-auto"><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
             </DropdownMenu.RadioItem>)}
           </DropdownMenu.RadioGroup>
           <DropdownMenu.Sub><DropdownMenu.SubTrigger className="text-xs"><Icon icon={GitCommitHorizontalIcon} size={14} />Commits<Icon icon={ArrowRight01Icon} className="ms-auto" size={12} /></DropdownMenu.SubTrigger>
             <DropdownMenu.Portal><DropdownMenu.SubContent className="z-50 max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-72 max-w-[90vw] overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
-              {repositories.map(tree => <CommitMenuItems key={fileRootKey(tree.root)} tree={tree} grouped={repositories.length > 1} selectedHash={tree === owner ? commit?.hash : undefined} select={select} />)}
+              {repository?.data?.branch && !repository.data.detached && <CommitMenuItems key={fileRootKey(repository.root)} tree={repository} selectedHash={commit?.hash} select={select} />}
+              {repository?.data?.detached && <p className="p-2 text-xs text-muted-foreground">Check out a branch to browse its commits.</p>}
               {!repositories.length && <p className="p-2 text-xs text-muted-foreground">No Git repository available.</p>}
             </DropdownMenu.SubContent></DropdownMenu.Portal>
           </DropdownMenu.Sub>
         </WorkspaceMenu></DropdownMenu.Portal>
       </DropdownMenu.Root>
-      {!!repositories.length && <GitMenu side="bottom" trees={owner ? [owner] : trees} checkoutInUse={runner?.checkoutInUse} />}
+      {!!repositories.length && <GitMenu side="bottom" trees={trees} activeTree={repository} onRepository={tree => { setRepositoryKey(fileRootKey(tree.root)); if (commit) select("turn") }} checkoutInUse={runner?.checkoutInUse} />}
+      <div className="ms-auto flex items-center gap-0.5">
+        {find.control}
+        <IconButton size="icon-xs" label="Wrap lines" title="Wrap lines" aria-pressed={wrap} className="aria-pressed:bg-accent" onClick={() => setWrap(!wrap)}><Icon icon={TextWrapIcon} /></IconButton>
+        <IconButton size="icon-xs" disabled={find.active} label={expanded ? "Collapse all diffs" : "Expand all diffs"} title={expanded ? "Collapse all diffs" : "Expand all diffs"} onClick={() => setBulk({ source, review, expanded: !expanded })}><Icon icon={expanded ? ArrowShrink01Icon : ArrowExpand01Icon} /></IconButton>
+        {repository && <CommitActions key={fileRootKey(repository.root)} tree={repository} locked={!!runner?.checkoutInUse?.(repository.root.computerId, repository.root.directory)} />}
+      </div>
     </header>
-    {source === "turn" || source === "reply" ? <ReviewFileList key={selected?.id} files={turnFiles} review={review}
-      renderDiff={file => <RecordedDiff key={file.patch?.hash} file={file} readPatch={runner?.readTurnPatch} />} empty="No file changes were recorded for this turn." />
+    {source === "turn" ? <ReviewFileList key={selected?.id + String(expanded) + JSON.stringify(review)} expanded={expanded} finding={find.active} files={turnFiles} review={review}
+      renderDiff={(file, order) => <RecordedDiff wrap={wrap} order={order} key={file.patch?.hash} file={file} readPatch={runner?.readTurnPatch} />} empty="No file changes were recorded for this turn." />
       : typeof source === "object" ? owner ? <WorkspaceAccessContext.Provider value={owner.access}>
-        <ReviewFileList key={source.rootKey + source.hash} files={history.files} empty={history.error ?? (history.loading ? "Loading commit…" : "No files changed in this folder.")}
-          renderDiff={file => <FileDiff wrap directory={owner.root.directory} path={file.path} revision={{ stage: "unstaged", commit: source.hash }} />} />
+        <ReviewFileList key={source.rootKey + source.hash + expanded} expanded={expanded} finding={find.active} files={history.files} empty={history.error ?? (history.loading ? "Loading commit…" : "No files changed in this folder.")}
+          renderDiff={(file, order) => <ReviewDiff wrap={wrap} order={order} directory={owner.root.directory} path={file.path} revision={{ stage: "unstaged", commit: source.hash }} />} />
       </WorkspaceAccessContext.Provider> : <p role="alert" className="p-3 text-xs">This commit’s checkout is unavailable.</p>
-      : <Changes viewKey={JSON.stringify([session?.id, trees[0]?.root.computerId, source])} reported={session?.files ?? []}
+      : <Changes finding={find.active} key={String(source)} bulk={currentBulk} wrap={wrap} viewKey={JSON.stringify([session?.id, trees[0]?.root.computerId, source])} reported={session?.files ?? []}
         trees={trees} stageFilter={source === "uncommitted" ? undefined : source} openFile={openFile} />}
-  </section>
+  </section></ReviewFindContext.Provider>
 }

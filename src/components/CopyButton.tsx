@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from "react"
 import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
 
-export function CopyButton({ text, content }: { text: string; content: "code" | "message" }) {
+export function CopyButton({ text, content }: { text: string; content: "code" | "message" | "file path" }) {
   const [state, setState] = useState<"copied" | "failed">()
   const reset = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(reset.current), [])
-  const label = state === "copied" ? `${content === "code" ? "Code" : "Message"} copied`
+  const label = state === "copied" ? `${content[0].toUpperCase() + content.slice(1)} copied`
     : state === "failed" ? `Couldn’t copy ${content}` : `Copy ${content}`
 
   async function copy() {

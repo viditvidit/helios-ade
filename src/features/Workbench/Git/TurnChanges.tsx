@@ -3,13 +3,17 @@ import { Button } from "@/components/ui/button"
 import type { TurnReview } from "@/features/Sessions"
 import type { WorkspaceRunner } from "@/shared/runner"
 import type { FileChanges } from "@/shared/turnFileChanges"
-import { FileDiff } from "../Files/FileDiff"
+import { ReviewDiff } from "./ReviewFind"
+import { CopyButton } from "@/components/CopyButton"
+import { IconButton } from "@/components/IconButton"
+import { Icon } from "@/components/ui/icon"
+import { ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { FileTypeIcon } from "../Files/FileTypeIcon"
 import { DiffCounts } from "./DiffCounts"
 
 type PatchReader = WorkspaceRunner["readTurnPatch"]
 
-export function RecordedDiff({ file, readPatch }: { file: FileChanges; readPatch?: PatchReader }) {
+export function RecordedDiff({ file, readPatch, wrap, order }: { wrap: boolean; order: number; file: FileChanges; readPatch?: PatchReader }) {
   const [patch, setPatch] = useState<string>()
   const [error, setError] = useState<string>()
   const [attempt, setAttempt] = useState(0)
@@ -30,12 +34,12 @@ export function RecordedDiff({ file, readPatch }: { file: FileChanges; readPatch
   return <div className="min-w-0 bg-background">
     {patches.map((text, i) => <div key={i}>
       {patches.length > 1 && <p className="px-3 py-1 text-xs text-muted-foreground">Edit {i + 1} of {patches.length}</p>}
-      <FileDiff wrap directory="" path={file.path} revision={{ stage: "unstaged", reportedPatch: text }} />
+      <ReviewDiff wrap={wrap} order={order} part={i} directory="" path={file.path} revision={{ stage: "unstaged", reportedPatch: text }} />
     </div>)}
   </div>
 }
 
-function VisibleDiff({ children }: { children: React.ReactNode }) {
+function VisibleDiff({ children, force }: { force: boolean; children: React.ReactNode }) {
   const placeholder = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
   useEffect(() => {
@@ -45,20 +49,23 @@ function VisibleDiff({ children }: { children: React.ReactNode }) {
     }, { root: placeholder.current.closest("[data-review-scroll]"), rootMargin: "320px" })
     observer.observe(placeholder.current)
     return () => observer.disconnect()
-  }, [visible])
-  return visible ? children : <div ref={placeholder} className="min-h-20" />
+  }, [visible, force])
+  return visible || force ? children : <div ref={placeholder} className="min-h-20" />
 }
 
-export function ReviewFileList({ files, review, renderDiff, empty }: {
+export function ReviewFileList({ files, review, renderDiff, empty, expanded, finding }: {
   files: FileChanges[]
   review?: TurnReview
-  renderDiff: (file: FileChanges) => React.ReactNode
+  expanded: boolean
+  finding: boolean
+  renderDiff: (file: FileChanges, index: number) => React.ReactNode
   empty: string
 }) {
   const viewport = useRef<HTMLDivElement>(null)
+  const [exceptions, setExceptions] = useState<Set<string>>(() => new Set())
   const available = files.some(file => file.path === review?.path)
   useLayoutEffect(() => {
-    if (!review) return
+    if (!review || finding) return
     const pane = viewport.current
     const target = pane?.querySelector<HTMLElement>(`[data-file-path="${CSS.escape(review.path)}"]`)
     if (!pane || !target) return
@@ -74,17 +81,28 @@ export function ReviewFileList({ files, review, renderDiff, empty }: {
       stop()
       for (const event of gestures) pane.removeEventListener(event, stop)
     }
-  }, [review, available])
+  }, [review, available, finding])
 
   return <div ref={viewport} data-review-scroll className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
-      <div>{files.map(file => <section key={file.path} data-file-path={file.path} aria-label={file.path}>
-        <header className="sticky -top-px z-10 flex min-w-0 items-center gap-2 border-b border-border/30 bg-(--settings-surface) px-3 py-2 text-xs">
-          <FileTypeIcon path={file.path} />
-          <bdi dir="ltr" className="min-w-0 wrap-anywhere">{file.path}</bdi>
-          <DiffCounts additions={file.additions} deletions={file.deletions} compact />
-        </header>
-        <VisibleDiff>{renderDiff(file)}</VisibleDiff>
-      </section>)}</div>
+      <div>{files.map((file, index) => {
+        const open = finding || expanded !== exceptions.has(file.path)
+        return <section key={file.path} data-file-path={file.path} aria-label={file.path}>
+          <header className="group/file sticky top-0 z-10 flex min-w-0 select-none items-center gap-1.5 border-y border-border/30 bg-(--settings-surface) px-2 py-1.5 text-xs">
+            <IconButton label={(open ? "Collapse " : "Expand ") + file.path} size="icon-xs" aria-expanded={open} disabled={finding}
+              onClick={() => setExceptions(current => {
+                const next = new Set(current)
+                if (next.has(file.path)) next.delete(file.path)
+                else next.add(file.path)
+                return next
+              })}><Icon icon={ArrowRight01Icon} size={12} className={open ? "rotate-90" : undefined} /></IconButton>
+            <FileTypeIcon path={file.path} />
+            <bdi dir="ltr" className="min-w-0 wrap-anywhere">{file.path}</bdi>
+            <DiffCounts additions={file.additions} deletions={file.deletions} compact />
+            <span className="opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100"><CopyButton content="file path" text={file.path} /></span>
+          </header>
+          {open && <VisibleDiff force={finding}>{renderDiff(file, index)}</VisibleDiff>}
+        </section>
+      })}</div>
       {!files.length && <p className="px-3 py-2 text-xs text-muted-foreground">{empty}</p>}
   </div>
 }
