@@ -35,6 +35,9 @@ pub fn run() {
         terminal::worker::serve();
         return;
     }
+    // A desktop that was force-quit cannot end its shells, so the next launch does.
+    #[cfg(unix)]
+    terminal::worker::close_all();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder
@@ -69,8 +72,16 @@ pub fn run() {
         .expect("failed to build Helios")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                // Quitting ends every shell and the jobs running in it, on this computer and on devices.
+                let hub = app.state::<managed_hub::ManagedHub>();
+                let devices = hub.endpoint(app).map(|(port, token)| {
+                    std::thread::spawn(move || terminal::close_device_terminals(port, &token))
+                });
                 app.state::<terminal::Terminals>().shutdown();
-                app.state::<managed_hub::ManagedHub>().stop();
+                if let Some(devices) = devices {
+                    let _ = devices.join();
+                }
+                hub.stop();
             }
         });
 }
