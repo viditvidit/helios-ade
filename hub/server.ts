@@ -125,7 +125,7 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
 deviceRuns.handle = async (hostId, runId, path, input) => {
   const caller = runtime.recordedRun(runId)
   if (!caller || caller.runtimeHostId !== hostId || caller.state !== "running" || caller.stopRequested) throw new Error("Shared context access expired")
-  return path === "read" ? runtime.context.read(caller.threadId, input) : coordinationTool(caller, input as Parameters<typeof coordinationTool>[1])
+  return path === "read" ? runtime.readContext(caller, input) : coordinationTool(caller, input as Parameters<typeof coordinationTool>[1])
 }
 const remoteImports = new RemoteImports(store, hosts, devices)
 const imports = new Imports(store, runtime, remoteImports)
@@ -315,7 +315,7 @@ const server = createServer(async (request, response) => {
           }
           case "/context/read": {
             const caller = runtime.contextCaller((request.headers.authorization ?? "").replace(/^Bearer /, ""))
-            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "read", input) : await runtime.context.read(caller.threadId, input); break
+            result = deviceService.owns(caller.id) ? await deviceService.context(caller.id, "read", input) : await runtime.readContext(caller, input); break
           }
           case "/desktop/session":
             delegations.openDesktop(input.startedAt)

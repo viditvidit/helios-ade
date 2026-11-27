@@ -363,7 +363,7 @@ export class HubClient implements WorkspaceRunner {
     if (!modelId || !request.turnId) throw new Error("Connect a coding agent in Settings → Agent, or select an authenticated account and model")
     const model = this.models.find(model => model.id === modelId)
     const { reasoningEffort, serviceTier } = modelTurnSettings(model, request)
-    const input = { id: request.turnId, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
+    const input = { id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
     await this.api("/runs", input)
     void this.refreshRuntime()
     return new Promise<void>((resolve, reject) => {
