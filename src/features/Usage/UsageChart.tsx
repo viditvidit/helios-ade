@@ -5,7 +5,7 @@ const fill = scaleLinear().domain([0, 100]).range([0, 100]).clamp(true)
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 })
 const resetTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 
-export function UsageChart({ limit }: { limit: UsageLimit }) {
+export function UsageChart({ limit, resetDate }: { limit: UsageLimit; resetDate?: string }) {
   const { label, remaining, resetsAt } = limit
   return <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-[5px] text-[length:13px] @min-[560px]:grid-cols-[8rem_minmax(0,1fr)_4.75rem_11rem] @min-[560px]:items-center @min-[560px]:gap-3">
     <span>{label}</span>
@@ -16,6 +16,6 @@ export function UsageChart({ limit }: { limit: UsageLimit }) {
     </svg>
     <span className="col-span-full min-w-0 text-[length:12px] text-muted-foreground @min-[560px]:col-4 @min-[560px]:row-start-1 @min-[560px]:text-end @min-[560px]:tabular-nums">{resetsAt
       ? <>Resets <time dateTime={new Date(resetsAt).toISOString()}>{resetTime.format(resetsAt)}</time></>
-      : "Reset time unavailable"}</span>
+      : resetDate ? `Resets ${resetDate}` : "Reset time unavailable"}</span>
   </div>
 }

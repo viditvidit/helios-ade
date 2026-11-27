@@ -19,7 +19,8 @@ class ChatDeletionBusy extends Error {}
 class DuplicateProjectFolders extends Error {}
 
 export class HubClient implements WorkspaceRunner {
-  readonly usage = new HubUsage((path, timeout) => this.api(path, undefined, AbortSignal.timeout(timeout)))
+  readonly usage = new HubUsage((path, timeout) => this.api(path, undefined, AbortSignal.timeout(timeout)),
+    (id, action, attemptId) => this.api("/usage/login", { id, action, attemptId }))
   models: Model[] = []
   modelCatalogReady = false
   hosts: HostCatalog = { hosts: [] }
