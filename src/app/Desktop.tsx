@@ -45,7 +45,7 @@ import {
 } from "@/features/Sessions"
 import { projectName, type Project, type Session, type ThreadAction, type Turn, type TurnReview } from "@/features/Sessions"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
-import { activeRun, delegationHoldsChat } from "@/shared/runtime"
+import { activeRun, delegationHoldsChat, isAcpKind } from "@/shared/runtime"
 import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions"
 import type { DesktopState, SessionEdit } from "@/features/Sessions"
 
@@ -742,7 +742,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (!prompt && !attachments?.length && !resumeOf) return
 
     const selected = runner.models?.find(model => model.id === session.modelId)
-    const isAcp = selected?.providerKind === "cursor" || selected?.providerKind === "antigravity"
+    const isAcp = isAcpKind(selected?.providerKind)
     const mode = isAcp ? "build" : requestedMode ?? session.mode
     const agentMode = isAcp && !requestedMode && selected.capabilities?.modes.some(mode => mode.id === session.agentMode) ? session.agentMode : undefined
     const permission = !isAcp && mode === "build" && !operation ? session.permission : undefined

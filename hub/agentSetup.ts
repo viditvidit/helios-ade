@@ -8,6 +8,7 @@ import { Acp, record, string } from "./acp.ts"
 import { acpBinary, acpEnvironment, verifyAcp } from "./acpAgent.ts"
 import type { AcpAccount } from "./acpAgent.ts"
 import { antigravityRelease, installAntigravity } from "./antigravityInstall.ts"
+import { activeClaude, claudeRelease, installClaude } from "./claudeInstall.ts"
 import { SshPasswords } from "./sshPasswords.ts"
 import type { Store } from "./store.ts"
 
@@ -22,6 +23,9 @@ export class AgentSetup {
   private installation?: InstallStatus
   private installAbort?: AbortController
   private releases: string
+  private claudeReleases: string
+  private claudeInstallation?: InstallStatus
+  private claudeAbort?: AbortController
 
   private store: Store
   private directory: string
@@ -30,6 +34,7 @@ export class AgentSetup {
     this.directory = directory
     this.vault = new SshPasswords(store.hubId, "agent")
     this.releases = join(directory, "runtimes", "antigravity")
+    this.claudeReleases = join(directory, "runtimes", "claude")
     store.db.exec(`CREATE TABLE IF NOT EXISTS agent_accounts(
       account_id TEXT PRIMARY KEY REFERENCES accounts(id), kind TEXT NOT NULL, binary TEXT,
       method TEXT NOT NULL DEFAULT 'oauth-personal', project TEXT, location TEXT, key_saved INTEGER NOT NULL DEFAULT 0
@@ -51,7 +56,8 @@ export class AgentSetup {
 
   authMethod(account: AcpAccount) {
     if (account.providerKind === "cursor") return "cursor_login"
-    if (account.source === "detected") return undefined
+    // Claude Code reads its existing login; Helios never starts its ACP authenticate flow.
+    if (account.source === "detected" || account.providerKind === "claude") return undefined
     return String(this.settings(account).method)
   }
 
@@ -85,12 +91,35 @@ export class AgentSetup {
       if (authMethod === "agent-platform" && key) credentials.GOOGLE_API_KEY = key
       if (authMethod === "agent-platform" && !key) credentials.GOOGLE_APPLICATION_CREDENTIALS = process.env.GOOGLE_APPLICATION_CREDENTIALS
     }
+    if (account.providerKind === "claude") binary = await this.claudeBinary(account)
     const executable = acpBinary({ ...account, binary })
     const env = acpEnvironment(account, credentials)
-    const cwd = account.providerKind === "antigravity" && account.source === "detected" ? this.directory : join(account.home, "catalog")
+    const cwd = account.providerKind !== "cursor" && account.source === "detected" ? this.directory : join(account.home, "catalog")
     await mkdir(cwd, { recursive: true, mode: 0o700 })
     const version = await verifyAcp(executable, env)
     return { binary: executable, env, cwd, version }
+  }
+
+  /** An explicit path wins; otherwise the managed release, then an adapter on PATH. */
+  async claudeBinary(account: Pick<AcpAccount, "binary">) {
+    if (account.binary || process.env.HELIOS_CLAUDE_BIN) return account.binary
+    return (await activeClaude(this.claudeReleases))?.binary
+  }
+
+  async manageClaude(action: "status" | "install") {
+    if (action === "status") {
+      const installedVersion = (await activeClaude(this.claudeReleases))?.version
+      return { managed: true, installation: this.claudeInstallation ?? (installedVersion ? { state: "installed", version: installedVersion } : undefined),
+        installedVersion, latestVersion: claudeRelease.version }
+    }
+    if (this.claudeInstallation?.state === "installing") return { installation: this.claudeInstallation }
+    const controller = new AbortController()
+    this.claudeAbort = controller
+    this.claudeInstallation = { state: "installing" }
+    void installClaude(this.claudeReleases, AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60_000)]))
+      .then(version => { this.claudeInstallation = { state: "installed", version } },
+        () => { this.claudeInstallation = { state: "failed", error: "Claude Code installation failed. Check network access and disk space, then retry." } })
+    return { installation: this.claudeInstallation }
   }
 
   private async activeRelease() {
@@ -168,6 +197,7 @@ export class AgentSetup {
       if (await pending.done !== 0) throw new Error("Antigravity could not complete sign-in")
       return { connected: true }
     }
+    if (account.providerKind === "claude") throw new Error("Sign in with Claude Code on this computer, then choose Detect again")
     const existing = this.logins.get(account.id)
     if (existing) return { verificationUrl: existing.url.href, needsCode: existing.needsCode }
     if (this.logins.has(account.id)) throw new Error("Sign-in is starting")
@@ -257,10 +287,11 @@ export class AgentSetup {
 
   signingIn(id: string) { return this.logins.has(id) || this.enterprise.has(id) }
 
-  active() { return this.installation?.state === "installing" || this.logins.size > 0 || this.enterprise.size > 0 }
+  active() { return this.installation?.state === "installing" || this.claudeInstallation?.state === "installing" || this.logins.size > 0 || this.enterprise.size > 0 }
 
   close() {
     this.installAbort?.abort()
+    this.claudeAbort?.abort()
     for (const login of this.logins.values()) login?.child.kill()
     for (const login of this.enterprise.values()) void login.rpc?.close()
   }

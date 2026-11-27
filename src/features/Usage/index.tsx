@@ -62,7 +62,7 @@ function AccountLimits({ account, usage }: { account: AccountUsage; usage: Usage
       {!account.limits.length && account.resetDate && <div className="flex justify-between gap-3"><dt>Resets</dt><dd>{account.resetDate}</dd></div>}
     </dl> : null}
     {account.status !== "ready" && <p className="text-xs text-muted-foreground" role="status">
-      {accountMessages[account.status]} {account.status === "read-error" && account.checkedAt && `Last successful reading ${checkTime.format(account.checkedAt)}.`}
+      {account.provider === "claude" && account.status === "update-required" ? "Install the Claude Code ACP adapter in Settings → Updates to read its limits here." : accountMessages[account.status]} {account.status === "read-error" && account.checkedAt && `Last successful reading ${checkTime.format(account.checkedAt)}.`}
     </p>}
     {account.status === "usage-auth" && <CursorUsageSignIn id={account.id} usage={usage} />}
   </section>
