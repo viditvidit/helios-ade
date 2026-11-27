@@ -39,7 +39,7 @@ import { acpAttachments } from "./acpAttachments.ts"
 import { captureAcpTurnFiles, captureAcpTurnStart } from "./acpTurnFiles.ts"
 import { attachmentInputs, readChatAttachment } from "./chatAttachments.ts"
 import { validateChatAttachments } from "../src/shared/chatAttachments.ts"
-import { codexPermissions } from "../src/shared/runner.ts"
+import { chatPermissions } from "../src/shared/runner.ts"
 import { AgentSetup } from "./agentSetup.ts"
 import type { CodexAccountRead, Frame } from "./codex.ts"
 import type { Store } from "./store.ts"
@@ -57,7 +57,7 @@ function runOverlaps(run: StoredRun, directory: string) {
 
 function validateTurnSettings(input: Pick<RunRequest, "mode" | "modelId" | "permission" | "operation" | "agentMode" | "reasoningEffort" | "serviceTier" | "projectFolder">) {
   if (!["plan", "build"].includes(input.mode) || typeof input.modelId !== "string") throw new Error("Invalid run request")
-  if (input.permission !== undefined && (!codexPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid Codex permission")
+  if (input.permission !== undefined && (!chatPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid chat permission")
   if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
   if (input.agentMode !== undefined && (typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
   if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
@@ -988,7 +988,7 @@ export class Runtime {
     for (const root of workspaceRoots) this.requireProjectWorkspaceIdle(root, hostId)
     if (locks.includes("busy") || conflicts.length) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
     if (this.logins.has(accountId)) throw new Error("Finish signing in to this account before starting work")
-    if (input.permission && isAcp(account)) throw new Error("Choose a permission mode supported by this agent")
+    if (isAcp(account) && input.permission && input.permission !== "workspace-auto" && input.permission !== "ask") throw new Error("Choose a permission mode supported by this agent")
     if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")
     if (input.mode === "plan" && !this.adapter(account.providerKind).capabilities.readOnlyPlan) throw new Error("This agent does not support Helios read-only Plan. Select a native mode instead.")
     if (input.agentMode !== undefined && !isAcp(account)) throw new Error("Invalid native agent mode")
@@ -1349,7 +1349,7 @@ export class Runtime {
           { id: "accept", label: "Allow once" }, { id: "acceptForSession", label: "Allow for this session" }]
       }
       if (frame.method === codexPermissionRequest && (run.stopRequested || run.state !== "running" ||
-        (run.nativeTurnId && run.nativeTurnId !== p.turnId) || run.request.mode !== "build" || !["ask", "auto-review"].includes(run.request.permission ?? "ask"))) {
+        (run.nativeTurnId && run.nativeTurnId !== p.turnId) || run.request.mode !== "build" || !["ask", "workspace-auto", "auto-review"].includes(run.request.permission ?? "ask"))) {
         if (run.state === "running" && !run.stopRequested && run.nativeTurnId === p.turnId) {
           recordApprovalActivity(run, approval, "denied by mode")
           this.persist(run, frame)
