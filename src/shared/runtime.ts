@@ -3,9 +3,12 @@ import type { ChatOperation, CodexPermission, Mode, Model, ToolAction, Transcrip
 import type { ChatAttachment } from "./chatAttachments.js"
 import type { SavedTurn } from "./hub.js"
 
-export type ProviderKind = "codex" | "cursor" | "antigravity"
+export type ProviderKind = "codex" | "cursor" | "antigravity" | "claude"
+export type AcpProviderKind = Exclude<ProviderKind, "codex">
+export const isAcpKind = (kind: ProviderKind | undefined): kind is AcpProviderKind =>
+  kind === "cursor" || kind === "antigravity" || kind === "claude"
 export function participantLabel(name?: string, provider?: ProviderKind) {
-  const label = provider === "cursor" ? "Cursor" : provider === "antigravity" ? "Antigravity" : "Codex"
+  const label = provider === "cursor" ? "Cursor" : provider === "antigravity" ? "Antigravity" : provider === "claude" ? "Claude Code" : "Codex"
   // Older ACP turns used the automatically assigned Codex label.
   return !name ? label : label !== "Codex" ? name.replace(/^Codex(?= *(?:[2-9]|[1-9]\d+)?$)/, label) : name
 }
@@ -34,7 +37,7 @@ export function sameAgentSettings(a: AgentSettings, b: AgentSettings) {
 }
 export type RunState = "starting" | "running" | "completed" | "interrupted" | "failed" | "uncertain"
 export type RunView = { projectDirectory?: string; modelId?: string; branch?: string; runtimeHostId?: string; hostId?: string; executionDirectory?: string; workspaceRoots?: string[]; assignmentId?: string; sideChat?: true; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; agentMode?: string; state: RunState; stoppedBeforeDispatch?: true; turn: SavedTurn; sequence: number }
-export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; providerKind?: ProviderKind; options?: { id: string; label: string }[]; questions?: { id: string; question: string; isSecret?: boolean; multiple?: boolean; options?: { id?: string; label: string; description?: string }[] | null }[] }
+export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; providerKind?: ProviderKind; options?: { id: string; label: string }[]; questions?: { id: string; question: string; isSecret?: boolean; multiple?: boolean; allowsOther?: boolean; options?: { id?: string; label: string; description?: string }[] | null }[] }
 export type QueuedRun = { id: string; threadId: string; prompt: string; state: "waiting" | "ready" | "held"; reason?: string; steerRunId?: string }
 export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { id: string; action: "edit"; prompt: string } | { id: string; action: "steer"; runId: string }
 export type RuntimeView = { runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[] }
@@ -42,7 +45,7 @@ export type AgentLogin = { verificationUrl?: string; userCode?: string; needsCod
 export type LoginStatus = { state: "pending" | "connected" | "ended" }
 
 export type AccountView = { providerKind?: ProviderKind; capabilities?: ProviderCapabilities; binary?: string; authMethod?: string; cloudProject?: string; cloudLocation?: string; keySaved?: boolean; hostId?: string; hostName?: string; id: string; name: string; home: string; source: "detected" | "managed"; identity?: string; usageAccountKey?: string; authRequired?: boolean; plan?: string; error?: string }
-export const CATALOG_VERSION = 12
+export const CATALOG_VERSION = 13
 export type Catalog = { deviceKind?: DeviceKind; version?: number; removedAccounts?: AccountView[]; accounts: AccountView[]; models: Model[]; detection?: { binary: string; codexVersion?: string; codexUpdate?: string; antigravity?: boolean; error?: string; homeFound: boolean } }
 export const activeRun = (state: RunState) => state === "starting" || state === "running" || state === "uncertain"
 export function delegationHoldsChat(task: Pick<import("./delegation.js").DelegationView, "state" | "continuation">) {

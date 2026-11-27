@@ -12,18 +12,7 @@ export async function codexBinary() {
     return { binary, version: await Codex.verify(binary, 4000) }
   }
   const home = homedir()
-  const directories = [
-    ...(process.env.PATH ?? "").split(delimiter),
-    join(home, ".local/bin"), join(home, ".bun/bin"), join(home, ".volta/bin"),
-    "/opt/homebrew/bin", "/usr/local/bin",
-  ]
-  // Desktop launches may not inherit paths installed by shell startup files.
-  try {
-    const shell = process.env.SHELL || "/bin/sh"
-    const { stdout } = await promisify(execFile)(shell, ["-lc", 'printf "\\nHELIOS_PATH=%s\\n" "$PATH"'], { timeout: 3000, killSignal: "SIGKILL", maxBuffer: 65536 })
-    directories.push(...(stdout.split("\n").find(line => line.startsWith("HELIOS_PATH="))?.slice(12).split(delimiter) ?? []))
-  } catch { /* Known install locations still work when shell startup fails. */ }
-  const candidates = directories.filter(isAbsolute).map(directory => join(directory, "codex"))
+  const candidates = (await executableDirectories()).map(directory => join(directory, "codex"))
   try { candidates.push(...globSync(join(home, ".nvm/versions/node/*/bin/codex")).sort().reverse()) } catch { /* no nvm installation */ }
   for (const applications of ["/Applications", join(home, "Applications")]) {
     for (const bundle of ["Codex.app/Contents/Resources/codex", "ChatGPT.app/Contents/Resources/codex", "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"]) candidates.push(join(applications, bundle))
@@ -45,6 +34,35 @@ export async function codexBinary() {
     catch (error) { failure = error instanceof Error ? error.message : String(error) }
   }
   throw new Error(failure)
+}
+
+let loginPath: Promise<string[]> | undefined
+/** Directories that may hold user-installed CLIs, including the login shell's PATH. */
+async function executableDirectories() {
+  const home = homedir()
+  // Desktop launches may not inherit paths installed by shell startup files. Read them once per hub.
+  loginPath ??= (async () => {
+    try {
+      const shell = process.env.SHELL || "/bin/sh"
+      const { stdout } = await promisify(execFile)(shell, ["-lc", 'printf "\\nHELIOS_PATH=%s\\n" "$PATH"'], { timeout: 3000, killSignal: "SIGKILL", maxBuffer: 65536 })
+      return stdout.split("\n").find(line => line.startsWith("HELIOS_PATH="))?.slice(12).split(delimiter) ?? []
+    } catch { return [] /* Known install locations still work when shell startup fails. */ }
+  })()
+  return [
+    ...(process.env.PATH ?? "").split(delimiter),
+    join(home, ".local/bin"), join(home, ".bun/bin"), join(home, ".volta/bin"),
+    "/opt/homebrew/bin", "/usr/local/bin", ...await loginPath,
+  ].filter(isAbsolute)
+}
+
+/** The user's installed Claude Code CLI, used to read its login without the adapter. */
+export async function claudeCli() {
+  const home = homedir()
+  const candidates = [...(await executableDirectories()).map(directory => join(directory, "claude")), join(home, ".claude/local/claude")]
+  try { candidates.push(...globSync(join(home, ".nvm/versions/node/*/bin/claude")).sort().reverse()) } catch { /* no nvm installation */ }
+  return candidates.find(candidate => {
+    try { accessSync(candidate, constants.X_OK); return statSync(candidate).isFile() } catch { return false }
+  })
 }
 
 export function codexHome() {

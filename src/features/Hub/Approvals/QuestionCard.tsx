@@ -30,7 +30,7 @@ export function QuestionCard({ approval, questions, answer, draft, sourceDetails
   const question = questions[index]
   const currentAnswer = draft?.questions?.[index] ?? emptyDraft
   const options = question?.options ?? []
-  const hasOther = !acp && options.length > 0
+  const hasOther = (!acp || Boolean(question?.allowsOther)) && options.length > 0
   const choices = hasOther ? [...options, { label: "Something else" }] : options
   const textAnswer = question && usesTextAnswer(question, acp)
   const custom = hasOther && currentAnswer.choices.includes(options.length)
@@ -42,10 +42,12 @@ export function QuestionCard({ approval, questions, answer, draft, sourceDetails
   const values = questions.map((item, position) => {
     const { choices, text } = draft?.questions?.[position] ?? emptyDraft
     if (usesTextAnswer(item, acp) || (!acp && choices.includes(item.options?.length ?? 0))) return text ? [text] : []
-    return choices.flatMap(choice => {
+    const picks = choices.flatMap(choice => {
       const option = item.options?.[choice]
       return option ? [acp ? option.id ?? option.label : option.label] : []
     })
+    // An ACP custom answer accompanies any selected choices.
+    return item.allowsOther && choices.includes(item.options?.length ?? 0) && text.trim() ? [...picks, text.trim()] : picks
   })
   const unanswered = values.findIndex(value => value.length === 0)
   const ready = unanswered === -1

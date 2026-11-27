@@ -3,6 +3,7 @@ import type { UsageAccount } from "@/shared/usage"
 
 const agents = [
   { id: "codex", name: "Codex" },
+  { id: "claude", name: "Claude Code" },
   { id: "cursor", name: "Cursor" },
   { id: "antigravity", name: "Antigravity" },
 ] as const

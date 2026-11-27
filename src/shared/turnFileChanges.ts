@@ -1,5 +1,6 @@
 import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff"
 import type { SavedTurn } from "@/shared/hub"
+import { isAcpKind } from "@/shared/runtime"
 import type { TurnFileChange } from "@/shared/runner"
 
 type Edit = { path: string; before?: string; after?: string; patch?: string }
@@ -62,7 +63,7 @@ function historicalChanges(turn: SavedTurn) {
       continue
     }
     const codex = part.name === "fileChange"
-    if (!codex && turn.providerKind !== "cursor" && turn.providerKind !== "antigravity") continue
+    if (!codex && !isAcpKind(turn.providerKind)) continue
     const edits = list(part.output).map(value => editFrom(value, codex)).filter(edit => edit !== undefined)
     for (const edit of edits) record(edit)
     for (const path of part.editedPaths ?? []) if (!edits.some(edit => edit.path === path)) record({ path })

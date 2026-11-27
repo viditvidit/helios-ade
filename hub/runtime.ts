@@ -1,7 +1,8 @@
 import { mentionedChatIds } from "../src/shared/chatMentions.ts"
 import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
 import { responseTurnRoots, type DelegationView } from "../src/shared/delegation.ts"
-import { codexPermissionRequest, cursorPlanRequest, participantLabel } from "../src/shared/runtime.ts"
+import { codexPermissionRequest, cursorPlanRequest, isAcpKind, participantLabel } from "../src/shared/runtime.ts"
+import type { ProviderKind } from "../src/shared/runtime.ts"
 import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivity.ts"
 import { deviceKind } from "./deviceKind.ts"
 import type { Devices } from "./devices.ts"
@@ -25,7 +26,8 @@ import type { CursorUsageLogin } from "../src/shared/usage.ts"
 import { loginCallback } from "./agentLogin.ts"
 import type { AgentLogin, LoginStatus, QueuedRunAction } from "../src/shared/runtime.ts"
 import { Codex, CODEX_VERSION, MIN_CODEX_TURN_VERSION, codexAtLeast } from "./codex.ts"
-import { codexBinary, codexHome } from "./detection.ts"
+import { claudeCli, codexBinary, codexHome } from "./detection.ts"
+import { claudeCliLogin, claudePlan } from "./acpClaude.ts"
 import { AcpAgent, acpApproval, acpBinary, acpEnvironment, acpItem, isAcp } from "./acpAgent.ts"
 import type { AcpAccount } from "./acpAgent.ts"
 import { record, string } from "./acp.ts"
@@ -330,6 +332,20 @@ export class Runtime {
           const report = await this.cursorUsageAuth.read(account.id, await this.agentSetup.prepare(account))
           return { ...this.usageAccount(account, report.status), ...report }
         }
+        if (account.providerKind === "claude") {
+          const login = await this.claudeLogin(account)
+          if (!login.authenticated) return this.usageAccount(account, "sign-in")
+          account.usageAccountKey = login.accountKey
+          if (!login.subscription) return this.usageAccount(account, "not-reported")
+          if (!await this.claudeAdapter(account)) return this.usageAccount(account, "update-required")
+          const { binary, cwd, env } = await this.agentSetup.prepare(account)
+          const agent = new AcpAgent(account, binary, cwd, env, () => {})
+          try {
+            await agent.open(cwd, [])
+            limits = await agent.claudeUsage()
+          } finally { await agent.close() }
+          return { ...this.usageAccount(account, limits.length ? "ready" : "not-reported"), limits }
+        }
         if (account.authMethod === "gemini-api-key" || account.authMethod === "agent-platform") return this.usageAccount(account, "not-reported")
         const cli = await this.agentSetup.prepare(account)
         if (!supportsAntigravityUsage(cli.version)) return this.usageAccount(account, "update-required")
@@ -356,7 +372,7 @@ export class Runtime {
   }
   accounts(includeRemoved = false): AccountView[] {
     return this.store.db.prepare("SELECT a.id,a.name,s.home,c.kind,c.binary,c.method,c.project,c.location,c.key_saved FROM accounts a LEFT JOIN account_sources s ON s.account_id=a.id LEFT JOIN agent_accounts c ON c.account_id=a.id WHERE (? OR a.id NOT IN (SELECT account_id FROM removed_accounts)) ORDER BY s.home IS NULL,a.rowid").all(includeRemoved ? 1 : 0)
-      .map(a => ({ id: String(a.id), name: String(a.name), providerKind: a.kind === "cursor" || a.kind === "antigravity" ? a.kind : "codex", binary: a.binary ? String(a.binary) : undefined, authMethod: string(a.method), cloudProject: string(a.project), cloudLocation: string(a.location), keySaved: Boolean(a.key_saved), home: a.home ? String(a.home) : join(this.directory, "accounts", String(a.id)), source: a.home || (a.kind === "cursor" && !a.key_saved) ? "detected" : "managed" }))
+      .map(a => ({ id: String(a.id), name: String(a.name), providerKind: isAcpKind(a.kind as ProviderKind) ? a.kind as ProviderKind : "codex", binary: a.binary ? String(a.binary) : undefined, authMethod: string(a.method), cloudProject: string(a.project), cloudLocation: string(a.location), keySaved: Boolean(a.key_saved), home: a.home ? String(a.home) : join(this.directory, "accounts", String(a.id)), source: a.home || (a.kind === "cursor" && !a.key_saved) ? "detected" : "managed" }))
   }
   private async detect() {
     // Keep a running process pinned to its executable until the hub restarts.
@@ -420,7 +436,8 @@ export class Runtime {
       return { id: created.id ? deviceAccount(hostId, created.id) : undefined }
     }
     if (typeof name !== "string" || !name.trim() || name.length > 80) throw new Error("Enter an account name (1–80 characters)")
-    if (kind !== "codex" && kind !== "cursor" && kind !== "antigravity") throw new Error("Unknown coding agent")
+    if (kind !== "codex" && !isAcpKind(kind as ProviderKind)) throw new Error("Unknown coding agent")
+    if (kind === "claude") throw new Error("Sign in with Claude Code on this computer. Helios uses that login automatically.")
     const id = randomUUID()
     const home = location === undefined ? undefined : this.checkCodexHome(location)
     if (!home) mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
@@ -428,7 +445,7 @@ export class Runtime {
     try {
       this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
       if (home) this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
-      if (kind !== "codex") this.agentSetup.add(id, kind, key)
+      if (kind !== "codex") this.agentSetup.add(id, kind as AcpAccount["providerKind"], key)
       this.store.db.exec("COMMIT")
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
     return { id }
@@ -459,6 +476,13 @@ export class Runtime {
       this.store.db.prepare("INSERT INTO account_sources VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET home=excluded.home").run(id, checked)
       return {}
     } finally { this.changingCodexHomes.delete(id) }
+  }
+  async manageClaude(action: unknown) {
+    if (action !== "status" && action !== "install") throw new Error("Select a supported Claude Code update action.")
+    if (action === "install" && [...this.runs.values()].some(run => run.turn.providerKind === "claude" && activeRun(run.state))) {
+      throw new Error("Finish Claude Code work on this computer before updating.")
+    }
+    return this.agentSetup.manageClaude(action)
   }
   async manageAntigravity(action: unknown, checkUpdate: boolean) {
     if (action !== "status" && action !== "install") throw new Error("Select a supported Antigravity update action.")
@@ -606,14 +630,48 @@ export class Runtime {
     } finally { await agent.rpc.close() }
     return true
   }
+  private async claudeLogin(account: AcpAccount) {
+    const cli = await claudeCli()
+    if (!cli) throw new Error("Install Claude Code on this computer and sign in with claude")
+    return claudeCliLogin(cli, acpEnvironment(account))
+  }
+  private async claudeAdapter(account: AcpAccount) {
+    try { return acpBinary({ ...account, binary: await this.agentSetup.claudeBinary(account) }) } catch { return undefined }
+  }
+  /** Registers the computer's signed-in Claude Code login. The CLI answers locally, without the adapter. */
+  private async detectClaude() {
+    if (this.accounts(true).some(account => account.providerKind === "claude" && account.source === "detected")) return
+    let home: string
+    try { home = realpathSync(resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"))) } catch { return }
+    const native: AcpAccount = { id: "", name: "Local Claude Code", providerKind: "claude", source: "detected", home }
+    try {
+      if (!statSync(home).isDirectory() || !(await this.claudeLogin(native)).authenticated) return
+    } catch { return }
+    if (this.accounts(true).some(account => account.providerKind === "claude" && account.source === "detected")) return
+    const id = randomUUID()
+    this.store.db.exec("BEGIN IMMEDIATE")
+    try {
+      this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, native.name)
+      this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
+      this.agentSetup.add(id, "claude", undefined)
+      this.store.db.exec("COMMIT")
+    } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+  }
   private async acpModels(account: AcpAccount): Promise<Catalog["models"]> {
     try {
+      if (account.providerKind === "claude") {
+        const login = await this.claudeLogin(account)
+        if (!login.authenticated) { account.authRequired = true; return [] }
+        account.usageAccountKey = login.accountKey
+        account.identity = login.identity
+        if (!await this.claudeAdapter(account)) { account.error = "Install the Claude Code ACP adapter in Settings → Updates to run Claude Code here."; return [] }
+      }
       const { binary, env, cwd } = await this.agentSetup.prepare(account)
       const agent = new AcpAgent(account, binary, cwd, env, () => {})
       try {
         await agent.open(cwd, [], undefined, this.agentSetup.authMethod(account))
         account.capabilities = agent.capabilities
-        account.identity = "Signed in"
+        account.identity ??= "Signed in"
         return agent.models.map(model => ({ ...model, id: `${account.id}/${model.id}`, provider: account.name, providerKind: account.providerKind, capabilities: agent.capabilities }))
       } finally { await agent.rpc.close() }
     } catch (error) {
@@ -632,6 +690,7 @@ export class Runtime {
       try { acpBinary(cursor); installed = true } catch { /* Cursor is optional. */ }
       if (installed) await this.addAccount(cursor.name, cursor.providerKind)
     }
+    await this.detectClaude()
     const accounts = this.accounts()
     const models = (await Promise.all(accounts.map(account => isAcp(account) ? this.acpModels(account) : this.accountModels(account)))).flat()
     const enabled = new Set(this.accounts().map(a => a.id))
@@ -1200,20 +1259,21 @@ export class Runtime {
       if (message.id !== undefined) agent.rpc.reject(message.id)
       return
     }
-    const cursor = run.turn.providerKind === "cursor"
+    const kind = isAcpKind(run.turn.providerKind) ? run.turn.providerKind : "cursor"
+    const cursor = kind === "cursor"
     if (message.id !== undefined) {
       if (this.stoppingAcp.has(run.id)) { agent.rpc.reject(message.id); return }
-      const pending = acpApproval(message, cursor)
+      const pending = acpApproval(message, kind)
       if (!pending) { agent.rpc.reject(message.id); return }
       if ([...this.approvals.values()].some(approval => approval.runId === run.id && approval.rpcId === message.id)) return
-      if (message.method === cursorPlanRequest) {
+      if (message.method === cursorPlanRequest || (kind === "claude" && claudePlan(record(message.params)))) {
         run.items.push({ id: randomUUID(), type: "plan", text: pending.details })
         run.turn.parts = itemParts(run.items)
       }
       const { respond, ...details } = pending
       const approval: PendingApproval = { ...details, acp: respond, id: randomUUID(), rpcId: message.id, accountId: run.accountId,
         runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName,
-        providerKind: cursor ? "cursor" : "antigravity" }
+        providerKind: kind }
       this.approvals.set(approval.id, approval)
       recordApprovalActivity(run, approval, "requested")
       this.persist(run, { approval: approval.id })
@@ -1221,7 +1281,7 @@ export class Runtime {
     }
     const item = cursor && message.method === "cursor/update_todos"
       ? cursorTodos(record(message.params), run.items.find(item => item.id === "cursor-todos"))
-      : acpItem(message, run.items, cursor)
+      : acpItem(message, run.items, kind)
     if (item) {
       item.id ||= randomUUID()
       const index = run.items.findIndex(previous => previous.id === item.id)
@@ -1435,7 +1495,7 @@ export class Runtime {
     }
     if (!run || run.state !== "running" || run.stopRequested) throw new Error("This turn is not accepting live follow-ups")
     const providerSteer = this.adapter(run.turn.providerKind).steer
-    if (!providerSteer && run.turn.providerKind !== "antigravity") throw new Error("This turn is not accepting live follow-ups")
+    if (!providerSteer && !isAcpKind(run.turn.providerKind)) throw new Error("This turn is not accepting live follow-ups")
     if (providerSteer && (!run.nativeTurnId || (run.goalStatus && !run.goalTurnActive))) throw new Error("This turn is not accepting live follow-ups")
     if (run.turn.steers?.some(steer => steer.state === "sending")) throw new Error("Wait for the previous live follow-up")
     const agent = this.acpRuns.get(run.id)
