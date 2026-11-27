@@ -31,7 +31,7 @@ const remoteActions = [
 
 type GitForm = { kind: "commit" } | { kind: "rename" | "delete"; name: string }
 
-export function GitMenu({ trees, checkoutInUse }: { trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean }) {
+export function GitMenu({ trees, checkoutInUse, side = "top" }: { side?: "top" | "bottom"; trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean }) {
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
@@ -46,7 +46,7 @@ export function GitMenu({ trees, checkoutInUse }: { trees: WorkingTree[]; checko
   const searchInput = useRef<HTMLInputElement>(null)
   const formId = useId()
   const { data, revision, busy } = selected ?? {}
-  const branches = useProjectRead<GitBranches>("project_branches", directory, "", undefined, revision, selected?.access)
+  const branches = useProjectRead<GitBranches>("project_branches", open ? directory : undefined, "", undefined, revision, selected?.access)
   const prs = useProjectRead<string>("project_branch_prs", branches.data?.has_remote ? directory : undefined, "", undefined, revision, selected?.access)
   const states = useMemo(() => {
     const result = new Map<string, keyof typeof prIcons>()
@@ -139,7 +139,7 @@ export function GitMenu({ trees, checkoutInUse }: { trees: WorkingTree[]; checko
       </Button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content side="top" align="start" sideOffset={5} className="z-50 max-h-(--radix-popover-content-available-height) w-[min(328px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl border bg-popover p-[5px] text-popover-foreground shadow-[0_6px_24px_rgb(0_0_0/.14)] outline-none" data-slot="git-menu" aria-label="Git"
+      <Popover.Content side={side} align="start" sideOffset={5} className="z-50 max-h-(--radix-popover-content-available-height) w-[min(328px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl border bg-popover p-[5px] text-popover-foreground shadow-[0_6px_24px_rgb(0_0_0/.14)] outline-none" data-slot="git-menu" aria-label="Git"
         onEscapeKeyDown={(event) => {
           if (!form) return
           event.preventDefault()

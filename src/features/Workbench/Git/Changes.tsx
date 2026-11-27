@@ -1,3 +1,4 @@
+import { DiffCounts } from "./DiffCounts"
 import { Add01Icon, ArrowRight01Icon, ArrowUpRight01Icon, MinusSignIcon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react"
 import { useWorkbenchViewState } from "../useWorkbenchViewState"
@@ -13,7 +14,6 @@ import type { Change } from "@/shared/runner"
 import { FileDiff } from "../Files/FileDiff"
 import type { ChangeStage, FileRevision } from "../Files/FileDiff"
 import { FileTypeIcon, fileName } from "../Files/FileTypeIcon"
-import { workingTreeTotals, workingTreeChangeCount } from "./projectGit"
 import type { Counts, GitChange, GitChanges, IndexAction, WorkingTree } from "./projectGit"
 import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "../Files/ProjectSearch"
 
@@ -21,7 +21,7 @@ type ChangedFile = { path: string; revision: FileRevision; counts: Counts | null
 
 const stages = [{ stage: "staged", label: "Staged" }, { stage: "unstaged", label: "Unstaged" }] as const
 
-function changedFiles(change: GitChange): ChangedFile[] {
+export function changedFiles(change: GitChange): ChangedFile[] {
   const { path, index, worktree } = change
   const conflicted = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"].includes(index + worktree)
   return stages.flatMap(({ stage }) => {
@@ -63,14 +63,6 @@ function moveIndexEntry(entries: ChangedFile[], { kind, path }: IndexAction): Ch
   })
 }
 
-export function DiffCounts({ additions, deletions, label, compact }: Counts & { label?: string; compact?: boolean }) {
-  if (additions == null || deletions == null || !Number.isFinite(additions) || !Number.isFinite(deletions) || (compact && !additions && !deletions)) return null
-  return <span className="inline-flex shrink-0 gap-[5px] font-mono text-[length:11px]/[1.4] font-semibold tabular-nums" role="group" aria-label={(label ? label + ": " : "") + additions + " additions, " + deletions + " deletions"}>
-    {(!compact || additions > 0) && <span className="text-(--diff-additions)" aria-hidden="true">+{additions.toLocaleString()}</span>}
-    {(!compact || deletions > 0) && <span className="text-(--diff-deletions)" aria-hidden="true">−{deletions.toLocaleString()}</span>}
-  </span>
-}
-
 function ExpandedDiff({ id, directory, entry, refreshKey }: {
   id: string; directory: string; entry: ChangedFile; refreshKey: number
 }) {
@@ -81,7 +73,7 @@ function ExpandedDiff({ id, directory, entry, refreshKey }: {
     initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }}
     exit={{ height: 0, opacity: 0 }} transition={transition}>
     <div className="min-h-0 overflow-auto overscroll-contain border-t border-border/30 pb-1" role="region" aria-label={"Diff for " + entry.path}>
-      <FileDiff key={refreshKey} directory={directory} path={entry.path} revision={entry.revision} />
+      <FileDiff wrap key={refreshKey} directory={directory} path={entry.path} revision={entry.revision} />
     </div>
   </motion.div>
 }
@@ -132,38 +124,27 @@ function entryKey(entry: ChangedFile) {
   return entry.revision.stage + ":" + entry.path
 }
 
-export function Changes({ viewKey, reported, openFile, trees }: {
+export function Changes({ viewKey, reported, openFile, trees, stageFilter }: {
+  stageFilter?: ChangeStage
   viewKey: string
   reported: Change[]
   openFile: (path: string, revision: FileRevision, root: FileRoot) => void
   trees: WorkingTree[]
 }) {
   const [query, setQuery] = useWorkbenchViewState(viewKey + ":changes-query", "")
-  const fileCount = trees.reduce((sum, tree, index) => sum + workingTreeChangeCount(tree.data, index === 0 ? reported : []), 0)
-  const counts = trees.map((tree, index) => tree.data?.repository ? workingTreeTotals(tree.data) :
-    index === 0 && reported.length ? reported.reduce((sum, file) => ({
-      additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions,
-    }), { additions: 0, deletions: 0 }) : undefined)
-  const totals = counts.reduce<{ additions: number; deletions: number }>((sum, count) => ({
-    additions: sum.additions + (count?.additions ?? 0), deletions: sum.deletions + (count?.deletions ?? 0),
-  }), { additions: 0, deletions: 0 })
   return <div className="flex min-h-0 flex-[1_1_auto] flex-col">
     <div className="shrink-0 pb-[7px]">
-      <div className="flex min-h-[38px] items-center gap-[7px] px-3 text-[12px] text-muted-foreground flex-wrap py-1">
-        <div className="flex flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5 font-medium text-foreground">
-          <span>{fileCount} changed {fileCount === 1 ? "file" : "files"}</span>
-          {fileCount > 0 && counts.some(Boolean) && <DiffCounts {...totals} label="Line totals" />}
-        </div>
+      <div className="flex min-h-[38px] items-center gap-1 pe-3 py-1 [&>div]:min-w-0 [&>div]:flex-1">
+        <ProjectSearchInput target="changed files" query={query} setQuery={setQuery} />
         <IconButton label="Refresh changes" title="Refresh changes" onClick={() => trees.forEach(tree => tree.refresh())} size="icon-xs"
           className="focus-visible:ring-2 focus-visible:ring-ring"><Icon icon={ReloadIcon} size={14} /></IconButton>
       </div>
-      <ProjectSearchInput target="changed files" query={query} setQuery={setQuery} />
     </div>
     <ScrollEdges sidebar fill label="Changed files">
       {trees.map((tree, index) => <WorkspaceAccessContext.Provider key={fileRootKey(tree.root)} value={tree.access}>
         <section aria-label={tree.root.directory}>
           {trees.length > 1 && <h3 className="px-3 pt-3 text-xs font-medium" title={tree.root.directory}>{projectName(tree.root.directory)}</h3>}
-          <CheckoutChanges workingTree={tree} viewKey={viewKey + fileRootKey(tree.root)} query={query}
+          <CheckoutChanges stageFilter={stageFilter} workingTree={tree} viewKey={viewKey + fileRootKey(tree.root)} query={query}
             reported={index === 0 ? reported : []} openFile={(path, revision) => openFile(path, revision, tree.root)} />
         </section>
       </WorkspaceAccessContext.Provider>)}
@@ -171,7 +152,8 @@ export function Changes({ viewKey, reported, openFile, trees }: {
   </div>
 }
 
-function CheckoutChanges({ workingTree, viewKey, reported, query, openFile }: {
+function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stageFilter }: {
+  stageFilter?: ChangeStage
   workingTree: WorkingTree; viewKey: string; reported: Change[]; query: string
   openFile: (path: string, revision: FileRevision) => void
 }) {
@@ -185,7 +167,7 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile }: {
     path: file.file, revision: { stage: "unstaged", reportedPatch: file.patch }, counts: file,
     deleted: file.status === "deleted", canOpen: file.status !== "deleted",
   })) : (data?.entries ?? []).flatMap(changedFiles), [data?.entries, reported, useReported])
-  const entries = staging.reduce(moveIndexEntry, savedEntries)
+  const entries = staging.reduce(moveIndexEntry, savedEntries).filter(entry => !stageFilter || entry.revision.stage === stageFilter)
   const paths = useMemo(() => [...new Set(savedEntries.filter((entry) => !entry.deleted).map((entry) => entry.path))], [savedEntries])
   const { term, scope } = parseProjectSearch(query)
   const nameTerm = term.toLowerCase()
@@ -241,7 +223,7 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile }: {
         : search.pending ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Searching changed files…</p>
         : term && entries.length > 0 ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive grid flex-1 place-content-center text-center" role="status">No matching changed files.</p>
         : !data ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Checking Git changes…</p>
-        : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive grid flex-1 place-content-center text-center">{data.repository ? "No uncommitted changes." : "This project isn’t a Git repository."}</p>}
+        : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive grid flex-1 place-content-center text-center">{data.repository ? `No ${stageFilter ?? "uncommitted"} changes.` : "This project isn’t a Git repository."}</p>}
       {data?.truncated && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Showing the first {data.entries.length} changed files.</p>}
       {search.data?.limited && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Content search was limited by file size.</p>}
   </>

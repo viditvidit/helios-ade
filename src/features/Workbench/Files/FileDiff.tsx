@@ -8,14 +8,14 @@ import { fileType } from "./FileTypeIcon"
 const HighlightedCodeLines = lazy(() => import("./FileSource").then(module => ({ default: module.HighlightedCodeLines })))
 
 export type ChangeStage = "staged" | "unstaged"
-export type FileRevision = { stage: ChangeStage; previousPath?: string; untracked?: boolean; reportedPatch?: string }
+export type FileRevision = { commit?: string; stage: ChangeStage; previousPath?: string; untracked?: boolean; reportedPatch?: string }
 type GitDiff = { patch: string; preview: TextPreview | null; truncated: boolean }
 type DiffView = { lines: CodeLine[]; text: string; label: string; notice?: string; empty?: string }
 
 export function useFileDiff(directory: string, path: string, revision?: FileRevision, fullContext = false, source?: TextPreview, refreshKey?: number) {
   const reported = revision?.reportedPatch
   const { data, error, refresh } = useProjectRead<GitDiff>("project_diff", revision && reported === undefined ? directory : undefined, path, {
-    staged: revision?.stage === "staged", untracked: revision?.untracked ?? false, previousPath: revision?.previousPath, fullContext,
+    commit: revision?.commit, staged: revision?.stage === "staged", untracked: revision?.untracked ?? false, previousPath: revision?.previousPath, fullContext,
   }, refreshKey)
   const view = useMemo<DiffView | undefined>(() => {
     if (!data && reported === undefined) return undefined
@@ -28,7 +28,7 @@ export function useFileDiff(directory: string, path: string, revision?: FileRevi
     const rendered = fullContext ? raw : raw.slice(0, 800)
     const lines: CodeLine[] = untracked || plain
       ? rendered.map((text, index) => ({ text: untracked ? "+" + text : text, number: index + 1, kind: untracked ? "insert" : undefined }))
-      : parsePatch(rendered, fullContext)
+      : parsePatch(rendered, fullContext, reported !== undefined || Boolean(revision?.commit))
     return {
       lines,
       text: lines.map((line) => line.text).join("\n"),
@@ -37,12 +37,12 @@ export function useFileDiff(directory: string, path: string, revision?: FileRevi
         : raw.length > rendered.length ? "Showing the first 800 lines." : undefined,
       empty: untracked || plain ? "Empty file." : "No text diff available.",
     }
-  }, [data, reported, source, fullContext])
+  }, [data, reported, source, fullContext, revision?.commit])
   return { view, error, refresh }
 }
 
-export function FileDiff({ directory, path, revision }: { directory: string; path: string; revision: FileRevision }) {
-  return <DiffSource {...useFileDiff(directory, path, revision)} grammar={fileType(path).grammar} />
+export function FileDiff({ directory, path, revision, wrap = false }: { directory: string; path: string; revision: FileRevision; wrap?: boolean }) {
+  return <DiffSource {...useFileDiff(directory, path, revision)} grammar={fileType(path).grammar} wrap={wrap} />
 }
 
 export function DiffSource({ view, error, wrap = false, match, grammar, viewer }: {
@@ -61,21 +61,28 @@ export function DiffSource({ view, error, wrap = false, match, grammar, viewer }
   </>
 }
 
-function parsePatch(lines: string[], fullContext: boolean): CodeLine[] {
-  let before = 0
+function parsePatch(lines: string[], fullContext: boolean, recorded: boolean): CodeLine[] {
+  let before = 1
   let after = 0
   let inHunk = false
 
   return lines.flatMap((text): CodeLine[] => {
-    const range = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text)
+    const range = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,\d+)? @@/.exec(text)
     if (range) {
       inHunk = true
-      before = Number(range[1])
-      after = Number(range[2])
+      const previousEnd = before
+      // A zero-length old range starts just after the line named in the header.
+      before = Number(range[1]) + (range[2] === "0" ? 1 : 0)
+      after = Number(range[3])
+      if (recorded && !fullContext) {
+        const skipped = before - previousEnd
+        return skipped > 0 ? [{ text: `${skipped} unmodified ${skipped === 1 ? "line" : "lines"}`, kind: "gap" }] : []
+      }
       return fullContext ? [] : [{ text, kind: "hunk" }]
     }
     if (text.startsWith("diff --git ")) {
       inHunk = false
+      before = 1
       return []
     }
     if (!inHunk) return /^(index |--- |\+\+\+ )/.test(text) ? [] : [{ text, kind: "meta" }]

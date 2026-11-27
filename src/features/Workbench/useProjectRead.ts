@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 export type TextPreview = { text: string | null; truncated: boolean }
 type ReadResult<T> = { key: string; revision?: number } & ({ data: T } | { error: string })
-type ReadOptions = { staged?: boolean; untracked?: boolean; previousPath?: string; fullContext?: boolean }
+type ReadOptions = { commit?: string; staged?: boolean; untracked?: boolean; previousPath?: string; fullContext?: boolean }
 
 // Only file previews survive tab and chat unmounts. The native read caps each at 128 KB.
 const previews = new Map<string, { invoke: WorkspaceAccess["invoke"]; data?: unknown }>()
