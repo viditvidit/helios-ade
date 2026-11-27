@@ -4,6 +4,7 @@ const origins: Record<ProviderKind, string[]> = {
   codex: ["https://auth.openai.com"],
   cursor: ["https://cursor.com", "https://www.cursor.com", "https://cursor.sh"],
   antigravity: ["https://accounts.google.com"],
+  claude: [],
 }
 
 export function loginCallback(kind: ProviderKind, login: AgentLogin) {

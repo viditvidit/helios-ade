@@ -1,3 +1,4 @@
+import { OpenUpdates } from "@/features/Settings"
 import { useId, useState } from "react"
 import type { ReactNode } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
@@ -32,11 +33,13 @@ export function ConnectionCard({ account, busy, active, signingIn, rename, signI
         </div>
         <p className={`mt-1 wrap-anywhere text-sm ${!account.identity && account.error ? "text-destructive" : "text-muted-foreground"}`}>{account.identity ?? account.error ?? (account.authRequired ? "Sign in to this account" : "Checking account") }</p>
         {account.identity && account.error && <p role="alert" className="mt-1 wrap-anywhere text-sm text-destructive">{account.error}</p>}
-        <p className="mt-1 text-xs text-muted-foreground">{account.plan && <span>Plan: <span className="capitalize">{account.plan}</span> · </span>}{account.hostName ? `${account.hostName} · ` : "This computer · "}{account.providerKind === "cursor" ? "Cursor CLI" : account.providerKind === "antigravity" ? "Antigravity CLI" : account.source === "detected" ? "Uses your existing Codex login." : "Separate Codex account."}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{account.plan && <span>Plan: <span className="capitalize">{account.plan}</span> · </span>}{account.hostName ? `${account.hostName} · ` : "This computer · "}{account.providerKind === "cursor" ? "Cursor CLI" : account.providerKind === "antigravity" ? "Antigravity CLI" : account.providerKind === "claude" ? "Uses your existing Claude Code login." : account.source === "detected" ? "Uses your existing Codex login." : "Separate Codex account."}</p>
       </div>
     </summary>
       <div className="mt-3 flex flex-wrap gap-2">
-        {account.authRequired && !account.error && !(account.providerKind === "antigravity" && account.source === "detected") && <>
+        {account.authRequired && account.providerKind === "claude" && <p className="w-full text-sm text-muted-foreground">Run <code>claude</code> in a terminal on this computer and sign in. Helios picks up the login on the next check.</p>}
+        {account.providerKind === "claude" && account.error && <OpenUpdates />}
+        {account.authRequired && !account.error && account.providerKind !== "claude" && !(account.providerKind === "antigravity" && account.source === "detected") && <>
           <Button size="sm" variant="outline" disabled={busy || signingIn || active} onClick={signIn}>Sign in</Button>
           {deviceSignIn && <Button size="sm" variant="ghost" disabled={busy || signingIn || active} onClick={deviceSignIn}>Use device code</Button>}
         </>}

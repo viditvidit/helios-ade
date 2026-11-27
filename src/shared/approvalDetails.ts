@@ -1,3 +1,4 @@
+import { isAcpKind } from "./runtime.ts"
 import type { Approval } from "./runtime.js"
 
 function record(value: unknown): Record<string, unknown> {
@@ -13,7 +14,7 @@ export function approvalFields(details: string) {
 
 export function isAcpPermission(approval: Approval) {
   return approval.method === "session/request_permission" &&
-    (approval.providerKind === "cursor" || approval.providerKind === "antigravity")
+    isAcpKind(approval.providerKind)
 }
 
 export function acpPermissionSummary(approval: Approval, fields: Record<string, unknown>) {
