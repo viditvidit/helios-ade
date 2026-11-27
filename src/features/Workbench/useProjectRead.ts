@@ -6,7 +6,9 @@ export type TextPreview = { text: string | null; truncated: boolean }
 type ReadResult<T> = { key: string; revision?: number } & ({ data: T } | { error: string })
 type ReadOptions = { branch?: string; commit?: string; staged?: boolean; untracked?: boolean; previousPath?: string; fullContext?: boolean }
 
-// Only file previews survive tab and chat unmounts. The native read caps each at 128 KB.
+// File previews and branch lists survive tab and chat unmounts, so reopening shows the last result while the read refreshes.
+// The native file read caps each preview at 128 KB.
+const kept = new Set(["project_file", "project_branches", "project_branch_prs"])
 const previews = new Map<string, { invoke: WorkspaceAccess["invoke"]; data?: unknown }>()
 
 export function useProjectRead<T>(command: string, directory: string | undefined, path = "", options?: ReadOptions, refreshKey?: number, access?: WorkspaceAccess) {
@@ -21,21 +23,22 @@ export function useProjectRead<T>(command: string, directory: string | undefined
   }, [])
   const [result, setResult] = useState<ReadResult<T>>()
   const key = JSON.stringify({ directory, path, scope, ...options })
-  const preview = command === "project_file" && directory ? previews.get(key) : undefined
+  const keptKey = `${command}\0${key}`
+  const preview = kept.has(command) && directory ? previews.get(keptKey) : undefined
   const current = result?.key === key ? result : preview?.invoke === invoke && preview.data !== undefined ? { key, data: preview.data as T } : undefined
 
   useEffect(() => {
     if (!directory) return
     let cancelled = false
     const read = invoke<T>(command, JSON.parse(key))
-    if (command === "project_file") {
-      const existing = previews.get(key)
+    if (kept.has(command)) {
+      const existing = previews.get(keptKey)
       const entry = { invoke, data: existing?.invoke === invoke ? existing.data : undefined }
-      previews.delete(key)
+      previews.delete(keptKey)
       if (previews.size >= 64) previews.delete(previews.keys().next().value!)
-      previews.set(key, entry)
+      previews.set(keptKey, entry)
       void read.then(data => { entry.data = data }, () => {
-        if (previews.get(key) === entry) previews.delete(key)
+        if (previews.get(keptKey) === entry) previews.delete(keptKey)
       })
     }
     read

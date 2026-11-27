@@ -7,7 +7,7 @@ import { invoke as nativeInvoke } from "@tauri-apps/api/core"
 import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
 import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView } from "@/shared/runtime"
-import { activeRun, CATALOG_VERSION } from "@/shared/runtime"
+import { activeRun, CATALOG_VERSION, turnPermission } from "@/shared/runtime"
 import { modelTurnSettings, type Model, type WorkspaceRunner } from "@/shared/runner"
 import { desktopStartedAt, desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
 import type { HubSnapshot, ProjectFolderListing, SavedProject } from "@/shared/hub"
@@ -364,7 +364,8 @@ export class HubClient implements WorkspaceRunner {
     if (!modelId || !request.turnId) throw new Error("Connect a coding agent in Settings → Agent, or select an authenticated account and model")
     const model = this.models.find(model => model.id === modelId)
     const { reasoningEffort, serviceTier } = modelTurnSettings(model, request)
-    const input = { id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission: request.permission, attachments: request.attachments }
+    const permission = request.mode === "build" && !request.operation ? turnPermission(model, request.permission) : undefined
+    const input = { id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission, attachments: request.attachments }
     await this.api("/runs", input)
     void this.refreshRuntime()
     return new Promise<void>((resolve, reject) => {

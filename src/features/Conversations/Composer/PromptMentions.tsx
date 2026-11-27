@@ -99,14 +99,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       token: (command.native ? "/$" : "/") + command.name, select: command.select,
       selectInline: commandSlash ? undefined : command.selectInline,
     })) : []),
-    ...(mention && !query && !within && listChats().size ? [{
-      label: "Chats", path: "", detail: "Search across projects", icon: <Icon icon={BubbleChatIcon} size={14} />, token: "@chat:",
-    }] : []),
     ...fileOptions.filter(option => option.change),
-    ...matchingChats.map(chat => ({
-      label: chat.title, path: "", detail: chat.detail, title: chat.detail,
-      icon: <Icon icon={BubbleChatIcon} size={14} />, token: `@chat:{${chat.id}}`,
-    })),
     ...matchingDevices.map(device => ({
       label: device.name, path: "", detail: device.available && device.directory ? "Computer" : "Computer · unavailable",
       icon: <DeviceIcon computerId={device.id} size={14} />, token: "@device:" + device.id,
@@ -119,6 +112,13 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
           path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name }
       }) : []),
     ...fileOptions.filter(option => !option.change),
+    ...(mention && !query && !within && listChats().size ? [{
+      label: "Chats", path: "", detail: "Search across projects", icon: <Icon icon={BubbleChatIcon} size={14} />, token: "@chat:",
+    }] : []),
+    ...matchingChats.map(chat => ({
+      label: chat.title, path: "", detail: chat.detail, title: chat.detail,
+      icon: <Icon icon={BubbleChatIcon} size={14} />, token: `@chat:{${chat.id}}`,
+    })),
   ]
   const index = options.length ? Math.max(0, options.findIndex(option => option.token === active)) : -1
 

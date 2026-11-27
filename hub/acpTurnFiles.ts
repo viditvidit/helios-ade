@@ -74,6 +74,6 @@ export async function captureAcpTurnFiles(directory: string, before: Snapshot, s
       }
       files.push({ path, additions, deletions, patch: savePatch(Buffer.from(formatPatch(diff, OMIT_HEADERS))) })
     }
-    return files.length ? files : undefined
+    return files
   } catch { /* Provider edit receipts still cover reported changes. */ }
 }

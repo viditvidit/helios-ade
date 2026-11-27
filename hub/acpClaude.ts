@@ -91,7 +91,7 @@ export async function claudeCliLogin(binary: string, env: NodeJS.ProcessEnv): Pr
 
 /**
  * Parses the limits section of the adapter's local `/usage` reply, for example
- * `**5-hour limit** — **37%** · Resets Nov 27, 3:00 PM PST`. The format belongs to the pinned adapter release.
+ * `**5-hour limit** — **10%** · Resets Nov 27 at 9:10 PM GMT+5:30`. The format belongs to the pinned adapter release.
  */
 export function claudeUsageLimits(markdown: string, now = Date.now()): UsageLimit[] {
   const limits = markdown.split("### This session")[0].split("### Limits")[1]
@@ -102,11 +102,32 @@ export function claudeUsageLimits(markdown: string, now = Date.now()): UsageLimi
   })
 }
 
+const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+/**
+ * Reads the adapter's reset text, for example `Nov 27 at 9:10 PM GMT+5:30`, `Nov 27, 3:00 PM PST` or just `9:10 PM IST`.
+ * The adapter prints the clock in the zone of the machine that ran it, so an unrecognized zone name reads as local time.
+ */
 function resetTime(text: string, now: number) {
-  const [date, time] = text.split(", ")
-  const year = new Date(now).getFullYear()
-  for (const candidate of [year, year + 1]) {
-    const value = Date.parse(`${date} ${candidate} ${time ?? ""}`)
-    if (Number.isFinite(value) && value >= now - 86_400_000) return value
+  const match = /^(?:([A-Za-z]{3})[A-Za-z]*\.? (\d{1,2})(?:,| at)?\s+)?(\d{1,2})(?::(\d{2}))?\s*([AP]M)\s*(.*)$/i.exec(text.trim())
+  if (!match) return
+  const [, monthName, dayText, hourText, minuteText, meridiem, zone] = match
+  const hour = Number(hourText) % 12 + (meridiem.toUpperCase() === "PM" ? 12 : 0), minute = Number(minuteText ?? 0)
+  const offset = /^(?:GMT|UTC)(?:([+-])(\d{1,2})(?::?(\d{2}))?)?$/i.exec(zone.trim())
+  const minutes = offset ? (offset[1] === "-" ? -1 : 1) * (Number(offset[2] ?? 0) * 60 + Number(offset[3] ?? 0)) : undefined
+  const at = (year: number, month: number, day: number) => {
+    if (minutes !== undefined) return Date.UTC(year, month, day, hour, minute) - minutes * 60_000
+    const named = zone.trim() && Date.parse(`${months[month]} ${day} ${year} ${hour}:${minute} ${zone.trim()}`)
+    return Number.isFinite(named) && named ? named : new Date(year, month, day, hour, minute).getTime()
   }
+  if (monthName) {
+    const month = months.indexOf(monthName.toLowerCase())
+    if (month < 0) return
+    const year = new Date(now).getFullYear()
+    return [year, year + 1].map(candidate => at(candidate, month, Number(dayText))).find(value => value >= now - 86_400_000)
+  }
+  // Without a date the reset is the next time the clock shows this hour.
+  const today = new Date(minutes === undefined ? now : now + minutes * 60_000)
+  const [year, month, day] = minutes === undefined ? [today.getFullYear(), today.getMonth(), today.getDate()] : [today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()]
+  return [0, 1].map(offsetDays => at(year, month, day + offsetDays)).find(value => value >= now - 60_000)
 }

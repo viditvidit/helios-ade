@@ -85,19 +85,28 @@ export class Acp {
   notify(method: string, params: object) { this.write({ method, params }) }
   reply(id: AcpId, result: unknown) { this.write({ id, result }) }
   reject(id: AcpId) { this.write({ id, error: { code: -32601, message: "Unsupported ACP client request" } }) }
-  private signal(signal: NodeJS.Signals) {
+  private signal(signal: NodeJS.Signals | 0) {
     const pid = this.pid
-    if (!pid) return
-    try { if (process.platform === "win32") this.child.kill(signal); else process.kill(-pid, signal) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error }
+    if (!pid) return false
+    try { return process.platform === "win32" ? this.child.kill(signal) : process.kill(-pid, signal) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return false
+      throw error
+    }
   }
-  close() {
+  close(graceful = false) {
     if (this.closing) return this.closing
-    this.signal("SIGTERM")
-    const timer = setTimeout(() => this.signal("SIGKILL"), 3000)
-    this.closing = this.exited.finally(() => {
-      clearTimeout(timer)
-      if (process.platform !== "win32") this.signal("SIGKILL")
+    this.closing = new Promise<void>((resolve, reject) => {
+      if (graceful) this.child.stdin.end()
+      else this.signal("SIGTERM")
+      const timer = setTimeout(() => {
+        try { this.signal("SIGKILL") } catch (error) { reject(error) }
+      }, 3000)
+      void this.exited.then(() => {
+        clearTimeout(timer)
+        // The agent can exit before a helper in its detached process group.
+        if (process.platform !== "win32" && this.signal(0)) this.signal("SIGKILL")
+      }).then(resolve, reject)
     })
     return this.closing
   }

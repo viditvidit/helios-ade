@@ -30,7 +30,7 @@ export function RecordedDiff({ file, readPatch, wrap, order }: { wrap: boolean; 
   if (error) return <p className="wrap-anywhere px-3 py-2 text-xs text-destructive" role="alert">{error} <Button size="xs" variant="ghost" onClick={() => setAttempt(a => a + 1)}>Retry</Button></p>
   if (hash && readPatch && patch === undefined) return <p className="px-3 py-2 text-xs text-muted-foreground" role="status">Loading diff…</p>
   const patches = patch === undefined ? file.patches : [patch]
-  if (!patches?.length) return <p className="px-3 py-2 text-xs text-muted-foreground">{file.patch ? "Connect to the hub to load this recorded diff." : "No text diff was recorded for this file."}</p>
+  if (!patches?.length) return <p className="px-3 py-2 text-xs text-muted-foreground">{file.patch ? "Connect to the hub to load this recorded diff." : "This file was edited, but the agent did not report its text diff."}</p>
   return <div className="min-w-0 bg-background">
     {patches.map((text, i) => <div key={i}>
       {patches.length > 1 && <p className="px-3 py-1 text-xs text-muted-foreground">Edit {i + 1} of {patches.length}</p>}

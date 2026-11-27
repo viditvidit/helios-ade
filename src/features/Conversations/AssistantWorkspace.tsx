@@ -3,7 +3,8 @@ import { ChatPreviewLinks, PreviewLinks } from "@/shared/previewLinks"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
-import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, sameAgentSettings, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
+import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, sameAgentSettings, turnPermission, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
+import { isSupervisedMode, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
@@ -26,10 +27,11 @@ import { Message, MessageContent } from "@/components/ui/message"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group"
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem } from "@/components/ui/select"
+import { ComposerSelectTrigger, permissions } from "./Composer/ComposerSelectTrigger"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import { modelTurnSettings, type CodexPermission, type Mode, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
+import { modelTurnSettings, type ChatPermission, type Mode, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
 import { pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
@@ -116,11 +118,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   function chooseModel(modelId: string) {
     const target = accountOf(modelId)
     changeSettings({ modelId, ...(target !== account ?
-      { participantId: undefined, agentMode: undefined, permission: undefined, reasoningEffort: undefined, fast: undefined } : {}) })
+      { participantId: undefined, agentMode: undefined, reasoningEffort: undefined, fast: undefined } : {}) })
   }
-  const native = isAcpKind(selectedModel?.providerKind)
+  const providerKind = selectedModel?.providerKind
+  const native = isAcpKind(providerKind)
   const nativeModes = selectedModel?.capabilities?.modes ?? []
-  const agentMode = nativeModes.some(mode => mode.id === session.agentMode) ? session.agentMode : (selectedModel?.providerKind === "cursor" ? ["agent"] : ["default", "supervised"]).find(id => nativeModes.some(mode => mode.id === id))
+  const selectedNativeMode = nativeModes.some(mode => mode.id === session.agentMode) ? session.agentMode : undefined
+  const agentMode = native ? resolveAcpMode(providerKind, nativeModes, turnPermission(selectedModel, session.permission), selectedNativeMode) : undefined
   const delegationViews = runner?.delegations?.views() ?? []
   const childTask = delegationViews.find(task => task.child.id === session.id)
   const childTasks = delegationViews.filter(task => task.parentThreadId === session.id)
@@ -201,10 +205,12 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const availableCommands = native ? providerCommands.map(command => ({ ...command, native: true })) : providerCommands
   const menuCommands = sideCommand ? [sideCommand, ...availableCommands.filter(command => command.name.toLowerCase() !== "side")] : availableCommands
   const queued = session.queued
+  const readOnlyPlan = !native && session.mode === "plan"
+  const permission = turnPermission(commandModel, session.permission)
   const queueSettings: QueuedTurnSettings | undefined = commandModel && (commandComputer || !runner?.computerFor) && modelRunsOn(commandModel.id, currentComputerId) ? {
     computerId: currentComputerId, projectFolder: commandComputer?.projectFolder, modelId: commandModel.id,
-    mode: native ? "build" : session.mode, agentMode: native ? agentMode : undefined,
-    permission: native || session.mode === "plan" ? undefined : session.permission, ...modelTurnSettings(commandModel, session),
+    mode: native ? "build" : session.mode, agentMode: native ? selectedNativeMode : undefined,
+    permission: readOnlyPlan ? undefined : permission, ...modelTurnSettings(commandModel, session),
   } : undefined
   const followUp = prompt.trim()
   const activeModel = lastTurn?.modelId ? runner?.models?.find(model => model.id === lastTurn.modelId) : selectedModel
@@ -298,7 +304,6 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     } finally { setSendingFollowUp(false) }
   }
 
-  const composerSelectClass = "min-w-0 rounded-full border-transparent bg-transparent px-1.5 font-normal hover:enabled:bg-secondary data-[state=open]:enabled:bg-secondary disabled:bg-transparent disabled:text-muted-foreground"
   const composerPosition = empty ? "mx-auto w-full shrink-0" : [
     "mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] shrink-0 px-[max(8px,calc(var(--thread-gutter)-12px))] pt-1.5 pb-5 *:pointer-events-auto",
     "has-[>[data-floating-agent-requests]]:flex has-[>[data-floating-agent-requests]]:min-h-0 has-[>[data-floating-agent-requests]]:flex-[0_1_auto] has-[>[data-floating-agent-requests]]:flex-col",
@@ -354,7 +359,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         }} />
     </div>
     <div className="relative flex flex-col rounded-[18px] border border-border/30 bg-card shadow-[0_8px_24px_rgb(0_0_0/.15)]">
-      <form ref={form} aria-label="Prompt composer" onDragEnter={event => {
+      <form ref={form} className="@container/composer" aria-label="Prompt composer" onDragEnter={event => {
         if (!event.dataTransfer.types.includes("Files")) return
         event.preventDefault()
         dragDepth.current++
@@ -424,30 +429,35 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           <InputGroupButton type="button" className="shrink-0 rounded-full text-muted-foreground" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
             aria-label="Attach files" onClick={() => picker.current?.click()}><Icon icon={PlusSignIcon} /></InputGroupButton>
           {native ? nativeModes.length > 0 && <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={agentMode}
-            onValueChange={value => changeSettings({ mode: "build", agentMode: value })}>
-            <SelectTrigger size="sm" className={composerSelectClass} aria-label="Native mode and permissions"><SelectValue /></SelectTrigger>
+            onValueChange={value => changeSettings({ mode: "build", agentMode: value,
+              ...(isSupervisedMode(value) && { permission: "ask" }),
+              ...((value === "auto" || value === "acceptEdits") && { permission: "workspace-auto" }) })}>
+            <ComposerSelectTrigger name="Native agent mode" value={agentMode} label={nativeModes.find(mode => mode.id === agentMode)?.name ?? "Mode"} />
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup>
               {nativeModes.map(mode => <SelectItem key={mode.id} value={mode.id}>{mode.name}</SelectItem>)}
             </SelectGroup>
             </SelectContent>
           </Select> : <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={commandModel ? session.mode : ""} disabled={!commandModel} onValueChange={mode => changeSettings({ mode: mode as Mode, agentMode: undefined })}>
-            <SelectTrigger size="sm" className={composerSelectClass} aria-label="Agent mode"><SelectValue placeholder="Mode" /></SelectTrigger>
+            <ComposerSelectTrigger name="Agent mode" value={commandModel ? session.mode : undefined} label={commandModel ? session.mode === "plan" ? "Plan" : "Build" : "Mode"} />
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>}
-          {!native && <Select open={selector === "permission"} onOpenChange={toggleSelector("permission")} value={commandModel ? session.mode === "plan" ? "ask" : session.permission ?? "ask" : ""} disabled={session.mode === "plan" || !commandModel}
-            onValueChange={permission => changeSettings({ permission: permission as CodexPermission })}>
-            <SelectTrigger size="sm" className={composerSelectClass} aria-label="Codex permissions" aria-description={commandModel && session.mode === "plan" ? "Read-only Plan uses Ask permissions" : undefined}>
-              <SelectValue placeholder="Permissions" />
-            </SelectTrigger>
+          <Select open={selector === "permission"} onOpenChange={toggleSelector("permission")} value={commandModel ? readOnlyPlan ? "ask" : permission : ""} disabled={readOnlyPlan || !commandModel}
+            onValueChange={permission => changeSettings({ permission: permission as ChatPermission,
+              ...(native && providerKind !== "cursor" && agentMode !== "plan" && { agentMode: undefined }) })}>
+            <ComposerSelectTrigger name="Chat permissions" label="Permissions" permission={commandModel ? readOnlyPlan ? "ask" : permission : undefined}
+              description={readOnlyPlan ? "Read-only Plan uses Ask permissions" : undefined} />
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup>
-              <SelectItem value="ask" aria-description="Use workspace access and ask before going outside it">Ask</SelectItem>
-              {commandModel?.capabilities?.autoReview && <SelectItem value="auto-review" aria-description="Let Codex review escalation requests">Auto-review</SelectItem>}
-              <SelectItem value="auto" aria-description="Use workspace access without prompting for escalation">Auto (sandboxed)</SelectItem>
-              <SelectItem value="full" aria-description="Run without workspace or network sandboxing">Full access</SelectItem>
+              <SelectItem value="workspace-auto" aria-description="Use the workspace default for this chat">{permissions["workspace-auto"].label}</SelectItem>
+              <SelectItem value="ask" aria-description="Show approval requests from the agent">{permissions.ask.label}</SelectItem>
+              {!native && <>
+                {commandModel?.capabilities?.autoReview && <SelectItem value="auto-review" aria-description="Let Codex review escalation requests">{permissions["auto-review"].label}</SelectItem>}
+                <SelectItem value="auto" aria-description="Use workspace access without prompting for escalation">{permissions.auto.label}</SelectItem>
+                <SelectItem value="full" aria-description="Run without workspace or network sandboxing">{permissions.full.label}</SelectItem>
+              </>}
             </SelectGroup></SelectContent>
-          </Select>}
+          </Select>
           <span className="ms-auto" aria-hidden="true" />
-          <ModelPicker expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
+          <ModelPicker computerName={computer?.id !== "local" ? computer?.name : undefined} expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }} />
           {showPause ? <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" type="button"

@@ -4,7 +4,7 @@ import { realpath } from "node:fs/promises"
 import { readFileSync } from "node:fs"
 import type { Store } from "./store.ts"
 type Event = { sequence: number; type: "data" | "exit"; bytes?: number[]; replay?: boolean; code?: number | null }
-type Session = { owner: number; hostId: string; directory: string; process: ChildProcessWithoutNullStreams; events: Event[]; sequence: number; ended: boolean; commands: Set<string> }
+type Session = { owner: number; hostId: string; directory: string; process: ChildProcessWithoutNullStreams; events: Event[]; sequence: number; ended: boolean; commands: Set<string>; waiters: Set<() => void> }
 const validSize=(size?:{cols:number;rows:number})=>size&&[size.cols,size.rows].every(n=>Number.isInteger(n)&&n>0&&n<=500)
 export class HostTerminals {
   private sessions = new Map<string,Session>()
@@ -23,36 +23,31 @@ export class HostTerminals {
     this.store.db.prepare("INSERT INTO host_terminals VALUES (?,?,?,'active') ON CONFLICT(id) DO UPDATE SET host_id=excluded.host_id,directory=excluded.directory,state='active'").run(input.sessionId,location.hostId,location.directory)
     const command=['python3','-u','-c',['terminal_processes.py', 'remote_terminal.py'].map(file => readFileSync(new URL(file, import.meta.url), 'utf8')).join('\n'),args]
     const child=spawn(command[0],command.slice(1),{stdio:'pipe'})
-    const session:Session={owner:input.owner,hostId:location.hostId,directory:location.directory,process:child,events:[],sequence:0,ended:false,commands:new Set()};this.sessions.set(input.sessionId,session)
-    const event=(value:Omit<Event,'sequence'>)=>{session.events.push({...value,sequence:++session.sequence});while(session.events.reduce((n,e)=>n+(e.bytes?.length??0),0)>1024*1024)session.events.shift()}
+    const session:Session={owner:input.owner,hostId:location.hostId,directory:location.directory,process:child,events:[],sequence:0,ended:false,commands:new Set(),waiters:new Set()};this.sessions.set(input.sessionId,session)
+    const event=(value:Omit<Event,'sequence'>)=>{session.events.push({...value,sequence:++session.sequence});while(session.events.reduce((n,e)=>n+(e.bytes?.length??0),0)>1024*1024)session.events.shift();for(const wake of [...session.waiters])wake()}
     createInterface({input:child.stdout}).on('line',line=>{try{event(JSON.parse(line))}catch{child.kill()}})
     child.stderr.resume();child.stdin.on('error',()=>{})
     const exit=()=>{if(session.ended)return;session.ended=true;event({type:'exit',code:null});if(this.sessions.get(input.sessionId)===session)this.store.db.prepare("UPDATE host_terminals SET state='ended' WHERE id=?").run(input.sessionId)}
     child.on('error',exit);child.on('exit',exit);return {attached:true}
   }
-  read(id:string,owner:number,after:number){const s=this.sessions.get(id);if(!s||s.owner!==owner)throw new Error("Terminal owner unavailable");return {events:s.events.filter(e=>e.sequence>after),gap:after>0&&!!s.events.length&&after<s.events[0].sequence-1}}
+  // With `wait`, an empty read stays open until output arrives, so remote typing echoes without a polling delay.
+  async read(id:string,owner:number,after:number,wait=0){
+    const s=this.sessions.get(id);if(!s||s.owner!==owner)throw new Error("Terminal owner unavailable")
+    const events=()=>s.events.filter(e=>e.sequence>after)
+    if(!events().length&&!s.ended&&Number.isFinite(wait)&&wait>0)await new Promise<void>(resolve=>{
+      const done=()=>{clearTimeout(timer);s.waiters.delete(done);resolve()}
+      const timer=setTimeout(done,Math.min(wait,25_000));s.waiters.add(done)
+    })
+    if(this.sessions.get(id)!==s||s.owner!==owner)throw new Error("Terminal owner unavailable")
+    return {events:events(),gap:after>0&&!!s.events.length&&after<s.events[0].sequence-1}
+  }
   async control(input:{sessionId:string;owner:number;id:string;action:{kind:string;bytes?:number[];size?:{cols:number;rows:number}}}) {
     if(input.action.kind==='resize'&&!validSize(input.action.size))throw new Error("Invalid terminal dimensions")
     if(typeof input.id!=="string"||!/^[-\w]{1,120}$/.test(input.id))throw new Error("Invalid terminal command identity")
     const s=this.sessions.get(input.sessionId)
     if(!s&&input.action.kind==='close'){this.store.db.prepare("UPDATE host_terminals SET state='ended' WHERE id=?").run(input.sessionId);return}
     if(!s||s.owner!==input.owner)throw new Error("Terminal owner unavailable")
-    if(input.action.kind==='close'){
-      if(!s.ended) {
-        await new Promise<void>((resolve,reject)=>{
-          const finish=(code:number|null)=>{
-            clearTimeout(timer)
-            if(code===0)resolve()
-            else reject(new Error("Terminal cleanup could not be confirmed on its computer."))
-          }
-          const timer=setTimeout(()=>{s.process.off('close',finish);reject(new Error("Terminal is still stopping. Try closing it again."))},5000)
-          s.process.once('close',finish)
-          s.process.stdin.write(JSON.stringify({kind:"close"})+'\n')
-        })
-      }
-      if(this.sessions.get(input.sessionId)===s)this.sessions.delete(input.sessionId)
-      return
-    }
+    if(input.action.kind==='close'){await this.stop(input.sessionId,s);return}
     if(s.commands.has(input.id))return
     if(!['write','resize','detach','close'].includes(input.action.kind))throw new Error("Invalid terminal action")
     if(input.action.kind==='detach')return
@@ -61,6 +56,27 @@ export class HostTerminals {
     if(s.commands.size>10000)throw new Error("Terminal command budget reached; restart the terminal")
     if(s.ended)throw new Error("Terminal ended; commands were not replayed")
     s.process.stdin.write(JSON.stringify(input.action)+'\n')
+  }
+  private async stop(sessionId:string,s:Session){
+    if(!s.ended) {
+      await new Promise<void>((resolve,reject)=>{
+        const finish=(code:number|null)=>{
+          clearTimeout(timer)
+          if(code===0)resolve()
+          else reject(new Error("Terminal cleanup could not be confirmed on its computer."))
+        }
+        const timer=setTimeout(()=>{s.process.off('close',finish);reject(new Error("Terminal is still stopping. Try closing it again."))},5000)
+        s.process.once('close',finish)
+        s.process.stdin.write(JSON.stringify({kind:"close"})+'\n')
+      })
+    }
+    if(this.sessions.get(sessionId)===s)this.sessions.delete(sessionId)
+  }
+  /** Ends every shell when the desktop quits, so their jobs do not outlive it. */
+  async closeAll(){
+    const results=await Promise.allSettled([...this.sessions].map(([id,s])=>this.stop(id,s)))
+    const failed=results.filter(result=>result.status==='rejected').length
+    if(failed)throw new Error(`${failed} terminal${failed===1?'':'s'} could not be confirmed closed.`)
   }
   previewProcesses() {
     return [...this.sessions.values()].flatMap(session => !session.ended && session.process.pid

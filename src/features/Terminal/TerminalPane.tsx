@@ -20,7 +20,7 @@ import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
 import { closeShell, type ShellTab, type TerminalTabs } from "./terminalTabs"
 import type { WorkspaceAccess } from "@/shared/hosts"
 import { terminalKey } from "./terminalKey"
-import { TerminalSourceMenu, type TerminalSource, type TerminalSourceOption } from "./TerminalSourceMenu"
+import { TerminalSourceChoices, TerminalSourceMenu, type TerminalSource, type TerminalSourceOption } from "./TerminalSourceMenu"
 
 type TerminalSize = { cols: number; rows: number }
 type TerminalEvent = { type: "data"; bytes: number[]; replay: boolean } | { type: "exit"; code?: number | null }
@@ -66,7 +66,9 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
     const available = access && (!current || activeAvailable) && !project?.offline(root)
     return { root, computer, source: available ? { root, computer, access, directory: root.directory } : undefined }
   })
-  const initialSource = options.find(option => sameFileRoot(option.root, activeRoot))?.source
+  // A multi-folder project asks which folder to open instead of guessing from the selected checkout.
+  const choosing = options.length > 1
+  const initialSource = choosing ? undefined : options.find(option => sameFileRoot(option.root, activeRoot))?.source
   const [closing, setClosing] = useState(false)
   const [error, setError] = useState("")
   const shells = tabs.shells ?? []
@@ -183,9 +185,10 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
       {activeAccess ? <TerminalShell tab={active} access={activeAccess} update={patch => changeTab(active.id, patch)}
         canAttach={() => closingTab.current !== active.id} onAttach={ready => { attachments.current.set(active.id, ready) }} /> : <p role="status">Reconnect {active.computer} to use this terminal.</p>}
 
-    </TabsContent> : <p className="px-3 py-2 text-sm text-muted-foreground" role="status">
-      {initialSource ? "Opening terminal…" : options.some(option => option.source) ? "Choose a folder for the terminal." : "No terminal folders are available."}
-    </p>}
+    </TabsContent> : choosing ? <TerminalSourceChoices options={options} disabled={closing} open={open} />
+      : <p className="px-3 py-2 text-sm text-muted-foreground" role="status">
+        {initialSource ? "Opening terminal…" : options.some(option => option.source) ? "Choose a folder for the terminal." : "No terminal folders are available."}
+      </p>}
   </Tabs>
 }
 
@@ -257,7 +260,6 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
     let replaying = 0
     let frame = 0
     let attachment: Promise<void> | undefined
-    let writes = Promise.resolve()
     const report = (error: unknown) => { if (!disposed) setError(String(error)) }
 
     const output = new Channel<TerminalEvent>((event) => {
@@ -274,12 +276,25 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
       terminal.options.disableStdin = true
     })
 
+    // Keystrokes typed while a write is in flight go out together, so a slow link does not queue one request per key.
+    let queued: number[] = []
+    let flushing = false
     function send(bytes: number[]) {
-      const target = attachment
-      if (!target || exited || replaying) return
-      writes = writes.then(() => target)
-        .then(() => disposed || !ready ? undefined : control(sessionId, id, { kind: "write", bytes }))
-        .catch(report)
+      if (!attachment || exited || replaying) return
+      queued.push(...bytes)
+      if (flushing) return
+      flushing = true
+      void (async () => {
+        try {
+          await attachment
+          while (queued.length && !disposed && ready && !exited) {
+            await control(sessionId, id, { kind: "write", bytes: queued.splice(0, 65_536) })
+          }
+        } catch (error) {
+          queued = []
+          report(error)
+        } finally { flushing = false }
+      })()
     }
 
     const encoder = new TextEncoder()

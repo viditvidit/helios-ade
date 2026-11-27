@@ -201,7 +201,7 @@ async function main() {
     return run('gh', ['pr', 'list', '--repo', 'github.com/' + repo, '--state', 'all', '--limit', '500', ...(input.path ? ['--head', input.path] : []),
       '--json', fields, '--jq', '.[] | select(.isCrossRepository == false) | ' + row], root)
   }
-  if(input.command==='project_branches')return {local:(await git(['for-each-ref','--format=%(refname:short)','refs/heads'])).trim().split('\n').filter(Boolean),remote:(await git(['for-each-ref','--format=%(refname:short)','refs/remotes'])).trim().split('\n').filter(Boolean),protected_branches:['main','master'],has_remote:!!(await git(['remote'])).trim()}
+  if(input.command==='project_branches'){const [refs,remotes]=await Promise.all([git(['for-each-ref','--format=%(refname:short)%00%(refname)','refs/heads','refs/remotes']),git(['remote'])]);const local=[],remote=[];for(const line of refs.split('\n')){const [name,ref]=line.split('\0');if(!ref)continue;(ref.startsWith('refs/heads/')?local:remote).push(name)}return {local,remote,protected_branches:['main','master'],has_remote:!!remotes.trim()}}
   if(input.command==='project_search') {
     if(typeof input.query!=='string'||input.query.length>1000)throw Error('Invalid search')
     const limit = input.contents ? 2000 : 16000
