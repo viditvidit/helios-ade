@@ -276,7 +276,7 @@ export class Runtime {
       })) : [])
   }
 
-  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, resumeInput: _resumeInput, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
@@ -1178,8 +1178,6 @@ export class Runtime {
     this.contextTokens.set(token, run.participantId!)
     const mcp = { name: "helios_context", command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
       env: [{ name: "HELIOS_CONTEXT_TOKEN", value: token }, { name: "HELIOS_CONTEXT_URL", value: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }] }
-    let stopReason: string | undefined
-    let includedContext = false
     let before: Awaited<ReturnType<typeof captureAcpTurnStart>>
     const overlapping = () => [...this.runs.values()].some(other => other !== run && other.hostId === run.hostId &&
       runOverlaps(other, cwd) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
@@ -1214,25 +1212,37 @@ export class Runtime {
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.state = "running"; run.dispatched = true
       this.persist(run)
-      stopReason = await this.promptAcp(run, agent, prompt)
-      includedContext = !nativeCommand
+      let stopReason = await this.promptAcp(run, agent, prompt)
       if (before && stopReason !== "cancelled" && stopReason !== "refusal" && !run.stopRequested && run.state === "running" && !overlapping()) {
         const changes = await captureAcpTurnFiles(cwd, before, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
         if (!run.stopRequested && run.state === "running" && !overlapping()) run.turn.fileChanges = changes
       }
       if (this.stoppingAcp.has(run.id)) stopReason = "cancelled"
+      if (run.state === "running") {
+        if (!nativeCommand) { run.context!.delivery = "acknowledged"; run.contextStatus = "delivered" }
+        run.acpOutcome = stopReason === "cancelled" ? "interrupted" : stopReason === "refusal" ? "failed" : "completed"
+        this.persist(run)
+      }
     } finally {
       this.clearApprovals(run.id)
       this.contextTokens.delete(token)
-      await agent.close()
-      this.acpRuns.delete(run.id)
-      if (run.dispatched) this.stoppingAcp.delete(run.id)
+      try { await agent.close(Boolean(run.acpOutcome)) }
+      catch (error) {
+        if (!run.acpOutcome) throw error
+        throw new Error(`The agent returned its result, but Helios could not confirm process cleanup. Reconcile to verify it has exited. ${String(error)}`)
+      } finally {
+        this.acpRuns.delete(run.id)
+        if (run.dispatched) this.stoppingAcp.delete(run.id)
+      }
     }
-    if (run.state !== "running") return
-    if (includedContext) { run.context!.delivery = "acknowledged"; run.contextStatus = "delivered" }
-    run.state = stopReason === "cancelled" ? "interrupted" : stopReason === "refusal" ? "failed" : "completed"
+    if (run.state === "running") this.finishAcp(run)
+  }
+  private finishAcp(run: StoredRun) {
+    if (!run.acpOutcome) return
+    run.state = run.acpOutcome
+    delete run.acpOutcome
+    run.turn.error = run.state === "failed" ? "The agent refused this prompt." : undefined
     if (run.state === "interrupted") run.turn.stopped = true
-    if (run.state === "failed") run.turn.error = "The agent refused this prompt."
     this.persist(run)
   }
   private async promptAcp(run: StoredRun, agent: AcpAgent, prompt: object[]) {
@@ -1509,7 +1519,7 @@ export class Runtime {
       if (consumeQueued) this.persist(run, undefined, undefined, consumeQueued)
       return this.view()
     }
-    if (!run || run.state !== "running" || run.stopRequested) throw new Error("This turn is not accepting live follow-ups")
+    if (!run || run.state !== "running" || run.stopRequested || run.acpOutcome) throw new Error("This turn is not accepting live follow-ups")
     const providerSteer = this.adapter(run.turn.providerKind).steer
     if (!providerSteer && !isAcpKind(run.turn.providerKind)) throw new Error("This turn is not accepting live follow-ups")
     if (providerSteer && (!run.nativeTurnId || (run.goalStatus && !run.goalTurnActive))) throw new Error("This turn is not accepting live follow-ups")
@@ -1595,6 +1605,7 @@ export class Runtime {
     const run = [...this.runs.values()].find(r => r.threadId === threadId && (runId ? r.id === runId : !r.assignmentId) && activeRun(r.state))
     if (!run) return this.view()
     if (!run.assignmentId) this.holdFollowUps(run.threadId)
+    if (run.acpOutcome && run.state === "running") return this.view()
     if (!run.stopRequested) { run.stopRequested = true; this.persist(run) }
     if (run.runtimeHostId) {
       if (!run.dispatched) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run); return this.view() }
@@ -1633,6 +1644,7 @@ export class Runtime {
     if (!run.nativeThreadId) { run.state = "failed"; run.turn.error = "Stopped before a native turn could be submitted."; this.persist(run); return this.view() }
     const message = await this.adapter(run.turn.providerKind).verifyInactive(run)
     if (this.shuttingDown || run.state !== "uncertain") return this.view()
+    if (run.acpOutcome) { this.finishAcp(run); return this.view() }
     run.state = "interrupted"; run.turn.stopped = true
     run.turn.error = message
     this.preserveExpiredPlan(run)
