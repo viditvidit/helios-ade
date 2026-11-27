@@ -3,6 +3,7 @@ import { accessSync, constants } from "node:fs"
 import { homedir } from "node:os"
 import { delimiter, isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
+import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff"
 import { Acp, record, records, string } from "./acp.ts"
 import type { AcpMessage } from "./acp.ts"
 import { antigravityEnvironment, antigravityQuestion, antigravityResume, antigravitySteering, antigravityToolTitle } from "./acpAntigravity.ts"
@@ -279,6 +280,22 @@ export function acpApproval(message: AcpMessage, kind: AcpProviderKind): AcpAppr
   }
 }
 
+const MAX_OUTPUT = 32_000
+
+// Slicing JSON mid-string leaves an unreadable receipt, so oversized edits keep their patch instead of both file texts.
+function acpOutput(value: unknown) {
+  const full = JSON.stringify(value)
+  if (full.length <= MAX_OUTPUT || !Array.isArray(value)) return full.slice(0, MAX_OUTPUT)
+  const compact = value.map(part => {
+    const edit = record(part)
+    if (edit.type !== "diff" || typeof edit.path !== "string" || typeof edit.newText !== "string") return part
+    const diff = structuredPatch(edit.path, edit.path, typeof edit.oldText === "string" ? edit.oldText : "", edit.newText, undefined, undefined, { maxEditLength: 16_384, timeout: 40 })
+    return { type: "diff", path: edit.path, ...(diff ? { patch: formatPatch(diff, OMIT_HEADERS) } : {}) }
+  })
+  const text = JSON.stringify(compact)
+  return (text.length <= MAX_OUTPUT ? text : JSON.stringify(compact.map(part => ({ ...record(part), patch: undefined })))).slice(0, MAX_OUTPUT)
+}
+
 export function acpItem(message: AcpMessage, items: NativeItem[], kind: AcpProviderKind): NativeItem | undefined {
   const cursor = kind === "cursor"
   const params = record(message.params)
@@ -300,7 +317,7 @@ export function acpItem(message: AcpMessage, items: NativeItem[], kind: AcpProvi
       ...acpToolFields(update, prior),
       tool: (cursor ? string(update.title) : antigravityToolTitle(update)) || string(update.name),
       status: string(update.status) ?? (update.sessionUpdate === "tool_call" && !prior ? "pending" : undefined),
-      ...(update.content !== undefined || update.rawOutput !== undefined ? { aggregatedOutput: JSON.stringify(update.content ?? update.rawOutput).slice(0, 32_000) } : {}),
+      ...(update.content !== undefined || update.rawOutput !== undefined ? { aggregatedOutput: acpOutput(update.content ?? update.rawOutput) } : {}),
     }
   }
   if (update.sessionUpdate === "plan") return {
