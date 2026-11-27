@@ -174,7 +174,7 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
         <TerminalSourceMenu options={options} disabled={closing} open={open} />
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {active && <span className="grid size-7 place-items-center text-muted-foreground" role="img" aria-label={active.computer} title={active.computer} tabIndex={0}><DeviceIcon kind={active.root.computerId === "local" ? "computer" : "server"} /></span>}
+        {active && <span className="grid size-7 place-items-center text-muted-foreground" role="img" aria-label={active.computer} title={active.computer} tabIndex={0}><DeviceIcon computerId={active.root.computerId} kind={active.root.computerId === "local" ? "computer" : "server"} /></span>}
         <Button size="xs" variant="ghost" disabled={closing} onClick={hide}>Hide</Button>
       </div>
     </header>

@@ -191,9 +191,9 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 overflow-x-auto">
           <TabsList aria-label="Agent devices">
-            <TabsTrigger value="local"><DeviceIcon kind={catalog.deviceKind} />This computer</TabsTrigger>
+            <TabsTrigger value="local"><DeviceIcon computerId="local" kind={catalog.deviceKind} />This computer</TabsTrigger>
             {client.hosts.hosts.map(host => <TabsTrigger key={host.id} value={host.id}>
-              <DeviceIcon kind={devices.devices.find(device => device.hostId === host.id)?.kind} />{host.name}
+              <DeviceIcon computerId={host.id} kind={devices.devices.find(device => device.hostId === host.id)?.kind} />{host.name}
             </TabsTrigger>)}
           </TabsList>
         </div>

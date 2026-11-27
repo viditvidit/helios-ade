@@ -1,3 +1,5 @@
+export { unreadReplyAt, type ReplyReadState } from "./unreadReply"
+export { desktopStartedAt, pausedThisSession, setSessionPause } from "./sessionPauses"
 export { SessionExpiry, SessionSearch, SessionStatus, SessionTime, SessionIndicator } from "./components/SessionList"
 export { ThreadMenu } from "./components/ThreadMenu"
 export type { ThreadAction } from "./components/ThreadMenu"
@@ -5,7 +7,7 @@ export {
   activeWorkbenchTab, addSession, closeSession, copyTurns, deleteSession, editProject, editSession,
   loadDesktop, openSession, projectKey, projectName, recentSessions, registeredProjectFolders, saveDesktop, sessionStatus, sideChatParent, uid, workbenchTabs,
 } from "./workspaceState"
-export type { Project, Session, SessionEdit, Turn, WorkbenchTab } from "./workspaceState"
+export type { Project, Session, SessionEdit, Turn, TurnReview, WorkbenchTab } from "./workspaceState"
 export { closeWorkbenchTab, desktopForStorage, mergeHistory, newSessionDraft, openWorkbenchTab, selectWorkbenchTab } from "./workspaceState"
 export { workbenchParent } from "./workbenchParent"
 export type { DesktopState, FileRoot } from "./workspaceState"

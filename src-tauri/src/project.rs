@@ -10,6 +10,7 @@ use std::{
 use serde::Serialize;
 
 pub mod git_actions;
+pub mod history;
 
 const LIST_LIMIT: usize = 500;
 const PREVIEW_LIMIT: u64 = 128 * 1024;
@@ -817,12 +818,14 @@ pub async fn project_diff(
     previous_path: Option<String>,
     staged: Option<bool>,
     full_context: Option<bool>,
+    commit: Option<String>,
 ) -> Result<GitDiff, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
         let relative = relative_path(&path)?.as_os_str();
         let previous = previous_path.as_deref().map(relative_path).transpose()?;
-        if untracked {
+        let revision = commit.as_deref().map(history::commit_ref).transpose()?;
+        if untracked && revision.is_none() {
             return Ok(GitDiff {
                 patch: String::new(),
                 preview: Some(read_preview(&within_project(&root, &path)?)?),
@@ -837,7 +840,10 @@ pub async fn project_diff(
             OsStr::new("--relative"),
             OsStr::new("--find-renames"),
         ];
-        if staged == Some(true) {
+        if let Some(hash) = revision.as_deref() {
+            args[0] = OsStr::new("show");
+            args.extend(["--format=", "--diff-merges=first-parent", "--no-renames", hash].map(OsStr::new));
+        } else if staged == Some(true) {
             args.push(OsStr::new("--cached"));
         }
         if full_context == Some(true) {

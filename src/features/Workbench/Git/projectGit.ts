@@ -14,6 +14,7 @@ type GitAction =
   | { kind: "createBranch"; name: string }
   | { kind: "renameBranch"; name: string; newName: string }
   | { kind: "deleteBranch"; name: string }
+  | { kind: "commitChanges"; message: string; expectedBranch: string; newBranch?: string; push: boolean }
   | { kind: "commit"; message: string }
   | { kind: "fetch" | "pull" | "push" }
 export type Checkout = { root: FileRoot; access: WorkspaceAccess }
@@ -92,11 +93,11 @@ export class WorkingTree {
     if (this.busy || !this.root.directory) return false
     this.actionError = undefined
     this.exclusiveBusy = true
-    this.updatingFiles = ["switchBranch", "createBranch", "pull"].includes(action.kind)
+    this.updatingFiles = ["switchBranch", "createBranch", "pull"].includes(action.kind) || (action.kind === "commitChanges" && !!action.newBranch)
     this.changed()
     try {
       const success = await this.write(action)
-      if (success && this.updatingFiles) this.filesRevision++
+      if ((success || action.kind === "commitChanges") && this.updatingFiles) this.filesRevision++
       return success
     } finally {
       this.exclusiveBusy = false
