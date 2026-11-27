@@ -1178,9 +1178,12 @@ export class Runtime {
     this.contextTokens.set(token, run.participantId!)
     const mcp = { name: "helios_context", command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
       env: [{ name: "HELIOS_CONTEXT_TOKEN", value: token }, { name: "HELIOS_CONTEXT_URL", value: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }] }
-    let before: Awaited<ReturnType<typeof captureAcpTurnStart>>
-    const overlapping = () => [...this.runs.values()].some(other => other !== run && other.hostId === run.hostId &&
-      runOverlaps(other, cwd) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
+    // Edits can land in any registered folder the run may write to, so each one gets its own change snapshot.
+    const captureRoots = [cwd, ...additionalDirectories.flatMap(root => { try { return [realpathSync(root)] } catch { return [] } })]
+      .filter((root, index, roots) => roots.indexOf(root) === index)
+    let before: NonNullable<Awaited<ReturnType<typeof captureAcpTurnStart>>>[] | undefined
+    const overlapping = (directory: string) => [...this.runs.values()].some(other => other !== run && other.hostId === run.hostId &&
+      runOverlaps(other, directory) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
     try {
       const sessionId = await agent.open(cwd, [mcp], run.nativeThreadId, this.agentSetup.authMethod(account))
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
@@ -1208,14 +1211,29 @@ export class Runtime {
       const prompt = nativeCommand ? [{ type: "text", text: input.prompt }] : [
         { type: "text", text: run.context!.text }, { type: "text", text: providerPrompt(run) }, ...attachments, ...media,
       ]
-      if (!overlapping()) before = await captureAcpTurnStart(cwd)
+      if (!captureRoots.some(overlapping)) {
+        const snapshots = await Promise.all(captureRoots.map(root => captureAcpTurnStart(root)))
+        // Partial coverage would hide edits from uncovered folders, so fall back to the provider's edit receipts.
+        if (snapshots.every(snapshot => snapshot !== undefined)) before = snapshots
+      }
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.state = "running"; run.dispatched = true
       this.persist(run)
       let stopReason = await this.promptAcp(run, agent, prompt)
-      if (before && stopReason !== "cancelled" && stopReason !== "refusal" && !run.stopRequested && run.state === "running" && !overlapping()) {
-        const changes = await captureAcpTurnFiles(cwd, before, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
-        if (!run.stopRequested && run.state === "running" && !overlapping()) run.turn.fileChanges = changes
+      if (before && stopReason !== "cancelled" && stopReason !== "refusal" && !run.stopRequested && run.state === "running" && !captureRoots.some(overlapping)) {
+        const snapshots = before
+        const results = await Promise.all(captureRoots.map((root, index) =>
+          captureAcpTurnFiles(root, snapshots[index], bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))))
+        if (!run.stopRequested && run.state === "running" && !captureRoots.some(overlapping) && results.every(files => files !== undefined)) {
+          const captured = new Set<string>()
+          const changes = results.flatMap((files, index) => files.flatMap(file => {
+            const absolute = join(captureRoots[index], file.path)
+            if (captured.has(absolute)) return []
+            captured.add(absolute)
+            return [index === 0 ? file : { ...file, path: absolute }]
+          }))
+          if (changes.length) run.turn.fileChanges = changes
+        }
       }
       if (this.stoppingAcp.has(run.id)) stopReason = "cancelled"
       if (run.state === "running") {

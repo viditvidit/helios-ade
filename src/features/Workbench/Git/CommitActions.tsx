@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import { DropdownMenu, Popover } from "radix-ui"
 import { ArrowDown01Icon } from "@hugeicons/core-free-icons"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
@@ -18,6 +18,7 @@ const actions = [
 
 export function CommitActions({ tree, locked }: { tree: WorkingTree; locked: boolean }) {
   const [action, setAction] = useState(actions[0])
+  const openingForm = useRef(false)
   const [open, setOpen] = useState(false)
   const [openedBranch, setOpenedBranch] = useState<string>()
   const [name, setName] = useState("")
@@ -58,8 +59,13 @@ export function CommitActions({ tree, locked }: { tree: WorkingTree; locked: boo
       </Popover.Content></Popover.Portal>
     </Popover.Root>
     <DropdownMenu.Root><DropdownMenu.Trigger asChild><Button size="xs" aria-label="Choose Git action" className="rounded-s-none border-s border-background/30 px-1"><Icon icon={ArrowDown01Icon} size={12} /></Button></DropdownMenu.Trigger>
-      <DropdownMenu.Portal><WorkspaceMenu align="end" variant="project">{actions.map(option =>
-        <DropdownMenu.Item key={option.label} className="text-xs" onSelect={() => { setAction(option); setOpenedBranch(branch); setFeedback(""); setOpen(true) }}>{option.label}</DropdownMenu.Item>
+      <DropdownMenu.Portal><WorkspaceMenu align="end" variant="project" onCloseAutoFocus={event => {
+        if (!openingForm.current) return
+        event.preventDefault()
+        openingForm.current = false
+        setOpen(true)
+      }}>{actions.map(option =>
+        <DropdownMenu.Item key={option.label} className="text-xs" onSelect={() => { setAction(option); setOpenedBranch(branch); setFeedback(""); openingForm.current = true }}>{option.label}</DropdownMenu.Item>
       )}</WorkspaceMenu></DropdownMenu.Portal>
     </DropdownMenu.Root>
   </div>
