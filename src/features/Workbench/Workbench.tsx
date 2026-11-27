@@ -8,8 +8,7 @@ import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BrowserPane, discardBrowser, type BrowserPage } from "./Browser/BrowserPane"
-import { TurnChanges } from "./Git/TurnChanges"
-import { Changes } from "./Git/Changes"
+import { ChangesReview } from "./Git/ChangesReview"
 import type { FileRevision } from "./Files/FileDiff"
 import { sameFileRoot } from "./projectRoots"
 import type { WorkingTree } from "./Git/projectGit"
@@ -246,12 +245,9 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
       </TabsList>}
       <IconButton className="absolute end-1 z-1" label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
     </header>
-    <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
-      {changesTab && review ? <TurnChanges turn={(changesTab.chatId ? reviewChat : session)?.turns.find(turn => turn.id === review.turnId)}
-        path={review.path} readPatch={runner?.readTurnPatch}
-        selectFile={path => edit(current => openWorkbenchTab(current, { ...changesTab, review: { ...review, path } }))}
-        showCheckout={() => open({ kind: "panel", id: "changes", chatId: changesTab.chatId })} />
-        : <Changes viewKey={JSON.stringify([session.id, (reviewTrees?.[0] ?? workingTree).root.computerId])} reported={reviewChat?.files ?? session.files} openFile={openFile} trees={reviewTrees ?? trees} />}
+    <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-hidden data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
+      {changesTab && <ChangesReview key={changesTab.chatId ?? session.id} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
+        trees={changesTab.chatId ? reviewTrees ?? [] : trees} openFile={openFile} chooseLastTurn={() => open({ ...changesTab, review: undefined })} />}
     </TabsContent>
     {tabs.some(tab => tab.id === "files") && <TabsContent value="files" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
       <ProjectFiles chatId={session.id} directory={directory} revision={trees.reduce((sum, tree) => sum + tree.filesRevision, 0)} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}
