@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs"
 import { join } from "node:path"
 import { accountDevice, modelRunsOn } from "../src/shared/devices.ts"
 import { activeRun, delegationHoldsChat, steerPosition, type RunRequest } from "../src/shared/runtime.ts"
-import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationAction, type DelegationInput, type DelegationView } from "../src/shared/delegation.ts"
+import { delegationContinuationId, delegationWait, parentPauseReason, responseTurnRoots, type DelegationAction, type DelegationInput, type DelegationView } from "../src/shared/delegation.ts"
 import { ensureDelegationSchema } from "./delegationSchema.ts"
 import { AdmissionBusyError } from "./queuedRuns.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
@@ -18,15 +18,18 @@ type Delegation = DelegationView & {
   target: RunRequest
   checkout: string
   projectFolder?: string
+  pausedAt?: number
   resumeApproved?: boolean
 }
 
 const continuationPrompt = "Continue the original request, including the user's steering, using the delegated result. Carry out the remaining work within that scope before giving the final answer. For a request to compare checkouts, report what matches and what differs without changing them."
+const stoppedParentReason = "The originating turn did not complete"
 
 const resultReceipt = (task: Delegation) => createHash("sha256").update(JSON.stringify([task.parentRunId, task.id, task.result])).digest("hex")
 
 export class Delegations {
   private ticking = false
+  private desktopStartedAt = 0
   private store: Store
   private runtime: Runtime
   private directory: string
@@ -55,10 +58,11 @@ export class Delegations {
       const tasks = this.rows(threadId)
       if (tasks.some(task => delegationWait(task) === "waiting")) return "waiting"
       if (tasks.some(task => task.state === "uncertain")) return "held"
-      if (afterRunId && tasks.some(task => task.continuation === "held")) {
+      const held = tasks.filter(task => task.continuation === "held" || task.continuation === "stopped")
+      if (afterRunId && held.length) {
         const roots = responseTurnRoots(runtime.recordedTurns(threadId), tasks)
         const root = roots.get(afterRunId) ?? afterRunId
-        if (tasks.some(task => task.continuation === "held" && (roots.get(task.parentRunId) ?? task.parentRunId) === root)) return "held"
+        if (held.some(task => (roots.get(task.parentRunId) ?? task.parentRunId) === root)) return "held"
       }
     }
     runtime.processDelegations = () => void this.tick()
@@ -93,12 +97,38 @@ export class Delegations {
     return row ? JSON.parse(String(row.data)) : undefined
   }
 
+  openDesktop(startedAt: number) {
+    if (!Number.isSafeInteger(startedAt) || startedAt <= 0 || startedAt > Date.now()) throw new Error("Invalid desktop start time")
+    if (startedAt <= this.desktopStartedAt) return
+    this.desktopStartedAt = startedAt
+    for (const task of this.rows()) {
+      if (this.previousDesktopHold(task)) this.save(task)
+    }
+  }
+
+  private previousDesktopHold(task: Delegation) {
+    if (!this.desktopStartedAt || task.continuation !== "held" || task.result === undefined || delegationWait(task) === "waiting" || task.state === "uncertain") return false
+    const parent = this.runtime.recordedRun(task.parentRunId)
+    if (parent && activeRun(parent.state)) return false
+    const paused = task.continuationError === parentPauseReason
+    // Older receipts contain both spellings of the same interrupted-parent reason.
+    const interrupted = task.continuationError?.replace(/\.$/, "") === stoppedParentReason ||
+      (!task.resumeApproved && (parent?.stopRequested || parent?.state === "interrupted"))
+    if (!paused && !interrupted) return false
+    const stoppedAt = paused ? task.pausedAt ?? task.finishedAt : parent?.turn.finishedAt ?? task.finishedAt
+    return (stoppedAt ?? 0) < this.desktopStartedAt
+  }
+
   private save(task: Delegation) {
+    if (this.previousDesktopHold(task)) {
+      task.continuation = "stopped"
+      task.continuationError = undefined
+    }
     this.store.db.prepare("UPDATE delegations SET data=? WHERE id=?").run(JSON.stringify(task), task.id)
   }
 
   private view(task: Delegation): DelegationView {
-    const { digest: _digest, parent: _parent, parentDirectory: _parentDirectory, target, checkout: _checkout, resumeApproved: _resumeApproved, ...view } = task
+    const { digest: _digest, parent: _parent, parentDirectory: _parentDirectory, target, checkout: _checkout, pausedAt: _pausedAt, resumeApproved: _resumeApproved, ...view } = task
     return { ...view, prompt: target.prompt }
   }
 
@@ -243,7 +273,7 @@ export class Delegations {
     if (task.continuation !== "held") {
       const parent = this.runtime.recordedRun(task.parentRunId)
       task.continuation = parent?.stopRequested || (parent && !activeRun(parent.state) && parent.state !== "completed") ? "held" : "ready"
-      if (task.continuation === "held") task.continuationError = "The originating turn did not complete."
+      if (task.continuation === "held") task.continuationError = stoppedParentReason
     }
     this.save(task)
   }
@@ -293,7 +323,7 @@ export class Delegations {
     if (view.runs.some(run => run.threadId === task.parentThreadId && ["starting", "running"].includes(run.state))) return
     try {
       if (parent?.state === "uncertain") throw new Error("Reconcile the originating turn first")
-      if ((!parent || parent.stopRequested || parent.state !== "completed") && !task.resumeApproved) throw new Error("The originating turn did not complete")
+      if ((!parent || parent.stopRequested || parent.state !== "completed") && !task.resumeApproved) throw new Error(stoppedParentReason)
       const { computerId } = task.parent
       if (this.checkout(task.parentThreadId, computerId!, task.parent.projectFolder) !== task.parentDirectory) throw new Error("The parent checkout changed")
       const prompt = `${continuationPrompt}\nDelegated task ${task.id} ended with status ${task.state}.`
@@ -317,6 +347,7 @@ export class Delegations {
       for (const row of this.store.db.prepare("SELECT id FROM delegations ORDER BY rowid").all()) {
         const task = this.receipt(String(row.id))!
         if (!this.store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(task.parentThreadId)) continue
+        if (this.previousDesktopHold(task)) this.save(task)
         if (this.runtime.recordedRun(task.parent.id)) {
           if (task.continuation === "ready") {
             task.continuation = "sent"
@@ -352,12 +383,13 @@ export class Delegations {
     if (action === "stop" || action === "pause") {
       const run = this.runtime.recordedRun(task.target.id)
       if (action === "pause") {
-        if (task.continuation === "sent" || task.continuation === "discarded" || task.inlineResult) throw new Error("The parent has already received this result.")
+        if (task.continuation === "sent" || task.continuation === "discarded" || task.continuation === "stopped" || task.inlineResult) throw new Error("The parent follow-up has already ended.")
         if (task.state === "preparing") throw new Error("Wait for the delegated checkout to finish preparing.")
         if (run?.state === "uncertain" || task.state === "uncertain") throw new Error("Reconcile the delegated task first.")
         // Hold delivery before requesting the interrupt. The child can finish while its computer acknowledges Pause.
         task.continuation = "held"
-        task.continuationError = "Paused from the parent chat."
+        task.pausedAt = Date.now()
+        task.continuationError = parentPauseReason
         this.save(task)
         this.runtime.holdFollowUps(task.parentThreadId)
         if (task.result !== undefined || (run && !activeRun(run.state))) return this.view(task)

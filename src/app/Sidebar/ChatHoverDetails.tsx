@@ -5,6 +5,7 @@ import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Icon } from "@/components/ui/icon"
 import type { TerminalTabs } from "@/features/Terminal"
+import type { ActivityStatus } from "./activityGroups"
 import { SessionTime, sideChatParent, type Project, type Session } from "@/features/Sessions"
 import { localWorkspaceAccess } from "@/features/Hub"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
@@ -37,16 +38,20 @@ function linkedPullRequests(turns: Session["turns"]) {
       ...turn.parts.flatMap(part => part.type === "text" && part.phase !== "reasoning" ? [part.text] : []),
     ]
     for (const text of messages) {
-      for (const match of text.matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/gi)) links.add(match[0])
+      for (const match of text.matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/gi)) {
+        links.delete(match[0])
+        links.add(match[0])
+      }
     }
   }
   return links
 }
 
-export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals, open, onOpenChange, children }: {
+export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals, activity, open, onOpenChange, children }: {
   chatTerminals: Record<string, TerminalTabs>
   open: boolean; onOpenChange: (open: boolean) => void
-  children: ReactElement; project: Project; session: Session; lastChatRun?: WorkspaceRunner["lastChatRun"]
+  activity?: ActivityStatus
+  children: (indicator?: ReactElement) => ReactElement; project: Project; session: Session; lastChatRun?: WorkspaceRunner["lastChatRun"]
 }) {
   const row = useRef<HTMLAnchorElement>(null)
   const card = useRef<HTMLDivElement>(null)
@@ -71,10 +76,11 @@ export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals,
   const device = run?.device ?? (source?.sourceHost === "local" ? "This computer" : source?.sourceHost)
   const provider = run?.provider ?? session.turns.at(-1)?.providerKind ?? source?.providerKind ?? (source ? "codex" : undefined)
   const lastTurn = session.turns.at(-1)
-  const { queries, terminalDevices } = useMemo(() => {
+  const { queries, terminalDevices, indicatorQuery } = useMemo(() => {
     const queries = new Map<string, GitQuery>()
     const terminalDevices = new Map<string, string>()
-    if (!visible && !open) return { queries, terminalDevices }
+    let indicatorQuery: GitQuery | undefined
+    if (!visible && !open) return { queries, terminalDevices, indicatorQuery }
     const family = new Set([session])
     for (const parent of family) {
       for (const child of project.sessions) {
@@ -87,21 +93,27 @@ export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals,
       }
       const receipt = lastChatRun?.(chat.id)
       const directory = receipt?.directory ?? chat.importInfo?.sourceDirectory ?? project.directory
-      const host = chat.importInfo?.sourceHost ?? project.hostId ?? "local"
+      const host = receipt?.hostId ?? chat.importInfo?.sourceHost ?? project.hostId ?? "local"
       const access = receipt?.access ?? (host === "local" ? localWorkspaceAccess : undefined)
       const git = transcriptBranch(chat.turns)
       const branch = git.branchTurn && git.branchTurn === chat.turns.at(-1)?.id ? git.branch : receipt?.branch ?? git.branch
       if (branch && !["main", "master", "HEAD"].includes(branch)) {
-        queries.set(JSON.stringify([receipt?.device ?? host, directory, branch]), { path: branch, directory, access })
+        const query = { path: branch, directory, access }
+        queries.set(JSON.stringify([receipt?.device ?? host, directory, branch]), query)
+        if (chat.id === session.id) indicatorQuery = query
       }
       if (chat.id === session.id) {
-        for (const url of linkedPullRequests(chat.turns)) queries.set(url, { path: url, directory, access })
+        for (const url of linkedPullRequests(chat.turns)) {
+          indicatorQuery = { path: url, directory, access }
+          queries.set(url, indicatorQuery)
+        }
       }
     }
-    return { queries, terminalDevices }
+    return { queries, terminalDevices, indicatorQuery }
   }, [project, session, lastChatRun, chatTerminals, visible, open])
 
-  const gitRows = Array.from(queries, ([key, query]) => <ChatGitRows key={key} query={query} visible={open} />)
+  const gitRows = Array.from(queries, ([key, query]) => !open && activity && query === indicatorQuery
+    ? null : <ChatGitRows key={key} query={query} visible={open} />)
 
   function containsTarget(target: EventTarget | null) {
     return target instanceof Node && (row.current?.contains(target) || card.current?.contains(target))
@@ -126,14 +138,14 @@ export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals,
       }} onBlur={event => {
         event.preventDefault()
         if (!containsTarget(event.relatedTarget) && !row.current?.matches(":hover") && !card.current?.matches(":hover")) onOpenChange(false)
-      }}>{children}</HoverCard.Trigger>
+      }}>{children(activity && indicatorQuery ? <ChatGitRows query={indicatorQuery} visible iconOnly /> : undefined)}</HoverCard.Trigger>
     <HoverCard.Portal><HoverCard.Content ref={card} onPointerEnter={enter} onPointerLeave={leave}
       side="right" align="start" sideOffset={8} className="before:pointer-events-auto before:absolute before:inset-y-0 before:w-2.5 before:content-[''] data-[side=right]:before:right-full data-[side=left]:before:left-full in-[body:has([data-slot=thread-menu][data-state=open])]:invisible z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border border-border/30 bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
       <div className="grid max-h-[min(24rem,var(--radix-hover-card-content-available-height))] min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain">
         <div className="flex min-w-0 items-center gap-2">
           <span className="[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] min-w-0 flex-1 overflow-hidden whitespace-nowrap">{session.title}</span>
-          {device && <span title={device} aria-label={device} role="img"><DeviceIcon kind={device === "This computer" ? "laptop" : "computer"} /></span>}
-          <SessionTime timestamp={session.updatedAt ?? lastTurn?.startedAt} />
+          {device && <span title={device} aria-label={device} role="img"><DeviceIcon computerId={run?.hostId ?? source?.sourceHost} kind={device === "This computer" ? "laptop" : "computer"} /></span>}
+          {(!activity || activity === "Completed") && <SessionTime timestamp={session.updatedAt ?? lastTurn?.startedAt} />}
         </div>
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-muted-foreground">
           {(provider || device) && <div className="flex min-w-0 items-center gap-2">

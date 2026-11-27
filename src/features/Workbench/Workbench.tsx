@@ -8,7 +8,7 @@ import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BrowserPane, discardBrowser, type BrowserPage } from "./Browser/BrowserPane"
-import { Changes } from "./Git/Changes"
+import { ChangesReview } from "./Git/ChangesReview"
 import type { FileRevision } from "./Files/FileDiff"
 import { sameFileRoot } from "./projectRoots"
 import type { WorkingTree } from "./Git/projectGit"
@@ -49,7 +49,7 @@ function revealTab(trigger: Element) {
   else if (tab.right > right) strip.scrollLeft += tab.right - right
 }
 
-export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
+export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
   projectId: string
   runner?: WorkspaceRunner
   directory: string
@@ -61,6 +61,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   edit: (update: SessionEdit) => void
   trees: WorkingTree[]
   reviewTrees?: WorkingTree[]
+  reviewChat?: Session
   sideChats: Session[]
   sideChatAction: (id: string, action: "rename" | "delete", trigger: HTMLElement) => void
   isChatWorking: (chat: Session) => boolean
@@ -78,6 +79,8 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   const workingTree = trees[0]
   const active = activeWorkbenchTab(session, tabs)
   const activeTab = tabs.find(tab => tab.id === active)
+  const changesTab = activeTab?.kind === "panel" && activeTab.id === "changes" ? activeTab : undefined
+  const review = changesTab?.review
   const inWorkbench = useRef(false)
   const heading = useRef<HTMLElement>(null)
   const previous = useRef<string>(undefined)
@@ -242,8 +245,9 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
       </TabsList>}
       <IconButton className="absolute end-1 z-1" label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
     </header>
-    <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
-      <Changes viewKey={JSON.stringify([session.id, (reviewTrees?.[0] ?? workingTree).root.computerId])} reported={session.files} openFile={openFile} trees={reviewTrees ?? trees} />
+    <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-hidden data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
+      {changesTab && <ChangesReview key={changesTab.chatId ?? session.id} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
+        trees={changesTab.chatId ? reviewTrees ?? [] : trees} openFile={openFile} chooseLastTurn={() => open({ ...changesTab, review: undefined })} activeRoot={changesTab.chatId ? reviewTrees?.[0]?.root : activeRoot} />}
     </TabsContent>
     {tabs.some(tab => tab.id === "files") && <TabsContent value="files" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
       <ProjectFiles chatId={session.id} directory={directory} revision={trees.reduce((sum, tree) => sum + tree.filesRevision, 0)} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}
