@@ -11,6 +11,8 @@ import { cursorApproval, cursorItem } from "./acpCursor.ts"
 import { acpToolFields } from "./acpToolAction.ts"
 import type { AcpApproval } from "./acp.ts"
 import { isAcpKind } from "../src/shared/runtime.ts"
+import { resolveAcpMode } from "../src/shared/acpMode.ts"
+import type { ChatPermission } from "../src/shared/runner.ts"
 import type { AccountView, AcpProviderKind, AgentCommand, NativeItem, ProviderCapabilities } from "../src/shared/runtime.ts"
 
 export type AcpAccount = AccountView & { providerKind: AcpProviderKind }
@@ -22,7 +24,10 @@ const agents = {
   // Settings → Updates installs the managed adapter, which reuses the computer's Claude Code login.
   claude: { names: ["claude-agent-acp"], override: "HELIOS_CLAUDE_BIN", install: "the Claude Code ACP adapter", args: [] },
 } satisfies Record<AcpProviderKind, { names: string[]; override: string; install: string; args: string[] }>
-export const acpArgs = (kind: AcpProviderKind) => agents[kind].args
+export function acpArgs(kind: AcpProviderKind, additionalDirectories: string[] = []) {
+  const args = agents[kind].args
+  return kind === "antigravity" ? [...args, ...additionalDirectories.flatMap(dir => ["--add-dir", dir])] : args
+}
 
 export function acpBinary(account: AcpAccount) {
   const agent = agents[account.providerKind]
@@ -77,10 +82,12 @@ export class AcpAgent {
   sessionId?: string
   commands?: AgentCommand[]
   private reply?: string
+  private additionalDirectories: string[]
 
-  constructor(account: AcpAccount, binary: string, cwd: string, env: NodeJS.ProcessEnv, receive: (message: AcpMessage) => void) {
+  constructor(account: AcpAccount, binary: string, cwd: string, env: NodeJS.ProcessEnv, receive: (message: AcpMessage) => void, additionalDirectories: string[] = []) {
     this.account = account
-    this.rpc = new Acp(binary, acpArgs(account.providerKind), cwd, env, message => {
+    this.additionalDirectories = additionalDirectories
+    this.rpc = new Acp(binary, acpArgs(account.providerKind, additionalDirectories), cwd, env, message => {
       const params = record(message.params)
       if (message.method === "session/update") {
         const update = record(params.update)
@@ -142,7 +149,12 @@ export class AcpAgent {
 
   async open(cwd: string, mcpServers: object[], nativeId?: string, authMethod?: string) {
     await this.initialize(authMethod)
-    const params = { cwd, mcpServers }
+    const sessionCapabilities = record(record(this.init.agentCapabilities).sessionCapabilities)
+    if (this.account.providerKind === "claude" && this.additionalDirectories.length && !sessionCapabilities.additionalDirectories) {
+      throw new Error("This Claude Code adapter cannot open additional project folders. Update the adapter on this computer in Settings → Updates.")
+    }
+    const params = { cwd, mcpServers, ...(this.account.providerKind === "claude" && sessionCapabilities.additionalDirectories
+      ? { additionalDirectories: this.additionalDirectories } : {}) }
     if (nativeId && this.account.providerKind === "cursor" && record(this.init.agentCapabilities).loadSession !== true) {
       throw new Error("The installed Cursor CLI does not support session loading")
     }
@@ -157,9 +169,13 @@ export class AcpAgent {
 
   private option(category: string) { return this.config.find(option => option.category === category || option.id === category) }
   private async setOption(option: Record<string, unknown>, value: string, force = false) {
-    if (!force && option.currentValue === value) return
+    if (!force && option.currentValue === value) return value
     const result = record(await this.rpc.request("session/set_config_option", { sessionId: this.sessionId, configId: option.id, value }))
-    if (Array.isArray(result.configOptions)) this.config = records(result.configOptions)
+    if (Array.isArray(result.configOptions)) {
+      this.config = records(result.configOptions)
+      return string(this.config.find(entry => entry.id === option.id)?.currentValue) ?? value
+    }
+    return value
   }
 
   get capabilities(): ProviderCapabilities {
@@ -184,7 +200,7 @@ export class AcpAgent {
     }))
   }
 
-  async configure(model: string, effort?: string, mode?: string) {
+  async configure(model: string, effort?: string, mode?: string, permission?: ChatPermission) {
     const modelOption = this.option("model")
     const state = record(this.session.models)
     if (model !== "default" && !this.models.some(entry => entry.id === model)) throw new Error("The selected model is unavailable in this ACP session")
@@ -194,8 +210,8 @@ export class AcpAgent {
     }
     const effortOption = this.option("thought_level")
     if (effort && effortOption && choices(effortOption.options).some(value => value.id === effort)) await this.setOption(effortOption, effort)
-    const preferred = this.account.providerKind === "cursor" ? ["agent"] : ["default", "supervised"]
-    const selected = mode ?? preferred.find(id => this.capabilities.modes.some(entry => entry.id === id))
+    const selected = resolveAcpMode(this.account.providerKind, this.capabilities.modes, permission, mode)
+    if (!selected && permission === "workspace-auto") throw new Error("This agent does not advertise a compatible workspace mode. Choose a native mode for this chat.")
     if (!selected) return string(this.option("mode")?.currentValue) ?? string(record(this.session.modes).currentModeId)
     return this.setMode(selected)
   }
@@ -203,8 +219,8 @@ export class AcpAgent {
   async setMode(selected: string, force = false) {
     if (!this.capabilities.modes.some(entry => entry.id === selected)) throw new Error("The selected agent mode is not available in this session")
     const modeOption = this.option("mode")
-    if (modeOption) await this.setOption(modeOption, selected, force)
-    else if (force || record(this.session.modes).currentModeId !== selected) {
+    if (modeOption) return this.setOption(modeOption, selected, force)
+    if (force || record(this.session.modes).currentModeId !== selected) {
       await this.rpc.request("session/set_mode", { sessionId: this.sessionId, modeId: selected })
     }
     return selected

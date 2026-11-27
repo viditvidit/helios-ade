@@ -49,7 +49,7 @@ For the login example, a good first Codex message is “Apply Cursor's fix to to
 
 | Mode or control | Behavior |
 | --- | --- |
-| **Workspace auto** | Default chat permission for all four agents. Helios saves it with each submission. Codex uses workspace-write with on-request approvals. Cursor, Antigravity, and Claude Code use their selected native modes and show provider approval requests. |
+| **Workspace auto** | Default chat permission for all four agents. Helios saves it with each submission. Codex uses its workspace sandbox and automatic approval review where supported. Cursor uses Agent by default. Antigravity prefers native Auto when available. Claude Code prefers native Auto, then Accept edits. Explicit native modes such as Plan take precedence. Helios answers routine Cursor and Antigravity file requests inside the turn’s registered folders. Work details shows **Allowed once by Workspace auto** for each automatic decision. Commands, unverified paths, and provider-required reviews can still open an approval card. |
 | Codex **Read-only Plan** | Uses Helios's read-only sandbox. The agent can inspect the project and propose changes. |
 | Codex **Build · Ask** | Runs routine commands and edits natively across the registered folders on the execution computer. Escalations show the choices Codex offers, including session approval or a proposed command prefix when available. For a scoped request, review the paths or network access and choose **Allow for this turn** or **Decline**. |
 | Codex **Build · Auto-review** | On supported runtimes, Codex reviews escalation requests. Cross-computer command approvals still go through Helios. |
