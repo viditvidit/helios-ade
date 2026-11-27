@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { promisify } from "node:util"
+import { fileURLToPath } from "node:url"
 import { record, records, string } from "./acp.ts"
 import type { CodexAccountRead } from "./codex.ts"
-import type { UsageLimit } from "../src/shared/usage.ts"
+import type { UsageAccount, UsageLimit } from "../src/shared/usage.ts"
 
 export function codexUsageAccountKey(auth: CodexAccountRead, workspaceId = auth.workspaceRouting?.chatgptAccountId) {
   const user = auth.userId?.trim() || auth.account?.email?.trim().toLowerCase()
@@ -73,4 +74,10 @@ export async function antigravityUsageLimits({ binary, cwd, env }: { binary: str
       return [{ id: `${groupIndex}:${id}`, group: name, label, remaining: fraction * 100, resetsAt: reset ? positiveTime(Date.parse(reset)) : undefined }]
     })
   })
+}
+
+export async function cursorUsage({ binary, cwd, env }: { binary: string; cwd: string; env: NodeJS.ProcessEnv }) {
+  const script = fileURLToPath(new URL("./cursor_usage.py", import.meta.url))
+  const { stdout } = await promisify(execFile)("python3", [script, binary], { cwd, env, timeout: 18_000, maxBuffer: 16_384 })
+  return JSON.parse(stdout) as Pick<UsageAccount, "status" | "limits" | "resetDate" | "details">
 }
