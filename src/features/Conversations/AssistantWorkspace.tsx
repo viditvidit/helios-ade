@@ -3,7 +3,7 @@ import { ChatPreviewLinks, PreviewLinks } from "@/shared/previewLinks"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
-import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, sameAgentSettings, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
+import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, sameAgentSettings, turnPermission, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
@@ -29,7 +29,7 @@ import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import { modelTurnSettings, type CodexPermission, type Mode, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
+import { modelTurnSettings, type ChatPermission, type Mode, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
 import { pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
@@ -116,7 +116,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   function chooseModel(modelId: string) {
     const target = accountOf(modelId)
     changeSettings({ modelId, ...(target !== account ?
-      { participantId: undefined, agentMode: undefined, permission: undefined, reasoningEffort: undefined, fast: undefined } : {}) })
+      { participantId: undefined, agentMode: undefined, reasoningEffort: undefined, fast: undefined } : {}) })
   }
   const native = isAcpKind(selectedModel?.providerKind)
   const nativeModes = selectedModel?.capabilities?.modes ?? []
@@ -201,10 +201,12 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const availableCommands = native ? providerCommands.map(command => ({ ...command, native: true })) : providerCommands
   const menuCommands = sideCommand ? [sideCommand, ...availableCommands.filter(command => command.name.toLowerCase() !== "side")] : availableCommands
   const queued = session.queued
+  const readOnlyPlan = !native && session.mode === "plan"
+  const permission = turnPermission(commandModel, session.permission)
   const queueSettings: QueuedTurnSettings | undefined = commandModel && (commandComputer || !runner?.computerFor) && modelRunsOn(commandModel.id, currentComputerId) ? {
     computerId: currentComputerId, projectFolder: commandComputer?.projectFolder, modelId: commandModel.id,
     mode: native ? "build" : session.mode, agentMode: native ? agentMode : undefined,
-    permission: native || session.mode === "plan" ? undefined : session.permission, ...modelTurnSettings(commandModel, session),
+    permission: readOnlyPlan ? undefined : permission, ...modelTurnSettings(commandModel, session),
   } : undefined
   const followUp = prompt.trim()
   const activeModel = lastTurn?.modelId ? runner?.models?.find(model => model.id === lastTurn.modelId) : selectedModel
@@ -425,7 +427,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             aria-label="Attach files" onClick={() => picker.current?.click()}><Icon icon={PlusSignIcon} /></InputGroupButton>
           {native ? nativeModes.length > 0 && <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={agentMode}
             onValueChange={value => changeSettings({ mode: "build", agentMode: value })}>
-            <SelectTrigger size="sm" className={composerSelectClass} aria-label="Native mode and permissions"><SelectValue /></SelectTrigger>
+            <SelectTrigger size="sm" className={composerSelectClass} aria-label="Native agent mode"><SelectValue /></SelectTrigger>
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup>
               {nativeModes.map(mode => <SelectItem key={mode.id} value={mode.id}>{mode.name}</SelectItem>)}
             </SelectGroup>
@@ -434,18 +436,21 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             <SelectTrigger size="sm" className={composerSelectClass} aria-label="Agent mode"><SelectValue placeholder="Mode" /></SelectTrigger>
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>}
-          {!native && <Select open={selector === "permission"} onOpenChange={toggleSelector("permission")} value={commandModel ? session.mode === "plan" ? "ask" : session.permission ?? "ask" : ""} disabled={session.mode === "plan" || !commandModel}
-            onValueChange={permission => changeSettings({ permission: permission as CodexPermission })}>
-            <SelectTrigger size="sm" className={composerSelectClass} aria-label="Codex permissions" aria-description={commandModel && session.mode === "plan" ? "Read-only Plan uses Ask permissions" : undefined}>
+          <Select open={selector === "permission"} onOpenChange={toggleSelector("permission")} value={commandModel ? readOnlyPlan ? "ask" : permission : ""} disabled={readOnlyPlan || !commandModel}
+            onValueChange={permission => changeSettings({ permission: permission as ChatPermission })}>
+            <SelectTrigger size="sm" className={composerSelectClass} aria-label="Chat permissions" aria-description={readOnlyPlan ? "Read-only Plan uses Ask permissions" : undefined}>
               <SelectValue placeholder="Permissions" />
             </SelectTrigger>
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup>
-              <SelectItem value="ask" aria-description="Use workspace access and ask before going outside it">Ask</SelectItem>
-              {commandModel?.capabilities?.autoReview && <SelectItem value="auto-review" aria-description="Let Codex review escalation requests">Auto-review</SelectItem>}
-              <SelectItem value="auto" aria-description="Use workspace access without prompting for escalation">Auto (sandboxed)</SelectItem>
-              <SelectItem value="full" aria-description="Run without workspace or network sandboxing">Full access</SelectItem>
+              <SelectItem value="workspace-auto" aria-description="Use the workspace default for this chat">Workspace auto</SelectItem>
+              <SelectItem value="ask" aria-description="Show approval requests from the agent">Ask</SelectItem>
+              {!native && <>
+                {commandModel?.capabilities?.autoReview && <SelectItem value="auto-review" aria-description="Let Codex review escalation requests">Auto-review</SelectItem>}
+                <SelectItem value="auto" aria-description="Use workspace access without prompting for escalation">Auto (sandboxed)</SelectItem>
+                <SelectItem value="full" aria-description="Run without workspace or network sandboxing">Full access</SelectItem>
+              </>}
             </SelectGroup></SelectContent>
-          </Select>}
+          </Select>
           <span className="ms-auto" aria-hidden="true" />
           <ModelPicker expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}

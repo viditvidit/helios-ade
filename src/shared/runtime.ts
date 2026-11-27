@@ -1,5 +1,5 @@
 import type { DeviceKind } from "./devices.js"
-import type { ChatOperation, CodexPermission, Mode, Model, ToolAction, TranscriptPart } from "./runner.js"
+import type { ChatOperation, ChatPermission, Mode, Model, ToolAction, TranscriptPart } from "./runner.js"
 import type { ChatAttachment } from "./chatAttachments.js"
 import type { SavedTurn } from "./hub.js"
 
@@ -7,6 +7,12 @@ export type ProviderKind = "codex" | "cursor" | "antigravity" | "claude"
 export type AcpProviderKind = Exclude<ProviderKind, "codex">
 export const isAcpKind = (kind: ProviderKind | undefined): kind is AcpProviderKind =>
   kind === "cursor" || kind === "antigravity" || kind === "claude"
+
+export function turnPermission(model: Model | undefined, saved: ChatPermission = "workspace-auto"): ChatPermission {
+  if (saved === "workspace-auto" || saved === "ask") return saved
+  if (isAcpKind(model?.providerKind) || (saved === "auto-review" && !model?.capabilities?.autoReview)) return "ask"
+  return saved
+}
 export function participantLabel(name?: string, provider?: ProviderKind) {
   const label = provider === "cursor" ? "Cursor" : provider === "antigravity" ? "Antigravity" : provider === "claude" ? "Claude Code" : "Codex"
   // Older ACP turns used the automatically assigned Codex label.
@@ -28,7 +34,7 @@ export type ApprovalAnswer = { id: string; decision?: string; answers?: Record<s
 export const codexPermissionRequest = "item/permissions/requestApproval"
 export const cursorPlanRequest = "cursor/create_plan"
 
-export type RunRequest = { id: string; mentionedChatIds?: string[]; replacesTurnId?: string; resumeOf?: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
+export type RunRequest = { id: string; mentionedChatIds?: string[]; replacesTurnId?: string; resumeOf?: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
 export type QueuedTurnSettings = Pick<RunRequest, "modelId" | "mode" | "agentMode" | "permission" | "reasoningEffort" | "serviceTier" | "projectFolder"> & { computerId: string }
 type AgentSettings = Omit<QueuedTurnSettings, "computerId" | "projectFolder">
 export function sameAgentSettings(a: AgentSettings, b: AgentSettings) {
@@ -45,7 +51,7 @@ export type AgentLogin = { verificationUrl?: string; userCode?: string; needsCod
 export type LoginStatus = { state: "pending" | "connected" | "ended" }
 
 export type AccountView = { providerKind?: ProviderKind; capabilities?: ProviderCapabilities; binary?: string; authMethod?: string; cloudProject?: string; cloudLocation?: string; keySaved?: boolean; hostId?: string; hostName?: string; id: string; name: string; home: string; source: "detected" | "managed"; identity?: string; usageAccountKey?: string; authRequired?: boolean; plan?: string; error?: string }
-export const CATALOG_VERSION = 13
+export const CATALOG_VERSION = 14
 export type Catalog = { deviceKind?: DeviceKind; version?: number; removedAccounts?: AccountView[]; accounts: AccountView[]; models: Model[]; detection?: { binary: string; codexVersion?: string; codexUpdate?: string; antigravity?: boolean; error?: string; homeFound: boolean } }
 export const activeRun = (state: RunState) => state === "starting" || state === "running" || state === "uncertain"
 export function delegationHoldsChat(task: Pick<import("./delegation.js").DelegationView, "state" | "continuation">) {

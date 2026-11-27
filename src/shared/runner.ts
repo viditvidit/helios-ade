@@ -1,8 +1,8 @@
 import type { ChatAttachment } from "./chatAttachments.js"
 
 export type Mode = "plan" | "build"
-export const codexPermissions = ["ask", "auto-review", "auto", "full"] as const
-export type CodexPermission = typeof codexPermissions[number]
+export const chatPermissions = ["workspace-auto", "ask", "auto-review", "auto", "full"] as const
+export type ChatPermission = typeof chatPermissions[number]
 
 export type Model = { id: string; name: string; provider?: string; providerKind?: import("./runtime.js").ProviderKind; capabilities?: import("./runtime.js").ProviderCapabilities; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }
 export type Skill = { name: string; description: string }
@@ -66,7 +66,7 @@ export interface WorkspaceRunner {
   modelCatalogReady?: boolean
   models?: readonly Model[]
   run(
-    request: { mentionedChatIds?: string[]; computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; replacesTurnId?: string; resumeOf?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: CodexPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
+    request: { mentionedChatIds?: string[]; computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; replacesTurnId?: string; resumeOf?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }
