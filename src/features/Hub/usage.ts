@@ -1,6 +1,10 @@
 import type { CursorUsageAction, UsageAccount, UsageSnapshot, UsageSource } from "@/shared/usage"
 import type { AccountView } from "@/shared/runtime"
 
+function hasUsageReading(account: UsageAccount) {
+  return account.status === "ready" || (account.status === "usage-auth" && account.limits.length > 0)
+}
+
 export class HubUsage implements UsageSource {
   private snapshot: UsageSnapshot = { refreshing: false }
   private listeners = new Set<() => void>()
@@ -96,7 +100,7 @@ export class HubUsage implements UsageSource {
         checked = true
         const checkedAt = Date.now()
         const visible = initial.map(account => {
-          if (account.status === "ready") return { ...account, checkedAt }
+          if (hasUsageReading(account)) return { ...account, checkedAt }
           const cached = accounts.get(account.id)
           if (account.status !== "checking" || (cached?.status !== "ready" && cached?.status !== "read-error" && cached?.status !== "usage-auth") || (account.accountKey && cached.accountKey !== account.accountKey)) return account
           return { ...cached, name: account.name, computer: account.computer }
@@ -115,7 +119,7 @@ export class HubUsage implements UsageSource {
           const cached = accounts.get(id)
           if (account?.status === "read-error" && cached?.checkedAt && cached.accountKey === account.accountKey) {
             accounts.set(id, { ...cached, status: "read-error" })
-          } else if (account) accounts.set(id, { ...account, checkedAt: account.status === "ready" ? Date.now() : undefined })
+          } else if (account) accounts.set(id, { ...account, checkedAt: hasUsageReading(account) ? Date.now() : undefined })
           else accounts.delete(id)
         } catch {
           const account = accounts.get(id)
