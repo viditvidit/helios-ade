@@ -1,3 +1,4 @@
+import { mentionedChatIds } from "@/shared/chatMentions"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import { GitMenu } from "@/features/Workbench"
@@ -37,7 +38,7 @@ import type { ChatOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/share
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
 import { Workspace } from "./Workspace"
-import { FindReferencedThread, type RuntimeComposerPanels } from "@/features/Conversations"
+import { chatMentionCatalog, ChatMentionCatalog, FindReferencedThread, type RuntimeComposerPanels } from "@/features/Conversations"
 import {
   addSession, closeSession, copyTurns, deleteSession, editProject, editSession, loadDesktop,
   openSession, projectKey, saveDesktop, setSessionPause, SessionSearch, sideChatParent, uid, workbenchTabs,
@@ -830,7 +831,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       if (executionComputer?.available === false) throw new Error(`${executionComputer.name} is unavailable. Reconnect it to continue.`)
       const computerId = executionComputer?.id ?? (modelId ? accountDevice(modelId.split("/")[0])?.hostId ?? "local" : session.importInfo?.sourceHost === "local" ? "local" : undefined)
       const projectFolder = executionComputer?.projectFolder ?? (binding ? session.importInfo?.sourceDirectory : undefined)
-      await runner.run({ directory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, replacesTurnId, resumeOf, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
+      const references = requestedMode || operation ? [] : mentionedChatIds(prompt)
+      await runner.run({ mentionedChatIds: references.length ? references : undefined, directory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, replacesTurnId, resumeOf, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if ((replacesTurnId || resumeOf) && !admitted) throw error
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, pendingAdmission: undefined, error: error instanceof Error ? error.message : String(error) }))
@@ -949,7 +951,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
               <main ref={settingsOpen ? undefined : mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 {!settingsOpen && workspaceAlerts}
                 {settingsOpen ? null : session && projectId && directory
-                  ? <FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
+                  ? <ChatMentionCatalog.Provider value={chatMentionCatalog(sidebarProjects, projectId, selectSession)}><FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
                         <DropdownMenu.Trigger asChild><button type="button" className="inline cursor-pointer rounded-sm px-1 [font:inherit] text-inherit hover:bg-muted focus-visible:bg-muted" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>
                         <DropdownMenu.Portal><WorkspaceMenu align="center" sideOffset={5}>
@@ -993,7 +995,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                         stop(session)
                       }}
                       showChanges={showChanges}
-                      closeTerminal={toggleTerminal} /></FindReferencedThread.Provider>
+                      closeTerminal={toggleTerminal} /></FindReferencedThread.Provider></ChatMentionCatalog.Provider>
                   : <SessionRouteFrame>
                       <SessionPanelFrame>
                         <div className="flex flex-1 flex-col items-center px-5 py-8">

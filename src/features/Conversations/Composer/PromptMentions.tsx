@@ -1,12 +1,13 @@
 import { DeviceIcon } from "@/components/DeviceIcon"
-import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { ComponentProps } from "react"
-import { ArrowLeft01Icon, ArrowRight01Icon, CommandLineIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { ArrowLeft01Icon, ArrowRight01Icon, BubbleChatIcon, CommandLineIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { FileTypeIcon } from "@/features/Workbench"
 import { useMentionMatches, type MentionMatch } from "./useMentionMatches"
 import { composerArrow, PromptEditor } from "./PromptEditor"
+import { ChatMentionCatalog } from "./chatMentionCatalog"
 import { projectName } from "@/features/Sessions"
 import { projectReferenceToken, type ProjectReference } from "@/shared/projectReference"
 import type { Skill, WorkspaceRunner } from "@/shared/runner"
@@ -17,6 +18,7 @@ type Command = { name: string; description: string; native?: boolean; select?: (
 type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown" | "onPasteFiles" | "placeholder" | "autoFocus" | "readOnly" | "computerName"> & {
   directory: string
   projectId?: string
+  chatId: string
   computers?: WorkspaceRunner["computers"]
   currentComputerId: string
   value: string
@@ -29,7 +31,8 @@ type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown
 type Option = { label: string; path: string; detail: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch } & Pick<Command, "select" | "selectInline">
 const matchLabel = ({ path, root }: MentionMatch) => path.split("/").at(-1) || projectName(root?.directory ?? "")
 
-export function PromptMentions({ directory, projectId, computers, currentComputerId, value, change, commands, loadSkills, recentFiles, computerName, onKeyDown, ...props }: Props) {
+export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, loadSkills, recentFiles, computerName, onKeyDown, ...props }: Props) {
+  const listChats = useContext(ChatMentionCatalog)
   const field = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const nextCaret = useRef<number | null>(null)
@@ -41,19 +44,19 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
   const [devices, setDevices] = useState<{ projectId: string; entries?: WorkspaceComputer[]; error?: true }>()
   const [skills, setSkills] = useState<{ load: typeof loadSkills; entries?: Skill[]; error?: true }>()
   const prefix = caret === undefined || dismissed || props.readOnly ? undefined : value.slice(0, caret)
-  const mention = prefix === undefined ? null : /(?:^|\s)@((?:(?:file|folder):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
+  const mention = prefix === undefined ? null : /(?:^|\s)@(chat:[^{}\n@"]*)$/.exec(prefix) ?? /(?:^|\s)@((?:(?:file|folder|chat):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
   const slash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
   const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
   const skillList = skills?.load === loadSkills ? skills : undefined
   const skillNames = useMemo(() => skillList?.entries?.map(skill => skill.name), [skillList])
   const query = mention?.[1] ?? ""
-  const filter = /^(device|file|folder):/.exec(query)?.[1]
+  const filter = /^(device|file|folder|chat):/.exec(query)?.[1]
   const wantSkills = Boolean(slash && loadSkills)
   const quoted = query.slice(filter ? filter.length + 1 : 0).startsWith('"')
   const term = query.slice((filter ? filter.length + 1 : 0) + Number(quoted))
   const needle = term.toLowerCase()
-  const browsing = Boolean(mention && filter !== "device")
+  const browsing = Boolean(mention && filter !== "device" && filter !== "chat")
   const folders = navigation && navigation.anchor === prefix ? navigation.folders : undefined
   const within = folders?.at(-1)
   const { project, result, matches: found } = useMentionMatches({ directory, computerId: currentComputerId, projectId, term, browsing, within, recentFiles })
@@ -61,6 +64,11 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
   const listing = devices?.projectId === projectId ? devices : undefined
   const matchingDevices = showDevices ? (listing?.entries ?? []).filter(device =>
     device.name.toLowerCase().includes(needle) || device.id.toLowerCase().includes(needle)).slice(0, 4) : []
+  const matchingChats = mention && !within && (filter === "chat" || !filter && needle) ? [...listChats().values()]
+    .filter(chat => chat.id !== chatId && chat.title.toLowerCase().includes(needle))
+    .sort((a, b) => Number(b.currentProject) - Number(a.currentProject) ||
+      Number(b.title.toLowerCase().startsWith(needle)) - Number(a.title.toLowerCase().startsWith(needle)) ||
+      b.updatedAt - a.updatedAt || a.title.localeCompare(b.title)).slice(0, 12) : []
   const matches = found
     .filter(entry => within || (filter !== "folder" || entry.directory) && (filter !== "file" || !entry.directory))
     .sort((a, b) => Number(Boolean(b.change)) - Number(Boolean(a.change)) ||
@@ -74,7 +82,7 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
   const exactDirectories = directoryMatches.filter(entry => matchLabel(entry).toLowerCase() === needle).length
   const matchingPaths = within ? matches : [...directoryMatches.slice(0, Math.max(12, exactDirectories)),
     ...matches.filter(entry => !entry.directory).slice(0, 12)]
-  const fileOptions: Option[] = (mention ? matchingPaths : []).map(({ path, directory, root, change }) => ({
+  const fileOptions: Option[] = (browsing ? matchingPaths : []).map(({ path, directory, root, change }) => ({
     label: matchLabel({ path, root, directory }), path, change,
     detail: root ? `${path ? projectName(root.directory) + " · " : ""}${project?.nameFor(root)}` : directory ? "Folder" : "File",
     title: root && `${project?.nameFor(root)} · ${root.directory}${path ? "/" + path : ""}`,
@@ -91,7 +99,14 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
       token: (command.native ? "/$" : "/") + command.name, select: command.select,
       selectInline: commandSlash ? undefined : command.selectInline,
     })) : []),
+    ...(mention && !query && !within && listChats().size ? [{
+      label: "Chats", path: "", detail: "Search across projects", icon: <Icon icon={BubbleChatIcon} size={14} />, token: "@chat:",
+    }] : []),
     ...fileOptions.filter(option => option.change),
+    ...matchingChats.map(chat => ({
+      label: chat.title, path: "", detail: chat.detail, title: chat.detail,
+      icon: <Icon icon={BubbleChatIcon} size={14} />, token: `@chat:{${chat.id}}`,
+    })),
     ...matchingDevices.map(device => ({
       label: device.name, path: "", detail: device.available && device.directory ? "Computer" : "Computer · unavailable",
       icon: <DeviceIcon computerId={device.id} size={14} />, token: "@device:" + device.id,
@@ -151,6 +166,13 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
     }
     if (option.select) { option.select(); return }
     const { token } = option
+    if (token === "@chat:") {
+      nextCaret.current = start + token.length
+      change(before + token + suffix)
+      setDismissed(false)
+      setCaret(nextCaret.current)
+      return
+    }
     const separator = /^\s/.test(suffix) ? "" : " "
     nextCaret.current = start + token.length + separator.length
     change(before + token + separator + suffix)
@@ -177,7 +199,7 @@ export function PromptMentions({ directory, projectId, computers, currentCompute
           {within.path || matchLabel(within)}{within.root && ` · ${project?.nameFor(within.root)}`}
         </span>
       </div>}
-      <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, and device mentions"}>
+      <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, computer, and chat mentions"}>
         {options.map((option, position) => <div
           id={`${id}-${position}`} key={option.token}
           className="flex items-center justify-between gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent [&>svg]:shrink-0 [&>img]:shrink-0 [&>button]:shrink-0"

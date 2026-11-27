@@ -89,6 +89,8 @@ Sending the same run ID with the same request returns the existing receipt. Disp
 
 Handoff labels use the previous dispatched turn’s recorded provider and participant. The hub also corrects legacy provider labels when loading saved turns.
 
+A user can mention a Helios chat from any registered project. The coordinating hub authorizes paginated transcript reads for the request and its continuations, including accepted steering. Device-owned agents use the existing context relay. Reading a referenced chat uses its visible transcript and available linked history.
+
 A chat reuses the most recent compatible Codex native thread for its account and computer. Each turn sets its working directory, model, and reasoning effort. A resumed thread receives unseen shared messages and changed workspace context. Managed replies retain the model and effort recorded in their run request. A handoff carries up to 24,000 characters of attributed context from the same project, including recent turns and a summary of Git changes. The scoped [context bridge](contextMcp.ts) can read original messages and tool output while a run is active. It also exposes delegated task launch and status. Received context is recorded as evidence alongside the current request. Existing managed sessions retain their native identity when the hub creates their default participant.
 
 Completed Codex turns retain their reported file counts and per-file diff artifacts. The renderer requests a patch when a file opens. For a device-owned turn, the hub can retrieve the patch from its owning device and cache it by content hash. Older replies use the provider’s saved edit records when available.

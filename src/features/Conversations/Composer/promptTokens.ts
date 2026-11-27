@@ -1,3 +1,4 @@
+import { chatMentions } from "@/shared/chatMentions"
 import { skillMentions } from "@/shared/skillMentions"
 import { codeFences } from "@/shared/codeFences"
 import { qualifiedProjectMentions, type ProjectReference } from "@/shared/projectReference"
@@ -17,7 +18,7 @@ export function promptTokens(value: string, skillNames?: readonly string[]): Pro
   const qualified = qualifiedProjectMentions(value).map(({ kind, token, offset, target: root }) => ({
     start: offset, token, kind, name: root.path || root.directory, root,
   }))
-  const references = [...legacy, ...qualified]
+  const references = [...legacy, ...qualified, ...chatMentions(value)]
   const skills = skillMentions(value).filter(({ token, name }) => token.includes("$") || skillNames?.includes(name))
     .filter(skill => !references.some(entry => skill.start >= entry.start && skill.start < entry.start + entry.token.length))
   return [...references, ...skills].sort((a, b) => a.start - b.start)
