@@ -29,7 +29,8 @@ import { Runtime } from "./runtime.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
 import { ProjectAccess } from "./projectAccess.ts"
 import { ProjectCommandRunner, projectCommandId } from "./projectCommandRunner.ts"
-import { ProjectOperations, projectWritesAllowed } from "./projectOperations.ts"
+import { ProjectOperations } from "./projectOperations.ts"
+import { projectWritesAllowed } from "./workspaceApproval.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
 if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--data-dir requires a path")

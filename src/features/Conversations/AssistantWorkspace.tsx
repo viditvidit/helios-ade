@@ -4,6 +4,7 @@ import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, sameAgentSettings, turnPermission, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
+import { isSupervisedMode, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
@@ -118,9 +119,11 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     changeSettings({ modelId, ...(target !== account ?
       { participantId: undefined, agentMode: undefined, reasoningEffort: undefined, fast: undefined } : {}) })
   }
-  const native = isAcpKind(selectedModel?.providerKind)
+  const providerKind = selectedModel?.providerKind
+  const native = isAcpKind(providerKind)
   const nativeModes = selectedModel?.capabilities?.modes ?? []
-  const agentMode = nativeModes.some(mode => mode.id === session.agentMode) ? session.agentMode : (selectedModel?.providerKind === "cursor" ? ["agent"] : ["default", "supervised"]).find(id => nativeModes.some(mode => mode.id === id))
+  const selectedNativeMode = nativeModes.some(mode => mode.id === session.agentMode) ? session.agentMode : undefined
+  const agentMode = native ? resolveAcpMode(providerKind, nativeModes, turnPermission(selectedModel, session.permission), selectedNativeMode) : undefined
   const delegationViews = runner?.delegations?.views() ?? []
   const childTask = delegationViews.find(task => task.child.id === session.id)
   const childTasks = delegationViews.filter(task => task.parentThreadId === session.id)
@@ -205,7 +208,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const permission = turnPermission(commandModel, session.permission)
   const queueSettings: QueuedTurnSettings | undefined = commandModel && (commandComputer || !runner?.computerFor) && modelRunsOn(commandModel.id, currentComputerId) ? {
     computerId: currentComputerId, projectFolder: commandComputer?.projectFolder, modelId: commandModel.id,
-    mode: native ? "build" : session.mode, agentMode: native ? agentMode : undefined,
+    mode: native ? "build" : session.mode, agentMode: native ? selectedNativeMode : undefined,
     permission: readOnlyPlan ? undefined : permission, ...modelTurnSettings(commandModel, session),
   } : undefined
   const followUp = prompt.trim()
@@ -426,7 +429,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           <InputGroupButton type="button" className="shrink-0 rounded-full text-muted-foreground" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
             aria-label="Attach files" onClick={() => picker.current?.click()}><Icon icon={PlusSignIcon} /></InputGroupButton>
           {native ? nativeModes.length > 0 && <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={agentMode}
-            onValueChange={value => changeSettings({ mode: "build", agentMode: value })}>
+            onValueChange={value => changeSettings({ mode: "build", agentMode: value,
+              ...(isSupervisedMode(value) && { permission: "ask" }),
+              ...((value === "auto" || value === "acceptEdits") && { permission: "workspace-auto" }) })}>
             <SelectTrigger size="sm" className={composerSelectClass} aria-label="Native agent mode"><SelectValue /></SelectTrigger>
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup>
               {nativeModes.map(mode => <SelectItem key={mode.id} value={mode.id}>{mode.name}</SelectItem>)}
@@ -437,7 +442,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectGroup></SelectContent>
           </Select>}
           <Select open={selector === "permission"} onOpenChange={toggleSelector("permission")} value={commandModel ? readOnlyPlan ? "ask" : permission : ""} disabled={readOnlyPlan || !commandModel}
-            onValueChange={permission => changeSettings({ permission: permission as ChatPermission })}>
+            onValueChange={permission => changeSettings({ permission: permission as ChatPermission,
+              ...(native && providerKind !== "cursor" && agentMode !== "plan" && { agentMode: undefined }) })}>
             <SelectTrigger size="sm" className={composerSelectClass} aria-label="Chat permissions" aria-description={readOnlyPlan ? "Read-only Plan uses Ask permissions" : undefined}>
               <SelectValue placeholder="Permissions" />
             </SelectTrigger>

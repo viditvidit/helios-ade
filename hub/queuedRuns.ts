@@ -18,8 +18,8 @@ function canSteerInto(row: Queued, run?: StoredRun) {
   return run?.state === "running" && !run.stopRequested && !run.assignmentId &&
     row.state !== "held" && !row.prompt.trimStart().startsWith("/") && row.threadId === run.threadId &&
     row.request.participantId === run.participantId &&
-    sameAgentSettings({ ...row.request, agentMode: row.request.agentMode ?? run.request.agentMode ?? run.agentMode },
-      { ...run.request, agentMode: run.agentMode ?? run.request.agentMode }) &&
+    sameAgentSettings(row.request, { ...run.request, agentMode: !row.request.agentMode && !run.request.agentMode && !run.turn.implementationPlanId
+      ? undefined : run.agentMode ?? run.request.agentMode }) &&
     row.request.computerId === (run.hostId ?? "local") &&
     (row.originRunId === run.id || row.checkout === (run.executionDirectory ?? run.request.directory))
 }

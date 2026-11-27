@@ -28,6 +28,7 @@ import type { AgentLogin, LoginStatus, QueuedRunAction } from "../src/shared/run
 import { Codex, CODEX_VERSION, MIN_CODEX_TURN_VERSION, codexAtLeast } from "./codex.ts"
 import { claudeCli, codexBinary, codexHome } from "./detection.ts"
 import { claudeCliLogin, claudePlan } from "./acpClaude.ts"
+import { projectWritesAllowed, workspaceApproval } from "./workspaceApproval.ts"
 import { AcpAgent, acpApproval, acpBinary, acpEnvironment, acpItem, isAcp } from "./acpAgent.ts"
 import type { AcpAccount } from "./acpAgent.ts"
 import { record, string } from "./acp.ts"
@@ -237,7 +238,7 @@ export class Runtime {
   private runDigest(request: RunRequest) {
     return createHash("sha256").update(JSON.stringify(request)).digest("hex")
   }
-  private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer, consumeQueued?: () => void) {
+  private persist(run: StoredRun, event: unknown = { state: run.state }, answer?: ApprovalAnswer, duringSave?: () => void) {
     if (run.stopRequested || !activeRun(run.state) || run.state === "uncertain") {
       for (const [id, approval] of this.approvals) if (approval.runId === run.id && approval.method === "helios/projectCommand") this.approvals.delete(id)
       this.projectRunEnded(run.id)
@@ -252,7 +253,7 @@ export class Runtime {
     try {
       if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId)
       this.store.orchestration.saveRun(run, event)
-      consumeQueued?.()
+      duringSave?.()
       if (answer?.decision) this.store.orchestration.recordDecision(run, answer.id, answer.decision)
       const pending = [...this.approvals.values()].filter(approval => approval.runId === run.id)
         .map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval)
@@ -824,12 +825,16 @@ export class Runtime {
     if (lock === "uncertain") throw new Error(`A workspace operation in ${directory} has an unknown outcome. Inspect the checkout and review the operation in Settings → Devices.`)
     if (lock === "busy") throw new AdmissionBusyError(`A workspace operation is running in ${directory}. Wait for it to finish.`)
   }
-  workspaceActive(directory: string, readOnly = false, hostId?: string) {
+  workspaceActive(directory: string, readOnly = false, hostId?: string, requestingRunId?: string) {
     if (this.projectWorkspaceLock(directory, hostId ?? "local")) return true
     if (this.delegationPreparation(directory, hostId ?? "local")) return true
     const checkout = hostId ? directory : realpathSync(directory)
     return [...this.runs.values()].some(run => activeRun(run.state) && (run.hostId ?? "local") === (hostId ?? "local") &&
       runOverlaps(run, checkout) &&
+      // A bridge command may use its own reserved sibling checkout. Other runs and checkout operations still conflict.
+      !(run.id === requestingRunId && run.state === "running" && !run.stopRequested && run.request.permission === "workspace-auto" &&
+        projectWritesAllowed(run) && run.workspaceRoots?.includes(checkout) &&
+        !overlappingDirectories(run.executionDirectory ?? run.request.directory, checkout)) &&
       (!readOnly || run.request.mode !== "plan" || run.state === "uncertain"))
   }
   activeProjectWriter(directory: string, hostId: string) {
@@ -961,7 +966,8 @@ export class Runtime {
     const hostId = device?.hostId ?? "local"
     const codex = !isAcp(account)
     const folders = deviceChat ? deviceChat.workspaceRoots ?? [physicalDirectory] : this.store.projectFolders(String(thread.project_id), hostId)
-    const workspaceRoots = codex && !delegated
+    const multiRoot = codex || input.permission === "workspace-auto"
+    const workspaceRoots = multiRoot && !delegated
       ? [...new Set([physicalDirectory, ...folders.map(folder => device ? folder : realpathSync(folder))])]
       : [physicalDirectory]
     if (device && (projectScope || codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
@@ -1107,7 +1113,8 @@ export class Runtime {
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"
     const approvalPolicy = run.request.permission === "auto" || full ? "never" : "on-request"
-    const reviewer = run.request.permission === "auto-review" ? "auto_review" : "user"
+    const autoReview = run.request.permission === "auto-review" || (modern && run.request.permission === "workspace-auto")
+    const reviewer = autoReview ? "auto_review" : "user"
     if (reviewer === "auto_review" && !modern) throw new Error("This Codex runtime does not support Auto-review")
     const roots = run.workspaceRoots ?? [directory]
     const sandbox = plan ? "read-only" : full ? "danger-full-access" : "workspace-write"
@@ -1162,7 +1169,8 @@ export class Runtime {
     const { binary, env } = await this.agentSetup.prepare(account)
     if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
     const cwd = realpathSync(run.executionDirectory ?? run.request.directory)
-    const agent = new AcpAgent(account, binary, cwd, env, message => this.receiveAcp(run, agent, message))
+    const additionalDirectories = (run.workspaceRoots ?? []).filter(root => root !== cwd)
+    const agent = new AcpAgent(account, binary, cwd, env, message => this.receiveAcp(run, agent, message), additionalDirectories)
     this.acpRuns.set(run.id, agent)
     run.runtimePid = agent.rpc.pid
     this.previewRuns.add(run)
@@ -1183,7 +1191,7 @@ export class Runtime {
       run.turn.commands = agent.commands
       this.persist(run)
       const model = run.request.modelId.slice(run.accountId.length + 1)
-      run.agentMode = await agent.configure(model, run.request.reasoningEffort, run.request.agentMode)
+      run.agentMode = await agent.configure(model, run.request.reasoningEffort, run.request.agentMode, run.request.permission)
       run.turn.reasoningEffort = run.request.reasoningEffort ?? agent.models.find(entry => entry.id === model)?.defaultReasoningEffort
       run.turn.commands = agent.commands
       const input = run.resumeInput ?? run.request
@@ -1271,10 +1279,18 @@ export class Runtime {
         run.turn.parts = itemParts(run.items)
       }
       const { respond, ...details } = pending
-      const approval: PendingApproval = { ...details, acp: respond, id: randomUUID(), rpcId: message.id, accountId: run.accountId,
+      const approval: Approval = { ...details, id: randomUUID(),
         runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName,
         providerKind: kind }
-      this.approvals.set(approval.id, approval)
+      const decision = !approval.questions && workspaceApproval(run, message)
+      if (decision && approval.options?.some(option => option.id === decision)) {
+        const answer = { id: approval.id, decision }
+        recordApprovalActivity(run, approval, "Allowed once by Workspace auto")
+        this.persist(run, { method: "approval/answered" }, answer, () => this.store.orchestration.request(approval))
+        agent.rpc.reply(message.id, respond(answer))
+        return
+      }
+      this.approvals.set(approval.id, { ...approval, acp: respond, rpcId: message.id, accountId: run.accountId })
       recordApprovalActivity(run, approval, "requested")
       this.persist(run, { approval: approval.id })
       return

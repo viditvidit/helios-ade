@@ -9,7 +9,7 @@ import { containsDirectory, overlappingDirectories, projectRelativePath } from "
 import type { Store } from "./store.ts"
 import type { Runtime } from "./runtime.ts"
 
-export type ProjectCommand = { id: string; directory: string; cwd: string; command: string[] }
+export type ProjectCommand = { requestingRunId?: string; id: string; directory: string; cwd: string; command: string[] }
 export type CommandResult = { state: "completed"; exitCode: number; stdout: string; stderr: string } |
   { state: "failed" | "cancelled" | "uncertain"; error: string }
 
@@ -75,7 +75,7 @@ export class ProjectCommandRunner {
     }
     const actual = realpathSync(resolve(directory, cwd))
     if (realpathSync(directory) !== directory || !containsDirectory(directory, actual) || !statSync(actual).isDirectory()) throw new Error("The working directory is outside its registered folder or has moved")
-    if (!local && (this.runtime.activeProjectWriter(directory, "local") || this.runtime.workspaceActive(directory) ||
+    if (!local && (this.runtime.workspaceActive(directory, false, "local", input.requestingRunId) ||
       this.runtime.workspaceLocked(directory))) throw new Error("Resolve active or uncertain work in the target checkout")
     this.store.db.prepare("INSERT INTO project_command_runs VALUES (?,?,?,NULL,NULL)").run(id, directory, digest)
     const running: Running = { stop: false, result: this.execute(id, directory, actual, command) }

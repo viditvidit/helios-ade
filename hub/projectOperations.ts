@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { record } from "./acp.ts"
+import { projectWritesAllowed } from "./workspaceApproval.ts"
 import { projectRelativePath } from "../src/shared/projectReference.ts"
 import type { ProjectAccess } from "./projectAccess.ts"
 import { type CommandResult, type ProjectCommand, type ProjectCommandRunner, overlappingDirectories, validCommand } from "./projectCommandRunner.ts"
@@ -15,13 +16,6 @@ type Operation = ProjectCommand & {
   approval?: "requested" | "allowed" | "declined" | "cancelled" | "not required"
   state: "approval" | "running" | CommandResult["state"]
   result?: CommandResult
-}
-
-export function projectWritesAllowed(run: StoredRun) {
-  if (run.request.mode === "plan" || run.request.operation) return false
-  if (run.turn.providerKind === "codex" || !run.turn.providerKind) return true
-  if (!run.turn.implementationPlanId && /^\s*\/(?:ask|plan)(?:\s|$)/i.test(run.request.prompt)) return false
-  return ["agent", "build", "default", "supervised", "auto", "full", "turbo"].includes((run.agentMode ?? "").toLowerCase())
 }
 
 export class ProjectOperations {
@@ -128,11 +122,12 @@ export class ProjectOperations {
       if (!run || run.state !== "running" || run.stopRequested || !projectWritesAllowed(run)) throw new Error("The requesting turn is no longer allowed to start a command")
       this.access.target(run, operation, true)
       const { id, hostId, directory, cwd, command } = operation
-      const conflicts = this.runtime.projectWorkspaceLock(directory, hostId) || this.runtime.activeProjectWriter(directory, hostId) ||
-        (hostId === "local" && (this.runtime.workspaceLocked(directory) || this.runtime.workspaceActive(directory)))
+      const requestingRunId = hostId === (run.hostId ?? "local") ? run.id : undefined
+      const conflicts = this.runtime.workspaceActive(directory, false, hostId, requestingRunId) ||
+        (hostId === "local" && this.runtime.workspaceLocked(directory))
       if (conflicts) throw new Error("Resolve active or uncertain work in the target checkout")
       if (hostId !== "local") this.devices.requireCurrentCatalog(hostId)
-      const cmd = { id, directory, cwd, command }
+      const cmd = { id, directory, cwd, command, requestingRunId }
       operation.state = "running"
       this.save(operation)
       const request = hostId === "local" ? this.runner.start(cmd, true) : this.call<CommandResult>(operation, "start", cmd)
