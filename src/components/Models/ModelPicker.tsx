@@ -10,7 +10,7 @@ import { Icon } from "@/components/ui/icon"
 import { effortLabel, ReasoningEffortSlider } from "./ReasoningEffortSlider"
 import { resolveReasoningEffort, type Model } from "@/shared/runner"
 
-const agents = { codex: "Codex", cursor: "Cursor", antigravity: "Antigravity" } as const
+const agents = { codex: "Codex", claude: "Claude Code", cursor: "Cursor", antigravity: "Antigravity" } as const
 type Agent = keyof typeof agents
 const providers = Object.keys(agents) as Agent[]
 

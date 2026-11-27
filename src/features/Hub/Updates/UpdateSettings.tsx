@@ -89,7 +89,10 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
             <TerminalUpdateBlockers device={device} savedTabs={terminals} />
             {otherBlockers.length > 0 && <p className="p-3 text-sm text-muted-foreground">{otherBlockers.join(" ")}</p>}
           </>}
-          {devices.expectedCatalogVersion && (local || (online && runtime === "current")) && <AntigravityUpdate client={client} hostId={id} revision={revision} disabled={Boolean(busy || pending)} refresh={refresh} />}
+          {devices.expectedCatalogVersion && (local || (online && runtime === "current")) && <>
+            <AntigravityUpdate client={client} hostId={id} revision={revision} disabled={Boolean(busy || pending)} refresh={refresh} />
+            <AntigravityUpdate agent="claude" client={client} hostId={id} revision={revision} disabled={Boolean(busy || pending)} refresh={refresh} />
+          </>}
         </div>
       </section>
     })}

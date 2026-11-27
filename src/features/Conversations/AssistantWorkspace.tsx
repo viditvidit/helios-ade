@@ -3,7 +3,7 @@ import { ChatPreviewLinks, PreviewLinks } from "@/shared/previewLinks"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
-import { antigravityPlanCommand, cursorPlanRequest, sameAgentSettings, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
+import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, sameAgentSettings, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
@@ -118,7 +118,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     changeSettings({ modelId, ...(target !== account ?
       { participantId: undefined, agentMode: undefined, permission: undefined, reasoningEffort: undefined, fast: undefined } : {}) })
   }
-  const native = selectedModel?.providerKind === "cursor" || selectedModel?.providerKind === "antigravity"
+  const native = isAcpKind(selectedModel?.providerKind)
   const nativeModes = selectedModel?.capabilities?.modes ?? []
   const agentMode = nativeModes.some(mode => mode.id === session.agentMode) ? session.agentMode : (selectedModel?.providerKind === "cursor" ? ["agent"] : ["default", "supervised"]).find(id => nativeModes.some(mode => mode.id === id))
   const delegationViews = runner?.delegations?.views() ?? []

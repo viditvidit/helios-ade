@@ -6,25 +6,33 @@ import { promisify } from "node:util"
 import { Acp, record, records, string } from "./acp.ts"
 import type { AcpMessage } from "./acp.ts"
 import { antigravityEnvironment, antigravityQuestion, antigravityResume, antigravitySteering, antigravityToolTitle } from "./acpAntigravity.ts"
+import { claudeEnvironment, claudePlan, claudeQuestion, claudeSteer, claudeUsageLimits } from "./acpClaude.ts"
 import { cursorApproval, cursorItem } from "./acpCursor.ts"
 import { acpToolFields } from "./acpToolAction.ts"
 import type { AcpApproval } from "./acp.ts"
-import type { AccountView, AgentCommand, NativeItem, ProviderCapabilities } from "../src/shared/runtime.ts"
+import { isAcpKind } from "../src/shared/runtime.ts"
+import type { AccountView, AcpProviderKind, AgentCommand, NativeItem, ProviderCapabilities } from "../src/shared/runtime.ts"
 
-export type AcpAccount = AccountView & { providerKind: "cursor" | "antigravity" }
-export const isAcp = (account: AccountView | undefined): account is AcpAccount =>
-  account?.providerKind === "cursor" || account?.providerKind === "antigravity"
+export type AcpAccount = AccountView & { providerKind: AcpProviderKind }
+export const isAcp = (account: AccountView | undefined): account is AcpAccount => isAcpKind(account?.providerKind)
+
+const agents = {
+  cursor: { names: ["agent", "cursor-agent"], override: "HELIOS_CURSOR_BIN", install: "Cursor CLI", args: ["acp"] },
+  antigravity: { names: ["agy"], override: "HELIOS_ANTIGRAVITY_BIN", install: "Antigravity CLI", args: ["acp"] },
+  // Settings → Updates installs the managed adapter, which reuses the computer's Claude Code login.
+  claude: { names: ["claude-agent-acp"], override: "HELIOS_CLAUDE_BIN", install: "the Claude Code ACP adapter", args: [] },
+} satisfies Record<AcpProviderKind, { names: string[]; override: string; install: string; args: string[] }>
+export const acpArgs = (kind: AcpProviderKind) => agents[kind].args
 
 export function acpBinary(account: AcpAccount) {
-  const cursor = account.providerKind === "cursor"
-  const override = account.binary || (cursor ? process.env.HELIOS_CURSOR_BIN : process.env.HELIOS_ANTIGRAVITY_BIN)
-  const names = cursor ? ["agent", "cursor-agent"] : ["agy"]
+  const agent = agents[account.providerKind]
+  const override = account.binary || process.env[agent.override]
   const paths = [...(process.env.PATH ?? "").split(delimiter), join(homedir(), ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
-  for (const candidate of override ? [override] : paths.filter(isAbsolute).flatMap(path => names.map(name => join(path, name)))) {
+  for (const candidate of override ? [override] : [...paths.filter(isAbsolute).flatMap(path => agent.names.map(name => join(path, name)))]) {
     if (!isAbsolute(candidate)) continue
     try { accessSync(candidate, constants.X_OK); return candidate } catch { /* Try the next install location. */ }
   }
-  throw new Error(override ? "The configured agent executable is unavailable" : `Install ${cursor ? "Cursor CLI" : "Antigravity CLI"} on this computer or set its binary path`)
+  throw new Error(override ? "The configured agent executable is unavailable" : `Install ${agent.install} on this computer or set its binary path`)
 }
 
 export function acpEnvironment(account: AcpAccount, credentials: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
@@ -33,8 +41,12 @@ export function acpEnvironment(account: AcpAccount, credentials: NodeJS.ProcessE
     "HELIOS_HUB_TOKEN", "HELIOS_CONTEXT_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN",
     "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS",
     "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_CLOUD_QUOTA_PROJECT",
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
   ]) delete env[name]
-  return { ...env, NO_OPEN_BROWSER: "1", ...(account.providerKind === "antigravity" && account.source !== "detected" ? antigravityEnvironment(account) : {}), ...credentials }
+  const managed = account.source !== "detected"
+  // A Claude account stays pinned to the config directory it was registered with, detected or managed.
+  const native = account.providerKind === "claude" ? claudeEnvironment(env, account.home) : env
+  return { ...native, NO_OPEN_BROWSER: "1", ...(account.providerKind === "antigravity" && managed ? antigravityEnvironment(account) : {}), ...credentials }
 }
 
 export async function verifyAcp(binary: string, env: NodeJS.ProcessEnv) {
@@ -64,10 +76,11 @@ export class AcpAgent {
   private stopping?: ReturnType<typeof setTimeout>
   sessionId?: string
   commands?: AgentCommand[]
+  private reply?: string
 
   constructor(account: AcpAccount, binary: string, cwd: string, env: NodeJS.ProcessEnv, receive: (message: AcpMessage) => void) {
     this.account = account
-    this.rpc = new Acp(binary, ["acp"], cwd, env, message => {
+    this.rpc = new Acp(binary, acpArgs(account.providerKind), cwd, env, message => {
       const params = record(message.params)
       if (message.method === "session/update") {
         const update = record(params.update)
@@ -77,6 +90,8 @@ export class AcpAgent {
               ? [{ name: command.name, description: (string(command.description) ?? "").slice(0, 400) }] : [])
         }
         if (update.sessionUpdate === "config_option_update") this.config = records(update.configOptions)
+        const text = string(record(update.content).text)
+        if (this.reply !== undefined && update.sessionUpdate === "agent_message_chunk" && text) this.reply += text
       }
       if (this.replay && message.id === undefined) this.replay(message)
       else if (this.handling) receive(message)
@@ -91,7 +106,7 @@ export class AcpAgent {
 
   async initialize(authMethod?: string) {
     this.init = record(await this.rpc.request("initialize", {
-      protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "helios", title: "Helios", version: "0.1.0" },
+      protocolVersion: 1, clientCapabilities: this.account.providerKind === "claude" ? { elicitation: { form: {} } } : {}, clientInfo: { name: "helios", title: "Helios", version: "0.1.0" },
     }))
     if (this.init.protocolVersion !== 1) throw new Error("Agent does not support ACP version 1")
     const advertisedAuth = records(this.init.authMethods).some(method => method.id === authMethod)
@@ -151,7 +166,7 @@ export class AcpAgent {
     const prompt = record(record(this.init.agentCapabilities).promptCapabilities)
     return {
       modes: choices(this.option("mode")?.options ?? record(this.session.modes).availableModes), commands: this.commands,
-      steer: this.account.providerKind === "antigravity" && antigravitySteering(record(this.init.agentInfo).version),
+      steer: this.account.providerKind === "claude" || (this.account.providerKind === "antigravity" && antigravitySteering(record(this.init.agentInfo).version)),
       images: prompt.image === true, audio: prompt.audio === true, embeddedContext: prompt.embeddedContext === true,
     }
   }
@@ -202,7 +217,17 @@ export class AcpAgent {
 
   steer(text: string) {
     if (!this.capabilities.steer) throw new Error("This agent does not support live follow-ups")
-    return this.rpc.request("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text }] }, 15_000)
+    const method = this.account.providerKind === "claude" ? claudeSteer : "session/prompt"
+    return this.rpc.request(method, { sessionId: this.sessionId, prompt: [{ type: "text", text }] }, 15_000)
+  }
+
+  /** Runs the adapter's local `/usage` command, which reads plan limits without a model request. */
+  async claudeUsage() {
+    this.reply = ""
+    try {
+      await this.rpc.request("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text: "/usage" }] }, 30_000)
+      return claudeUsageLimits(this.reply)
+    } finally { this.reply = undefined }
   }
 
   stop() {
@@ -216,26 +241,30 @@ export class AcpAgent {
   }
 }
 
-export function acpApproval(message: AcpMessage, cursor: boolean): AcpApproval | undefined {
+export function acpApproval(message: AcpMessage, kind: AcpProviderKind): AcpApproval | undefined {
   const params = record(message.params)
+  const cursor = kind === "cursor"
   if (cursor) {
     const extension = cursorApproval(message.method, params)
     if (extension) return extension
   }
+  if (kind === "claude" && message.method === "elicitation/create") return claudeQuestion(params)
   if (message.method !== "session/request_permission") return
-  if (!cursor && string(record(params.toolCall).toolCallId)?.startsWith("interaction_")) return antigravityQuestion(params)
+  if (kind === "antigravity" && string(record(params.toolCall).toolCallId)?.startsWith("interaction_")) return antigravityQuestion(params)
+  const plan = kind === "claude" ? claudePlan(params) : undefined
   const options = records(params.options).flatMap(option => {
     const id = string(option.optionId), label = string(option.name)
     return id && label && ["allow_once", "allow_always", "reject_once", "reject_always"].includes(String(option.kind)) ? [{ id, label }] : []
   })
   if (!options.length) return
   return {
-    method: message.method, details: JSON.stringify(params.toolCall, null, 2) ?? "", options,
+    method: message.method, details: plan ?? JSON.stringify(params.toolCall, null, 2) ?? "", options,
     respond: input => ({ outcome: input.decision === "cancel" ? { outcome: "cancelled" } : { outcome: "selected", optionId: input.decision } }),
   }
 }
 
-export function acpItem(message: AcpMessage, items: NativeItem[], cursor: boolean): NativeItem | undefined {
+export function acpItem(message: AcpMessage, items: NativeItem[], kind: AcpProviderKind): NativeItem | undefined {
+  const cursor = kind === "cursor"
   const params = record(message.params)
   if (message.method !== "session/update") return cursor ? cursorItem(message.method, params) : undefined
   const update = record(params.update)
@@ -251,7 +280,7 @@ export function acpItem(message: AcpMessage, items: NativeItem[], cursor: boolea
     const prior = items.find(item => item.id === update.toolCallId)
     return {
       id: update.toolCallId, type: "mcpToolCall",
-      ...(!cursor && update.kind === "execute" ? { backgroundWork: record(update.rawInput).IsDaemon !== true } : {}),
+      ...(kind === "antigravity" && update.kind === "execute" ? { backgroundWork: record(update.rawInput).IsDaemon !== true } : {}),
       ...acpToolFields(update, prior),
       tool: (cursor ? string(update.title) : antigravityToolTitle(update)) || string(update.name),
       status: string(update.status) ?? (update.sessionUpdate === "tool_call" && !prior ? "pending" : undefined),

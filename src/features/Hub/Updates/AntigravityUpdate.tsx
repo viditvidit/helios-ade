@@ -11,9 +11,15 @@ type ReleaseStatus = {
   latestVersion?: string
 }
 
-export function AntigravityUpdate({ client, hostId, revision, disabled, refresh }: {
-  client: HubClient; hostId: string; revision: number; disabled: boolean; refresh: () => Promise<void>
+const agents = {
+  antigravity: { title: "Managed Antigravity", route: "/updates/antigravity", missing: "Managed CLI not installed" },
+  claude: { title: "Claude Code ACP adapter", route: "/updates/claude", missing: "Not installed. Install it to use your Claude Code login" },
+} as const
+
+export function AntigravityUpdate({ agent = "antigravity", client, hostId, revision, disabled, refresh }: {
+  agent?: keyof typeof agents; client: HubClient; hostId: string; revision: number; disabled: boolean; refresh: () => Promise<void>
 }) {
+  const { title, route, missing } = agents[agent]
   const [status, setStatus] = useState<ReleaseStatus>()
   const [error, setError] = useState("")
   const [pending, setPending] = useState(false)
@@ -29,7 +35,7 @@ export function AntigravityUpdate({ client, hostId, revision, disabled, refresh 
     let polling = false
     async function check() {
       try {
-        const next = await client.api<ReleaseStatus>("/updates/antigravity", { hostId, action: "status", checkUpdate: !polling }, AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]))
+        const next = await client.api<ReleaseStatus>(route, { hostId, action: "status", checkUpdate: !polling }, AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]))
         if (controller.signal.aborted) return
         if (polling) setStatus(previous => ({ ...next, latestVersion: previous?.latestVersion, checkError: previous?.checkError }))
         else setStatus(next)
@@ -44,12 +50,12 @@ export function AntigravityUpdate({ client, hostId, revision, disabled, refresh 
     }
     void check()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [client, hostId, revision, attempt])
+  }, [client, hostId, revision, attempt, route])
 
   async function install() {
     setPending(true); setError("")
     try {
-      await client.api("/updates/antigravity", { hostId, action: "install" })
+      await client.api(route, { hostId, action: "install" })
       setAttempt(value => value + 1)
       setStatus(previous => ({ ...previous, installation: { state: "installing" } }))
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
@@ -57,8 +63,8 @@ export function AntigravityUpdate({ client, hostId, revision, disabled, refresh 
   }
   if (status?.managed === false && !error) return null
   const description = error || status?.installation?.error || (installing ? "Installing…" : !status ? "Checking…" :
-    [installed ? `Installed ${installed}` : "Managed CLI not installed", status.checkError || (current ? "Up to date" : status.latestVersion && `Available ${status.latestVersion}`)].filter(Boolean).join(" · "))
-  return <SettingRow title="Managed Antigravity" description={description}>
+    [installed ? `Installed ${installed}` : missing, status.checkError || (current ? "Up to date" : status.latestVersion && `Available ${status.latestVersion}`)].filter(Boolean).join(" · "))
+  return <SettingRow title={title} description={description}>
     {status?.latestVersion && !current && <Button size="sm" variant="outline" disabled={disabled || pending || installing} onClick={() => void install()}>{installed ? "Update" : "Install"}</Button>}
   </SettingRow>
 }

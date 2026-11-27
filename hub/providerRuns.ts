@@ -4,6 +4,7 @@ import type { StoredRun } from "./orchestrationStore.ts"
 import type { AccountView, ProviderCapabilities, SteerRequest } from "../src/shared/runtime.ts"
 import type { Participant } from "../src/shared/participants.ts"
 import { isAcp } from "./acpAgent.ts"
+import { isAcpKind } from "../src/shared/runtime.ts"
 
 type Start = { run: StoredRun; member: Participant; account: AccountView; importedNativeId?: string }
 
@@ -75,5 +76,5 @@ export function providerRuns(hooks: RuntimeHooks) {
       return "The agent process exited. Inspect workspace changes before continuing."
     },
   }
-  return (provider: StoredRun["turn"]["providerKind"]) => provider === "cursor" || provider === "antigravity" ? acp : codex
+  return (provider: StoredRun["turn"]["providerKind"]) => isAcpKind(provider) ? acp : codex
 }
