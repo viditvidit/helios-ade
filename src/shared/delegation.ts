@@ -1,6 +1,7 @@
 import type { SavedThread, SavedTurn } from "./hub.js"
 import type { RunState, RunSteer, RunView } from "./runtime.js"
 
+export const parentPauseReason = "Paused from the parent chat."
 export const delegationContinuationId = (id: string) => `${id}-result`
 
 export type DelegationInput = {
@@ -33,7 +34,7 @@ export type DelegationView = {
   error?: string
   result?: string
   inlineResult?: true
-  continuation?: "ready" | "held" | "sent" | "discarded"
+  continuation?: "ready" | "held" | "sent" | "discarded" | "stopped"
   continuationError?: string
 }
 

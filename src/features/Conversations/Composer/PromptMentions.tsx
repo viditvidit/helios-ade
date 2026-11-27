@@ -1,6 +1,7 @@
+import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { ComponentProps } from "react"
-import { ArrowLeft01Icon, ArrowRight01Icon, BubbleChatIcon, CommandLineIcon, ComputerIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { ArrowLeft01Icon, ArrowRight01Icon, BubbleChatIcon, CommandLineIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { FileTypeIcon } from "@/features/Workbench"
@@ -108,7 +109,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     })),
     ...matchingDevices.map(device => ({
       label: device.name, path: "", detail: device.available && device.directory ? "Computer" : "Computer · unavailable",
-      icon: <Icon icon={ComputerIcon} size={14} />, token: "@device:" + device.id,
+      icon: <DeviceIcon computerId={device.id} size={14} />, token: "@device:" + device.id,
     })),
     ...(wantSkills ? (skillList?.entries ?? [])
       .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i)

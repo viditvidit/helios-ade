@@ -13,7 +13,7 @@ fn run_git(directory: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     git_output(directory, &args)
 }
 
-fn git_text(directory: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn git_text(directory: &Path, args: &[&str]) -> Result<String, String> {
     let bytes = run_git(directory, args)?;
     String::from_utf8(bytes).map_err(|_| "Git returned text that could not be read.".into())
 }
@@ -158,6 +158,12 @@ pub enum GitAction {
         path: String,
         previous_path: Option<String>,
     },
+    CommitChanges {
+        message: String,
+        expected_branch: String,
+        new_branch: Option<String>,
+        push: bool,
+    },
     Commit {
         message: String,
     },
@@ -172,6 +178,21 @@ fn branch_ref(root: &Path, namespace: &str, name: &str) -> Result<String, String
         return Err("Enter a valid Git branch name.".into());
     }
     Ok(reference)
+}
+
+fn create_branch(root: &Path, name: &str) -> Result<(), String> {
+    branch_ref(root, "heads", name)?;
+    run_git(
+        root,
+        &[
+            "switch",
+            "--no-overwrite-ignore",
+            "--no-recurse-submodules",
+            "-c",
+            name,
+        ],
+    )?;
+    Ok(())
 }
 
 fn check_editable_branch(root: &Path, name: &str) -> Result<(), String> {
@@ -290,17 +311,7 @@ pub async fn project_git_action(directory: String, action: GitAction) -> Result<
                 )?;
             }
             GitAction::CreateBranch { name } => {
-                branch_ref(&root, "heads", &name)?;
-                run_git(
-                    &root,
-                    &[
-                        "switch",
-                        "--no-overwrite-ignore",
-                        "--no-recurse-submodules",
-                        "-c",
-                        &name,
-                    ],
-                )?;
+                create_branch(&root, &name)?;
             }
             GitAction::RenameBranch { name, new_name } => {
                 check_editable_branch(&root, &name)?;
@@ -319,6 +330,33 @@ pub async fn project_git_action(directory: String, action: GitAction) -> Result<
                 path,
                 previous_path,
             } => stage_file(&root, &path, previous_path.as_deref(), false)?,
+            GitAction::CommitChanges {
+                message,
+                expected_branch,
+                new_branch,
+                push,
+            } => {
+                if message.trim().is_empty() {
+                    return Err("Enter a commit message.".into());
+                }
+                let current = git_text(&root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+                    .or_else(|_| git_text(&root, &["rev-parse", "--short", "HEAD"]))?;
+                if current.trim_end() != expected_branch {
+                    return Err("The checkout branch changed. Reopen the action.".into());
+                }
+                if let Some(name) = &new_branch {
+                    create_branch(&root, name)?;
+                }
+                run_git(&root, &["commit", "-m", message.trim()]).map_err(
+                    |err| match new_branch {
+                        Some(name) => format!("Created {name}. Commit failed: {err}"),
+                        None => err,
+                    },
+                )?;
+                if push {
+                    push_branch(&root).map_err(|err| format!("Committed locally. {err}"))?;
+                }
+            }
             GitAction::Commit { message } => {
                 let message = message.trim();
                 if message.is_empty() {

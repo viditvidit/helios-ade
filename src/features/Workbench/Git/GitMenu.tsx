@@ -31,12 +31,12 @@ const remoteActions = [
 
 type GitForm = { kind: "commit" } | { kind: "rename" | "delete"; name: string }
 
-export function GitMenu({ trees, checkoutInUse }: { trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean }) {
+export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepository }: { activeTree?: WorkingTree; onRepository?: (tree: WorkingTree) => void; side?: "top" | "bottom"; trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean }) {
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
   const only = repositories.length === 1 && trees.every(tree => tree.data) ? repositories[0] : undefined
-  const selected = open ? repositories.find(tree => fileRootKey(tree.root) === target) : only
+  const selected = open ? repositories.find(tree => fileRootKey(tree.root) === target) : activeTree ?? only
   const directory = selected?.root.directory
   const running = selected && checkoutInUse?.(selected.root.computerId, selected.root.directory)
   const [query, setQuery] = useState("")
@@ -46,7 +46,7 @@ export function GitMenu({ trees, checkoutInUse }: { trees: WorkingTree[]; checko
   const searchInput = useRef<HTMLInputElement>(null)
   const formId = useId()
   const { data, revision, busy } = selected ?? {}
-  const branches = useProjectRead<GitBranches>("project_branches", directory, "", undefined, revision, selected?.access)
+  const branches = useProjectRead<GitBranches>("project_branches", open ? directory : undefined, "", undefined, revision, selected?.access)
   const prs = useProjectRead<string>("project_branch_prs", branches.data?.has_remote ? directory : undefined, "", undefined, revision, selected?.access)
   const states = useMemo(() => {
     const result = new Map<string, keyof typeof prIcons>()
@@ -126,7 +126,7 @@ export function GitMenu({ trees, checkoutInUse }: { trees: WorkingTree[]; checko
   return <Popover.Root open={open} onOpenChange={(next) => {
     setOpen(next)
     if (next) {
-      setTarget(only && fileRootKey(only.root))
+      setTarget(activeTree ? fileRootKey(activeTree.root) : only && fileRootKey(only.root))
       setQuery("")
       setForm(undefined)
       setNotice("")
@@ -139,7 +139,7 @@ export function GitMenu({ trees, checkoutInUse }: { trees: WorkingTree[]; checko
       </Button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content side="top" align="start" sideOffset={5} className="z-50 max-h-(--radix-popover-content-available-height) w-[min(328px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl border bg-popover p-[5px] text-popover-foreground shadow-[0_6px_24px_rgb(0_0_0/.14)] outline-none" data-slot="git-menu" aria-label="Git"
+      <Popover.Content side={side} align="start" sideOffset={5} className="z-50 max-h-(--radix-popover-content-available-height) w-[min(328px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl border bg-popover p-[5px] text-popover-foreground shadow-[0_6px_24px_rgb(0_0_0/.14)] outline-none" data-slot="git-menu" aria-label="Git"
         onEscapeKeyDown={(event) => {
           if (!form) return
           event.preventDefault()
@@ -149,7 +149,7 @@ export function GitMenu({ trees, checkoutInUse }: { trees: WorkingTree[]; checko
           <p className="px-2 py-1 text-xs text-muted-foreground">Repository</p>
           {repositories.map(tree => <Button key={fileRootKey(tree.root)} variant="ghost" size="sm"
             className="w-full justify-start" title={tree.root.directory} onClick={() => {
-              setTarget(fileRootKey(tree.root)); setForm(undefined); setQuery(""); setNotice("")
+              onRepository?.(tree); setTarget(fileRootKey(tree.root)); setForm(undefined); setQuery(""); setNotice("")
             }}><span className="truncate">{projectName(tree.root.directory)}</span>
             <span className="ms-auto truncate text-xs text-muted-foreground">{tree.data?.branch}</span>
           </Button>)}

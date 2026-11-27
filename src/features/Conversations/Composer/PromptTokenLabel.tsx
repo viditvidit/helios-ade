@@ -1,6 +1,7 @@
+import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext } from "react"
 import { ChatMentionCatalog } from "./chatMentionCatalog"
-import { BubbleChatIcon, ComputerIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { BubbleChatIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench"
 import type { PromptToken } from "./promptTokens"
@@ -17,9 +18,9 @@ export function PromptTokenLabel({ mention, computerName, interactive }: { menti
   const { kind, name } = mention
   if (kind === "chat") return <ChatLabel id={name} interactive={interactive} />
   const label = kind === "skill" ? name.split(":").at(-1) : kind === "device" ? computerName?.(name) ?? name : name.split("/").at(-1)
-  const icon = kind === "device" ? ComputerIcon : kind === "skill" ? CubeIcon : Folder01Icon
+  const icon = kind === "skill" ? CubeIcon : Folder01Icon
   const location = mention.root && (mention.root.hostId === "local" ? "This computer" : computerName?.(mention.root.hostId) ?? mention.root.hostId)
   return <span className="text-(--file-mention) data-[mention-kind=folder]:text-(--folder-mention) data-[mention-kind=device]:text-(--device-mention) data-[mention-kind=skill]:text-(--skill-mention) [&>svg]:me-1 [&>svg]:inline-block [&>svg]:align-[-0.125em] [&>img]:me-1 [&>img]:inline-block [&>img]:align-[-0.125em]" data-mention-kind={kind} title={mention.root && `${location} · ${mention.root.directory}${mention.root.path ? "/" + mention.root.path : ""}`}>
-    {kind === "file" ? <FileTypeIcon path={name.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "")} /> : <Icon icon={icon} size={14} />}<span>{label}{location && ` · ${location}`}</span>
+    {kind === "file" ? <FileTypeIcon path={name.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "")} /> : kind === "device" ? <DeviceIcon computerId={name} size={14} /> : <Icon icon={icon} size={14} />}<span>{label}{location && ` · ${location}`}</span>
   </span>
 }

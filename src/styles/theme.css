@@ -36,7 +36,8 @@
   --chat-tint: var(--secondary);
   --running: #754607;
   --running-background: #fff0d4;
-  --attention: #795900;
+  --attention: #b04900;
+  --stopped: #b44349;
   --waiting: #535353;
   --waiting-background: #efefef;
   --success: #146438;
@@ -74,6 +75,7 @@
   --running: #ffc469;
   --running-background: #382912;
   --attention: #f1c658;
+  --stopped: #e68a8d;
   --waiting: #d1d1d1;
   --waiting-background: #282828;
   --success: #83d9a2;

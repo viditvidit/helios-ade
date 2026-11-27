@@ -23,6 +23,7 @@ fn main() {
         "project_search",
         "project_changes",
         "project_diff",
+        "project_history",
         "project_branches",
         "project_branch_prs",
         "project_git_action",

@@ -9,7 +9,7 @@ import type { DeviceCatalog } from "@/shared/devices"
 import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView } from "@/shared/runtime"
 import { activeRun, CATALOG_VERSION } from "@/shared/runtime"
 import { modelTurnSettings, type Model, type WorkspaceRunner } from "@/shared/runner"
-import { desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
+import { desktopStartedAt, desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
 import type { HubSnapshot, ProjectFolderListing, SavedProject } from "@/shared/hub"
 import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
 import { HubUsage } from "./usage"
@@ -106,6 +106,7 @@ export class HubClient implements WorkspaceRunner {
     const host = run.hostId ?? run.runtimeHostId
     const model = this.models.find(option => option.id === run.modelId)
     return {
+      hostId: host ?? "local",
       device: host && host !== "local" ? this.computerName(host) ?? host : "This computer",
       directory: run.executionDirectory ?? run.projectDirectory, branch: run.branch,
       access: run.runtimeHostId ? this.workspaceFor(id, run.participantId, run.modelId) :
@@ -460,7 +461,7 @@ export class HubClient implements WorkspaceRunner {
     })
   }
   async connect(local: DesktopState): Promise<DesktopState> {
-    let snapshot = await this.request("/snapshot")
+    let snapshot = await this.request("/desktop/session", { startedAt: desktopStartedAt })
     this.revision = snapshot.revision
     for (const p of snapshot.projects) this.rememberProject(p)
     // Existing hub threads win. Local-only threads are imported once by identity.
