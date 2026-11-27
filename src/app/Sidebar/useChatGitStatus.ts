@@ -17,6 +17,31 @@ function entryFor({ access, directory, path }: GitQuery) {
   return entry
 }
 
+function read(entry: Entry, { access, directory, path }: GitQuery) {
+  entry.pending = access!.invoke<string>("project_branch_prs", { directory, path }).then(data => {
+    entry.data = data
+    const states = data.trim().split("\n").map(line => line.split("\t")[1])
+    const settled = states.every(state => state === "closed" || state === "merged")
+    entry.nextRead = settled ? Infinity : Date.now() + interval
+  }, () => { entry.nextRead = Date.now() + interval }).finally(() => { entry.pending = undefined })
+}
+
+// Reads statuses for rows that are not on screen yet, so opening a group shows its icons immediately.
+export function preloadChatGitStatus(queries: GitQuery[]) {
+  const waiting = queries.slice()
+  let cancelled = false
+  async function work() {
+    for (let query = waiting.shift(); query && !cancelled; query = waiting.shift()) {
+      const entry = entryFor(query)
+      if (!entry || entry.pending || Date.now() < entry.nextRead) continue
+      read(entry, query)
+      await entry.pending
+    }
+  }
+  const timer = window.setTimeout(() => { void work(); void work() }, 400)
+  return () => { cancelled = true; window.clearTimeout(timer) }
+}
+
 export function useChatGitStatus(query: GitQuery) {
   const { access, directory, path } = query
   const entry = entryFor(query)
@@ -29,12 +54,7 @@ export function useChatGitStatus(query: GitQuery) {
       if (!mounted || !entry || !access || document.hidden) return
       window.clearTimeout(timer)
       if (!entry.pending && Date.now() >= entry.nextRead) {
-        entry.pending = access.invoke<string>("project_branch_prs", { directory, path }).then(data => {
-          entry.data = data
-          const states = data.trim().split("\n").map(line => line.split("\t")[1])
-          const settled = states.every(state => state === "closed" || state === "merged")
-          entry.nextRead = settled ? Infinity : Date.now() + interval
-        }, () => { entry.nextRead = Date.now() + interval }).finally(() => { entry.pending = undefined })
+        read(entry, { access, directory, path })
       }
       await entry.pending
       if (!mounted) return
