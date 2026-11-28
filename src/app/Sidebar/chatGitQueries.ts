@@ -56,7 +56,7 @@ export function chatGitQueries(project: Project, chat: Session, lastChatRun?: La
   }
   let pullRequestQuery: GitQuery | undefined
   for (const url of pullRequests) {
-    pullRequestQuery = { path: url, directory, access }
+    pullRequestQuery = { path: url, directory, access, computerId: host }
     queries.set(url, pullRequestQuery)
   }
   // A linked pull request is the more specific status for the row's own icon.

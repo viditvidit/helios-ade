@@ -1,7 +1,7 @@
 import { useEffect, useReducer } from "react"
 import type { WorkspaceAccess } from "@/shared/hosts"
 
-export type GitQuery = { directory: string; access?: WorkspaceAccess; path: string }
+export type GitQuery = { directory: string; access?: WorkspaceAccess; path: string; computerId?: string }
 
 type Entry = { data?: string; nextRead: number; pending?: Promise<void> }
 const cache = new WeakMap<WorkspaceAccess, Map<string, Entry>>()
