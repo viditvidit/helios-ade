@@ -134,7 +134,7 @@ export class DeviceService {
     if (input.action === 'answer' && input.approval && this.runtime.view().approvals.some(a => a.id === input.approval!.id && a.runId === run.id)) return this.runtime.answer(input.approval)
     throw new Error('Invalid device action')
   }
-  async workspace(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string }) {
+  async workspace(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string; parentRunId?: string }) {
     const readFolder = input.command === 'verify' || input.command === 'listFolders'
     const path = readFolder && typeof input.directory === 'string' && input.directory.startsWith('~/') ? join(homedir(), input.directory.slice(2)) : input.directory
     if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) throw new Error('Use an absolute device workspace path')
@@ -164,7 +164,7 @@ export class DeviceService {
     this.locks.add(directory)
     try { return await this.operate(input, directory) } finally { this.locks.delete(directory) }
   }
-  private async operate(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string }, directory: string): Promise<unknown> {
+  private async operate(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string; parentRunId?: string }, directory: string): Promise<unknown> {
     if (input.command === 'reconcile' && typeof input.id === 'string' && /^[\w-]{1,120}$/.test(input.id)) {
       const prior = this.store.db.prepare('SELECT directory FROM device_operations WHERE id=?').get(input.id)
       if (prior && prior.directory !== directory) throw new Error('The recorded checkout differs from the requested checkout')
@@ -184,6 +184,7 @@ export class DeviceService {
       return { removed: true }
     }
     if (input.command !== 'prepare' || !/^[\w-]{1,120}$/.test(input.id ?? '')) throw new Error('Invalid device workspace command')
+    if (input.parentRunId !== undefined && (typeof input.parentRunId !== 'string' || !/^[\w-]{1,120}$/.test(input.parentRunId))) throw new WorktreePreparationRejected('Invalid parent run')
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')
     const old = this.store.db.prepare('SELECT digest,result FROM device_operations WHERE id=?').get(input.id!)
     if (old) {
@@ -193,7 +194,7 @@ export class DeviceService {
       if (!old.result) throw new Error('Workspace outcome uncertain. Inspect the retained workspace; the operation was not repeated.')
       return saved
     }
-    if (this.runtime.workspaceActive(directory, false, 'local') || this.store.db.prepare('SELECT 1 FROM device_operations WHERE directory=? AND result IS NULL').get(directory)) throw new WorktreePreparationRejected('Resolve active or uncertain device workspace work before continuing')
+    if (this.runtime.workspaceActive(directory, false, 'local', undefined, input.parentRunId) || this.store.db.prepare('SELECT 1 FROM device_operations WHERE directory=? AND result IS NULL').get(directory)) throw new WorktreePreparationRejected('Resolve active or uncertain device workspace work before continuing')
     if (!/^[\w-]{1,120}$/.test(input.workerId ?? '')) throw new WorktreePreparationRejected('Invalid worker')
     const result = await prepareWorkspace(directory, join(this.directory, 'contributors'), input.workerId!, input.worktreeBranch === true, () => {
       this.store.db.prepare('INSERT INTO device_operations VALUES (?,?,?,NULL)').run(input.id!, directory, digest)
