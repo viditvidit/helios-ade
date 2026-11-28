@@ -152,4 +152,6 @@ Explicit preview sharing is configured separately. The coordinator owns session-
 | [`imports.ts`](imports.ts), [`remoteImports.ts`](remoteImports.ts) | Source chat discovery and access. |
 | [`hosts.ts`](hosts.ts), [`devices.ts`](devices.ts) | SSH connections, device packaging, and device access. |
 
+Each turn carries the desktop's **Visual replies** setting as `visualReplies`. With **Prefer visuals**, a new native session receives the full component guide and a note to present flows, comparisons, status, metrics, and next steps as an `openui-lang` fence; later turns get a short reminder because the guide stays in native history. **When asked** adds a one-line pointer, and **Off** adds nothing. Queued follow-ups inherit the originating turn's setting. The context bridge's `helios_ui_guide` tool returns the generated syntax guide from [`generativeUi.ts`](generativeUi.ts) locally, without a hub request. The guide is generated from the renderer's schemas, so hub and device packages need no OpenUI runtime. Workspace auto approves it with the other bridge reads.
+
 Use `npm run check:hub` for the hub's TypeScript check. When moving hub modules, also check the remote import manifest, its compiled entry path, script URLs, and the context bridge subprocess path. These references are used by packaged code.
