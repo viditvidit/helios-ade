@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { DropdownMenu } from "radix-ui"
 import { BubbleChatAddIcon, QuoteDownIcon, SmileIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
@@ -15,6 +15,8 @@ type Actions = {
   quote: (entry: GitHubActivity) => void
   /** Appends a direct comment link to the chat composer. */
   addToChat?: (url: string) => void
+  /** Prefixes this tab's draft keys, so drafts survive switching workbench tabs. */
+  draftKey: string
 }
 export const GitHubActions = createContext<Actions | undefined>(undefined)
 
@@ -47,6 +49,21 @@ export function chatReference(item: { kind: "issue" | "pull"; repo: string; numb
   return commentUrl ? `[${label} comment](${commentUrl})\n\n` : `[${label}](${item.url})`
 }
 
+// Drafts outlive the pane, which unmounts while another workbench tab is open. They last for this desktop window.
+const drafts = new Map<string, string>()
+
+/** Comment and reply text keyed by tab, kept when the pane unmounts and cleared once GitHub accepts the post. */
+export function useGitHubDraft(key: string) {
+  const [value, setValue] = useState(() => drafts.get(key) ?? "")
+  const update = useCallback((next: string | ((current: string) => string)) => setValue(current => {
+    const text = typeof next === "function" ? next(current) : next
+    if (text) drafts.set(key, text)
+    else drafts.delete(key)
+    return text
+  }), [key])
+  return [value, update] as const
+}
+
 /** A comment form that keeps its text when GitHub rejects or can't confirm the post. */
 export function GitHubCommentForm({ label, submitLabel = "Comment", submit, value, setValue, cancel, autoFocus }: {
   label: string; submitLabel?: string; submit: (body: string) => Promise<void>; value: string; setValue: (value: string) => void; cancel?: () => void; autoFocus?: boolean
@@ -61,7 +78,8 @@ export function GitHubCommentForm({ label, submitLabel = "Comment", submit, valu
     try { await submit(value); setValue("") } catch (cause) { setError(errorText(cause)) } finally { setSending(false) }
   }
   return <form className="space-y-2" onSubmit={event => { event.preventDefault(); void post() }}>
-    <Textarea ref={field} aria-label={label} placeholder={label} value={value} rows={3} maxLength={65_536} className="min-h-18 border-border/30 text-sm"
+    <Textarea ref={field} aria-label={label} placeholder={label} value={value} rows={3} maxLength={65_536} readOnly={sending} aria-busy={sending || undefined}
+      className="min-h-18 border-border/30 text-sm read-only:opacity-70"
       onChange={event => setValue(event.target.value)} onKeyDown={event => {
         if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void post() }
         if (event.key === "Escape" && cancel) { event.preventDefault(); cancel() }
