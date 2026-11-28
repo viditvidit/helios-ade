@@ -1,0 +1,100 @@
+/** A PR, issue, or commit named in chat. A reply may omit the repository, which the checkout's remotes supply. */
+export type GitHubRef = { repo?: string; number: number; anchor?: string } | { repo?: string; sha: string }
+
+/** The checkout whose GitHub CLI account reads the reference. */
+export type GitHubRoute = { projectId: string; threadId: string; hostId: string; directory: string }
+
+export type GitHubRead =
+  | { kind: "item"; ref: GitHubRef }
+  | { kind: "files"; repo: string; number: number; page: number }
+
+export const gitHubReactions = { THUMBS_UP: "👍", THUMBS_DOWN: "👎", LAUGH: "😄", HOORAY: "🎉", CONFUSED: "😕", HEART: "❤️", ROCKET: "🚀", EYES: "👀" } as const
+export type GitHubReaction = keyof typeof gitHubReactions
+export type GitHubReactionGroup = { content: GitHubReaction; count: number; viewer: boolean }
+
+/** Lightweight GitHub writes from the reader. Reactions and thread resolution are idempotent; comments are not. */
+export type GitHubWrite =
+  | { kind: "comment"; repo: string; number: number; body: string }
+  | { kind: "reply"; repo: string; number: number; commentId: number; body: string }
+  | { kind: "react"; subjectId: string; content: GitHubReaction; remove: boolean }
+  | { kind: "resolve"; threadId: string; resolved: boolean }
+
+export type GitHubRequest = GitHubRoute & ({ read: GitHubRead; write?: never } | { write: GitHubWrite; read?: never }) & { refresh?: boolean }
+
+export type GitHubThread = { id: string; resolved: boolean; canResolve: boolean; canUnresolve: boolean }
+export type GitHubActivity = {
+  id: string; kind: "comment" | "review" | "inline"; author: string; body: string; at: string; state?: string; url?: string
+  path?: string; line?: number; replies?: GitHubActivity[]
+  /** GraphQL subject for reactions and the REST id for review replies. */
+  nodeId?: string; commentId?: number; reactions?: GitHubReactionGroup[]; thread?: GitHubThread
+}
+export type GitHubFile = { path: string; previousPath?: string; state: string; additions: number; deletions: number; patch?: string }
+export type GitHubPage<T> = { rows: T[]; more: boolean }
+
+export type GitHubItemView = {
+  kind: "issue" | "pull"; repo: string; number: number; title: string; state: string; author: string; body: string
+  createdAt: string; labels: string[]; activity: GitHubActivity[]; url: string
+  nodeId?: string; reactions?: GitHubReactionGroup[]
+  pull?: { headRef: string; baseRef: string; draft: boolean; changes: number; additions: number; deletions: number; commits: number }
+}
+export type GitHubCommitView = {
+  kind: "commit"; repo: string; sha: string; title: string; body: string; author: string; at?: string; files: GitHubFile[]
+}
+/** A shorthand reference whose checkout has several GitHub remotes. */
+export type GitHubChoice = { kind: "choose"; repos: string[] }
+export type GitHubView = GitHubItemView | GitHubCommitView | GitHubChoice
+
+export const gitHubRepository = /^[a-z\d](?:[a-z\d-]{0,38})\/[a-z\d_.-]{1,100}$/i
+
+export function gitHubRefFromUrl(value: string): GitHubRef | undefined {
+  const item = /^https:\/\/github\.com\/([^/#?]+\/[^/#?]+)\/(?:issues|pull)\/([1-9]\d*)(?:\/(?:files|checks|commits)\/?)?(#[-\w]+)?\/?$/i.exec(value)
+  if (item && gitHubRepository.test(item[1]) && Number.isSafeInteger(Number(item[2]))) {
+    return { repo: item[1].toLowerCase(), number: Number(item[2]), ...(item[3] && { anchor: item[3] }) }
+  }
+  const commit = /^https:\/\/github\.com\/([^/#?]+\/[^/#?]+)\/(?:pull\/\d+\/)?commits?\/([a-f\d]{7,40})\/?$/i.exec(value)
+  if (commit && gitHubRepository.test(commit[1])) return { repo: commit[1].toLowerCase(), sha: commit[2].toLowerCase() }
+}
+
+// `owner/repo#42`, `PR #42`, `pull request #42`, or `issue #42` in agent prose.
+export const gitHubShorthand = /(?<![\w./@-])(?:([a-z\d-]+\/[\w.-]+)#([1-9]\d{0,9})\b|(?:PR|pull request|issue)\s+#([1-9]\d{0,9})\b)/gi
+
+export function gitHubShorthandRef(match: RegExpMatchArray): GitHubRef | undefined {
+  const [, repo, qualified, typed] = match
+  if (repo && !gitHubRepository.test(repo)) return
+  return { ...(repo && { repo: repo.toLowerCase() }), number: Number(qualified ?? typed) }
+}
+
+/** GitHub references a reply links, in order: full URLs, and shorthand when `shorthand` is set. */
+export function gitHubRefsInText(text: string, shorthand: boolean) {
+  const refs = [...text.matchAll(/https:\/\/github\.com\/[^\s)<>\]"'`]+/g)].flatMap(match => {
+    const ref = gitHubRefFromUrl(match[0].replace(/[.,;:!?]+$/, ""))
+    return ref ? [ref] : []
+  })
+  if (shorthand) for (const match of text.matchAll(gitHubShorthand)) {
+    const ref = gitHubShorthandRef(match)
+    if (ref) refs.push(ref)
+  }
+  return refs
+}
+
+export function gitHubRefUrl(ref: GitHubRef, kind?: GitHubItemView["kind"]) {
+  if (!ref.repo) return
+  if ("sha" in ref) return `https://github.com/${ref.repo}/commit/${ref.sha}`
+  return `https://github.com/${ref.repo}/${kind === "pull" ? "pull" : "issues"}/${ref.number}${ref.anchor ?? ""}`
+}
+
+export function gitHubRefLabel(ref: GitHubRef) {
+  return "sha" in ref ? ref.sha.slice(0, 7) : `#${ref.number}`
+}
+
+export function sameGitHubRef(a: GitHubRef, b: GitHubRef) {
+  return a.repo === b.repo && ("sha" in a ? "sha" in b && a.sha === b.sha : !("sha" in b) && a.number === b.number)
+}
+
+export function gitHubRefValid(value: unknown): value is GitHubRef {
+  const ref = value as Record<string, unknown> | null
+  if (!ref || typeof ref !== "object" || (ref.repo !== undefined && (typeof ref.repo !== "string" || !gitHubRepository.test(ref.repo)))) return false
+  if ("sha" in ref) return typeof ref.sha === "string" && /^[a-f\d]{7,40}$/.test(ref.sha)
+  return Number.isSafeInteger(ref.number) && Number(ref.number) > 0 &&
+    (ref.anchor === undefined || typeof ref.anchor === "string" && /^#[-\w]{1,120}$/.test(ref.anchor))
+}
