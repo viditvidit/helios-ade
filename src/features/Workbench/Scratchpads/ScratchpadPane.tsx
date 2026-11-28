@@ -27,6 +27,7 @@ import {
   type ScratchpadBoard,
   type ScratchpadImage,
 } from "@/shared/scratchpads"
+import type { BoardSnapshot } from "./ScratchpadBoardCanvas"
 import type { ScratchpadDraft, ScratchpadSaveState } from "./useProjectScratchpads"
 
 const ScratchpadBoardCanvas = lazy(() => import("./ScratchpadBoardCanvas"))
@@ -119,6 +120,7 @@ export function ScratchpadPane({
   onRetrySave,
   onDelete,
   onMentionInChat,
+  onSnapshots,
 }: {
   pad?: Scratchpad
   draft?: ScratchpadDraft
@@ -130,6 +132,7 @@ export function ScratchpadPane({
   onRetrySave?: () => Promise<void>
   onDelete?: () => Promise<void>
   onMentionInChat?: (id: string) => void
+  onSnapshots?: (board: ScratchpadBoard, snapshots: BoardSnapshot[]) => void
 }) {
   const entry = pad ?? draft
   const isDraft = Boolean(!pad && draft)
@@ -175,6 +178,13 @@ export function ScratchpadPane({
     } finally {
       setUploadingImage(false)
     }
+  }, [runner?.uploadAttachment])
+
+  const uploadSnapshot = useCallback(async (png: Blob, name: string) => {
+    const upload = runner?.uploadAttachment
+    if (!upload) throw new Error("Connect to the hub to save board snapshots.")
+    const result = await upload(png, name, "image/png")
+    return { hash: result.hash, size: result.size }
   }, [runner?.uploadAttachment])
 
   const changeBoard = useCallback((board: ScratchpadBoard, addedImages?: ScratchpadImage[]) => {
@@ -339,6 +349,9 @@ export function ScratchpadPane({
         readAttachment={runner?.readAttachment}
         uploadImages={runner?.uploadAttachment ? uploadImages : undefined}
         onChange={changeBoard}
+        uploadSnapshot={pad && onSnapshots && runner?.uploadAttachment ? uploadSnapshot : undefined}
+        onSnapshots={pad ? onSnapshots : undefined}
+        snapshotsCurrent={pad ? pad.snapshots.some(snapshot => snapshot.revision === pad.revision) : true}
       />
     </Suspense>}
 

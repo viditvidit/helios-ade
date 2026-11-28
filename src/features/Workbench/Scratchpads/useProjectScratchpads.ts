@@ -6,6 +6,7 @@ import {
   type Scratchpad,
   type ScratchpadBoard,
   type ScratchpadImage,
+  type SaveScratchpadInput,
 } from "@/shared/scratchpads"
 import { mentionedScratchpadIds } from "@/shared/scratchpadMentions"
 import { uid } from "@/features/Sessions"
@@ -58,6 +59,8 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
   const timers = useRef(new Map<string, number>())
   const queues = useRef(new Map<string, Promise<void>>())
   const pendingIds = useRef(new Map<string, string>())
+  // Rendered snapshots wait here and are saved only with the exact board they show.
+  const pendingSnapshots = useRef(new Map<string, { board: ScratchpadBoard; snapshots: NonNullable<SaveScratchpadInput["snapshots"]> }>())
 
   padsRef.current = padsByProject
   draftsRef.current = draftsByProject
@@ -98,9 +101,12 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
       const pad = padsRef.current[targetProjectId]?.find(entry => entry.id === padId)
       const save = runnerRef.current?.saveScratchpad
       if (!pad || !save) return
+      const pending = pendingSnapshots.current.get(padId)
+      const snapshots = pending?.board === pad.board ? pending.snapshots : undefined
       setSaveStates(current => ({ ...current, [padId]: { status: "saving" } }))
       try {
         const saved = await save({
+          ...(snapshots ? { snapshots } : {}),
           id: pad.id,
           projectId: targetProjectId,
           title: deriveScratchpadTitle(pad.title, pad.markdown),
@@ -117,10 +123,14 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
               entry.title !== pad.title ||
               entry.board !== pad.board ||
               entry.images !== pad.images
-            return editedAgain ? { ...entry, revision: saved.revision, updatedAt: saved.updatedAt } : saved
+            // Keep the local board object so snapshot matching by identity keeps working after the save.
+            return editedAgain
+              ? { ...entry, revision: saved.revision, updatedAt: saved.updatedAt, snapshots: saved.snapshots }
+              : { ...saved, board: entry.board }
           })
           return { ...current, [targetProjectId]: nextList.sort((a, b) => b.updatedAt - a.updatedAt) }
         })
+        if (snapshots && pendingSnapshots.current.get(padId) === pending) pendingSnapshots.current.delete(padId)
         setSaveStates(current => ({ ...current, [padId]: { status: "saved" } }))
       } catch (error) {
         setSaveStates(current => ({
@@ -215,6 +225,18 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
     scheduleAutosave(targetProjectId, padId)
   }, [scheduleAutosave])
 
+  /** Saves rendered snapshots if they still show the pad's current board and differ from the saved ones. */
+  const setSnapshots = useCallback((targetProjectId: string, padId: string, board: ScratchpadBoard, snapshots: NonNullable<SaveScratchpadInput["snapshots"]>) => {
+    const pad = padsRef.current[targetProjectId]?.find(entry => entry.id === padId)
+    if (!pad || pad.board !== board) return
+    const current = pad.snapshots.filter(snapshot => snapshot.revision === pad.revision)
+    const unchanged = current.length === snapshots.length &&
+      snapshots.every(snapshot => current.some(entry => entry.frameId === snapshot.frameId && entry.hash === snapshot.hash))
+    if (unchanged) return
+    pendingSnapshots.current.set(padId, { board, snapshots })
+    scheduleAutosave(targetProjectId, padId)
+  }, [scheduleAutosave])
+
   const retrySave = useCallback((targetProjectId: string, padId: string) => {
     const timer = timers.current.get(padId)
     if (timer) {
@@ -277,6 +299,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
     saveDraft,
     updatePad,
     retrySave,
+    setSnapshots,
     flushForPrompt,
     deletePad,
   }
