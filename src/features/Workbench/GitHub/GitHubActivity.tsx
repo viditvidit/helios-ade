@@ -9,25 +9,42 @@ import { FileTypeIcon } from "../Files/FileTypeIcon"
 import { GitHubMarkdown } from "./GitHubMarkdown"
 import { activityLabel, GitHubActions, GitHubCommentForm, GitHubMessageActions } from "./GitHubWrites"
 
+function isReviewEvent(entry: Entry) {
+  return entry.kind === "review" && (entry.state === "APPROVED" || !entry.body.trim())
+}
+
 function Message({ entry, label, active, open, reply }: { entry: Entry; label: string; active?: string; open: (ref: GitHubRef) => void; reply?: boolean }) {
   const ref = useRef<HTMLElement>(null)
   const highlighted = Boolean(active && entry.url?.endsWith(active))
   useEffect(() => { if (highlighted) ref.current?.scrollIntoView({ block: "nearest" }) }, [highlighted])
   const review = entry.kind === "review" ? entry.state : undefined
-  return <article ref={ref} className={`min-w-0 px-3 py-3 ${highlighted ? "bg-accent" : ""}`}>
-    <div className={reply ? "min-w-0 border-s border-border/30 ps-3" : "min-w-0"}>
+  const author = entry.author || "Unknown author"
+  const time = <SessionTime timestamp={Date.parse(entry.at)} trailing />
+  const status = review === "APPROVED" ? <Badge variant="success"><Icon icon={CheckmarkCircle02Icon} />Approved</Badge>
+    : review === "CHANGES_REQUESTED" ? <Badge variant="warning"><Icon icon={AlertCircleIcon} />Changes requested</Badge>
+    : review === "DISMISSED" ? <Badge>Review dismissed</Badge>
+    : <span>{label}</span>
+  const body = entry.body.trim() && <div className="mt-2.5 max-w-[75ch]"><GitHubMarkdown text={entry.body} open={open} /></div>
+  if (isReviewEvent(entry)) return <article ref={ref} className="min-w-0 px-3 py-1.5">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      {status}
+      <strong className="text-sm font-medium text-foreground wrap-anywhere">{author}</strong>
+      {time}
+    </div>
+    {body}
+  </article>
+
+  return <article ref={ref} className="min-w-0 px-3 py-3">
+    <div className={reply ? "min-w-0 ps-3" : "min-w-0"}>
       <header className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground">
         <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-secondary font-medium text-secondary-foreground uppercase">{entry.author.charAt(0) || "?"}</span>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-          <strong className="text-sm font-semibold text-card-foreground wrap-anywhere">{entry.author || "Unknown author"}</strong>
-          {review === "APPROVED" ? <Badge variant="success"><Icon icon={CheckmarkCircle02Icon} />Approved</Badge>
-            : review === "CHANGES_REQUESTED" ? <Badge variant="warning"><Icon icon={AlertCircleIcon} />Changes requested</Badge>
-            : review === "DISMISSED" ? <Badge>Review dismissed</Badge>
-            : <span>{label}</span>}
-          <SessionTime timestamp={Date.parse(entry.at)} trailing />
+          <strong className="text-sm font-semibold text-card-foreground wrap-anywhere">{author}</strong>
+          {status}
+          {time}
         </div>
       </header>
-      {entry.body.trim() && <div className="mt-2.5 max-w-[75ch]"><GitHubMarkdown text={entry.body} open={open} /></div>}
+      {body}
       <GitHubMessageActions entry={entry} />
     </div>
   </article>
@@ -61,23 +78,26 @@ function Thread({ entry, repo, number, active, open }: { entry: Entry; repo: str
     try { await actions.send({ kind: "resolve", threadId: thread.id, resolved: !thread.resolved }) }
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) } finally { setResolving(false) }
   }
-  const location = <FileLocation path={entry.path} line={entry.line} />
-  const headerClass = "flex min-h-9 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 text-xs text-muted-foreground"
+  const resolved = Boolean(thread?.resolved)
+  const Header = resolved ? "button" : "header"
+  const count = 1 + (entry.replies?.length ?? 0)
   return <>
-    {thread?.resolved
-      ? <button type="button" className={`${headerClass} bg-(--settings-surface) hover:bg-muted`}
-          aria-expanded={expanded} onClick={() => setShowResolved(value => !value)}>
-          <Icon icon={ArrowRight01Icon} size={12} className={`shrink-0 ${expanded ? "rotate-90" : "rtl:rotate-180"}`} />
-          {location}
-          {Boolean(entry.replies?.length) && <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
-            <Icon icon={Message01Icon} size={12} /><span className="sr-only">Replies </span>{entry.replies?.length}
-          </span>}
-          <Badge variant="success"><Icon icon={CheckmarkCircle02Icon} />Resolved</Badge>
-        </button>
-      : <header className={`${headerClass} border-b border-border/30 bg-(--settings-surface)`}>
-          {location}
-          {thread && <Badge>Unresolved</Badge>}
-        </header>}
+    <Header className={`flex w-full min-w-0 items-center gap-2 bg-secondary px-3 py-2 text-xs text-muted-foreground ${expanded ? "border-b border-border/30" : ""} ${resolved ? "hover:bg-accent" : ""}`}
+      {...(resolved ? { type: "button" as const, "aria-expanded": expanded, onClick: () => setShowResolved(value => !value) } : {})}>
+      {resolved && <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border/30 bg-card text-foreground">
+        <Icon icon={ArrowRight01Icon} size={15} className={expanded ? "rotate-90" : "rtl:rotate-180"} />
+      </span>}
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="flex min-w-0 flex-[1_1_10rem] items-center gap-2 font-medium"><FileLocation path={entry.path} line={entry.line} /></span>
+        <span className="ms-auto flex shrink-0 items-center gap-2">
+          <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
+            <Icon icon={Message01Icon} size={13} />{count}<span className="sr-only">{count === 1 ? " comment" : " comments"}</span>
+          </span>
+          {resolved ? <Badge variant="success"><Icon icon={CheckmarkCircle02Icon} />Resolved</Badge>
+            : thread && <Badge className="bg-card">Unresolved</Badge>}
+        </span>
+      </span>
+    </Header>
     {expanded && <>
       <Message entry={entry} label={activityLabel(entry)} active={active} open={open} />
       {entry.replies?.map(message => <Message key={message.id} entry={message} label="replied" active={active} open={open} reply />)}
@@ -98,10 +118,10 @@ function Thread({ entry, repo, number, active, open }: { entry: Entry; repo: str
 export function GitHubActivity({ activity, repo, number, anchor, open }: { activity: Entry[]; repo: string; number: number; anchor?: string; open: (ref: GitHubRef) => void }) {
   if (!activity.length) return <p className="text-sm text-muted-foreground">No comments yet.</p>
   return <ol className="space-y-3" aria-label="Activity">
-    {activity.map(entry => <li key={entry.id} className="min-w-0 overflow-hidden rounded-lg border border-border/30 bg-card">
+    {activity.map(entry => <li key={entry.id} className={isReviewEvent(entry) ? "min-w-0" : "min-w-0 overflow-hidden rounded-lg border border-border/30 bg-card"}>
       {entry.replies ? <Thread entry={entry} repo={repo} number={number} active={anchor} open={open} />
         : <>
-          {entry.path && <header className="flex min-w-0 items-center gap-2 border-b border-border/30 bg-(--settings-surface) px-3 py-1.5 text-xs text-muted-foreground">
+          {entry.path && <header className="flex min-w-0 items-center gap-2 border-b border-border/30 bg-secondary px-3 py-2 text-xs text-muted-foreground">
             <FileLocation path={entry.path} line={entry.line} />
           </header>}
           <Message entry={entry} label={entry.kind === "inline" ? "replied" : activityLabel(entry)} active={anchor} open={open} />

@@ -1,7 +1,7 @@
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import type { Change, ChatPermission, Mode, TranscriptPart } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
-import { sameGitHubRef } from "@/shared/github"
+import { sameGitHubRef, type GitHubItemStatus } from "@/shared/github"
 
 export type Turn = {
   nativeTitle?: string
@@ -46,7 +46,7 @@ export type WorkbenchTab =
   | { id: string; kind: "side-chat"; chatId: string }
   | { id: string; kind: "plan"; markdown: string }
   /** A PR, issue, or commit read through the GitHub login on its recorded checkout. */
-  | { id: string; kind: "github"; ref: import("@/shared/github").GitHubRef; root: FileRoot; threadId: string; title?: string; pull?: boolean }
+  | { id: string; kind: "github"; ref: import("@/shared/github").GitHubRef; root: FileRoot; threadId: string; title?: string; pull?: boolean; status?: GitHubItemStatus }
 
 export type Session = {
   temporary?: boolean

@@ -37,6 +37,12 @@ export type GitHubItemView = {
   nodeId?: string; reactions?: GitHubReactionGroup[]
   pull?: { headRef: string; baseRef: string; draft: boolean; changes: number; additions: number; deletions: number; commits: number }
 }
+export type GitHubItemStatus = "open" | "closed" | "merged" | "draft"
+
+export function gitHubItemStatus(view: GitHubItemView): GitHubItemStatus | undefined {
+  if (view.state === "open") return view.pull?.draft ? "draft" : "open"
+  if (view.state === "closed" || view.state === "merged") return view.state
+}
 export type GitHubCommitView = {
   kind: "commit"; repo: string; sha: string; title: string; body: string; author: string; at?: string; files: GitHubFile[]
 }
