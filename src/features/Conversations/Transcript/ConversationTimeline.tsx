@@ -11,6 +11,7 @@ import { AlertCircleIcon, ArrowRight01Icon, Edit03Icon, HelpCircleIcon, ReloadIc
 import type { ComponentProps, ReactNode } from "react"
 import { latestProposedPlan, PlanMessage } from "../Plans/PlanView"
 import { MessageFiles, MessageText, messageAttachments } from "./MessageText"
+import { GenerativeUiReply } from "../GenerativeUi/send"
 import { SourcePrompt } from "./SourcePrompt"
 import { ChatImage } from "../Attachments/ChatImage"
 import { ChatAttachments } from "../Attachments/ChatAttachments"
@@ -83,7 +84,7 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
     else if (part.phase === "reasoning") {
       if (!expanded) continue
       content = <div className="border-s ps-3 text-xs text-muted-foreground"><MessageText text={part.text} /></div>
-    } else content = <PlanMessage text={part.text} decision={part === decisionPart ? planDecision : undefined} />
+    } else content = <GenerativeUiReply.Provider value><PlanMessage text={part.text} decision={part === decisionPart ? planDecision : undefined} /></GenerativeUiReply.Provider>
     rows.push(<PreviewLinkRun.Provider key={part.type === "steer" ? part.steer.id : `text-${index}`} value={part.runId}>{content}</PreviewLinkRun.Provider>)
   }
   flushTools()
