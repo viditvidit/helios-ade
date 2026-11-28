@@ -1,9 +1,9 @@
 import syntax from "@/shared/highlightCode.module.css"
-import { lazy, Suspense, useMemo } from "react"
+import { lazy, Suspense, useContext, useMemo } from "react"
 import { CopyButton } from "@/components/CopyButton"
 import { MermaidDiagram } from "@/components/MermaidDiagram"
 import { guessCodeLanguage, highlightCode, type CodeNode } from "@/shared/highlightCode"
-import { generativeUiFences } from "../GenerativeUi/send"
+import { GenerativeUiReply, generativeUiFences } from "../GenerativeUi/send"
 
 const GenerativeUi = lazy(() => import("../GenerativeUi/GenerativeUi"))
 
@@ -17,8 +17,9 @@ function renderToken(node: CodeNode, index: number) {
 }
 
 export function MessageCode({ text, language }: { text: string; language?: string }) {
+  const agentReply = useContext(GenerativeUiReply)
   const source = <CodeBlock text={text} language={language} />
-  if (language && generativeUiFences.includes(language.toLowerCase())) {
+  if (agentReply && language && generativeUiFences.includes(language.toLowerCase())) {
     return <Suspense fallback={null}><GenerativeUi source={text} fallback={source} /></Suspense>
   }
   return source
