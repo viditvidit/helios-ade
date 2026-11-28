@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentProps } from "react"
+import { useMemo, useState, type ComponentProps } from "react"
 import { DropdownMenu } from "radix-ui"
 import { TextWrapIcon, ArrowExpand01Icon, ArrowShrink01Icon, Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Copy01Icon, GitCommitHorizontalIcon, GitPullRequestIcon, MinusSignIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
@@ -71,18 +71,6 @@ export function ChangesReview({ session, review, runner, trees, openFile, active
   const [bulk, setBulk] = useState<{ source: Source; review?: TurnReview; expanded: boolean }>()
   const currentBulk = bulk?.source === source && bulk.review === review ? bulk : undefined
   const expanded = currentBulk?.expanded ?? recorded
-  useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f" || event.defaultPrevented) return
-      const target = event.target
-      if (target instanceof Element && target !== document.body && !target.closest('[data-slot="workbench"], [data-slot="code-find"]')) return
-      event.preventDefault()
-      find.setOpen(true)
-      document.querySelector<HTMLInputElement>('[data-slot="code-find"] input')?.select()
-    }
-    window.addEventListener("keydown", shortcut)
-    return () => window.removeEventListener("keydown", shortcut)
-  }, [find.setOpen])
   const current = sources.find(option => option.id === source)
   return <ReviewFindContext.Provider value={find}><section aria-label="Review changes" className="isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
     <header className="relative z-20 flex min-h-9 shrink-0 items-center gap-1 flex-wrap border-t border-border/30 bg-(--settings-surface) px-2">

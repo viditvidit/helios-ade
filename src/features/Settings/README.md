@@ -19,3 +19,9 @@ Project-specific views live in [Projects](Projects), with shared settings rows a
 [ProjectsSettings](Projects/ProjectsSettings.tsx) lists registered projects. Open a project to find folders grouped by computer. **Add project** opens the same project dialog as the sidebar. Choose local folders and browse or enter paths on connected SSH devices in one selection. The sidebar project’s three-dot menu shares the rename and **Add folders** dialogs with Settings. Choose **Project settings** from the same menu to open that project directly. In the project’s **Agents** tab, set its Codex mode, select a computer, then choose an account and model or inherit the app default. Editing the display name keeps the project identity. Removing a registration hides the project and keeps its folders and saved chats.
 
 The [settings sections](sections.ts) also supply destinations for the command palette, which shows matching commands above chats. Type a page name or a theme to navigate or change appearance.
+
+## Shortcuts and notifications
+
+Under **General → Shortcuts**, select a workspace shortcut to record a new binding. Unassign it to leave the action reachable only from the macOS Workspace menu. Reset restores its default. Settings flags conflicts with existing app bindings and other workspace actions. The action names and defaults live in [workspaceShortcuts](../../shared/workspaceShortcuts.ts).
+
+Under **General → Desktop notifications**, opt in to questions and approvals, completed replies, or both. Notifications appear while the desktop window is unfocused. On macOS the Dock badge shows the number of chats with pending input.

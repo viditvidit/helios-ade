@@ -1,0 +1,54 @@
+import { useCallback, useLayoutEffect, useState, type RefObject } from "react"
+import { FileFind, type SourceMatch } from "@/features/Workbench"
+
+const highlightName = "helios-transcript-match"
+
+export function TranscriptFind({ transcript, revision, pauseAutoFollow }: {
+  transcript: RefObject<HTMLDivElement | null>
+  revision: unknown
+  pauseAutoFollow: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [index, setIndex] = useState<{ text: string; nodes: { node: Text; start: number }[] }>({ text: "", nodes: [] })
+  useLayoutEffect(() => {
+    if (!open || !transcript.current) return
+    let text = ""
+    const nodes: typeof index.nodes = []
+    for (const message of transcript.current.querySelectorAll('[data-slot="message-content"]')) {
+      if (!message.getClientRects().length) continue
+      if (text) text += "\n"
+      const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT)
+      while (walker.nextNode()) {
+        const node = walker.currentNode as Text
+        if (!node.length || node.parentElement?.closest('[aria-hidden="true"], [hidden], .sr-only, button, textarea')) continue
+        nodes.push({ node, start: text.length })
+        text += node.data
+      }
+    }
+    setIndex({ text, nodes })
+  }, [open, transcript, revision])
+
+  const showMatch = useCallback((match?: SourceMatch) => {
+    CSS.highlights?.delete(highlightName)
+    if (!match) return
+    const first = index.nodes.find(({ node, start }) => start <= match.start && start + node.length > match.start)
+    const last = index.nodes.find(({ node, start }) => start < match.end && start + node.length >= match.end)
+    if (!first?.node.isConnected || !last?.node.isConnected) return
+    const range = new Range()
+    range.setStart(first.node, match.start - first.start)
+    range.setEnd(last.node, match.end - last.start)
+    if (typeof Highlight !== "undefined") CSS.highlights.set(highlightName, new Highlight(range))
+    const scroller = transcript.current?.parentElement
+    if (scroller) {
+      pauseAutoFollow()
+      const top = range.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      scroller.scrollBy({ top: top - scroller.clientHeight / 3, behavior: "instant" })
+    }
+  }, [index, pauseAutoFollow, transcript])
+
+  useLayoutEffect(() => () => { if (open) CSS.highlights?.delete(highlightName) }, [open])
+
+  return <div className="absolute end-3 top-2 z-3 rounded-md bg-background">
+    <FileFind label="Find in conversation" text={open ? index.text : ""} open={open} onOpenChange={setOpen} onMatch={showMatch} />
+  </div>
+}

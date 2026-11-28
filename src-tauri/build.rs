@@ -11,6 +11,7 @@ fn main() {
     }
 
     let commands = &[
+        "set_workspace_shortcuts",
         "browser_control",
         "open_codex_thread",
         "open_external_url",

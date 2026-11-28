@@ -10,6 +10,8 @@ A relative link in a Markdown preview opens a file from the original root in a W
 
 Markdown previews render `mermaid` fences as diagrams and show the source if rendering fails.
 
+Command+P opens Files in name search and Command+Shift+F opens content search. Press Enter from the search field to open the first result in its original checkout. Command+F searches the focused file or Changes view.
+
 The workbench tabs scroll horizontally beneath the fixed **+** button. The strip fades at both edges, hides its scrollbar, and scrolls focused tabs into view.
 
 New tab centers the URL field above compact shortcut cards for Terminal, Changes, and Files. Shortcut rows size to their content as the workbench resizes. A Side chat shortcut appears when the parent chat can start one. The list below the shortcuts and the title-bar menu show how recently each side chat was updated. Right-click a side-chat row or tab to rename or delete it. Delete is also available on its active tab and requires confirmation. Delegated chats retain their parent link. Side-chat timestamps align at the right, and the row stays highlighted while its context menu is open. A check in the menu identifies the side chat visible in the workbench. Drag the divider to make the workbench up to 75% of the workspace width. Releasing near the middle snaps to 50%. Double-click the divider to reset the width. Each chat remembers workbench visibility, width, and expanded folders. Recently visited tabs also retain their file view options and scroll positions. Recent text previews are cached by computer, root, path, and read options. Reopening a preview displays its cached text while a fresh read checks for edits. Use the refresh control to read the file again.

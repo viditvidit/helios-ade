@@ -1,6 +1,6 @@
 use objc2_app_kit::{NSView, NSWindow};
 use tauri::{
-    menu::{Menu, MenuEvent, MenuItem},
+    menu::{Menu, MenuEvent, MenuItem, Submenu},
     webview::PlatformWebview,
     AppHandle, Manager, Wry,
 };
@@ -8,6 +8,17 @@ use tauri::{
 const CLOSE: &str = "helios-close";
 const CLOSE_WINDOW: &str = "helios-close-window";
 const NEW_TAB: &str = "helios-new-tab";
+const WORKSPACE: &str = "helios-workspace-shortcuts";
+const SHORTCUTS: &[(&str, &str)] = &[
+    ("files", "Quick Open File"),
+    ("contents", "Search Project Files"),
+    ("model", "Select Model and Account"),
+    ("computer", "Select Computer"),
+    ("attention", "Next Needs Attention"),
+    ("focusNext", "Focus Next Workspace Area"),
+    ("find", "Find in Focused Pane"),
+    ("permissions", "Select Chat Permissions"),
+];
 
 pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
@@ -37,7 +48,40 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             }
         }
     }
+    let shortcuts = Submenu::with_id(app, WORKSPACE, "Workspace", true)?;
+    for (id, label) in SHORTCUTS {
+        shortcuts.append(&MenuItem::with_id(app, *id, *label, true, None::<&str>)?)?;
+    }
+    menu.insert(&shortcuts, 3)?;
     Ok(menu)
+}
+
+#[tauri::command]
+pub fn set_workspace_shortcuts(
+    app: AppHandle,
+    bindings: std::collections::HashMap<String, String>,
+) -> Result<(), String> {
+    let menu = app
+        .menu()
+        .and_then(|menu| menu.get(WORKSPACE))
+        .ok_or("The Workspace menu is unavailable.")?;
+    let shortcuts = menu
+        .as_submenu()
+        .ok_or("The Workspace menu is unavailable.")?;
+    for (id, _) in SHORTCUTS {
+        let item = shortcuts
+            .get(*id)
+            .ok_or("A Workspace menu item is unavailable.")?;
+        if let Some(item) = item.as_menuitem() {
+            let accelerator = bindings
+                .get(*id)
+                .map(String::as_str)
+                .filter(|key| !key.is_empty());
+            item.set_accelerator(accelerator)
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn close_window(app: &AppHandle) {
@@ -66,6 +110,17 @@ fn preview_has_focus(platform: &PlatformWebview) -> bool {
     false
 }
 
+// Reads focus inside `with_webview`, which holds the webview lock. Evaluating scripts from that
+// closure re-enters the lock and freezes the main thread, so callers evaluate after this returns.
+fn preview_focused(main: &tauri::Webview) -> bool {
+    let focused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let slot = focused.clone();
+    let _ = main.with_webview(move |platform| {
+        slot.store(preview_has_focus(&platform), std::sync::atomic::Ordering::SeqCst);
+    });
+    focused.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn on_event(app: &AppHandle, event: MenuEvent) {
     match event.id().as_ref() {
         CLOSE_WINDOW => close_window(app),
@@ -87,22 +142,36 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
                 return;
             };
             let app = app.clone();
+            let preview = preview_focused(&main);
+            let script = format!(
+                "window.dispatchEvent(new CustomEvent('helios-close-workbench', {{ cancelable: true, detail: {preview} }}))"
+            );
             let renderer = main.clone();
-            let _ = main.with_webview(move |platform| {
-                let preview = preview_has_focus(&platform);
-                let script = format!(
-                    "window.dispatchEvent(new CustomEvent('helios-close-workbench', {{ cancelable: true, detail: {preview} }}))"
-                );
-                let focus_target = renderer.clone();
-                let _ = renderer.eval_with_callback(script, move |result| {
-                    if result == "true" {
-                        close_window(&app);
-                    } else if result == "false" && preview {
-                        let _ = focus_target.set_focus();
-                    }
-                });
+            let _ = main.eval_with_callback(script, move |result| {
+                if result == "true" {
+                    close_window(&app);
+                } else if result == "false" && preview {
+                    let _ = renderer.set_focus();
+                }
             });
         }
-        _ => {}
+        id => {
+            let Some((id, _)) = SHORTCUTS.iter().find(|(known, _)| *known == id) else {
+                return;
+            };
+            let Some(main) = app.get_webview("main") else {
+                return;
+            };
+            let preview = preview_focused(&main);
+            let script = format!(
+                "window.dispatchEvent(new CustomEvent('helios-workspace-shortcut', {{ cancelable: true, detail: {{ id: '{id}', preview: {preview} }} }}))"
+            );
+            let renderer = main.clone();
+            let _ = main.eval_with_callback(script, move |result| {
+                if result == "false" && preview {
+                    let _ = renderer.set_focus();
+                }
+            });
+        }
     }
 }
