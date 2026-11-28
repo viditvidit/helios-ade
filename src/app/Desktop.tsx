@@ -20,6 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
 import { eventShortcut, macMenuShortcut, shortcutKey, workspaceShortcutIds, type WorkspaceShortcut } from "@/shared/workspaceShortcuts"
 import { pendingChatInput, useDesktopActivity } from "./useDesktopActivity"
@@ -35,6 +36,7 @@ import { closeBrowser, discardBrowser, fileRootKey, useComputerWorkingTrees } fr
 import { Titlebar } from "./DesktopChrome"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
 import { ComputerSelector } from "./ComputerSelector"
+import { WorktreeSelector } from "./WorktreeSelector"
 import { useSideChatRoute } from "./useSideChatRoute"
 import type { WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { ChatOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
@@ -95,6 +97,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const mainRef = useRef<HTMLElement>(null)
   const rightSidebarToggle = useRef<HTMLButtonElement>(null)
   const [chatDialog, setChatDialog] = useState<{ kind: "rename" | "delete"; projectId: string; id: string; title: string }>()
+  const [removeWorktree, setRemoveWorktree] = useState(true)
+  const [chatDialogError, setChatDialogError] = useState("")
   const [chatName, setChatName] = useState("")
   const [projectDialog, setProjectDialog] = useState<{ action: "rename" | "folders" | "delete"; projectId: string; trigger: HTMLElement }>()
   const [folderRefresh, setFolderRefresh] = useState(0)
@@ -184,19 +188,22 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }).catch(error => { if (!cancelled) setFolderError(String(error)) })
     return () => { cancelled = true }
   }, [runner, settingsOpen, projectId, projectFolders, folderRefresh, selectedHostId])
+  const chatWorktree = visibleSelection && !drafting ? runner?.chatWorktree?.(visibleSelection.id) : undefined
   const checkoutComputer = useMemo<WorkspaceComputer | undefined>(() => {
     if (!selectedHostId || !directory) return
     const row = rows?.find(computer => computer.id === selectedHostId) ?? chosen
     const local = selectedHostId === "local"
     const registered = projectFolders.filter(folder => folder.hostId === selectedHostId).map(folder => folder.directory)
     const folders = local ? registered : [...new Set([...registered, ...row?.folders ?? []])]
+    // A chat that started in its own worktree keeps working there; its source folder stays the registered project folder.
+    const ownCheckout = chatWorktree?.state === "ready" && chatWorktree.computerId === selectedHostId ? chatWorktree : undefined
     const recent = visibleSelection && !drafting && runner?.lastCheckout?.(visibleSelection.id, selectedHostId, folders)
     const primary = recordedHost === selectedHostId ? directory : undefined
-    const folder = recent || [primary, row?.directory].find(path => path && folders.includes(path)) || folders[0]
+    const folder = (ownCheckout && folders.find(path => path === ownCheckout.checkout)) || recent || [primary, row?.directory].find(path => path && folders.includes(path)) || folders[0]
     return { id: selectedHostId, kind: local ? "local" : "device", name: row?.name ?? (local ? "This computer" : runner?.computerName?.(selectedHostId) ?? selectedHostId),
-      directory: folder ?? "", projectFolder: folder, projectDirectory: directory, projectId, folders,
+      directory: ownCheckout?.directory ?? folder ?? "", projectFolder: folder, projectDirectory: directory, projectId, folders,
       available: (row?.available ?? local) && !!folder && folders.includes(folder) }
-  }, [rows, chosen, selectedHostId, directory, projectId, projectFolders, runner, visibleSelection, drafting, recordedHost])
+  }, [rows, chosen, selectedHostId, directory, projectId, projectFolders, runner, visibleSelection, drafting, recordedHost, chatWorktree?.state, chatWorktree?.directory])
   const draftId = useMemo(uid, [projectId, project?.active])
   const compatibleDefault = runner?.models?.some(model => model.id === defaultModel &&
     modelRunsOn(model.id, selectedHostId ?? "local")) ? defaultModel : undefined
@@ -714,10 +721,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }
     chatReturnFocus.current = trigger
     setChatName(target.title)
+    setRemoveWorktree(true); setChatDialogError("")
     setChatDialog({ kind, projectId: projectKey(owner), id, title: target.title })
   }
 
-  function confirmChatAction() {
+  async function confirmChatAction() {
     if (!chatDialog) return
     const { projectId: ownerId, id, kind } = chatDialog
     if (kind === "rename") {
@@ -728,6 +736,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       return
     }
     if (runner?.subscribe && running.has(id)) { setStorageError("Stop or reconcile this thread before deleting it."); setChatDialog(undefined); return }
+    if (removeWorktree && runner?.chatWorktree?.(id) && runner.removeChatWorktree) {
+      // Remove the worktree before the chat so a refusal, such as uncommitted changes, keeps both.
+      setChatDialogError("")
+      try {
+        await closeChatShells(ownerId, id)
+        await runner.removeChatWorktree(id)
+      } catch (error) {
+        setChatDialogError(error instanceof Error ? error.message : String(error))
+        return
+      }
+    }
     void closeChatShells(ownerId, id).then(() => removeChat(ownerId, id)).catch(error => setStorageError(String(error)))
     setChatDialog(undefined)
   }
@@ -819,11 +838,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const ownerId = projectId
     const turn: Turn = { id: uid(), replacesTurnId, continuationOf: resumeOf, prompt, attachments, parts: [], providerKind: selected?.providerKind, startedAt: Date.now(), pendingAdmission: true }
     const firstMessage = draft?.id === id
+    const worktree = (firstMessage ? session.worktree ?? project?.defaultWorktree : session.worktree) === true
     const controller = new AbortController()
     inflight.current.set(id, controller)
     setRunning(current => new Set(current).add(id))
     const append = (session: Session): Session => ({
       ...session,
+      worktree: worktree || undefined,
       draft: keepDraft || (requestedMode && !operation) ? session.draft : "",
       draftAttachments: attachments?.length && !replacesTurnId ? undefined : session.draftAttachments,
       mode: operation ? session.mode : mode,
@@ -902,7 +923,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const computerId = executionComputer?.id ?? (modelId ? accountDevice(modelId.split("/")[0])?.hostId ?? "local" : session.importInfo?.sourceHost === "local" ? "local" : undefined)
       const projectFolder = executionComputer?.projectFolder ?? (binding ? session.importInfo?.sourceDirectory : undefined)
       const references = requestedMode || operation ? [] : mentionedChatIds(prompt)
-      await runner.run({ mentionedChatIds: references.length ? references : undefined, directory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, replacesTurnId, resumeOf, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
+      await runner.run({ worktree: worktree && runner.chatWorktree?.(id)?.state !== "ready", mentionedChatIds: references.length ? references : undefined, directory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, replacesTurnId, resumeOf, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if ((replacesTurnId || resumeOf) && !admitted) throw error
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, pendingAdmission: undefined, error: error instanceof Error ? error.message : String(error) }))
@@ -941,6 +962,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     <ComputerSelector projectId={projectId ?? ""} computerId={mainComputer?.id ?? (followedHost ? undefined : "local")} label={mainComputer?.name ?? followedHost ?? "This computer"}
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
       workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />
+    {runner?.chatWorktree && !mainDelegation && (chatWorktree || trees.some(tree => tree.data?.repository)) &&
+      <WorktreeSelector editable={drafting} worktree={chatWorktree} chosen={(drafting ? session?.worktree ?? project?.defaultWorktree : session?.worktree) === true}
+        onChange={worktree => editCurrent({ worktree })} />}
     {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse} />}
   </>
   function showChanges(review?: TurnReview, chatId?: string) {
@@ -1147,7 +1171,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           if (trigger?.isConnected) trigger.focus()
           else mainRef.current?.focus()
         }}>
-          <form className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); confirmChatAction() }}>
+          <form className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); void confirmChatAction() }}>
             <DialogHeader>
               <DialogTitle>{chatDialog?.kind === "rename" ? "Rename session" : "Delete session?"}</DialogTitle>
               {chatDialog?.kind === "delete" && <DialogDescription id="delete-chat-description">“{chatDialog.title}” and its local messages and draft will be permanently deleted.</DialogDescription>}
@@ -1157,6 +1181,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
               <Input id="chat-name" required pattern={".*\\S.*"} maxLength={120} value={chatName} onFocus={(event) => event.currentTarget.select()}
                 onChange={(event) => { setChatName(event.target.value) }} />
             </div>}
+            {chatDialog?.kind === "delete" && runner?.chatWorktree?.(chatDialog.id) && <div className="flex items-center justify-between gap-3">
+              <Label htmlFor="delete-chat-worktree" className="flex flex-col items-start gap-0.5">
+                <span>Also remove its worktree</span>
+                <span className="text-xs font-normal text-muted-foreground">Keeps the branch {runner?.chatWorktree?.(chatDialog.id)?.branch}. Uncommitted changes block removal.</span>
+              </Label>
+              <Switch id="delete-chat-worktree" checked={removeWorktree} onCheckedChange={setRemoveWorktree} />
+            </div>}
+            {chatDialogError && <p role="alert" className="text-sm text-destructive">{chatDialogError}</p>}
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={() => setChatDialog(undefined)}>Cancel</Button>
               <Button type="submit" variant={chatDialog?.kind === "rename" ? "default" : "destructive"}>

@@ -134,7 +134,7 @@ export class DeviceService {
     if (input.action === 'answer' && input.approval && this.runtime.view().approvals.some(a => a.id === input.approval!.id && a.runId === run.id)) return this.runtime.answer(input.approval)
     throw new Error('Invalid device action')
   }
-  async workspace(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean }) {
+  async workspace(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string }) {
     const readFolder = input.command === 'verify' || input.command === 'listFolders'
     const path = readFolder && typeof input.directory === 'string' && input.directory.startsWith('~/') ? join(homedir(), input.directory.slice(2)) : input.directory
     if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) throw new Error('Use an absolute device workspace path')
@@ -164,7 +164,7 @@ export class DeviceService {
     this.locks.add(directory)
     try { return await this.operate(input, directory) } finally { this.locks.delete(directory) }
   }
-  private async operate(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean }, directory: string): Promise<unknown> {
+  private async operate(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string }, directory: string): Promise<unknown> {
     if (input.command === 'reconcile' && typeof input.id === 'string' && /^[\w-]{1,120}$/.test(input.id)) {
       const prior = this.store.db.prepare('SELECT directory FROM device_operations WHERE id=?').get(input.id)
       if (prior && prior.directory !== directory) throw new Error('The recorded checkout differs from the requested checkout')
@@ -175,6 +175,14 @@ export class DeviceService {
       return { inspected: true }
     }
     if (input.command === 'context') return { directory, head: (await git(directory, ['rev-parse', 'HEAD'])).trim(), status: await git(directory, ['status', '--short']) }
+    if (input.command === 'removeWorktree') {
+      // Plain `git worktree remove` refuses a checkout with uncommitted or untracked files and keeps its branch.
+      const worktree = await realpath(String(input.worktree ?? ''))
+      if (!worktree.startsWith(await realpath(join(this.directory, 'contributors')) + '/')) throw new Error('Only Helios worktrees can be removed')
+      if (this.runtime.workspaceActive(worktree, false, 'local')) throw new Error('Stop work in this worktree first')
+      await git(directory, ['worktree', 'remove', worktree])
+      return { removed: true }
+    }
     if (input.command !== 'prepare' || !/^[\w-]{1,120}$/.test(input.id ?? '')) throw new Error('Invalid device workspace command')
     const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex')
     const old = this.store.db.prepare('SELECT digest,result FROM device_operations WHERE id=?').get(input.id!)
@@ -189,7 +197,7 @@ export class DeviceService {
     if (!/^[\w-]{1,120}$/.test(input.workerId ?? '')) throw new WorktreePreparationRejected('Invalid worker')
     const result = await prepareWorkspace(directory, join(this.directory, 'contributors'), input.workerId!, input.worktreeBranch === true, () => {
       this.store.db.prepare('INSERT INTO device_operations VALUES (?,?,?,NULL)').run(input.id!, directory, digest)
-    })
+    }, input.allowDirty === true)
     this.store.db.prepare('UPDATE device_operations SET result=? WHERE id=?').run(JSON.stringify(result), input.id!)
     return result
   }

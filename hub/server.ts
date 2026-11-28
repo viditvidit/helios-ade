@@ -24,6 +24,7 @@ import { PreviewShares } from "./previewShares.ts"
 import { DeviceGithub } from "./deviceGithub.ts"
 import { Hosts } from "./hosts.ts"
 import { Delegations } from "./delegations.ts"
+import { ChatWorktrees } from "./chatWorktrees.ts"
 import { modelRunsOn } from "../src/shared/devices.ts"
 import { Runtime } from "./runtime.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
@@ -56,6 +57,7 @@ const previews = new PreviewShares(hosts, store)
 const devices = new Devices(store, hosts)
 hosts.connected = id => devices.discover(id)
 const runtime = new Runtime(store, directory, hosts, devices)
+const chatWorktrees = new ChatWorktrees(store, runtime, directory)
 const deviceTerminals = new HostTerminals(store)
 const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? new PreviewDiscovery(runtime, deviceTerminals) : undefined
 const previewPorts = new PreviewPorts(store, hosts, devices, !previewDiscovery)
@@ -202,7 +204,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/desktop/session", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/desktop/session", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -313,6 +315,7 @@ const server = createServer(async (request, response) => {
           case "/hosts/remove":
             if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before removing it")
             result = hosts.remove(input.id); github.remove(input.id); break
+          case "/worktrees/remove": await chatWorktrees.remove(String(input.threadId)); result = runtime.view(); break
           case "/delegations": result = delegations.start(input); break
           case "/delegations/action": result = await delegations.action(input.id, input.action); break
           case "/context/team": {
@@ -347,7 +350,7 @@ const server = createServer(async (request, response) => {
           case "/login/cancel": result = await runtime.cancelLogin(input.id); break
           case "/runs/queue": result = runtime.queueFollowUp(input); break
           case "/runs/queue/action": result = await runtime.changeFollowUp(input); break
-          case "/runs": result = runtime.startInteractive(input); break
+          case "/runs": result = await runtime.startInteractive(input); break
           case "/steer": result = await runtime.steer(input); break
           case "/stop": result = await runtime.stop(input.threadId, input.runId); break
           case "/reconcile": result = await runtime.reconcile(input.id); break

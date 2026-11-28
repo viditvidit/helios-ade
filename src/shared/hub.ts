@@ -15,6 +15,8 @@ export type ProjectPreferences = {
   name?: string
   folders?: ProjectFolder[]
   defaultMode?: Mode
+  /** New chats in this project start in their own Git worktree. */
+  defaultWorktree?: boolean
   agentDefaults?: Record<string, string>
 }
 export function projectVisible(project: ProjectPreferences) {
@@ -67,6 +69,7 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
       }
     }
     if (p.defaultMode !== undefined && p.defaultMode !== "plan" && p.defaultMode !== "build") throw new Error("Invalid project default mode")
+    if (p.defaultWorktree !== undefined && typeof p.defaultWorktree !== "boolean") throw new Error("Invalid project worktree default")
     if (p.agentDefaults !== undefined) for (const [computer, model] of Object.entries(object(p.agentDefaults))) {
       if (!/^[\w-]{1,120}$/.test(computer) || typeof model !== "string" || !/^[\w:-]+\/.+$/.test(model) || model.length > 8192) throw new Error("Invalid project agent default")
     }

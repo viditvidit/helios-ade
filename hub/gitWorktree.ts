@@ -8,10 +8,11 @@ export async function git(directory: string, args: string[], env: NodeJS.Process
 }
 export class WorktreePreparationRejected extends Error {}
 
-export async function prepareWorkspace(directory: string, root: string, id: string, branch = false, beforeCreate?: () => void) {
+// Delegated worktrees require a clean checkout. Chat worktrees start from HEAD and leave uncommitted files in place.
+export async function prepareWorkspace(directory: string, root: string, id: string, branch = false, beforeCreate?: () => void, allowDirty = false) {
   let base: string
   try {
-    if ((await git(directory, ["status", "--porcelain"])).trim()) throw new Error("Commit or stash changes in the project before preparing a delegated worktree")
+    if (!allowDirty && (await git(directory, ["status", "--porcelain"])).trim()) throw new Error("Commit or stash changes in the project before preparing a delegated worktree")
     base = (await git(directory, ["rev-parse", "HEAD"])).trim()
   } catch (error) {
     throw new WorktreePreparationRejected(error instanceof Error ? error.message : String(error))
