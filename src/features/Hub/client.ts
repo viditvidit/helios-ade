@@ -6,7 +6,7 @@ import { deviceWorkspace } from "./Workspace/deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
 import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
-import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView } from "@/shared/runtime"
+import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView, VisualReplies } from "@/shared/runtime"
 import { activeRun, CATALOG_VERSION, turnPermission } from "@/shared/runtime"
 import { modelTurnSettings, type Model, type WorkspaceRunner } from "@/shared/runner"
 import { desktopStartedAt, desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
@@ -357,6 +357,8 @@ export class HubClient implements WorkspaceRunner {
     await this.queue
     return this.api("/skills", { threadId, modelId, computerId, projectFolder, projectId })
   }
+  /** The desktop's Visual replies preference, sent with each new turn. */
+  visualReplies?: VisualReplies
   run: WorkspaceRunner["run"] = async (request, options) => {
     await this.queue
     const previous = this.runtime.runs.filter(run => run.threadId === request.sessionId && (!request.participantId || run.participantId === request.participantId)).at(-1)
@@ -365,7 +367,7 @@ export class HubClient implements WorkspaceRunner {
     const model = this.models.find(model => model.id === modelId)
     const { reasoningEffort, serviceTier } = modelTurnSettings(model, request)
     const permission = request.mode === "build" && !request.operation ? turnPermission(model, request.permission) : undefined
-    const input = { id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission, attachments: request.attachments }
+    const input = { id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission, attachments: request.attachments, visualReplies: this.visualReplies }
     await this.api("/runs", input)
     void this.refreshRuntime()
     return new Promise<void>((resolve, reject) => {
