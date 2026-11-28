@@ -45,21 +45,6 @@ function saveDrafts(drafts: Record<string, ScratchpadDraft[]>) {
   }
 }
 
-/** Two connected shapes to start a board. */
-export function starterScratchpadBoard(board: ScratchpadBoard): ScratchpadBoard {
-  const start = `shape-${uid().slice(0, 8)}`
-  const step = `shape-${uid().slice(0, 8)}`
-  return {
-    ...board,
-    nodes: [
-      ...board.nodes,
-      { id: start, kind: "shape", shape: "stadium", label: "Start", x: 40, y: 40 },
-      { id: step, kind: "shape", shape: "rect", label: "Process", x: 40, y: 160 },
-    ],
-    edges: [...board.edges, { id: `edge-${uid().slice(0, 8)}`, source: start, target: step }],
-  }
-}
-
 export function useProjectScratchpads(projectId: string | undefined, runner: WorkspaceRunner | undefined) {
   const [draftsByProject, setDraftsByProject] = useState<Record<string, ScratchpadDraft[]>>(loadDrafts)
   const [padsByProject, setPadsByProject] = useState<Record<string, Scratchpad[]>>({})

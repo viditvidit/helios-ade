@@ -6,7 +6,7 @@ export type ScratchpadNodeShape = typeof scratchpadNodeShapes[number]
 export const scratchpadDirections = ["TD", "LR"] as const
 export type ScratchpadDirection = typeof scratchpadDirections[number]
 
-/** Sticky colors index the shared categorical `--chart-1` … `--chart-5` tokens. */
+/** Sticky colors index the categorical chart tokens: indigo, pink, cyan, violet, teal. */
 export const scratchpadStickyColors = [1, 2, 3, 4, 5] as const
 export type ScratchpadStickyColor = typeof scratchpadStickyColors[number]
 
@@ -36,10 +36,15 @@ export type ScratchpadBoardNode = BoardNodeBase & (
   | { kind: "stroke"; points: number[][] }
 )
 
+export const scratchpadHandleSides = ["top", "right", "bottom", "left"] as const
+export type ScratchpadHandleSide = typeof scratchpadHandleSides[number]
+
 export type ScratchpadBoardEdge = {
   id: string
   source: string
   target: string
+  sourceHandle?: ScratchpadHandleSide
+  targetHandle?: ScratchpadHandleSide
   label?: string
   dashed?: true
 }
@@ -258,7 +263,9 @@ function graphLabel(node: ScratchpadBoardNode, images: Map<string, ScratchpadIma
   }
 }
 
-const graphKinds = new Set<ScratchpadBoardNodeKind>(["shape", "note", "sticky", "image"])
+/** Element kinds an arrow can connect. */
+export const scratchpadConnectableKinds: ReadonlySet<ScratchpadBoardNodeKind> = new Set(["shape", "note", "sticky", "image"])
+const graphKinds = scratchpadConnectableKinds
 
 /** Mermaid for every shape plus any note, sticky or image joined by an arrow, with frames as subgraphs. */
 export function compileBoardToMermaid(board: ScratchpadBoard, images: ScratchpadImage[] = []) {
@@ -505,10 +512,15 @@ export function validateScratchpadBoard(value: unknown, images: ScratchpadImage[
     if (edge.label !== undefined && (typeof edge.label !== "string" || edge.label.length > 200)) {
       throw new Error("Invalid arrow label.")
     }
+    for (const side of [edge.sourceHandle, edge.targetHandle]) {
+      if (side !== undefined && !scratchpadHandleSides.includes(side as ScratchpadHandleSide)) throw new Error("Invalid arrow handle.")
+    }
     return {
       id: edge.id,
       source: edge.source as string,
       target: edge.target as string,
+      ...(edge.sourceHandle ? { sourceHandle: edge.sourceHandle as ScratchpadHandleSide } : {}),
+      ...(edge.targetHandle ? { targetHandle: edge.targetHandle as ScratchpadHandleSide } : {}),
       ...(edge.label ? { label: edge.label as string } : {}),
       ...(edge.dashed === true ? { dashed: true as const } : {}),
     }
