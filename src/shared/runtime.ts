@@ -34,7 +34,10 @@ export type ApprovalAnswer = { id: string; decision?: string; answers?: Record<s
 export const codexPermissionRequest = "item/permissions/requestApproval"
 export const cursorPlanRequest = "cursor/create_plan"
 
-export type RunRequest = { id: string; mentionedChatIds?: string[]; replacesTurnId?: string; resumeOf?: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
+/** How strongly a turn asks the agent for generative UI components in its reply. */
+export type VisualReplies = "off" | "auto" | "prefer"
+export const visualRepliesModes: readonly VisualReplies[] = ["off", "auto", "prefer"]
+export type RunRequest = { id: string; visualReplies?: VisualReplies; mentionedChatIds?: string[]; replacesTurnId?: string; resumeOf?: string; threadId: string; computerId?: string; projectFolder?: string; participantId?: string; directory: string; prompt: string; mode: Mode; modelId: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; serviceTier?: "priority" | "default"; operation?: ChatOperation }
 export type QueuedTurnSettings = Pick<RunRequest, "modelId" | "mode" | "agentMode" | "permission" | "reasoningEffort" | "serviceTier" | "projectFolder"> & { computerId: string }
 type AgentSettings = Omit<QueuedTurnSettings, "computerId" | "projectFolder">
 export function sameAgentSettings(a: AgentSettings, b: AgentSettings) {
