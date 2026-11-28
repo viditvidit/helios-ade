@@ -34,6 +34,9 @@ import { ProjectAccess } from "./projectAccess.ts"
 import { ProjectCommandRunner, projectCommandId } from "./projectCommandRunner.ts"
 import { ProjectOperations } from "./projectOperations.ts"
 import { projectWritesAllowed } from "./workspaceApproval.ts"
+import { AppConnections } from "./appConnections.ts"
+import { AppActions } from "./appActions.ts"
+import { PluginSkills } from "./pluginSkills.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
 if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--data-dir requires a path")
@@ -59,6 +62,24 @@ const previews = new PreviewShares(hosts, store)
 const devices = new Devices(store, hosts)
 hosts.connected = id => devices.discover(id)
 const runtime = new Runtime(store, directory, hosts, devices)
+// App accounts belong to the coordinating hub; devices reach them through the hub.
+const apps = process.env.HELIOS_DEVICE === "1" ? undefined : new AppConnections(store)
+const appConnections = () => { if (!apps) throw new Error("App connections are managed on the Helios hub"); return apps }
+const skills = process.env.HELIOS_DEVICE === "1" ? undefined : new PluginSkills(store, directory)
+const pluginSkills = () => { if (!skills) throw new Error("Plugins are managed on the Helios hub"); return skills }
+const runProject = (run: StoredRun) => String(store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")
+const projectId = (value: unknown) => {
+  const id = store.registeredProjectId(value)
+  if (!id) throw new Error("Choose a registered project.")
+  return id
+}
+if (skills) {
+  runtime.projectSkills = id => skills.skills(id).map(({ name, description }) => ({ name, description }))
+  runtime.pluginContext = run => {
+    const project = runProject(run), prompt = (run.resumeInput ?? run.request).prompt
+    return [skills.context(project, prompt, !run.nativeThreadId), apps?.mentionContext(project, prompt)].filter(Boolean).join("\n")
+  }
+}
 const chatWorktrees = new ChatWorktrees(store, runtime, directory)
 const deviceTerminals = new HostTerminals(store)
 const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? new PreviewDiscovery(runtime, deviceTerminals) : undefined
@@ -68,6 +89,7 @@ const deviceService = new DeviceService(store, runtime, directory)
 const projectAccess = new ProjectAccess(store, hosts, devices)
 const projectCommandRunner = new ProjectCommandRunner(store, runtime, directory)
 const projectOperations = new ProjectOperations(store, runtime, projectAccess, projectCommandRunner, devices, hosts)
+const appActions = apps && new AppActions(store, runtime, apps)
 runtime.projectContext = run => projectAccess.describe(run)
 const deviceRuns = new DeviceRuns(devices, runtime)
 async function stopHostRuns(hostId: string) {
@@ -116,6 +138,11 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
   if (caller.state !== "running" || caller.stopRequested) throw new Error("The requesting turn is no longer active")
   if (input.tool === "helios_project_read") return projectAccess.read(caller, input.args)
   if (input.tool === "helios_project_exec") return projectOperations.start(caller, input.args)
+  if (input.tool === "helios_apps_search" || input.tool === "helios_apps_execute") {
+    if (!appActions) throw new Error("App connections are managed on the Helios hub")
+    return input.tool === "helios_apps_search" ? appActions.search(caller, input.args) : appActions.start(caller, input.args)
+  }
+  if (input.tool === "helios_skill_read") return pluginSkills().read(runProject(caller), input.args ?? {})
   if (input.tool === "helios_delegate_task") {
     if (!projectWritesAllowed(caller) && (input.args?.mode !== "plan" || input.args.worktree)) throw new Error("This mode can only delegate a read-only task")
     return delegations.tool({ ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.tool>[0], caller.id)
@@ -195,6 +222,15 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")
     else if (request.method === "GET" && url.pathname === "/hosts") result = hostCatalog()
     else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
+    else if (request.method === "GET" && url.pathname === "/apps/key") result = appConnections().keyStatus()
+    else if (request.method === "GET" && url.pathname === "/apps/catalog") result = await appConnections().catalog(url.searchParams.get("query") ?? "", url.searchParams.get("refresh") === "1")
+    else if (request.method === "GET" && url.pathname === "/apps/connections") result = appConnections().list()
+    else if (request.method === "GET" && url.pathname === "/apps/project") {
+      const id = projectId(url.searchParams.get("projectId"))
+      result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id), defaults: appConnections().projectDefaults(id) }
+    }
+    else if (request.method === "GET" && url.pathname === "/apps/mentions") result = appConnections().mentionable(projectId(url.searchParams.get("projectId")))
+    else if (request.method === "GET" && url.pathname === "/plugins/sources") result = pluginSkills().sources()
     else if (request.method === "GET" && url.pathname === "/usage/limits") result = url.searchParams.get("accounts") === "1"
       ? runtime.usageAccounts() : await runtime.usage(true, url.searchParams.get("accountId") ?? undefined)
     else if (request.method === "GET" && url.pathname === "/device/usage/limits") result = await runtime.usage(false, url.searchParams.get("accountId") ?? undefined)
@@ -221,7 +257,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -378,6 +414,25 @@ const server = createServer(async (request, response) => {
           case "/stop": result = await runtime.stop(input.threadId, input.runId); break
           case "/reconcile": result = await runtime.reconcile(input.id); break
           case "/answer": result = await runtime.answer(input); break
+          case "/apps/key": result = input.remove === true ? appConnections().removeKey() : await appConnections().saveKey(input.key); break
+          case "/apps/check": result = await appConnections().check(); break
+          case "/apps/logos": result = { ...appConnections().logos.get(input.slugs), names: appConnections().names(input.slugs) }; break
+          case "/apps/rename": result = appConnections().rename(input.id, input.label); break
+          case "/apps/connect": result = await appConnections().connect(input.toolkitSlug, input.reconnectId); break
+          case "/apps/connect/cancel": result = await appConnections().cancel(input.id); break
+          case "/apps/disconnect": result = await appConnections().disconnect(input.id); break
+          case "/apps/project": {
+            const id = projectId(input.projectId)
+            if (input.connectionIds !== undefined) appConnections().setProjectConnections(id, input.connectionIds)
+            if (input.pluginKeys !== undefined) pluginSkills().setProjectPlugins(id, input.pluginKeys)
+            if (input.defaultApp !== undefined) appConnections().setProjectDefault(id, input.defaultApp, input.defaultConnectionId ?? null)
+            result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id), defaults: appConnections().projectDefaults(id) }
+            break
+          }
+          case "/plugins/sources":
+            result = input.action === "add" ? await pluginSkills().add(input.url) : input.action === "refresh" ? await pluginSkills().refresh(input.id)
+              : input.action === "remove" ? pluginSkills().remove(input.id) : (() => { throw new Error("Unknown plugin source action") })()
+            break
         }
       }
     } else { response.writeHead(404); response.end(); return }

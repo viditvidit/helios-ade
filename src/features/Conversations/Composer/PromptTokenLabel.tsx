@@ -1,3 +1,4 @@
+import { AppLogo, useAppName } from "@/components/AppLogo"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext } from "react"
 import { ChatMentionCatalog } from "./chatMentionCatalog"
@@ -5,6 +6,14 @@ import { BubbleChatIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-ico
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench"
 import type { PromptToken } from "./promptTokens"
+
+/** An app mention: its logo and catalog name, the same in the composer and in sent messages. */
+function AppLabel({ slug }: { slug: string }) {
+  const name = useAppName(slug)
+  return <span className="whitespace-nowrap font-medium text-foreground" data-mention-kind="app" title={`App: ${name}`}>
+    <AppLogo slug={slug} name={name} className="me-1 size-[1.05em] rounded-[3px] p-0 align-[-0.15em]" />{name}
+  </span>
+}
 
 function ChatLabel({ id, interactive }: { id: string; interactive?: boolean }) {
   const chat = useContext(ChatMentionCatalog)().get(id)
@@ -17,6 +26,7 @@ function ChatLabel({ id, interactive }: { id: string; interactive?: boolean }) {
 export function PromptTokenLabel({ mention, computerName, interactive }: { mention: PromptToken; computerName?: (id: string) => string | undefined; interactive?: boolean }) {
   const { kind, name } = mention
   if (kind === "chat") return <ChatLabel id={name} interactive={interactive} />
+  if (kind === "app") return <AppLabel slug={name} />
   const label = kind === "skill" ? name.split(":").at(-1) : kind === "device" ? computerName?.(name) ?? name : name.split("/").at(-1)
   const icon = kind === "skill" ? CubeIcon : Folder01Icon
   const location = mention.root && (mention.root.hostId === "local" ? "This computer" : computerName?.(mention.root.hostId) ?? mention.root.hostId)

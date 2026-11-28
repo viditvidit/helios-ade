@@ -232,7 +232,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
     if (!live.current) return
     Object.assign(live.current.terminal.options, options.current)
     live.current.fit()
-  }, [dark, terminalFont, terminalScrollback, terminalCursor, terminalBlink])
+  }, [dark, preferences.colorTheme, terminalFont, terminalScrollback, terminalCursor, terminalBlink])
 
   useEffect(() => {
     const element = host.current

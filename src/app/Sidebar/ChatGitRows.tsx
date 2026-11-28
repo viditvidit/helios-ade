@@ -1,10 +1,21 @@
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import type { MouseEvent } from "react"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { WebLink } from "@/components/WebLink"
 import { prColor, prIcons } from "@/features/Workbench"
 import { useChatGitStatus, type GitQuery } from "./useChatGitStatus"
 
-export function ChatGitRows({ query, visible, iconOnly }: { query: GitQuery; visible: boolean; iconOnly?: boolean }) {
+export type OpenPullRequest = (url: string, root: { computerId: string; directory: string }) => void
+
+/** A modified or middle click opens GitHub in the system browser, as WebLink does; the desktop webview cannot open it. */
+function openExternally(event: MouseEvent<HTMLAnchorElement>, url: string) {
+  if (!isTauri()) return
+  event.preventDefault()
+  void invoke("open_external_url", { url }).catch(() => {})
+}
+
+export function ChatGitRows({ query, visible, iconOnly, openPullRequest }: { query: GitQuery; visible: boolean; iconOnly?: boolean; openPullRequest?: OpenPullRequest }) {
   const status = useChatGitStatus(query)
   if (!visible || (status && status.data === undefined && status.nextRead === 0)) return null
   const { path } = query
@@ -24,10 +35,17 @@ export function ChatGitRows({ query, visible, iconOnly }: { query: GitQuery; vis
       <Icon icon={prIcons[state]} size={14} className={`size-3.5 ${prColor(state)}`} />
     </span>
   }
+  const label = path.slice("https://github.com/".length).replace("/pull/", "#")
   if (explicit) return <div className="flex min-w-0 items-center gap-2" title={state ? `${state} pull request` : "Pull request status unavailable"}>
     <Icon icon={prIcons[state ?? "open"]} className={`shrink-0 ${prColor(state)}`} />
     <span className="sr-only">{state ?? "Unknown status"} pull request</span>
-    <WebLink href={path} truncate>{path.slice("https://github.com/".length).replace("/pull/", "#")}</WebLink>
+    {openPullRequest && query.computerId
+      ? <a href={path} className="truncate text-(--file-mention) underline-offset-2 hover:underline" onClick={event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey) { openExternally(event, path); return }
+        event.preventDefault()
+        openPullRequest(path, { computerId: query.computerId!, directory: query.directory })
+      }} onAuxClick={event => { if (event.button === 1) openExternally(event, path) }}>{label}</a>
+      : <WebLink href={path} truncate>{label}</WebLink>}
   </div>
   return <div className="flex min-w-0 items-center gap-2" title={state ? `${path} · ${state} PR` : path}>
     {state ? <Icon icon={prIcons[state]} className={`shrink-0 ${prColor(state)}`} /> : <WorkspaceBranch branch="" />}

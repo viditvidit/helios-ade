@@ -1,5 +1,6 @@
 export const settingsSections = [
-  { id: "general", title: "General", description: "Manage workspace preferences, appearance, terminal, and keyboard shortcuts." },
+  { id: "general", title: "General", description: "Manage workspace preferences, terminal, and keyboard shortcuts." },
+  { id: "appearance", title: "Appearance", description: "Choose a color theme and set light, dark, or auto mode, font, and density." },
   { id: "agent", title: "Agents", description: "Manage agent accounts on each computer." },
   { id: "devices", title: "Devices", description: "Connect and manage remote computers." },
   { id: "connections", title: "Connections", description: "Manage your connection to the Helios hub." },

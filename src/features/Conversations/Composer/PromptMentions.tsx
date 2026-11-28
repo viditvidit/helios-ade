@@ -2,6 +2,7 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { ComponentProps } from "react"
 import { ArrowLeft01Icon, ArrowRight01Icon, BubbleChatIcon, CommandLineIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { AppLogo, rememberAppNames } from "@/components/AppLogo"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { FileTypeIcon } from "@/features/Workbench"
@@ -10,7 +11,7 @@ import { composerArrow, PromptEditor } from "./PromptEditor"
 import { ChatMentionCatalog } from "./chatMentionCatalog"
 import { projectName } from "@/features/Sessions"
 import { projectReferenceToken, type ProjectReference } from "@/shared/projectReference"
-import type { Skill, WorkspaceRunner } from "@/shared/runner"
+import type { AppMention, Skill, WorkspaceRunner } from "@/shared/runner"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
 type Command = { name: string; description: string; native?: boolean; select?: () => void; selectInline?: (draft: string) => boolean }
@@ -25,13 +26,14 @@ type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown
   change: (value: string) => void
   commands?: Command[]
   loadSkills?: () => Promise<Skill[]>
+  loadApps?: () => Promise<AppMention[]>
   recentFiles?: () => ProjectReference[]
 }
 
 type Option = { label: string; path: string; detail: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch } & Pick<Command, "select" | "selectInline">
 const matchLabel = ({ path, root }: MentionMatch) => path.split("/").at(-1) || projectName(root?.directory ?? "")
 
-export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, loadSkills, recentFiles, computerName, onKeyDown, ...props }: Props) {
+export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, loadSkills, loadApps, recentFiles, computerName, onKeyDown, ...props }: Props) {
   const listChats = useContext(ChatMentionCatalog)
   const field = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -43,6 +45,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const [navigation, setNavigation] = useState<{ anchor: string; folders: MentionMatch[] }>()
   const [devices, setDevices] = useState<{ projectId: string; entries?: WorkspaceComputer[]; error?: true }>()
   const [skills, setSkills] = useState<{ load: typeof loadSkills; entries?: Skill[]; error?: true }>()
+  const [apps, setApps] = useState<{ load: typeof loadApps; entries: AppMention[] }>()
   const prefix = caret === undefined || dismissed || props.readOnly ? undefined : value.slice(0, caret)
   const mention = prefix === undefined ? null : /(?:^|\s)@(chat:[^{}\n@"]*)$/.exec(prefix) ?? /(?:^|\s)@((?:(?:file|folder|chat):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
   const slash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
@@ -51,12 +54,12 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const skillList = skills?.load === loadSkills ? skills : undefined
   const skillNames = useMemo(() => skillList?.entries?.map(skill => skill.name), [skillList])
   const query = mention?.[1] ?? ""
-  const filter = /^(device|file|folder|chat):/.exec(query)?.[1]
+  const filter = /^(device|file|folder|chat|app):/.exec(query)?.[1]
   const wantSkills = Boolean(slash && loadSkills)
   const quoted = query.slice(filter ? filter.length + 1 : 0).startsWith('"')
   const term = query.slice((filter ? filter.length + 1 : 0) + Number(quoted))
   const needle = term.toLowerCase()
-  const browsing = Boolean(mention && filter !== "device" && filter !== "chat")
+  const browsing = Boolean(mention && filter !== "device" && filter !== "chat" && filter !== "app")
   const folders = navigation && navigation.anchor === prefix ? navigation.folders : undefined
   const within = folders?.at(-1)
   const { project, result, matches: found } = useMentionMatches({ directory, computerId: currentComputerId, projectId, term, browsing, within, recentFiles })
@@ -69,6 +72,9 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     .sort((a, b) => Number(b.currentProject) - Number(a.currentProject) ||
       Number(b.title.toLowerCase().startsWith(needle)) - Number(a.title.toLowerCase().startsWith(needle)) ||
       b.updatedAt - a.updatedAt || a.title.localeCompare(b.title)).slice(0, 12) : []
+  const wantApps = Boolean(mention && !within && loadApps && (!filter || filter === "app"))
+  const matchingApps = wantApps && apps && apps.load === loadApps ? apps.entries.filter(app =>
+    app.name.toLowerCase().includes(needle) || app.slug.includes(needle)).slice(0, filter === "app" ? 12 : 5) : []
   const matches = found
     .filter(entry => within || (filter !== "folder" || entry.directory) && (filter !== "file" || !entry.directory))
     .sort((a, b) => Number(Boolean(b.change)) - Number(Boolean(a.change)) ||
@@ -100,6 +106,11 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       selectInline: commandSlash ? undefined : command.selectInline,
     })) : []),
     ...fileOptions.filter(option => option.change),
+    ...matchingApps.map(app => ({
+      label: app.name, path: "", detail: `App · ${app.defaultAccount ?? app.accounts[0]}${app.accounts.length > 1 ? ` +${app.accounts.length - 1}` : ""}`, title: app.accounts.join(", "),
+      icon: <AppLogo slug={app.slug} name={app.name} className="size-3.5 rounded-none p-0" />,
+      token: "@app:" + app.slug,
+    })),
     ...matchingDevices.map(device => ({
       label: device.name, path: "", detail: device.available && device.directory ? "Computer" : "Computer · unavailable",
       icon: <DeviceIcon computerId={device.id} size={14} />, token: "@device:" + device.id,
@@ -121,6 +132,17 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     })),
   ]
   const index = options.length ? Math.max(0, options.findIndex(option => option.token === active)) : -1
+
+  useEffect(() => {
+    // Reload each time the menu opens, so apps turned on in project settings appear without reopening the chat.
+    if (!wantApps || !loadApps) return
+    let cancelled = false
+    void loadApps().then(entries => {
+      rememberAppNames(entries)
+      if (!cancelled) setApps({ load: loadApps, entries })
+    }, () => { if (!cancelled) setApps({ load: loadApps, entries: [] }) })
+    return () => { cancelled = true }
+  }, [wantApps, loadApps])
 
   useEffect(() => {
     if (!wantSkills || !loadSkills) return
