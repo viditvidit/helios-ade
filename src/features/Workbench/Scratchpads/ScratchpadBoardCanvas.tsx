@@ -5,7 +5,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from "react"
 import {
-  Background, ConnectionMode, Controls, Handle, MarkerType, NodeResizer, Panel, Position, ReactFlow, ReactFlowProvider,
+  Background, ConnectionMode, Controls, Handle, MarkerType, NodeResizeControl, NodeResizer, Panel, ResizeControlVariant, Position, ReactFlow, ReactFlowProvider,
   getViewportForBounds, SelectionMode, useReactFlow, ViewportPortal,
   type Connection, type Edge, type EdgeChangeset, type Node, type NodeChangeset, type NodeProps, type Viewport,
 } from "@xyflow/react"
@@ -120,7 +120,8 @@ function toFlowNode(element: ScratchpadBoardNode): BoardNode {
     data: { element },
     ...(element.parentId ? { parentId: element.parentId } : {}),
     ...(element.width ? { width: element.width } : {}),
-    ...(element.height ? { height: element.height } : {}),
+    // Notes grow with their text, so nothing inside a note scrolls and wheel gestures always pan the board.
+    ...(element.height && element.kind !== "note" ? { height: element.height } : {}),
     // Frames pass clicks through to the pane so selection boxes work inside them; only the title and resize handles react.
     ...(element.kind === "frame" ? { zIndex: -1, dragHandle: ".frame-handle", style: { pointerEvents: "none" } } : {}),
   }
@@ -285,17 +286,18 @@ function NoteNode({ id, data, selected }: NodeProps<BoardNode>) {
   const board = useBoard()
   const element = data.element as Extract<ScratchpadBoardNode, { kind: "note" }>
   const editing = board.editingId === id
-  return <div data-selected={selected || undefined} className="group size-full">
-    <NodeResizer isVisible={selected} minWidth={120} minHeight={48} />
-    <div className={`size-full overflow-hidden rounded-md border ${selected || editing ? "border-ring/60" : "border-transparent group-hover:border-border/40"}`}>
+  return <div data-selected={selected || undefined} className="group w-full">
+    {selected && (["left", "right"] as const).map(side => <NodeResizeControl key={side} position={side} variant={ResizeControlVariant.Line}
+      resizeDirection="horizontal" minWidth={120} />)}
+    <div className={`min-h-12 w-full rounded-md border ${selected || editing ? "border-ring/60" : "border-transparent group-hover:border-border/40"}`}>
       {editing
         ? <MarkdownEditor aria-label="Note markdown" placeholder="Write Markdown…" autoFocus value={element.markdown}
             change={markdown => board.updateElement(id, { markdown })}
             onBlur={board.stopEditing}
             onKeyDown={event => { event.stopPropagation(); if (event.key === "Escape") event.currentTarget.blur() }}
             onPasteFiles={files => board.pasteImagesNear(id, files)}
-            className="nodrag nowheel block size-full overflow-y-auto px-3 py-2 text-[length:13px] leading-relaxed whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-muted-foreground data-empty:before:content-[attr(data-placeholder)]" />
-        : <MarkdownSurface className="nowheel size-full overflow-y-auto px-3 py-2 text-[length:13px]">
+            className="nodrag block w-full px-3 py-2 text-[length:13px] leading-relaxed whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-muted-foreground data-empty:before:content-[attr(data-placeholder)]" />
+        : <MarkdownSurface className="w-full px-3 py-2 text-[length:13px]">
             {element.markdown.trim() ? <Markdown>{element.markdown}</Markdown> : <p className="text-muted-foreground">Double-click to write</p>}
           </MarkdownSurface>}
     </div>
