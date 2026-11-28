@@ -27,13 +27,52 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import {
   compileFlowToMermaid,
   scratchpadNodeShapes,
-  type ScratchpadDiagram,
-  type ScratchpadDiagramEdge,
-  type ScratchpadDiagramNode,
+  inferBoardDirection,
+  type ScratchpadBoard,
+  type ScratchpadBoardEdge,
+  type ScratchpadBoardNode,
   type ScratchpadDirection,
   type ScratchpadNodeShape,
 } from "@/shared/scratchpads"
 import { uid } from "@/features/Sessions"
+
+// Interim editor for the board's shapes and the arrows between them. Phase 2 replaces it with the full board canvas.
+type ScratchpadDiagramNode = { id: string; label: string; shape: ScratchpadNodeShape; x: number; y: number }
+type ScratchpadDiagramEdge = { id: string; source: string; target: string; label?: string }
+type ScratchpadDiagram = {
+  id: string
+  title: string
+  direction: ScratchpadDirection
+  nodes: ScratchpadDiagramNode[]
+  edges: ScratchpadDiagramEdge[]
+  mermaid: string
+}
+
+function boardToDiagram(board: ScratchpadBoard): ScratchpadDiagram {
+  const nodes = board.nodes.flatMap(node => node.kind === "shape" ? [{ id: node.id, label: node.label, shape: node.shape, x: node.x, y: node.y }] : [])
+  const ids = new Set(nodes.map(node => node.id))
+  const edges = board.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target))
+  const direction = inferBoardDirection(board)
+  return { id: "board", title: "Board", direction, nodes, edges, mermaid: compileFlowToMermaid({ direction, nodes, edges }) }
+}
+
+/** Replaces the board's shapes and shape-to-shape arrows, keeping every other element. */
+function mergeDiagram(board: ScratchpadBoard, diagram: ScratchpadDiagram): ScratchpadBoard {
+  const previous = new Map(board.nodes.map(node => [node.id, node]))
+  const shapes: ScratchpadBoardNode[] = diagram.nodes.map(node => {
+    const existing = previous.get(node.id)
+    return {
+      ...(existing?.kind === "shape" ? existing : {}),
+      id: node.id, kind: "shape", shape: node.shape, label: node.label, x: node.x, y: node.y,
+    }
+  })
+  const nodes = [...board.nodes.filter(node => node.kind !== "shape"), ...shapes]
+  const kinds = new Map(nodes.map(node => [node.id, node.kind]))
+  const kept = board.edges.filter(edge =>
+    kinds.has(edge.source) && kinds.has(edge.target) && !(kinds.get(edge.source) === "shape" && kinds.get(edge.target) === "shape"))
+  const edges: ScratchpadBoardEdge[] = [...kept, ...diagram.edges]
+  return { ...board, nodes, edges }
+}
 
 type FlowNodeData = {
   label: string
@@ -338,11 +377,15 @@ function CanvasInner({
   </div>
 }
 
-export default function ScratchpadFlowCanvas(props: {
-  diagram: ScratchpadDiagram
-  onChange: (next: ScratchpadDiagram) => void
+export default function ScratchpadFlowCanvas({ board, onChange, ...props }: {
+  board: ScratchpadBoard
+  onChange: (next: ScratchpadBoard) => void
   onBack: () => void
   onInsertIntoNotes?: (mermaid: string) => void
 }) {
-  return <ReactFlowProvider><CanvasInner {...props} /></ReactFlowProvider>
+  const [diagram] = useState(() => boardToDiagram(board))
+  const boardRef = useRef(board)
+  boardRef.current = board
+  const change = useCallback((next: ScratchpadDiagram) => onChange(mergeDiagram(boardRef.current, next)), [onChange])
+  return <ReactFlowProvider><CanvasInner {...props} diagram={diagram} onChange={change} /></ReactFlowProvider>
 }
