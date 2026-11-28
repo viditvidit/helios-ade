@@ -200,7 +200,7 @@ export class Delegations {
       (input.worktree !== undefined && typeof input.worktree !== "boolean")) throw new Error("Enter a task and choose a valid execution target")
     const thread = this.store.db.prepare("SELECT p.id, p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || this.child(input.threadId)) throw new Error("Delegate from a saved parent chat")
-    const values = [input.threadId, input.prompt.trim(), input.computerId, input.modelId, Boolean(input.worktree), callerId]
+    const values = [input.threadId, input.prompt.trim(), input.computerId, input.modelId, input.worktree, callerId]
     if (input.projectFolder !== undefined || input.mode !== undefined || input.reasoningEffort !== undefined) values.push(input.projectFolder, input.mode)
     if (input.reasoningEffort !== undefined) values.push(input.reasoningEffort)
     const digest = JSON.stringify(input.continueTaskId === undefined ? values : { values, continueTaskId: input.continueTaskId })
