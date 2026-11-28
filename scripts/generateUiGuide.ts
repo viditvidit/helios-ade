@@ -12,6 +12,9 @@ const guide = library.prompt({
   additionalRules: [
     "Wrap each program in a ```openui-lang fence inside your normal Markdown reply. Every fence is a complete program with its own root; it never edits an earlier one.",
     "Use a fence only when structure helps: comparisons, metrics, status, checklists, or choices the user can click. Answer in plain Markdown otherwise.",
+    "Show numbers visually: LineChart for change over time or versions, BarChart to compare values, Breakdown for shares of a whole, and Stats with a trend for headline metrics.",
+    "Use Steps for an ordered flow or timeline. For a branching flow or architecture, write a ```mermaid fence instead; Helios renders it as a diagram.",
+    "Color carries meaning: tone is only for status (success, warning, error). Use color (indigo, pink, cyan, violet, teal) to group or distinguish things, such as a Card's topic, Tags, or colored Table cells. Charts color their series automatically.",
     "Put one program in a fence. Keep explanatory prose outside it, and do not restate the fence's content in prose.",
     "Choices and Form send a normal follow-up message to you when the user clicks; write their labels as the user's words.",
     "Never put secrets, credentials, or file contents the user did not ask for into components.",

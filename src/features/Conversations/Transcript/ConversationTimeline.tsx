@@ -11,7 +11,7 @@ import { AlertCircleIcon, ArrowRight01Icon, Edit03Icon, HelpCircleIcon, ReloadIc
 import type { ComponentProps, ReactNode } from "react"
 import { latestProposedPlan, PlanMessage } from "../Plans/PlanView"
 import { MessageFiles, MessageText, messageAttachments } from "./MessageText"
-import { GenerativeUiReply } from "../GenerativeUi/send"
+import { GenerativeUiReply, withoutGenerativeUi } from "../GenerativeUi/send"
 import { SourcePrompt } from "./SourcePrompt"
 import { ChatImage } from "../Attachments/ChatImage"
 import { ChatAttachments } from "../Attachments/ChatAttachments"
@@ -228,6 +228,7 @@ export function ConversationTimeline({ turns, delegatedTurnId, models, running, 
           })
         })
         const responseText = parts.flatMap(part => part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? [part.text] : []).join("\n\n")
+        const copyText = withoutGenerativeUi(responseText)
         const hasResponse = headerTasks.length > 0 || parts.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || delegationStatus || request || response.stopped || response.error
         return <Fragment key={turn.id}>
           {!turn.continuationOf && turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {index > 0 && <AgentIcon agent={groups[index - 1][0].providerKind ?? "codex"} size={12} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
@@ -245,7 +246,7 @@ export function ConversationTimeline({ turns, delegatedTurnId, models, running, 
               {!delegationStatus && !active && segments.map(segment => !segment.error && !segment.stopped && (!segment.runState || segment.runState === "completed") &&
                 <TurnFiles key={segment.id} turn={segment} reviewChanges={reviewChanges} />)}
               {complete && responseText && <div className={`${messageActions} group-hover/response:opacity-100 group-focus-within/response:opacity-100`}>
-                <CopyButton text={responseText} content="message" />
+                {copyText && <CopyButton text={copyText} content="message" />}
                 <SessionTime timestamp={response.finishedAt ?? response.startedAt} absolute />
               </div>}
               {response.stopped && !delegationStatus && <span className="text-xs text-muted-foreground">Stopped</span>}
