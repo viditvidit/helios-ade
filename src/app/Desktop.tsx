@@ -46,7 +46,7 @@ import {
 import { projectName, type Project, type Session, type ThreadAction, type Turn, type TurnReview } from "@/features/Sessions"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { activeRun, delegationHoldsChat, isAcpKind } from "@/shared/runtime"
-import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withNativeTitle } from "@/features/Sessions"
+import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions"
 import type { DesktopState, SessionEdit } from "@/features/Sessions"
 
 import { workbenchParent } from "@/features/Sessions"
@@ -131,7 +131,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             !lastTurn?.pendingAdmission && session.turns.find(turn => turn.id === latest.id)?.implementationPlanId !== planId
           if (!enterAgent && JSON.stringify(turns) === JSON.stringify(session.turns)) return session
           changed = true
-          return withNativeTitle(enterAgent ? { ...session, turns, mode: "build" as const, agentMode: "agent" } : { ...session, turns }, session.turns)
+          return enterAgent ? { ...session, turns, mode: "build" as const, agentMode: "agent" } : { ...session, turns }
         }) }
       })
       return changed ? { ...state, projects } : state
@@ -758,7 +758,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       draftAttachments: attachments?.length && !replacesTurnId ? undefined : session.draftAttachments,
       mode: operation ? session.mode : mode,
       updatedAt: turn.startedAt,
-      title: session.title === (session.parentThreadId ? "Side chat" : "New session") ? promptTitle(prompt, attachments?.[0]?.name, session.title) : session.title,
+      title: session.title === (session.parentThreadId ? "Side chat" : "New session") ? (prompt || attachments?.[0]?.name || session.title).replace(/\s+/g, " ").slice(0, 80) : session.title,
       turns: [...session.turns, turn],
     })
     const startChat = (state: DesktopState) => {

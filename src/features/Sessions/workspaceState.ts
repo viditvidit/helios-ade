@@ -3,7 +3,6 @@ import type { Change, ChatPermission, Mode, TranscriptPart } from "@/shared/runn
 import type { ChatAttachment } from "@/shared/chatAttachments"
 
 export type Turn = {
-  nativeTitle?: string
   skillNames?: string[]
   replacesTurnId?: string
   continuationOf?: string
@@ -238,21 +237,6 @@ export function projectName(project: string | Pick<Project, "directory" | "name"
 
 export function editProject(state: DesktopState, id: string, edit: (project: Project) => Project): DesktopState {
   return { ...state, projects: state.projects.map(project => projectKey(project) === id ? edit(project) : project) }
-}
-
-/** The raw title taken from a chat's first message until its agent names the chat. */
-export function promptTitle(prompt: string, attachmentName: string | undefined, fallback: string) {
-  return (prompt || attachmentName || fallback).replace(/\s+/g, " ").slice(0, 80)
-}
-
-/** Adopts the latest agent-given title while the chat still has its raw or an earlier agent title. */
-export function withNativeTitle(session: Session, previous: readonly Turn[]): Session {
-  const title = [...session.turns].reverse().find(turn => turn.nativeTitle)?.nativeTitle
-  const first = previous[0]
-  if (!title || title === session.title || !first) return session
-  const unchanged = session.title === promptTitle(first.prompt, first.attachments?.[0]?.name, session.title) ||
-    previous.some(turn => turn.nativeTitle === session.title)
-  return unchanged ? { ...session, title } : session
 }
 
 export function newSessionDraft(id: string, defaults: Pick<Session, "mode" | "modelId">): Session {
