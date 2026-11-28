@@ -342,18 +342,31 @@ export function PluginsPage({ client }: { client: HubClient }) {
             <Button type="submit" className="h-10 rounded-full px-5" disabled={busy === "add" || !sourceUrl.trim()}>{busy === "add" ? "Adding…" : "Add"}</Button>
           </form>
           <p className="mt-2 text-xs text-muted-foreground">Public Git repositories in the Claude Code plugin format. Skills are read as text, and Helios never runs their files.</p>
-          {sources?.filter(source => source.error).map(source => <p key={source.id} className="mt-4 text-sm text-destructive wrap-anywhere">{source.name}: {source.error}</p>)}
-          {sources && !plugins.length && <p className="py-20 text-center text-sm text-muted-foreground">{sources.length ? "No skills match." : "No marketplaces yet. Add one to browse its skills."}</p>}
+          {sources && !sources.length && <p className="py-20 text-center text-sm text-muted-foreground">No marketplaces yet. Add one to browse its skills.</p>}
+          {sources && sources.length > 0 && query && !plugins.length && <p className="py-20 text-center text-sm text-muted-foreground">No skills match.</p>}
           {(sources ?? []).map(source => {
             const entries = plugins.filter(plugin => plugin.source.id === source.id)
-            return entries.length > 0 && <Group key={source.id} title={source.name}>{entries.map(plugin => <li key={plugin.key} className={rowItemClass}>
+            if (query && !entries.length && !source.error) return null
+            // Every marketplace keeps its own Update and Remove, so a failed download can be retried or removed.
+            return <section key={source.id} className="mt-9">
+              <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <h2 className="text-sm font-medium">{source.name}</h2>
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={source.url}>{source.url}</span>
+                <Button size="sm" variant="ghost" className="rounded-full" disabled={busy === source.id || source.updating}
+                  onClick={() => void sourceAction(source.id, { action: "refresh", id: source.id })}>{busy === source.id || source.updating ? "Updating…" : source.error ? "Retry" : "Update"}</Button>
+                <Button size="sm" variant="ghost" className="rounded-full" disabled={busy === source.id} onClick={() => setRemoving(source)}>Remove</Button>
+              </div>
+              {source.error && <p className="mb-3 text-sm text-destructive wrap-anywhere">{source.error}</p>}
+              {!entries.length && !source.error && <p className="text-sm text-muted-foreground">No skills found in this marketplace.</p>}
+              {entries.length > 0 && <ul className="grid gap-x-8 gap-y-1 lg:grid-cols-2">{entries.map(plugin => <li key={plugin.key} className={rowItemClass}>
               <button type="button" aria-pressed={selected === plugin.key} className={rowClass} onClick={() => setSelected(plugin.key)}>
                 <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground"><Icon icon={CubeIcon} className="size-5" /></span>
                 <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{plugin.name}</span>
                   <span className="mt-0.5 block truncate text-sm text-muted-foreground">{plugin.description || plugin.skills.map(skill => `/${skill.name}`).join(" ")}</span></span>
                 <span className="shrink-0 text-xs text-muted-foreground">{plugin.skills.length} skill{plugin.skills.length === 1 ? "" : "s"}</span>
               </button>
-            </li>)}</Group>
+            </li>)}</ul>}
+            </section>
           })}
         </>}
       </div>

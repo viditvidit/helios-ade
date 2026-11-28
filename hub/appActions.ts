@@ -121,6 +121,11 @@ export class AppActions {
       this.save({ ...action, state: "cancelled", error: "The requesting turn ended before the action ran." })
       return
     }
+    // The account may have been turned off for the project while the action waited for approval.
+    if (!this.apps.projectConnections(this.projectId(run)).includes(action.connectionId)) {
+      this.save({ ...action, state: "cancelled", error: "This account was turned off for the project before the action ran." })
+      return
+    }
     const running: Action = { ...action, state: "running" }
     this.save(running)
     void this.apps.execute(action.connectionId, action.tool, action.arguments).then(result => {
