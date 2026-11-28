@@ -73,7 +73,7 @@ export function ChangesReview({ session, review, runner, trees, openFile, active
   const expanded = currentBulk?.expanded ?? recorded
   const current = sources.find(option => option.id === source)
   return <ReviewFindContext.Provider value={find}><section aria-label="Review changes" className="isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-    <header className="relative z-20 flex min-h-9 shrink-0 items-center gap-1 flex-wrap border-t border-border/30 bg-(--settings-surface) px-2">
+    <header className={`relative z-20 flex min-h-9 shrink-0 items-center gap-1 flex-wrap border-t border-border/30 bg-(--settings-surface) px-2 ${recorded ? "border-b" : ""}`}>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" aria-label={`Review source: ${current?.label ?? commit?.subject ?? "Last turn"}`} className="min-w-0 justify-start gap-1.5 text-xs">
           <Icon icon={current?.icon ?? (commit ? GitCommitHorizontalIcon : GitPullRequestIcon)} size={14} />

@@ -1,11 +1,12 @@
-import { useContext, useEffect, useRef, useState } from "react"
-import { AlertCircleIcon, ArrowRight01Icon, CheckmarkCircle02Icon, File01Icon, Message01Icon } from "@hugeicons/core-free-icons"
+import { memo, useContext, useEffect, useRef, useState } from "react"
+import { AlertCircleIcon, ArrowRight01Icon, CheckmarkCircle02Icon, File01Icon, GitBranchIcon, GitCommitIcon, Message01Icon, PencilEdit01Icon, Tag01Icon, UserAdd01Icon } from "@hugeicons/core-free-icons"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { SessionTime } from "@/features/Sessions"
 import type { GitHubActivity as Entry, GitHubRef } from "@/shared/github"
 import { FileTypeIcon } from "../Files/FileTypeIcon"
+import { prColor, prIcons } from "../Git/pullRequestStatus"
 import { GitHubMarkdown } from "./GitHubMarkdown"
 import { activityLabel, GitHubActions, GitHubCommentForm, GitHubMessageActions } from "./GitHubWrites"
 
@@ -114,18 +115,83 @@ function Thread({ entry, repo, number, active, open }: { entry: Entry; repo: str
   </>
 }
 
-/** Comments, reviews, and review threads in time order. Replies stay beneath the line comment they answer. */
-export function GitHubActivity({ activity, repo, number, anchor, open }: { activity: Entry[]; repo: string; number: number; anchor?: string; open: (ref: GitHubRef) => void }) {
-  if (!activity.length) return <p className="text-sm text-muted-foreground">No comments yet.</p>
-  return <ol className="space-y-3" aria-label="Activity">
-    {activity.map(entry => <li key={entry.id} className={isReviewEvent(entry) ? "min-w-0" : "min-w-0 overflow-hidden rounded-lg border border-border/30 bg-card"}>
-      {entry.replies ? <Thread entry={entry} repo={repo} number={number} active={anchor} open={open} />
-        : <>
-          {entry.path && <header className="flex min-w-0 items-center gap-2 border-b border-border/30 bg-secondary px-3 py-2 text-xs text-muted-foreground">
-            <FileLocation path={entry.path} line={entry.line} />
-          </header>}
-          <Message entry={entry} label={entry.kind === "inline" ? "replied" : activityLabel(entry)} active={anchor} open={open} />
-        </>}
-    </li>)}
-  </ol>
+const eventIcons: Record<string, { icon: typeof GitCommitIcon; color?: string }> = {
+  merged: { icon: prIcons.merged, color: prColor("merged") },
+  closed: { icon: prIcons.closed, color: prColor("closed") },
+  reopened: { icon: prIcons.open, color: prColor("open") },
+  ready_for_review: { icon: prIcons.open, color: prColor("open") },
+  convert_to_draft: { icon: prIcons.draft },
+  head_ref_force_pushed: { icon: GitCommitIcon },
+  head_ref_deleted: { icon: GitBranchIcon },
+  labeled: { icon: Tag01Icon },
+  unlabeled: { icon: Tag01Icon },
+  review_requested: { icon: UserAdd01Icon },
+  renamed: { icon: PencilEdit01Icon },
 }
+
+/** A state change such as a merge, a close, or a review request, as one muted line. */
+function EventRow({ entry }: { entry: Entry }) {
+  const { icon, color } = eventIcons[entry.state ?? ""] ?? { icon: Message01Icon }
+  return <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+    <span aria-hidden="true" className={`grid size-6 shrink-0 place-items-center rounded-full bg-secondary ${color ?? ""}`}><Icon icon={icon} size={13} /></span>
+    <span className="min-w-0 flex-1 wrap-anywhere"><strong className="font-medium text-foreground">{entry.author}</strong> {entry.body}</span>
+    <SessionTime timestamp={Date.parse(entry.at)} trailing />
+  </div>
+}
+
+/** Consecutive commits as one group. Each opens its diff in a commit tab on the same checkout. */
+function CommitGroup({ entries, repo, open }: { entries: Entry[]; repo: string; open: (ref: GitHubRef) => void }) {
+  const authors = [...new Set(entries.map(entry => entry.author).filter(Boolean))]
+  const who = authors.length === 1 ? authors[0] : authors.length ? `${authors[0]} and ${authors.length - 1} more` : "Commits"
+  return <div className="min-w-0 space-y-1">
+    <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-secondary"><Icon icon={GitCommitIcon} size={13} /></span>
+      <span className="min-w-0 flex-1 wrap-anywhere"><strong className="font-medium text-foreground">{who}</strong> added {entries.length} {entries.length === 1 ? "commit" : "commits"}</span>
+      <SessionTime timestamp={Date.parse(entries[0].at)} trailing />
+    </div>
+    <ul className="ms-3 border-s border-border/30 ps-3" aria-label="Commits">
+      {entries.map(entry => <li key={entry.id}>
+        <button type="button" title={entry.body} onClick={() => entry.sha && open({ repo, sha: entry.sha })}
+          className="flex w-full min-w-0 items-baseline gap-2 rounded-md px-2 py-1 text-start text-xs hover:bg-muted focus-visible:bg-muted">
+          <span className="min-w-0 flex-1 truncate text-sm text-foreground">{entry.body || "Commit"}</span>
+          <code className="shrink-0 text-muted-foreground">{entry.sha?.slice(0, 7)}</code>
+        </button>
+      </li>)}
+    </ul>
+  </div>
+}
+
+type Block = { id: string; commits: Entry[]; entry?: never } | { id: string; entry: Entry; commits?: never }
+
+/** Consecutive commits fold into one block, as on GitHub. */
+function blocks(activity: Entry[]) {
+  const result: Block[] = []
+  for (const entry of activity) {
+    const last = result.at(-1)
+    if (entry.kind !== "commit") result.push({ id: entry.id, entry })
+    else if (last?.commits) last.commits.push(entry)
+    else result.push({ id: entry.id, commits: [entry] })
+  }
+  return result
+}
+
+/** Comments, reviews, commits, and state changes in time order. Replies stay beneath the line comment they answer. */
+// Memoized: a refresh that returns the same activity, or a loading flag change in the pane, re-renders nothing here.
+export const GitHubActivity = memo(function GitHubActivity({ activity, repo, number, anchor, open }: { activity: Entry[]; repo: string; number: number; anchor?: string; open: (ref: GitHubRef) => void }) {
+  if (!activity.length) return <p className="text-sm text-muted-foreground">No activity yet.</p>
+  return <ol className="space-y-3" aria-label="Activity">
+    {blocks(activity).map(({ id, commits, entry }) => {
+      if (commits) return <li key={id} className="min-w-0"><CommitGroup entries={commits} repo={repo} open={open} /></li>
+      if (entry.kind === "event") return <li key={id} className="min-w-0"><EventRow entry={entry} /></li>
+      return <li key={id} className={isReviewEvent(entry) ? "min-w-0" : "min-w-0 overflow-hidden rounded-lg border border-border/30 bg-card"}>
+        {entry.replies ? <Thread entry={entry} repo={repo} number={number} active={anchor} open={open} />
+          : <>
+            {entry.path && <header className="flex min-w-0 items-center gap-2 border-b border-border/30 bg-secondary px-3 py-2 text-xs text-muted-foreground">
+              <FileLocation path={entry.path} line={entry.line} />
+            </header>}
+            <Message entry={entry} label={entry.kind === "inline" ? "replied" : activityLabel(entry)} active={anchor} open={open} />
+          </>}
+      </li>
+    })}
+  </ol>
+})

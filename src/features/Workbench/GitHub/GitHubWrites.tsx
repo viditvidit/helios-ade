@@ -13,8 +13,8 @@ type Actions = {
   send: (write: GitHubWrite) => Promise<void>
   /** Adds a quote to the conversation comment box. */
   quote: (entry: GitHubActivity) => void
-  /** Appends a quoted excerpt to the chat composer. */
-  addToChat?: (entry: GitHubActivity) => void
+  /** Appends a direct comment link to the chat composer. */
+  addToChat?: (url: string) => void
 }
 export const GitHubActions = createContext<Actions | undefined>(undefined)
 
@@ -42,12 +42,9 @@ export function quoted(entry: GitHubActivity) {
   return `> **@${entry.author}**${place(entry)}${entry.url ? ` ([GitHub](${entry.url}))` : ""}:\n${blockquote(entry.body)}`
 }
 
-/** What Add to chat puts in the composer: `owner/repo PR#42`, then who said what when a comment is chosen. */
-export function chatReference(item: { kind: "issue" | "pull"; repo: string; number: number; url: string }, entry?: GitHubActivity) {
-  const link = `[${item.repo} ${item.kind === "pull" ? "PR" : "Issue"}#${item.number}](${item.url})`
-  if (!entry) return link
-  const quote = blockquote(entry.body)
-  return `${link} · @${entry.author}${place(entry)}${quote ? `\n${quote}` : ` ${activityLabel(entry)}`}\n\n`
+export function chatReference(item: { kind: "issue" | "pull"; repo: string; number: number; url: string }, commentUrl?: string) {
+  const label = `${item.repo} ${item.kind === "pull" ? "PR" : "Issue"}#${item.number}`
+  return commentUrl ? `[${label} comment](${commentUrl})\n\n` : `[${label}](${item.url})`
 }
 
 /** A comment form that keeps its text when GitHub rejects or can't confirm the post. */
@@ -115,11 +112,13 @@ export function GitHubReactions({ subjectId, groups }: { subjectId?: string; gro
 export function GitHubMessageActions({ entry }: { entry: GitHubActivity }) {
   const actions = useContext(GitHubActions)
   if (!actions) return null
+  const { url } = entry
+  const { addToChat } = actions
   return <div className="mt-2 flex flex-wrap items-center gap-1">
     <GitHubReactions subjectId={entry.nodeId} groups={entry.reactions} />
     <span className="ms-auto flex flex-wrap items-center justify-end gap-0.5">
       {entry.body.trim() && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => actions.quote(entry)}><Icon icon={QuoteDownIcon} />Quote reply</Button>}
-      {actions.addToChat && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => actions.addToChat!(entry)}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>}
+      {url && addToChat && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => addToChat(url)}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>}
     </span>
   </div>
 }

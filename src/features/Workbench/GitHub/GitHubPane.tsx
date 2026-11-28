@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react"
-import { BubbleChatAddIcon, GitCommitIcon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { ArrowRight01Icon, BubbleChatAddIcon, GitCommitIcon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/IconButton"
@@ -13,6 +13,7 @@ import { DiffCounts } from "../Git/DiffCounts"
 import { prColor, prIcons } from "../Git/pullRequestStatus"
 import { GitHubActivity } from "./GitHubActivity"
 import { GitHubFiles } from "./GitHubFiles"
+import { GitHubLabels } from "./GitHubLabels"
 import { GitHubMarkdown } from "./GitHubMarkdown"
 import { chatReference, GitHubActions, GitHubCommentForm, GitHubReactions, quoted, useGitHubWrite } from "./GitHubWrites"
 import { useGitHubRead, type ReadGitHub } from "./githubCache"
@@ -44,22 +45,88 @@ function PullFiles(props: { route: GitHubRoute; view: GitHubItemView; read: Read
   const [pages, setPages] = useState<(Files | undefined)[]>([undefined])
   const [error, setError] = useState<string>()
   const last = pages.at(-1)
+  const files = useMemo(() => pages.flatMap(page => page?.rows ?? []), [pages])
   return <>
     {pages.map((_, index) => <FilesPage key={index} {...props} page={index + 1} failed={setError}
       loaded={value => setPages(current => current.map((page, i) => i === index ? value : page))} />)}
     {!pages[0] ? error ? <p role="alert" className="p-3 text-sm text-destructive">{error}</p> : <GitHubLoading /> :
-      <GitHubFiles files={pages.flatMap(page => page?.rows ?? [])} more={last?.more} loading={!last}
+      <GitHubFiles files={files} more={last?.more} loading={!last}
         loadMore={() => { setError(undefined); setPages(current => [...current, undefined]) }} />}
     {pages[0] && error && <p role="alert" className="px-3 pb-2 text-xs text-destructive">{error}</p>}
   </>
 }
 
-export default function GitHubPane({ tab, projectId, read, open, rename, addToChat }: {
+/** One commit's description and files, read through the cache and shown with the same review controls as Files. */
+function CommitFiles({ route, repo, sha, read, revision }: { route: GitHubRoute; repo: string; sha: string; read: ReadGitHub; revision: number }) {
+  const result = useGitHubRead<GitHubView>(read, { ...route, read: { kind: "item", ref: { repo, sha } } }, revision)
+  const commit = result.value?.kind === "commit" ? result.value : undefined
+  if (!commit) return result.error ? <p role="alert" className="p-3 text-sm text-destructive wrap-anywhere">{result.error}</p> : <GitHubLoading />
+  return <>
+    {commit.body && <p className="px-4 pt-2 pb-3 text-xs whitespace-pre-wrap text-muted-foreground wrap-anywhere">{commit.body}</p>}
+    <GitHubFiles files={commit.files} />
+  </>
+}
+
+/**
+ * The PR's latest 100 commits, newest first, as accordions. A row shows its title, then author, hash, age, and line totals.
+ * Opening a row loads that commit's files with their find, wrap, and fold controls.
+ */
+function PullCommits({ route, view, read, revision }: { route: GitHubRoute; view: GitHubItemView; read: ReadGitHub; revision: number }) {
+  const commits = useMemo(() => view.activity.filter(entry => entry.kind === "commit" && entry.sha).reverse(), [view.activity])
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const panel = useId()
+  if (!commits.length) return <p className="p-4 text-sm text-muted-foreground">No commits to show.</p>
+  const toggle = (sha: string) => setExpanded(current => {
+    const next = new Set(current)
+    if (!next.delete(sha)) next.add(sha)
+    return next
+  })
+  return <ul aria-label="Commits" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+    {commits.map(commit => {
+      const sha = commit.sha!
+      const open = expanded.has(sha)
+      return <li key={commit.id} className="border-b border-border/30">
+        <button type="button" aria-expanded={open} aria-controls={open ? `${panel}-${sha}` : undefined} onClick={() => toggle(sha)}
+          className="sticky top-0 z-30 flex w-full min-w-0 items-center gap-2 bg-(--settings-surface) px-3 py-2 text-start text-xs text-muted-foreground select-none hover:bg-muted focus-visible:bg-muted">
+          <Icon icon={ArrowRight01Icon} size={12} className={`shrink-0 ${open ? "rotate-90" : "rtl:rotate-180"}`} />
+          <span className="min-w-0 flex-1 text-sm text-foreground wrap-anywhere">{commit.body || "Commit"}</span>
+          <span className="max-w-32 shrink-0 truncate" title={commit.author}>{commit.author}</span>
+          <code className="shrink-0" title={sha}>{sha.slice(0, 7)}</code>
+          <SessionTime timestamp={Date.parse(commit.at)} />
+          {commit.additions !== undefined && commit.deletions !== undefined &&
+            <DiffCounts label="Commit" additions={commit.additions} deletions={commit.deletions} compact />}
+        </button>
+        {open && <div id={`${panel}-${sha}`} className="border-t border-border/30 [&_section:last-of-type]:border-b-0">
+          <CommitFiles route={route} repo={view.repo} sha={sha} read={read} revision={revision} />
+        </div>}
+      </li>
+    })}
+  </ul>
+}
+
+type Props = {
   tab: Tab; projectId: string; read: ReadGitHub; open: (ref: GitHubRef) => void; rename: (title: string, pull: boolean, status: GitHubItemStatus | undefined) => void
   addToChat?: (text: string) => void
-}) {
+}
+
+/**
+ * The workbench passes fresh callbacks on every render, and it renders on every composer keystroke and streamed token.
+ * Stable wrappers let the memoized pane skip those renders, so scrolling is not interrupted by re-rendering every diff.
+ */
+export default function GitHubPane(props: Props) {
+  const latest = useRef(props)
+  useLayoutEffect(() => { latest.current = props })
+  const open = useCallback((ref: GitHubRef) => latest.current.open(ref), [])
+  const rename = useCallback<Props["rename"]>((title, pull, status) => latest.current.rename(title, pull, status), [])
+  const addToChat = useCallback((text: string) => latest.current.addToChat?.(text), [])
+  return <GitHubPaneView tab={props.tab} projectId={props.projectId} read={props.read} open={open} rename={rename} addToChat={props.addToChat ? addToChat : undefined} />
+}
+
+const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open, rename, addToChat }: Props) {
   const [revision, setRevision] = useState(0)
   const [section, setSection] = useState("summary")
+  // Commits load on first visit, then stay mounted so switching back keeps the selection and scroll.
+  const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set(["summary", "files"]))
   const [comment, setComment] = useState("")
   const commentBox = useRef<HTMLDivElement>(null)
   const route: GitHubRoute = { projectId, threadId: tab.threadId, hostId: tab.root.computerId, directory: tab.root.directory }
@@ -97,7 +164,7 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
     {view.repos.map(repo => <Button key={repo} size="sm" variant="outline" className="me-2 border-border/30" onClick={() => open({ ...tab.ref, repo })}>{repo}</Button>)}
   </div>
 
-  const header = <header className={`space-y-1.5 px-4 py-3 ${view.kind === "pull" ? "" : "border-b border-border/30"}`}>
+  const header = <header className={`shrink-0 space-y-1.5 bg-(--settings-surface) px-4 py-3 select-none ${view.kind === "pull" ? "" : "border-b border-border/30"}`}>
     <div className="flex flex-wrap items-start justify-end gap-x-2 gap-y-1">
       <h2 className="min-w-0 flex-1 basis-48 text-base font-semibold wrap-anywhere">
         {view.title} <span className="font-normal text-muted-foreground">{view.kind === "commit" ? view.sha.slice(0, 7) : `#${view.number}`}</span>
@@ -114,9 +181,7 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
       <SessionTime timestamp={Date.parse(view.kind === "commit" ? view.at ?? "" : view.createdAt)} trailing />
     </p>
     {result.error && <p role="alert" className="wrap-anywhere text-xs text-destructive">{result.error}</p>}
-    {view.kind !== "commit" && view.labels.length > 0 && <ul className="flex flex-wrap gap-1" aria-label="Labels">
-      {view.labels.map(label => <li key={label} className="rounded-full border border-border/30 px-2 py-0.5 text-xs text-muted-foreground">{label}</li>)}
-    </ul>}
+    {view.kind !== "commit" && <GitHubLabels labels={view.labels} />}
   </header>
 
   if (view.kind === "commit") return <div className="flex min-h-0 flex-1 flex-col">
@@ -133,7 +198,7 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
       commentBox.current?.querySelector("textarea")?.focus({ preventScroll: true })
     })
   }
-  const actions = { send, quote, addToChat: addToChat && ((entry: Entry) => addToChat(chatReference(view, entry))) }
+  const actions = { send, quote, addToChat: addToChat && ((url: string) => addToChat(chatReference(view, url))) }
   const summary = <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-4 py-4 [scrollbar-gutter:stable]">
     <div className="space-y-2 rounded-lg border border-border/30 bg-card p-3">
       {view.kind === "pull" && <p className="text-xs text-muted-foreground wrap-anywhere">{view.repo}</p>}
@@ -151,8 +216,8 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
   </div>
   return <GitHubActions.Provider value={actions}>
     {view.kind === "issue" ? <div className="flex min-h-0 flex-1 flex-col">{header}{summary}</div> :
-    <Tabs value={section} onValueChange={setSection} className="isolate min-h-0 flex-1 gap-0 overflow-hidden">
-      <div className={`relative z-10 shrink-0 bg-(--settings-surface) ${section === "files" ? "" : "border-b border-border/30"}`}>
+    <Tabs value={section} onValueChange={next => { setSection(next); setVisited(current => current.has(next) ? current : new Set([...current, next])) }} className="isolate min-h-0 flex-1 gap-0 overflow-hidden">
+      <div className="relative z-10 shrink-0 border-b border-border/30 bg-(--settings-surface)">
         {header}
         <TabsList className="w-full flex-wrap gap-1.5 px-4 pb-2" aria-label="Pull request views">
           <TabsTrigger className={prViewTab} value="summary">Summary</TabsTrigger>
@@ -162,12 +227,18 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
               <DiffCounts label="Pull request" additions={view.pull.additions} deletions={view.pull.deletions} compact />
             </>}
           </TabsTrigger>
+          <TabsTrigger className={prViewTab} value="commits">
+            Commits {view.pull ? <span className="text-muted-foreground tabular-nums">{view.pull.commits}</span> : null}
+          </TabsTrigger>
         </TabsList>
       </div>
       <TabsContent value="summary" forceMount className="isolate flex min-h-0 flex-col overflow-hidden data-[state=inactive]:hidden">{summary}</TabsContent>
       <TabsContent value="files" forceMount className="isolate flex min-h-0 flex-col overflow-hidden data-[state=inactive]:hidden">
         <PullFiles route={route} view={view} read={read} revision={revision} />
       </TabsContent>
+      {visited.has("commits") && <TabsContent value="commits" forceMount className="isolate flex min-h-0 flex-col overflow-hidden data-[state=inactive]:hidden">
+        <PullCommits route={route} view={view} read={read} revision={revision} />
+      </TabsContent>}
     </Tabs>}
   </GitHubActions.Provider>
-}
+})
