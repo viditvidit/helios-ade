@@ -2,18 +2,19 @@ import "@xyflow/react/dist/style.css"
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type ClipboardEvent as ReactClipboardEvent, type CSSProperties, type DragEvent as ReactDragEvent,
-  type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from "react"
 import {
   Background, ConnectionMode, Controls, Handle, MarkerType, NodeResizer, Panel, Position, ReactFlow, ReactFlowProvider,
-  SelectionMode, useReactFlow,
+  SelectionMode, useReactFlow, ViewportPortal,
   type Connection, type Edge, type EdgeChangeset, type Node, type NodeChangeset, type NodeProps, type Viewport,
 } from "@xyflow/react"
 import {
-  ArrowLeft01Icon, Cursor01Icon, Delete02Icon, FrameIcon, Hold01Icon, Image01Icon, Note01Icon, Redo02Icon,
+  ArrowLeft01Icon, Cursor01Icon, Delete02Icon, Eraser01Icon, FrameIcon, Hold01Icon, Image01Icon, Note01Icon, Pen01Icon, Redo02Icon,
   SourceCodeIcon, SquareIcon, StickyNote01Icon, Undo02Icon, ZoomInAreaIcon,
 } from "@hugeicons/core-free-icons"
 import { Markdown } from "@tanstack/markdown/react"
+import { getStroke } from "perfect-freehand"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
@@ -35,12 +36,36 @@ import {
 
 type BoardNode = Node<{ element: ScratchpadBoardNode }, ScratchpadBoardNodeKind>
 type BoardEdge = Edge
-type Tool = "select" | "hand" | "shape" | "note" | "sticky" | "frame"
-type CreateTool = Exclude<Tool, "select" | "hand">
+type Tool = "select" | "hand" | "shape" | "note" | "sticky" | "frame" | "draw" | "eraser"
+type CreateTool = Exclude<Tool, "select" | "hand" | "draw" | "eraser">
 
 const clipboardPrefix = "helios-board:"
 const viewportStorageKey = "helios.scratchpadViewports.v1"
 const historyLimit = 100
+const strokeSize = 4
+const strokePadding = strokeSize * 2
+const strokePointLimit = 2000
+
+/** Outline polygon from perfect-freehand as a closed quadratic SVG path. */
+function strokePath(points: number[][]) {
+  const outline = getStroke(points, { size: strokeSize, thinning: 0.5, smoothing: 0.5, streamline: 0.5, simulatePressure: !points.some(point => point.length === 3) })
+  if (!outline.length) return ""
+  const path: (string | number)[] = ["M", round(outline[0][0]), round(outline[0][1]), "Q"]
+  outline.forEach(([x0, y0], index) => {
+    const [x1, y1] = outline[(index + 1) % outline.length]
+    path.push(round(x0), round(y0), round((x0 + x1) / 2), round((y0 + y1) / 2))
+  })
+  path.push("Z")
+  return path.join(" ")
+}
+
+/** The drawn size of a stroke's points, which its SVG viewBox keeps when the node is resized. */
+function strokeExtent(points: number[][]) {
+  return {
+    width: Math.max(...points.map(point => point[0])) + strokePadding,
+    height: Math.max(...points.map(point => point[1])) + strokePadding,
+  }
+}
 
 const defaultSizes: Record<CreateTool | "image", { width: number; height: number }> = {
   shape: { width: 140, height: 56 },
@@ -324,7 +349,19 @@ function FrameNode({ id, data, selected }: NodeProps<BoardNode>) {
   </div>
 }
 
-const nodeTypes = { shape: ShapeNode, note: NoteNode, sticky: StickyNode, image: ImageNode, frame: FrameNode }
+function StrokeNode({ data, selected }: NodeProps<BoardNode>) {
+  const element = data.element as Extract<ScratchpadBoardNode, { kind: "stroke" }>
+  const extent = useMemo(() => strokeExtent(element.points), [element.points])
+  const path = useMemo(() => strokePath(element.points), [element.points])
+  return <div className={`size-full ${selected ? "rounded-sm outline outline-1 outline-dashed outline-ring" : ""}`}>
+    <NodeResizer isVisible={selected} minWidth={8} minHeight={8} />
+    <svg className="size-full overflow-visible text-foreground" viewBox={`0 0 ${extent.width} ${extent.height}`} preserveAspectRatio="none" aria-hidden="true">
+      <path d={path} fill="currentColor" />
+    </svg>
+  </div>
+}
+
+const nodeTypes = { shape: ShapeNode, note: NoteNode, sticky: StickyNode, image: ImageNode, frame: FrameNode, stroke: StrokeNode }
 
 // ---------- Canvas ----------
 
@@ -345,6 +382,8 @@ const tools: { tool: Tool; label: string; key: string; icon: typeof Cursor01Icon
   { tool: "note", label: "Note", key: "N", icon: Note01Icon },
   { tool: "sticky", label: "Sticky", key: "S", icon: StickyNote01Icon },
   { tool: "frame", label: "Frame", key: "F", icon: FrameIcon },
+  { tool: "draw", label: "Draw", key: "P", icon: Pen01Icon },
+  { tool: "eraser", label: "Eraser", key: "E", icon: Eraser01Icon },
 ]
 
 function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages, onChange, onBack }: CanvasProps) {
@@ -556,7 +595,7 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
 
   const handlePaneClick = useCallback((event: ReactMouseEvent) => {
     setEditingId(undefined)
-    if (tool === "select" || tool === "hand") return
+    if (tool === "select" || tool === "hand" || tool === "draw" || tool === "eraser") return
     createAt(tool, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }))
   }, [createAt, flow, tool])
 
@@ -680,6 +719,58 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
     if (!initialViewport) requestAnimationFrame(() => void flow.fitView({ padding: 0.2, maxZoom: 1 }))
   }, [flow, initialViewport])
 
+  // ---------- Freehand ----------
+
+  const [liveStroke, setLiveStroke] = useState<number[][]>()
+  const drawing = useRef<{ points: number[][]; erased: Set<string> }>(undefined)
+
+  const flowPoint = useCallback((event: ReactPointerEvent) => {
+    const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+    return event.pointerType === "pen" ? [round(point.x), round(point.y), round(event.pressure || 0.5)] : [round(point.x), round(point.y)]
+  }, [flow])
+
+  /** Hide every stroke near a flow point; the deletion is recorded when the pointer lifts. */
+  const eraseAt = useCallback((point: number[]) => {
+    const reach = 8 / flow.getZoom()
+    const erased = drawing.current?.erased
+    if (!erased) return
+    let changed = false
+    for (const node of nodesRef.current) {
+      if (node.type !== "stroke" || erased.has(node.id)) continue
+      const element = node.data.element as Extract<ScratchpadBoardNode, { kind: "stroke" }>
+      const origin = flow.getInternalNode(node.id)?.internals.positionAbsolute ?? node.position
+      const extent = strokeExtent(element.points)
+      const scaleX = (node.width ?? extent.width) / extent.width
+      const scaleY = (node.height ?? extent.height) / extent.height
+      if (element.points.some(([x, y]) => Math.hypot(origin.x + x * scaleX - point[0], origin.y + y * scaleY - point[1]) <= reach)) {
+        erased.add(node.id)
+        changed = true
+      }
+    }
+    if (changed) {
+      const next = nodesRef.current.filter(node => !erased.has(node.id))
+      nodesRef.current = next
+      setNodes(next)
+    }
+  }, [flow])
+
+  const finishStroke = useCallback(() => {
+    const current = drawing.current
+    drawing.current = undefined
+    setLiveStroke(undefined)
+    if (!current) return
+    if (tool === "eraser") {
+      if (current.erased.size) commit(nodesRef.current, edgesRef.current.filter(edge => !current.erased.has(edge.source) && !current.erased.has(edge.target)))
+      return
+    }
+    const points = current.points
+    if (!points.length) return
+    const minX = Math.min(...points.map(point => point[0])) - strokePadding
+    const minY = Math.min(...points.map(point => point[1])) - strokePadding
+    const relative = points.map(([x, y, ...pressure]) => [round(x - minX), round(y - minY), ...pressure])
+    addElements([{ id: `stroke-${uid().slice(0, 8)}`, kind: "stroke", points: relative, x: round(minX), y: round(minY), ...strokeExtent(relative) }], { select: false })
+  }, [addElements, commit, tool])
+
   // ---------- Inspector ----------
 
   const selectedNodes = nodes.filter(node => node.selected)
@@ -703,7 +794,7 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
     editingId, startEditing, stopEditing, updateElement, images: imageMap, readAttachment, pasteImagesNear,
   }), [editingId, imageMap, pasteImagesNear, readAttachment, startEditing, stopEditing, updateElement])
 
-  const creating = tool !== "select" && tool !== "hand"
+  const creating = tool !== "select" && tool !== "hand" && tool !== "draw" && tool !== "eraser"
 
   return <BoardContext.Provider value={context}>
     <div ref={wrapper} tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col outline-none"
@@ -721,7 +812,7 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
           void addImagesAt(Array.from(event.currentTarget.files ?? []), viewportCenter(), false)
           event.currentTarget.value = ""
         }} />
-      <div className={`min-h-0 flex-1 ${creating ? "[&_.react-flow__pane]:cursor-crosshair" : ""}`}>
+      <div className={`relative min-h-0 flex-1 ${creating ? "[&_.react-flow__pane]:cursor-crosshair" : ""}`}>
         <ReactFlow<BoardNode, BoardEdge>
           nodes={nodes}
           edges={edges}
@@ -811,7 +902,37 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
           {!nodes.length && <Panel position="top-center" className="pointer-events-none mt-14! text-center text-xs text-muted-foreground">
             Pick a tool and click to place it, or paste and drop images and text.
           </Panel>}
+          {liveStroke && <ViewportPortal>
+            <svg className="pointer-events-none absolute top-0 left-0 overflow-visible text-foreground" width={1} height={1} aria-hidden="true">
+              <path d={strokePath(liveStroke)} fill="currentColor" />
+            </svg>
+          </ViewportPortal>}
         </ReactFlow>
+        {(tool === "draw" || tool === "eraser") && <div aria-hidden="true"
+          className={`absolute inset-0 z-[5] touch-none ${tool === "draw" ? "cursor-crosshair" : "cursor-cell"}`}
+          onPointerDown={event => {
+            if (event.button !== 0) return
+            event.currentTarget.setPointerCapture(event.pointerId)
+            const point = flowPoint(event)
+            drawing.current = { points: tool === "draw" ? [point] : [], erased: new Set() }
+            if (tool === "draw") setLiveStroke([point])
+            else eraseAt(point)
+          }}
+          onPointerMove={event => {
+            const current = drawing.current
+            if (!current) return
+            const point = flowPoint(event)
+            if (tool === "eraser") {
+              eraseAt(point)
+              return
+            }
+            const last = current.points.at(-1)!
+            if (current.points.length >= strokePointLimit || Math.hypot(point[0] - last[0], point[1] - last[1]) < 1 / flow.getZoom()) return
+            current.points.push(point)
+            setLiveStroke([...current.points])
+          }}
+          onPointerUp={finishStroke}
+          onPointerCancel={finishStroke} />}
       </div>
 
       {error && <p role="alert" className="border-t border-border/30 px-3 py-1.5 text-xs text-destructive">{error}</p>}
