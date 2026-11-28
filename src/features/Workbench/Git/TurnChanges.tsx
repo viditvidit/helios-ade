@@ -10,6 +10,16 @@ import { Icon } from "@/components/ui/icon"
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { FileTypeIcon } from "../Files/FileTypeIcon"
 import { DiffCounts } from "./DiffCounts"
+import { WorkspaceAccessContext } from "@/features/Hub"
+import type { WorkspaceAccess } from "@/shared/hosts"
+import { OpenInEditor } from "../Files/OpenInEditor"
+
+/** A review path relative to its checkout, or undefined when an absolute path lies outside it. */
+function checkoutPath(path: string, directory: string) {
+  if (!path.startsWith("/")) return path
+  const prefix = directory.replace(/\/+$/, "") + "/"
+  return path.startsWith(prefix) ? path.slice(prefix.length) : undefined
+}
 
 type PatchReader = WorkspaceRunner["readTurnPatch"]
 
@@ -57,8 +67,10 @@ function VisibleDiff({ children, force }: { force: boolean; children: React.Reac
   return visible || force ? children : <div ref={placeholder} className="min-h-20" />
 }
 
-export function ReviewFileList({ files, review, renderDiff, empty, expanded, finding }: {
+export function ReviewFileList({ files, review, renderDiff, empty, expanded, finding, checkout }: {
   files: FileChanges[]
+  /** The checkout the files belong to, for opening them in an editor. */
+  checkout?: { directory: string; access: WorkspaceAccess }
   review?: TurnReview
   expanded: boolean
   finding: boolean
@@ -103,6 +115,9 @@ export function ReviewFileList({ files, review, renderDiff, empty, expanded, fin
             <bdi dir="ltr" className="min-w-0 wrap-anywhere">{file.path}</bdi>
             <DiffCounts additions={file.additions} deletions={file.deletions} compact />
             <span className="opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100"><CopyButton content="file path" text={file.path} /></span>
+            {checkout && checkoutPath(file.path, checkout.directory) !== undefined && <span className="flex items-center opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100 has-[[role=alert]]:opacity-100">
+              <WorkspaceAccessContext.Provider value={checkout.access}><OpenInEditor compact directory={checkout.directory} path={checkoutPath(file.path, checkout.directory)!} /></WorkspaceAccessContext.Provider>
+            </span>}
           </header>
           {open && <VisibleDiff force={finding}>{renderDiff(file, index)}</VisibleDiff>}
         </section>

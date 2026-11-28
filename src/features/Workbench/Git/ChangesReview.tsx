@@ -12,7 +12,7 @@ import { turnFileChanges } from "@/shared/turnFileChanges"
 import { IconButton } from "@/components/IconButton"
 import { ReviewDiff, ReviewFindContext, useReviewFind } from "./ReviewFind"
 import { CommitActions } from "./CommitActions"
-import { fileRootKey } from "../projectRoots"
+import { fileRootKey, sameFileRoot } from "../projectRoots"
 import { Changes, changedFiles } from "./Changes"
 import { CommitMenuItems, useCommitFiles, type ReviewCommit } from "./CommitReview"
 import { DiffCounts, TurnDiffTotals } from "./DiffCounts"
@@ -50,6 +50,9 @@ export function ChangesReview({ session, review, runner, trees, openFile, active
   const commit = typeof source === "object" ? source : undefined
   const owner = commit && repository
   const history = useCommitFiles(commit, owner)
+  // Recorded turn files open only from the checkout that ran the turn, never a stand-in for it.
+  const turnRoot = selected && session && runner?.previewRunRoot?.(session.id, selected.id)
+  const turnTree = turnRoot ? trees.find(tree => sameFileRoot(tree.root, turnRoot)) : undefined
   const select = (next: Source) => {
     setChoice({ review, source: next })
   }
@@ -105,9 +108,10 @@ export function ChangesReview({ session, review, runner, trees, openFile, active
       </div>
     </header>
     {source === "turn" ? <ReviewFileList key={selected?.id + String(expanded) + JSON.stringify(review)} expanded={expanded} finding={find.active} files={turnFiles} review={review}
+      checkout={turnTree && { directory: turnTree.root.directory, access: turnTree.access }}
       renderDiff={(file, order) => <RecordedDiff wrap={wrap} order={order} key={file.patch?.hash} file={file} readPatch={runner?.readTurnPatch} />} empty="No file changes were recorded for this turn." />
       : typeof source === "object" ? owner ? <WorkspaceAccessContext.Provider value={owner.access}>
-        <ReviewFileList key={source.rootKey + source.hash + expanded} expanded={expanded} finding={find.active} files={history.files} empty={history.error ?? (history.loading ? "Loading commit…" : "No files changed in this folder.")}
+        <ReviewFileList key={source.rootKey + source.hash + expanded} expanded={expanded} finding={find.active} files={history.files} checkout={{ directory: owner.root.directory, access: owner.access }} empty={history.error ?? (history.loading ? "Loading commit…" : "No files changed in this folder.")}
           renderDiff={(file, order) => <ReviewDiff wrap={wrap} order={order} directory={owner.root.directory} path={file.path} revision={{ stage: "unstaged", commit: source.hash }} />} />
       </WorkspaceAccessContext.Provider> : <p role="alert" className="p-3 text-xs">This commit’s checkout is unavailable.</p>
       : <Changes finding={find.active} key={String(source)} bulk={currentBulk} wrap={wrap} viewKey={JSON.stringify([session?.id, trees[0]?.root.computerId, source])} reported={session?.files ?? []}

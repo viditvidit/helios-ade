@@ -6,6 +6,7 @@ import { useEffect, useId, useMemo, useRef } from "react"
 import { Icon } from "@/components/ui/icon"
 import { CopyButton } from "@/components/CopyButton"
 import { IconButton } from "@/components/IconButton"
+import { OpenInEditor } from "../Files/OpenInEditor"
 import { ScrollEdges } from "@/components/ScrollEdges"
 import { WorkspaceAccessContext } from "@/features/Hub"
 import { projectName } from "@/features/Sessions"
@@ -104,6 +105,9 @@ function ChangeRow({ wrap, group, order, directory, entry, expanded, refreshKey,
       {entry.canOpen && <IconButton data-change-action className="relative z-1 [&:not(:hover,:focus-visible)]:text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover,:focus-within)]/change-row:pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover,:focus-within)]/change-row:opacity-0" label={"Open " + name} size="icon-xs" disabled={updatingIndex} onClick={() => openFile(entry.path, entry.revision)}>
         <Icon icon={ArrowUpRight01Icon} size={14} />
       </IconButton>}
+      {entry.canOpen && <span className="relative flex items-center opacity-0 group-hover/change-row:opacity-100 group-focus-within/change-row:opacity-100 has-[[role=alert]]:opacity-100">
+        <OpenInEditor compact directory={directory} path={entry.path} />
+      </span>}
       <span className="pointer-events-none relative ms-auto flex shrink-0 items-center gap-[7px]">
         {entry.deleted ? <span className="text-[length:11px] text-muted-foreground data-[kind=deleted]:text-(--diff-deletions)" data-kind="deleted">Deleted</span> : <>
           {entry.moved && <span className="text-[length:11px] text-muted-foreground data-[kind=deleted]:text-(--diff-deletions)">Moved</span>}

@@ -12,6 +12,7 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
     remote: () => true,
     label: () => client.hosts.hosts.find(h => h.id === hostId)?.name ?? 'Device unavailable',
     preview: url => client.api('/devices/preview', { ...scope, url }),
+    editorLocation: directory => client.api('/devices/editor', { ...scope, directory }),
     async invoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
       const sessionId = command.startsWith("terminal_") ? (args.pinned ? String(args.sessionId) : await terminalId(args.sessionId)) : ""
       if (command === 'terminal_attach') {
