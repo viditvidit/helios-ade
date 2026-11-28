@@ -21,10 +21,13 @@ export type GitHubWrite =
 
 export type GitHubRequest = GitHubRoute & ({ read: GitHubRead; write?: never } | { write: GitHubWrite; read?: never }) & { refresh?: boolean }
 
+/** `color` is GitHub's six-digit hex without `#`, or empty when GitHub sent none. */
+export type GitHubLabel = { name: string; color: string }
 export type GitHubThread = { id: string; resolved: boolean; canResolve: boolean; canUnresolve: boolean }
+/** `commit` rows carry the commit title in `body`. `event` rows carry a short phrase such as "merged this pull request" in `body` and the event name in `state`. */
 export type GitHubActivity = {
-  id: string; kind: "comment" | "review" | "inline"; author: string; body: string; at: string; state?: string; url?: string
-  path?: string; line?: number; replies?: GitHubActivity[]
+  id: string; kind: "comment" | "review" | "inline" | "commit" | "event"; author: string; body: string; at: string; state?: string; url?: string
+  sha?: string; additions?: number; deletions?: number; path?: string; line?: number; replies?: GitHubActivity[]
   /** GraphQL subject for reactions and the REST id for review replies. */
   nodeId?: string; commentId?: number; reactions?: GitHubReactionGroup[]; thread?: GitHubThread
 }
@@ -33,7 +36,7 @@ export type GitHubPage<T> = { rows: T[]; more: boolean }
 
 export type GitHubItemView = {
   kind: "issue" | "pull"; repo: string; number: number; title: string; state: string; author: string; body: string
-  createdAt: string; labels: string[]; activity: GitHubActivity[]; url: string
+  createdAt: string; labels: GitHubLabel[]; activity: GitHubActivity[]; url: string
   nodeId?: string; reactions?: GitHubReactionGroup[]
   pull?: { headRef: string; baseRef: string; draft: boolean; changes: number; additions: number; deletions: number; commits: number }
 }
