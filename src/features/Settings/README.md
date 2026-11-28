@@ -22,6 +22,6 @@ The [settings sections](sections.ts) also supply destinations for the command pa
 
 ## Shortcuts and notifications
 
-Under **General → Shortcuts**, select a workspace shortcut to record a new binding. Unassign it to leave the action reachable only from the macOS Workspace menu. Reset restores its default. Settings flags conflicts with existing app bindings and other workspace actions. The action names and defaults live in [workspaceShortcuts](../../shared/workspaceShortcuts.ts).
+Under **General → Shortcuts**, select a workspace shortcut to record a new binding. Unassign it to leave the action reachable only from the macOS Workspace menu. Reset restores its default. Settings flags conflicts with existing app bindings and other workspace actions. The action names and defaults live in [workspaceShortcuts](../../shared/workspaceShortcuts.ts). Fixed app shortcuts such as Command+N, Command+Shift+N (temporary chat), and Command+T are reserved. Spotlight also lists the workspace actions with their current bindings.
 
 Under **General → Desktop notifications**, opt in to questions and approvals, completed replies, or both. Notifications appear while the desktop window is unfocused. On macOS the Dock badge shows the number of chats with pending input.

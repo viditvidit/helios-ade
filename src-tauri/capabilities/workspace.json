@@ -26,6 +26,9 @@
     "allow-project-branches",
     "allow-project-branch-prs",
     "allow-project-git-action",
+    "allow-editor-apps",
+    "allow-open-in-editor",
+    "allow-open-editor-url",
     "allow-terminal-attach",
     "allow-terminal-control",
     "allow-terminal-discard"
