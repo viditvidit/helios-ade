@@ -192,7 +192,7 @@ function LineChartView({ props }: Props<typeof schemas.lineChart>) {
   const all = series.flatMap(item => finite(item.values))
   const height = 176, top = 8, bottom = 22, left = 40, right = 12
   const x = scalePoint<number>().domain(labels.map((_, i) => i)).range([left, Math.max(left + 1, width - right)]).padding(0.15)
-  const y = scaleLinear().domain([Math.min(0, ...all), Math.max(...all)]).nice(4).range([height - bottom, top])
+  const y = scaleLinear().domain([Math.min(0, ...all), Math.max(0, ...all)]).nice(4).range([height - bottom, top])
   const step = Math.max(1, Math.ceil(labels.length / Math.max(1, Math.floor(width / 72))))
   const pointer = (clientX: number, bounds: DOMRect) => {
     const offset = clientX - bounds.left
@@ -223,7 +223,7 @@ function LineChartView({ props }: Props<typeof schemas.lineChart>) {
           <text x={left - 6} dy="0.32em" textAnchor="end" className="fill-muted-foreground tabular-nums">{number.format(tick)}</text>
         </g>)}
         {labels.map((text, i) => i % step === 0 && <text key={i} x={x(i)} y={height - 6} textAnchor="middle" className="fill-muted-foreground">{text}</text>)}
-        {series.length === 1 && <path fill={`url(#${CSS.escape(`${label}-fill`)})`} d={area<number>().defined(Number.isFinite).x((_, i) => x(i) ?? 0).y0(y(Math.max(0, y.domain()[0]))).y1(value => y(value)).curve(curveMonotoneX)(series[0].values.slice(0, labels.length)) ?? ""} />}
+        {series.length === 1 && <path fill={`url(#${CSS.escape(`${label}-fill`)})`} d={area<number>().defined(Number.isFinite).x((_, i) => x(i) ?? 0).y0(y(0)).y1(value => y(value)).curve(curveMonotoneX)(series[0].values.slice(0, labels.length)) ?? ""} />}
         {tip !== undefined && <line x1={tip} x2={tip} y1={top} y2={height - bottom} className="stroke-muted-foreground/40" />}
         {series.map((item, index) => {
           const values = item.values.slice(0, labels.length)
@@ -257,7 +257,7 @@ function BreakdownView({ props }: Props<typeof schemas.breakdown>) {
   if (!total) return null
   return <div className={cn(surface, "min-w-0 px-3 py-2.5")}>
     <div aria-hidden="true" className="flex h-2.5 gap-0.5 overflow-hidden rounded-full">
-      {parts.map((item, index) => <span key={index} style={{ ...(item.color === undefined ? {} : accent(undefined, item.color)), flexGrow: item.value }}
+      {parts.map((item, index) => <span key={index} style={{ ...(item.color === undefined ? {} : accent(undefined, item.color)), flexGrow: item.value / total }}
         className={cn("min-w-1 basis-0 first:rounded-s-full last:rounded-e-full", item.color === undefined ? "bg-muted-foreground/40" : "bg-(--gui-accent)")} />)}
     </div>
     <ul className="mt-2.5 grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4 gap-y-1.5 text-[length:13px]">
