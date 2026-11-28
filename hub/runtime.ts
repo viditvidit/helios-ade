@@ -1127,7 +1127,7 @@ export class Runtime {
       ...(operation && { serviceTier: run.request.serviceTier }),
       approvalPolicy, approvalsReviewer: reviewer, sandbox }
     const freshSession = !run.nativeThreadId
-    const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null }; reasoningEffort?: string | null }>(
+    const result = await rpc.request<{ thread: { id: string; name?: string | null; status?: { type: string }; canAcceptDirectInput?: boolean | null }; reasoningEffort?: string | null }>(
       run.nativeThreadId ? "thread/resume" : "thread/start",
       run.nativeThreadId ? { ...settings, threadId: run.nativeThreadId, excludeTurns: true } : { ...settings, ephemeral: false },
     )
@@ -1135,6 +1135,7 @@ export class Runtime {
     if (operation && result.thread.status?.type === "active") throw new Error("The native Codex session is active. Wait for it to finish before using this command.")
     if (importedNativeId && result.thread.canAcceptDirectInput === false) throw new Error("This Codex thread cannot accept new prompts")
     run.nativeThreadId = result.thread.id
+    this.recordNativeTitle(run, result.thread.name)
     const effort = run.request.reasoningEffort ?? result.reasoningEffort ?? undefined
     run.turn.reasoningEffort = effort
     context.nativeId = run.nativeThreadId
@@ -1299,6 +1300,11 @@ export class Runtime {
       if (message.id !== undefined) agent.rpc.reject(message.id)
       return
     }
+    const update = record(record(message.params).update)
+    if (message.method === "session/update" && update.sessionUpdate === "session_info_update") {
+      if (this.recordNativeTitle(run, update.title)) this.persist(run)
+      return
+    }
     const kind = isAcpKind(run.turn.providerKind) ? run.turn.providerKind : "cursor"
     const cursor = kind === "cursor"
     if (message.id !== undefined) {
@@ -1363,6 +1369,16 @@ export class Runtime {
       if (run && !run.runtimeHostId && approval.method !== "helios/projectCommand") recordApprovalActivity(run, approval, "closed without a response")
     }
   }
+  /** Keeps the title the agent gave the chat's original native session; delegated and later sessions don't rename it. */
+  private recordNativeTitle(run: StoredRun, title: unknown) {
+    const text = typeof title === "string" ? title.replace(/\s+/g, " ").trim().slice(0, 120) : ""
+    if (!text || run.assignmentId || !run.nativeThreadId || text === run.turn.nativeTitle) return false
+    const runs = [...this.runs.values()].filter(other => other.threadId === run.threadId && !other.assignmentId)
+    const first = runs.find(other => !runs.some(later => later.turn.replacesTurnId === other.id))
+    if (first?.nativeThreadId !== run.nativeThreadId) return false
+    run.turn.nativeTitle = text
+    return true
+  }
   private receive(accountId: string, frame: Frame) {
     if (frame.method === "account/login/completed") {
       const login = this.logins.get(accountId)
@@ -1372,6 +1388,10 @@ export class Runtime {
     const p = frame.params ?? {}
     const run = [...this.runs.values()].find(r => r.accountId === accountId && r.nativeThreadId === p.threadId && activeRun(r.state))
     if (!run) { if (frame.method && frame.id !== undefined) void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+    if (frame.method === "thread/name/updated") {
+      if (this.recordNativeTitle(run, p.threadName)) this.persist(run)
+      return
+    }
     if (frame.method === "turn/diff/updated") {
       if (!run.goalStatus && typeof p.turnId === "string" && typeof p.diff === "string") {
         this.turnDiffs.set(run, { turnId: p.turnId, diff: p.diff })
@@ -1722,7 +1742,10 @@ export class Runtime {
       for (const pending of run.turn.steers ?? []) {
         if (pending.state !== "accepted" && !steers?.some(steer => steer.id === pending.id)) (steers ??= []).push(pending)
       }
-      run.turn = { ...incoming.turn, steers, modelId: run.request.modelId, reasoningEffort: incoming.turn.reasoningEffort ?? run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      const nativeTitle = run.turn.nativeTitle
+      run.turn = { ...incoming.turn, nativeTitle, steers, modelId: run.request.modelId, reasoningEffort: incoming.turn.reasoningEffort ?? run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      // A device sees only its own participant's runs, so the coordinator decides which session names the chat.
+      this.recordNativeTitle(run, incoming.turn.nativeTitle)
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
       this.persist(run)
       affected.delete(run.id)
