@@ -1,0 +1,84 @@
+import { useEffect, useMemo, useState } from "react"
+import { gitHubRefsInText, type GitHubRef, type GitHubRequest, type GitHubRoute, type GitHubView } from "@/shared/github"
+import type { WorkspaceRunner } from "@/shared/runner"
+import type { FileRoot, Session } from "@/features/Sessions"
+
+export type ReadGitHub = NonNullable<WorkspaceRunner["readGitHub"]>
+type Entry = { promise: Promise<unknown>; value?: unknown; at: number }
+
+// Shared by prefetching and GitHub tabs, so a tab opened from a reply shows its item immediately.
+const entries = new Map<string, Entry>()
+const fresh = 30_000
+// The hub ignores a reference's anchor, so one item is cached once however it was linked.
+const key = ({ hostId, directory, read }: GitHubRequest) => JSON.stringify([hostId, directory,
+  read?.kind === "item" ? { ...read, ref: { ...read.ref, anchor: undefined } } : read])
+
+/** Reads through the cache. A fresh or in-flight read is shared; `refresh` asks GitHub again. */
+export function readGitHubCached<T>(read: ReadGitHub, request: GitHubRequest & { read: object }, refresh = false): Promise<T> {
+  const id = key(request)
+  const saved = entries.get(id)
+  if (saved && !refresh && (saved.value === undefined || Date.now() - saved.at < fresh)) return saved.promise as Promise<T>
+  const entry: Entry = { promise: read({ ...request, refresh }), at: Date.now(), value: saved?.value }
+  entries.set(id, entry)
+  entry.promise.then(value => { entry.value = value; entry.at = Date.now() }, () => { if (entries.get(id) === entry) entries.delete(id) })
+  return entry.promise as Promise<T>
+}
+
+/** Shows the last known value at once and revalidates it. `revision` forces a fresh read after Refresh or a write. */
+export function useGitHubRead<T>(read: ReadGitHub, request: GitHubRequest & { read: object }, revision = 0) {
+  const id = key(request)
+  const [state, setState] = useState<{ id: string; value?: T; error?: string; loading: boolean }>(() =>
+    ({ id, value: entries.get(id)?.value as T | undefined, loading: true }))
+  const current = state.id === id ? state : { id, value: entries.get(id)?.value as T | undefined, loading: true }
+  useEffect(() => {
+    let live = true
+    setState(previous => ({ ...(previous.id === id ? previous : { id, value: entries.get(id)?.value as T | undefined }), loading: true }))
+    readGitHubCached<T>(read, request, revision > 0).then(value => { if (live) setState({ id, value, loading: false }) },
+      error => { if (live) setState(previous => ({ id, value: previous.id === id ? previous.value : undefined, loading: false, error: error instanceof Error ? error.message : String(error) })) })
+    return () => { live = false }
+  }, [id, revision]) // eslint-disable-line react-hooks/exhaustive-deps
+  return current
+}
+
+/** Prefetches items, and the first page of files for pull requests, a few at a time. */
+export function prefetchGitHub(read: ReadGitHub, items: { route: GitHubRoute; ref: GitHubRef }[]) {
+  let cancelled = false
+  const queue = [...items]
+  const next = async (): Promise<void> => {
+    const item = queue.shift()
+    if (!item || cancelled) return
+    const view = await readGitHubCached<GitHubView>(read, { ...item.route, read: { kind: "item", ref: item.ref } }).catch(() => undefined)
+    if (view?.kind === "pull" && !cancelled) {
+      await readGitHubCached(read, { ...item.route, read: { kind: "files", repo: view.repo, number: view.number, page: 1 } }).catch(() => undefined)
+    }
+    return next()
+  }
+  for (let i = 0; i < 3; i++) void next()
+  return () => { cancelled = true }
+}
+
+const prefetchLimit = 12
+
+/** Preloads GitHub items linked from a chat and its side chats, newest first, on each reply's recorded checkout. */
+export function useGitHubPrefetch(read: ReadGitHub | undefined, projectId: string, chats: readonly Session[],
+  rootFor: (chatId: string, runId: string) => FileRoot | undefined, fallback?: FileRoot) {
+  const items = useMemo(() => {
+    const seen = new Set<string>()
+    const found: { route: GitHubRoute; ref: GitHubRef }[] = []
+    for (const chat of chats) for (const turn of [...chat.turns].reverse()) {
+      const root = rootFor(chat.id, turn.id) ?? fallback
+      if (!root) continue
+      const text = turn.parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n")
+      for (const ref of [...gitHubRefsInText(text, true), ...gitHubRefsInText(turn.prompt, false)]) {
+        const route = { projectId, threadId: chat.id, hostId: root.computerId, directory: root.directory }
+        const id = JSON.stringify([route.hostId, route.directory, ref])
+        if (seen.has(id) || found.length >= prefetchLimit) continue
+        seen.add(id)
+        found.push({ route, ref })
+      }
+    }
+    return found
+  }, [chats, projectId, fallback?.computerId, fallback?.directory]) // eslint-disable-line react-hooks/exhaustive-deps
+  const signature = JSON.stringify(items)
+  useEffect(() => read && items.length ? prefetchGitHub(read, items) : undefined, [read, signature]) // eslint-disable-line react-hooks/exhaustive-deps
+}

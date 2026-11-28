@@ -1,5 +1,7 @@
 import type { TurnReview } from "@/features/Sessions"
 import { ChatPreviewLinks, PreviewLinks } from "@/shared/previewLinks"
+import { ChatGitHubLinks, GitHubLinks } from "@/shared/githubLinks"
+import type { GitHubRef } from "@/shared/github"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
@@ -89,6 +91,12 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     const recorded = runId && runner?.previewRunRoot?.(session.id, runId)
     const root = recorded || { computerId: commandComputer?.id ?? "local", directory: commandComputer?.directory ?? directory }
     openPreview?.({ ...root, url })
+  }
+  const openGitHub = useContext(GitHubLinks)
+  // Shorthand like `PR #42` resolves through the checkout of the response that wrote it.
+  function openGitHubLink(ref: GitHubRef, runId?: string) {
+    const recorded = runId && runner?.previewRunRoot?.(session.id, runId)
+    openGitHub?.(ref, recorded || { computerId: commandComputer?.id ?? "local", directory: commandComputer?.directory ?? directory }, session.id)
   }
   const approvals = useContext(PendingApprovals)
   const approvalActivity = approvals.get(session.id)
@@ -504,13 +512,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <div data-workspace-focus data-focus-default className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-none scroll-pt-6 scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] px-(--thread-gutter) pt-6 pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]" ref={transcript}>
         <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
-        <ChatPreviewLinks.Provider value={openPreview ? openPreviewLink : undefined}><MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><GenerativeUiSend.Provider value={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
+        <ChatGitHubLinks.Provider value={openGitHub && runner?.readGitHub ? openGitHubLink : undefined}><ChatPreviewLinks.Provider value={openPreview ? openPreviewLink : undefined}><MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><GenerativeUiSend.Provider value={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
           reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />}
           planDecision={inlinePlan ? () => <div tabIndex={-1} data-approval-id={inlinePlan.id}>{runtimeRequests?.planActions(inlinePlan)}</div> : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
-            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></GenerativeUiSend.Provider></MentionComputerName.Provider></ChatPreviewLinks.Provider>
+            cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></GenerativeUiSend.Provider></MentionComputerName.Provider></ChatPreviewLinks.Provider></ChatGitHubLinks.Provider>
         </SourceImageContext.Provider></MessageFiles.Provider>
         {sourceLoading && !session.turns.length && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />
