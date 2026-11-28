@@ -75,6 +75,8 @@ type SidebarProps = {
   connected: boolean
   browse: () => void
   selectSession: (id: string, project: Project) => void
+  /** Opens a pull request from a chat's preview card in that chat's workbench. */
+  openPullRequest?: (id: string, project: Project, url: string, root: { computerId: string; directory: string }) => void
   temporarySession: () => void
   addSession: () => void
   newProjectSession: (project: Project) => void
@@ -86,7 +88,7 @@ type SidebarProps = {
   pluginsOpen?: boolean
 }
 
-export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
+export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences, update } = usePreferences()
@@ -159,15 +161,16 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
     const status = sessionStatus(session, chatRunning)
     const togglePin = () => update({ pinnedChats: pinned ? pinnedChats.filter(id => id !== session.id) : [...pinnedChats, session.id] })
     return <ChatHoverDetails key={session.id} project={item} session={entry?.source ?? session} activity={entry?.status} lastChatRun={lastChatRun} chatTerminals={chatTerminals}
+      openPullRequest={openPullRequest && ((url, root) => openPullRequest(entry?.source.id ?? session.id, item, url, root))}
       open={previewChat === session.id} onOpenChange={open => {
         setPreviewChat(current => open ? session.id : current === session.id ? null : current)
       }}>{prIndicator => <li id={`${id}-chat-${session.id}`} className={cn(
         "group/chat relative flex min-w-0 items-center rounded-lg [&+li]:mt-0.5",
         pinBesideStatus && "grid grid-cols-[minmax(0,1fr)_auto_auto] [&>div]:col-span-full [&>div]:row-start-1 [&>div]:grid [&>div]:grid-cols-subgrid",
         "data-current:bg-sidebar-accent data-current:text-sidebar-accent-foreground",
-        "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]))]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
+        "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]),[data-previewing])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
         "hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
-      )} data-slot="sidebar-chat-row" data-current={isCurrent || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
+      )} data-slot="sidebar-chat-row" data-current={isCurrent || undefined} data-previewing={previewChat === session.id || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
       <ThreadMenu archived={archived.has(session.id)} closeable={!temporary && item.tabs.includes(session.id)}
         pin={temporary ? undefined : { pinned, toggle: togglePin }}
         onAction={(action, trigger) => onChatAction(session.id, action, trigger, item)}>

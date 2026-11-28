@@ -48,7 +48,8 @@ import {
   addSession, closeSession, copyTurns, deleteSession, editProject, editSession, loadDesktop,
   openSession, projectKey, saveDesktop, setSessionPause, SessionSearch, sideChatParent, uid, workbenchTabs,
 } from "@/features/Sessions"
-import { projectName, type Project, type Session, type ThreadAction, type Turn, type TurnReview } from "@/features/Sessions"
+import { projectName, type FileRoot, type Project, type Session, type ThreadAction, type Turn, type TurnReview } from "@/features/Sessions"
+import { gitHubRefFromUrl } from "@/shared/github"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { activeRun, delegationHoldsChat, isAcpKind } from "@/shared/runtime"
 import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withNativeTitle } from "@/features/Sessions"
@@ -646,6 +647,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     setSettingsOpen(false)
   }
 
+  function openPullRequest(id: string, target: Project, url: string, root: FileRoot) {
+    const ref = gitHubRefFromUrl(url)
+    if (!ref) return
+    selectSession(id, target)
+    setDesktop(state => editProject(state, projectKey(target), current =>
+      editSession(current, id, chat => openWorkbenchTab(chat, { id: uid(), kind: "github", ref, root, threadId: id }))))
+    setWorkbenchVisible(true, id)
+  }
+
   function settingsTerminalTabs(): SavedTerminalTab[] {
     return desktop.projects.flatMap(project => {
       const id = projectKey(project)
@@ -1093,7 +1103,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                     setSettingsProjectId(projectKey(project))
                   } else setProjectDialog({ action, projectId: projectKey(project), trigger })
                 }}
-                selectSession={selectSession} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setPluginsOpen(false); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} openSettings={() => openSettings()}
+                selectSession={selectSession} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setPluginsOpen(false); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} openSettings={() => openSettings()}
                 pluginsOpen={showingPlugins} openPlugins={pluginsPage ? () => setPluginsOpen(true) : undefined} />
             </ResizablePanel>
             <WorkspaceDivider aria-label="Resize project sidebar" />
