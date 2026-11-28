@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { settingsSections, type SettingsSection } from "@/features/Settings"
 import { Analytics01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, CheckmarkCircle02Icon, ComputerIcon, Download04Icon, Folder01Icon, GlobalIcon, Link01Icon, Moon02Icon, Search01Icon, Settings01Icon, Sun01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Command as CommandPrimitive, defaultFilter } from "cmdk"
@@ -70,8 +70,20 @@ function spotlightFilter(value: string, search: string, keywords?: string[]) {
   return score ? score / 2 + (command ? 0.5 : 0) : 0
 }
 
-export function SessionSearch({ project, open, onOpenChange, select, restoreFocus, openSettings }: {
+/**
+ * A Spotlight command. `run` closes Spotlight first, for actions that move focus.
+ * `launch` keeps Spotlight open until it settles and shows a failure inline.
+ */
+export type SpotlightAction = { id: string; label: string; icon: ReactNode; hint?: string; shortcut?: string; keywords?: string[]
+  /** Listed before the user types; other actions appear only when they match the query. */
+  pinned?: boolean } &
+  ({ run: () => void; launch?: never } | { launch: () => Promise<void>; run?: never })
+
+const actionIconClass = "grid size-[26px] shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"
+
+export function SessionSearch({ project, actions = [], open, onOpenChange, select, restoreFocus, openSettings }: {
   project?: Project
+  actions?: SpotlightAction[]
   open: boolean
   onOpenChange: (open: boolean) => void
   select: (id: string) => void
@@ -80,10 +92,37 @@ export function SessionSearch({ project, open, onOpenChange, select, restoreFocu
 }) {
   const { update } = usePreferences()
   const [query, setQuery] = useState("")
-  useEffect(() => { if (!open) setQuery("") }, [open])
+  const [failure, setFailure] = useState<string>()
+  const [launching, setLaunching] = useState(false)
+  useEffect(() => { if (!open) { setQuery(""); setFailure(undefined) } }, [open])
   function close() { setQuery(""); onOpenChange(false) }
+  async function perform(action: SpotlightAction) {
+    setFailure(undefined)
+    if (action.run) {
+      close()
+      // Let the dialog return focus before the action moves it.
+      requestAnimationFrame(action.run)
+      return
+    }
+    setLaunching(true)
+    try {
+      await action.launch()
+      close()
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error))
+    } finally {
+      setLaunching(false)
+    }
+  }
 
   const commands = <CommandGroup heading="Commands">
+    {actions.filter(action => action.pinned || query.trim()).map(action => <CommandPrimitive.Item key={action.id} value={"command:" + action.label} keywords={action.keywords}
+      className={spotlightResultClass} disabled={launching} onSelect={() => void perform(action)}>
+      <span className={actionIconClass}>{action.icon}</span>
+      <span className="min-w-0 flex-1 wrap-anywhere">{action.label}</span>
+      {action.hint && <span className="max-w-[30%] text-end text-[length:12px] wrap-anywhere text-muted-foreground">{action.hint}</span>}
+      {action.shortcut && <kbd className="shrink-0 font-sans text-[length:12px] text-muted-foreground">{action.shortcut}</kbd>}
+    </CommandPrimitive.Item>)}
     {settingsSections.filter(section => query.trim() || section.id === "general" || section.id === "project").map(section =>
       <CommandPrimitive.Item key={section.id} value={section.id === "general" ? "command:Open Settings" : "command:Open " + section.title}
         className={spotlightResultClass} keywords={["settings", section.title]} onSelect={() => { close(); openSettings(section.id) }}>
@@ -122,6 +161,7 @@ export function SessionSearch({ project, open, onOpenChange, select, restoreFocu
           className="h-10 min-w-0 flex-1 bg-transparent outline-hidden placeholder:text-muted-foreground" />
       </div>
       <CommandList className="max-h-[min(30rem,calc(100dvh-8rem))] py-0.5 [&_[cmdk-group]]:p-0 [&_[cmdk-group]+[cmdk-group]]:mt-1 [&_[cmdk-group-heading]]:px-1.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-[length:12px] scroll-py-2 overscroll-contain">
+        {failure && <p role="alert" className="px-1.5 py-1 text-[length:12px] wrap-anywhere text-destructive">{failure}</p>}
         <CommandEmpty className="text-muted-foreground">No matching commands or chats.</CommandEmpty>
         {commands}
         {chats}

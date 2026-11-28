@@ -6,7 +6,7 @@ import { closeShell, useTerminalTabs, type SavedTerminalTab } from "@/features/T
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { Alert02Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon } from "@hugeicons/core-free-icons"
 import { useDefaultLayout } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
@@ -22,7 +22,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
-import { eventShortcut, macMenuShortcut, shortcutKey, workspaceShortcutIds, type WorkspaceShortcut } from "@/shared/workspaceShortcuts"
+import { eventShortcut, macMenuShortcut, shortcutKey, shortcutLabel, workspaceShortcutIds, workspaceShortcuts, type WorkspaceShortcut } from "@/shared/workspaceShortcuts"
 import { pendingChatInput, useDesktopActivity } from "./useDesktopActivity"
 import { cycleWorkspaceFocus, findInWorkspace, openWorkspacePicker, rememberWorkspaceFocus } from "./workspaceFocus"
 import { WorkspaceDivider } from "./WorkspaceDivider"
@@ -32,7 +32,7 @@ import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import type { Dispatch, SetStateAction } from "react"
-import { closeBrowser, discardBrowser, fileRootKey, useComputerWorkingTrees } from "@/features/Workbench"
+import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, useComputerWorkingTrees, type EditorId } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
 import { ComputerSelector } from "./ComputerSelector"
@@ -54,7 +54,7 @@ import { activeRun, delegationHoldsChat, isAcpKind } from "@/shared/runtime"
 import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withNativeTitle } from "@/features/Sessions"
 import type { DesktopState, SessionEdit } from "@/features/Sessions"
 
-import { workbenchParent } from "@/features/Sessions"
+import { workbenchParent, type SpotlightAction } from "@/features/Sessions"
 import { delegationWait, type DelegationView } from "@/shared/delegation"
 
 function openChat(project: Project, id: string, delegations: readonly DelegationView[] = []): Project {
@@ -69,6 +69,8 @@ function chatVisible(chat: Session, showAgentNativeThreads: boolean) {
 }
 
 type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promise<void>
+
+const workspaceIcons = { files: File01Icon, contents: Search01Icon, model: ArtificialIntelligence04Icon, computer: ComputerIcon, permissions: Shield01Icon, attention: Alert02Icon }
 
 export function Desktop({ runner, initialState, persistence, projectFolderClient, settingsPanels, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
   runner?: WorkspaceRunner
@@ -607,9 +609,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       )) {
         event.preventDefault()
         toggleTerminal()
-      } else if (!event.shiftKey && key === "n") {
+      } else if (key === "n") {
         event.preventDefault()
-        newSession()
+        if (event.shiftKey) runSpotlight("temporary")
+        else newSession()
       }
     }
     function onNewWorkbenchTab(event: Event) {
@@ -984,6 +987,62 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     return workingChats.has(chat.id) && chat.turns.at(-1)?.runState !== "uncertain" && (!request || request.sending)
   }
 
+  function startTemporaryChat() {
+    if (!projectId) return
+    newSession()
+    setDesktop(state => {
+      const current = state.newDrafts?.[projectId] ?? newSessionDraft(draftId, {
+        mode: project?.defaultMode ?? defaultMode, modelId: project?.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault,
+      })
+      return { ...state, newDrafts: { ...state.newDrafts, [projectId]: { ...current, temporary: true } } }
+    })
+  }
+
+  // Spotlight runs the same handlers as the keyboard shortcuts, after it has closed and returned focus.
+  const runSpotlight = useEffectEvent((id: string) => {
+    if (id === "chat") newSession()
+    else if (id === "temporary") startTemporaryChat()
+    else if (id === "browser") openWorkbenchBrowser()
+    else if (id === "terminal") toggleTerminal()
+    else if (id === "workbench") toggleWorkbench()
+    else if (id === "sidebar") updatePreferences({ sidebarVisible: !sidebar })
+    else if (id === "project") browse()
+    else if (workspaceShortcutIds.includes(id as WorkspaceShortcut)) runWorkspaceShortcut(id as WorkspaceShortcut, searchReturnFocus.current)
+  })
+  const [desktopEditors, setDesktopEditors] = useState<EditorId[]>([])
+  useEffect(() => { if (searchOpen) void installedEditors().then(setDesktopEditors) }, [searchOpen])
+  const chordLabel = (chord: string) => shortcutLabel(chord, mac)
+  const inChat = Boolean(activeId && !settingsOpen)
+  const spotlightActions: SpotlightAction[] = [
+    { id: "chat", label: "New chat", icon: <Icon icon={BubbleChatIcon} />, shortcut: chordLabel("mod+n"), pinned: true, run: () => runSpotlight("chat") },
+    ...projectId ? [{ id: "temporary", label: "New temporary chat", icon: <Icon icon={Clock01Icon} />, shortcut: chordLabel("mod+shift+n"), keywords: ["temporary", "expiring"], pinned: true, run: () => runSpotlight("temporary") }] : [],
+    ...inChat ? [
+      { id: "browser", label: "Open browser tab", icon: <Icon icon={GlobalIcon} />, shortcut: chordLabel("mod+t"), keywords: ["web", "preview", "url"], pinned: true, run: () => runSpotlight("browser") },
+      { id: "terminal", label: "Toggle terminal", icon: <Icon icon={ComputerTerminal01Icon} />, shortcut: mac ? chordLabel("mod+j") : "Ctrl+`", keywords: ["shell"], run: () => runSpotlight("terminal") },
+      { id: "workbench", label: "Toggle right sidebar", icon: <Icon icon={LayoutRightIcon} />, shortcut: chordLabel("mod+alt+b"), keywords: ["workbench", "panel"], run: () => runSpotlight("workbench") },
+    ] : [],
+    ...!settingsOpen ? [{ id: "sidebar", label: "Toggle project sidebar", icon: <Icon icon={SidebarLeftIcon} />, shortcut: chordLabel("mod+b"), keywords: ["projects"], run: () => runSpotlight("sidebar") }] : [],
+    { id: "project", label: "Open project", icon: <Icon icon={Folder01Icon} />, shortcut: chordLabel("mod+shift+o"), keywords: ["folder", "add"], run: () => runSpotlight("project") },
+    ...inChat ? (["files", "contents", "model", "computer", "permissions", "attention"] as const).map(id => ({
+      id, label: workspaceShortcuts[id].label, icon: <Icon icon={workspaceIcons[id]} />,
+      shortcut: shortcutKey(id, preferences.shortcuts) ? chordLabel(shortcutKey(id, preferences.shortcuts)) : undefined,
+      run: () => runSpotlight(id),
+    })) : [],
+    // One entry per installed editor and project folder. Device folders open through the editor's SSH remote.
+    ...project ? projectFolders.flatMap(folder => {
+      const access = checkoutAccess(runner, { computerId: folder.hostId, directory: folder.directory }, project.directory, projectId)
+      if (!access) return []
+      const remote = folder.hostId !== "local"
+      const where = [projectFolders.length > 1 && folder.directory.split("/").pop(), remote && computerName(folder.hostId)].filter(Boolean).join(" · ")
+      return editors.filter(editor => desktopEditors.includes(editor.id) && (!remote || canOpenRemotely(editor))).map(editor => ({
+        id: `editor:${editor.id}:${folder.hostId}:${folder.directory}`,
+        label: editor.id === "finder" ? `Reveal ${projectName(project)} in Finder` : `Open ${projectName(project)} in ${editor.label}`,
+        hint: where || undefined, icon: <EditorLogo editor={editor} />, keywords: ["editor", "ide", editor.label, folder.directory],
+        launch: () => openInEditor(access, editor, folder.directory, ""),
+      }))
+    }) : [],
+  ]
+
   const workspaceAlerts = <>
     {(folderError || storageError) && <Alert variant="destructive" className="mx-3 my-2 w-auto">
       <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>
@@ -1027,16 +1086,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                     setSettingsProjectId(projectKey(project))
                   } else setProjectDialog({ action, projectId: projectKey(project), trigger })
                 }}
-                selectSession={selectSession} temporarySession={() => {
-                  if (!projectId) return
-                  newSession()
-                  setDesktop(state => {
-                    const current = state.newDrafts?.[projectId] ?? newSessionDraft(draftId, {
-                      mode: project?.defaultMode ?? defaultMode, modelId: project?.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault,
-                    })
-                    return { ...state, newDrafts: { ...state.newDrafts, [projectId]: { ...current, temporary: true } } }
-                  })
-                }} addSession={newSession} newProjectSession={project => setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) }))} onChatAction={chatAction} openSettings={() => openSettings()} />
+                selectSession={selectSession} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) }))} onChatAction={chatAction} openSettings={() => openSettings()} />
             </ResizablePanel>
             <WorkspaceDivider aria-label="Resize project sidebar" />
           </>}
@@ -1114,7 +1164,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" ? settingsTerminalTabs() : [])} />
         </main>}
       </div>
-      <SessionSearch project={chatProject} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setSettingsOpen(false); selectSession(id) }} openSettings={section => {
+      <SessionSearch project={chatProject} actions={spotlightActions} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setSettingsOpen(false); selectSession(id) }} openSettings={section => {
         searchOpenedSettings.current = true
         openSettings(section)
         if (!settingsOpen) settingsReturnFocus.current = searchReturnFocus.current
