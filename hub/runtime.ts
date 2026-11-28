@@ -51,7 +51,7 @@ import { activeRun, antigravityPlanCommand, itemParts, steerPosition, CATALOG_VE
 import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
-import type { AccountView, Approval, ApprovalAnswer, Catalog, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
+import type { AccountView, Approval, ApprovalAnswer, Catalog, ChatWorktreeView, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
 function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
@@ -91,6 +91,9 @@ export class Runtime {
   answerProjectCommand: (id: string, decision: "accept" | "decline" | "cancel") => void = () => {}
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
+  chatWorktree: (threadId: string) => ChatWorktreeView | undefined = () => undefined
+  chatWorktrees: () => ChatWorktreeView[] = () => []
+  prepareChatWorktree: (input: RunRequest) => Promise<void> = async () => { throw new Error("Worktrees are unavailable") }
   delegationEvidence: (runId: string) => string | undefined = () => undefined
   delegationTasks: (threadId: string) => DelegationView[] = () => []
   delegationBarrier: (threadId: string, afterRunId?: string) => "waiting" | "held" | undefined = () => undefined
@@ -278,7 +281,7 @@ export class Runtime {
       })) : [])
   }
 
-  view(after = 0): RuntimeView { return { queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0): RuntimeView { return { worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
@@ -872,9 +875,13 @@ export class Runtime {
       return this.devices!.call<import("../src/shared/runner.ts").Skill[]>(device.hostId, "/device/skills", { accountId: device.accountId, directory: projectFolder(device.hostId) })
     }
     if (input.computerId && input.computerId !== "local") throw new Error("Select an account on the destination computer to discover skills")
-    return (await this.skillCatalog(account, this.delegatedWorkspace(input.threadId)?.directory ?? projectFolder("local"), true)).map(({ name, description }) => ({ name, description }))
+    const ownCheckout = this.delegatedWorkspace(input.threadId) ?? this.chatWorktree(input.threadId)
+    return (await this.skillCatalog(account, ownCheckout?.computerId === "local" && ownCheckout.directory ? ownCheckout.directory : projectFolder("local"), true)).map(({ name, description }) => ({ name, description }))
   }
-  startInteractive(input: RunRequest) {
+  async startInteractive(request: RunRequest & { worktree?: boolean }) {
+    const { worktree, ...input } = request ?? {} as RunRequest
+    if (worktree !== undefined && worktree !== true) throw new Error("Invalid worktree choice")
+    if (worktree) await this.prepareChatWorktree(input)
     const ids = input?.mentionedChatIds
     if (ids !== undefined && (!Array.isArray(ids) || ids.some(id => typeof id !== "string"))) throw new Error("Invalid chat mentions")
     const submitted = new Set(ids)
@@ -958,18 +965,22 @@ export class Runtime {
       if (host) execution = this.devices!.location(input.threadId, host.id, input.projectFolder)
     }
     const delegated = this.delegatedWorkspace(input.threadId)
+    const worktree = delegated ? undefined : this.chatWorktree(input.threadId)
+    if (worktree && worktree.state !== "ready") throw new Error(worktree.state === "preparing" ? "This chat’s worktree is still being created" : worktree.error ?? "Inspect this chat’s worktree")
+    if (worktree && worktree.computerId !== (execution?.hostId ?? "local")) throw new Error("This chat works in a worktree on its original computer. Select that computer to continue.")
+    if (worktree && execution) execution = { ...execution, directory: worktree.directory }
     const projectScope = deviceChat ? deviceChat.projectScope : delegated ? undefined : [this.store.hubId, String(thread.project_id)] as const
     if (delegated && delegated.computerId !== (device?.hostId ?? "local")) throw new Error("This delegated chat is bound to its original computer")
     if (delegated && input.id !== delegated.firstRunId && !this.runs.has(delegated.firstRunId)) throw new Error("Wait for the delegated task to start first")
     if (delegated && !device && realpathSync(delegated.directory) !== delegated.directory) throw new Error("The delegated workspace moved")
-    const physicalDirectory = deviceChat?.directory ?? delegated?.directory ?? execution?.directory ?? realpathSync(this.store.threadFolder(input.threadId, "local", input.projectFolder))
+    const physicalDirectory = deviceChat?.directory ?? delegated?.directory ?? execution?.directory ?? worktree?.directory ?? realpathSync(this.store.threadFolder(input.threadId, "local", input.projectFolder))
     const account = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(a => a.id === accountId)
     if (!account || !input.modelId.slice(accountId.length + 1)) throw new Error("Select an account and model")
     const hostId = device?.hostId ?? "local"
     const codex = !isAcp(account)
     const folders = deviceChat ? deviceChat.workspaceRoots ?? [physicalDirectory] : this.store.projectFolders(String(thread.project_id), hostId)
     const multiRoot = codex || input.permission === "workspace-auto"
-    const workspaceRoots = multiRoot && !delegated
+    const workspaceRoots = multiRoot && !delegated && !worktree
       ? [...new Set([physicalDirectory, ...folders.map(folder => device ? folder : realpathSync(folder))])]
       : [physicalDirectory]
     if (device && (projectScope || codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
@@ -1605,6 +1616,11 @@ export class Runtime {
     if (delegated) {
       if (delegated.computerId !== computerId) throw new Error("This delegated chat is bound to its original computer")
       return delegated.directory
+    }
+    const worktree = this.chatWorktree(threadId)
+    if (worktree?.state === "ready") {
+      if (worktree.computerId !== computerId) throw new Error("This chat works in a worktree on its original computer")
+      return worktree.directory
     }
     const folder = this.store.threadFolder(threadId, computerId, projectFolder)
     return computerId === "local" ? realpathSync(folder) : folder

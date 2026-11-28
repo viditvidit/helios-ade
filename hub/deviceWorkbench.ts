@@ -21,6 +21,10 @@ export class DeviceWorkbench {
       if (input.hostId && input.hostId !== child.computerId) throw new Error("This delegated chat is bound to its recorded computer")
       return { hostId: child.computerId, directory: child.directory }
     }
+    const worktree = this.runtime.chatWorktree(input.threadId)
+    if (worktree?.state === "ready" && worktree.computerId !== "local" && (!input.hostId || input.hostId === worktree.computerId)) {
+      return { hostId: worktree.computerId, directory: worktree.directory }
+    }
 
     if (input.hostId) {
       const thread = this.store.db.prepare('SELECT project_id FROM threads WHERE id=?').get(input.threadId)
