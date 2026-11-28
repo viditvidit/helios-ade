@@ -33,6 +33,8 @@ export type AppConnectionView = {
   icon?: string
   status: AppConnectionStatus
   identity?: { name?: string; email?: string }
+  /** The user's name for this account. */
+  label?: string
   error?: string
   toolCount: number
   createdAt: number
@@ -60,4 +62,5 @@ export type PluginSourceView = {
   plugins: (PluginView & { key: string })[]
 }
 
-export type ProjectPlugins = { connectionIds: string[]; pluginKeys: string[] }
+/** `defaults` maps an app slug to the project's default connection for it. */
+export type ProjectPlugins = { connectionIds: string[]; pluginKeys: string[]; defaults: Record<string, string> }

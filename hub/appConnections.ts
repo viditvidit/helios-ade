@@ -25,33 +25,39 @@ type Connection = {
   previousAccountId?: string
   /** Cancelling a reconnect keeps the connection and its project enablement. */
   reconnect?: boolean
+  /** The user's name for this account, shown before its email. */
+  label?: string
 }
 
 const CATALOG_TTL = 86_400_000
 const SIGN_IN_WINDOW = 10 * 60_000
 const ENDED = new Set(["FAILED", "EXPIRED", "INACTIVE", "REVOKED"])
-/** The account's email or name, or its position among the same app's accounts, so several accounts stay distinguishable. */
+/** The user's name for the account, its email or name, or its position among the app's accounts, so accounts stay distinguishable. */
 function accountLabel(connection: Connection, connections: Connection[]) {
   const peers = connections.filter(other => other.toolkitSlug === connection.toolkitSlug).sort((a, b) => a.createdAt - b.createdAt)
-  return connection.identity?.email ?? connection.identity?.name ?? `Account ${peers.findIndex(other => other.id === connection.id) + 1}`
+  return connection.label ?? connection.identity?.email ?? connection.identity?.name ?? `Account ${peers.findIndex(other => other.id === connection.id) + 1}`
 }
+const mentionPattern = /(?<!\S)@app:([a-z0-9_-]{1,80})(?=\s|$|[.,;:!?)])/gi
+export const mentionedApps = (prompt: string) => [...new Set([...prompt.matchAll(mentionPattern)].map(match => match[1].toLowerCase()))]
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export class AppConnections {
   readonly composio: Composio
   private polls = new Map<string, AbortController>()
   readonly logos: AppLogos
-  private icons?: Map<string, string>
+  private icons?: Map<string, AppCatalogEntry>
   private store: Store
   constructor(store: Store) {
     this.store = store
     this.composio = new Composio(store.hubId)
     // Only URLs from the saved catalog or saved connections are fetched.
-    this.logos = new AppLogos(join(store.artifacts, "..", "app-logos"), slug => this.iconMap().get(slug) ?? this.all().find(connection => connection.toolkitSlug === slug)?.icon)
+    this.logos = new AppLogos(join(store.artifacts, "..", "app-logos"), slug => this.catalogMap().get(slug)?.icon ?? this.all().find(connection => connection.toolkitSlug === slug)?.icon)
     store.db.exec(`CREATE TABLE IF NOT EXISTS app_connections (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS app_catalog (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL, fetched_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS project_apps (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-        connection_id TEXT NOT NULL REFERENCES app_connections(id) ON DELETE CASCADE, PRIMARY KEY (project_id, connection_id));`)
+        connection_id TEXT NOT NULL REFERENCES app_connections(id) ON DELETE CASCADE, PRIMARY KEY (project_id, connection_id));
+      CREATE TABLE IF NOT EXISTS project_app_defaults (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, toolkit_slug TEXT NOT NULL,
+        connection_id TEXT NOT NULL REFERENCES app_connections(id) ON DELETE CASCADE, PRIMARY KEY (project_id, toolkit_slug));`)
     // A restart interrupts sign-in polling. Resume it until the attempt's own deadline.
     for (const connection of this.all()) if (connection.status === "pending") this.poll(connection.id)
   }
@@ -75,18 +81,38 @@ export class AppConnections {
   private view(connection: Connection, generation?: string): AppConnectionView {
     const stale = connection.status === "connected" && generation !== undefined && connection.generation !== generation
     return { id: connection.id, toolkitSlug: connection.toolkitSlug, name: connection.name, ...(connection.icon && { icon: connection.icon }),
-      status: stale ? "reconnect" : connection.status, ...(connection.identity && { identity: connection.identity }),
+      status: stale ? "reconnect" : connection.status, ...(connection.identity && { identity: connection.identity }), ...(connection.label && { label: connection.label }),
       ...(stale ? { error: "The Composio key changed. Reconnect this account." } : connection.error && { error: connection.error }),
       toolCount: connection.tools.length, createdAt: connection.createdAt,
       ...(connection.status === "pending" && connection.authorizationUrl && { authorizationUrl: connection.authorizationUrl }) }
   }
 
-  private iconMap() {
+  private catalogMap() {
     if (!this.icons) {
       const row = this.store.db.prepare("SELECT data FROM app_catalog WHERE id=1").get()
-      this.icons = new Map((row ? JSON.parse(String(row.data)) as AppCatalogEntry[] : []).flatMap(item => item.icon ? [[item.slug, item.icon]] : []))
+      this.icons = new Map((row ? JSON.parse(String(row.data)) as AppCatalogEntry[] : []).map(item => [item.slug, item]))
     }
     return this.icons
+  }
+  /** Catalog names for app slugs, so mentions can show the app's name. */
+  names(slugs: unknown) {
+    const names: Record<string, string> = {}
+    if (!Array.isArray(slugs)) return names
+    for (const slug of slugs) {
+      const name = typeof slug === "string" ? this.catalogMap().get(slug)?.name ?? this.all().find(connection => connection.toolkitSlug === slug)?.name : undefined
+      if (name) names[slug] = name
+    }
+    return names
+  }
+
+  /** Names one account so several accounts for an app can be told apart. An empty label restores the default. */
+  rename(id: unknown, label: unknown) {
+    if (typeof label !== "string") throw new Error("Enter a name for this account.")
+    const name = label.trim().replace(/\s+/g, " ")
+    if (name.length > 60) throw new Error("Use 60 characters or fewer.")
+    const connection = this.get(String(id))
+    this.save({ ...connection, label: name || undefined })
+    return this.list()
   }
 
   keyStatus(): AppKeyStatus {
@@ -244,8 +270,7 @@ export class AppConnections {
   projectConnections(projectId: string) {
     return this.store.db.prepare("SELECT connection_id FROM project_apps WHERE project_id=?").all(projectId).map(row => String(row.connection_id))
   }
-  setProjectConnections(projectId: unknown, connectionIds: unknown) {
-    if (typeof projectId !== "string" || !this.store.db.prepare("SELECT 1 FROM projects WHERE id=?").get(projectId)) throw new Error("Choose a project.")
+  setProjectConnections(projectId: string, connectionIds: unknown) {
     if (!Array.isArray(connectionIds) || !connectionIds.every(id => typeof id === "string")) throw new Error("Choose app connections.")
     const ids = [...new Set(connectionIds as string[])]
     for (const id of ids) this.get(id)
@@ -253,58 +278,92 @@ export class AppConnections {
     try {
       this.store.db.prepare("DELETE FROM project_apps WHERE project_id=?").run(projectId)
       for (const id of ids) this.store.db.prepare("INSERT INTO project_apps VALUES (?, ?)").run(projectId, id)
+      // A default must stay one of the project's enabled accounts.
+      this.store.db.prepare("DELETE FROM project_app_defaults WHERE project_id=? AND connection_id NOT IN (SELECT connection_id FROM project_apps WHERE project_id=?)").run(projectId, projectId)
       this.store.db.exec("COMMIT")
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
     return this.projectConnections(projectId)
+  }
+  /** The chosen default account for each app in a project. */
+  projectDefaults(projectId: string) {
+    return Object.fromEntries(this.store.db.prepare("SELECT toolkit_slug, connection_id FROM project_app_defaults WHERE project_id=?").all(projectId)
+      .map(row => [String(row.toolkit_slug), String(row.connection_id)]))
+  }
+  setProjectDefault(projectId: string, toolkitSlug: unknown, connectionId: unknown) {
+    if (typeof toolkitSlug !== "string") throw new Error("Choose an app.")
+    if (connectionId === null) this.store.db.prepare("DELETE FROM project_app_defaults WHERE project_id=? AND toolkit_slug=?").run(projectId, toolkitSlug)
+    else {
+      const connection = this.get(String(connectionId))
+      if (connection.toolkitSlug !== toolkitSlug) throw new Error("Choose an account for this app.")
+      if (!this.projectConnections(projectId).includes(connection.id)) throw new Error("Turn this account on for the project before making it the default.")
+      this.store.db.prepare("INSERT INTO project_app_defaults VALUES (?, ?, ?) ON CONFLICT(project_id, toolkit_slug) DO UPDATE SET connection_id=excluded.connection_id").run(projectId, toolkitSlug, connection.id)
+    }
+    return this.projectDefaults(projectId)
+  }
+
+  /** The project's enabled accounts. Each app's default is the project's choice, or its first enabled account. */
+  access(projectId: string) {
+    const all = this.all().sort((a, b) => a.createdAt - b.createdAt)
+    const enabled = new Set(this.projectConnections(projectId))
+    const defaults = this.projectDefaults(projectId)
+    const usable = all.filter(connection => enabled.has(connection.id))
+    const isDefault = (connection: Connection) => (defaults[connection.toolkitSlug] && enabled.has(defaults[connection.toolkitSlug])
+      ? defaults[connection.toolkitSlug] : usable.find(other => other.toolkitSlug === connection.toolkitSlug)?.id) === connection.id
+    return usable.map(connection => ({ connection, label: accountLabel(connection, all), isDefault: isDefault(connection) }))
   }
 
   /** Bounded discovery over the project's saved action snapshots. It never reads app content. */
   search(projectId: string, input: { query?: unknown; connectionId?: unknown; tool?: unknown }) {
     let generation: string | undefined
     try { generation = this.composio.generation() } catch { /* Report saved status without a key. */ }
-    const enabled = this.projectConnections(projectId).map(id => this.get(id))
-      .filter(connection => input.connectionId === undefined || connection.id === input.connectionId)
-    const apps = enabled.map(connection => {
+    const usable = this.access(projectId).filter(({ connection }) => input.connectionId === undefined || connection.id === input.connectionId)
+    const apps = usable.map(({ connection, label, isDefault }) => {
       const view = this.view(connection, generation)
-      // Several accounts can share an app; give each one a label the agent can repeat back to the user.
-      return { connectionId: view.id, app: view.name, toolkit: view.toolkitSlug, account: accountLabel(connection, enabled), status: view.status, ...(view.error && { error: view.error }) }
+      return { connectionId: view.id, app: view.name, toolkit: view.toolkitSlug, account: label, status: view.status,
+        ...(isDefault && { default: true }), ...(view.error && { error: view.error }) }
     })
-    if (!enabled.length) return { apps, tools: [], note: "No apps are enabled for this project. Ask the user to connect and enable apps in Helios project settings." }
+    if (!usable.length) return { apps, tools: [], note: "No apps are enabled for this project. Ask the user to turn apps on in the project's Apps tab." }
     const words = typeof input.query === "string" ? input.query.toLowerCase().split(/[^a-z0-9]+/).filter(word => word.length > 1) : []
-    const matches = enabled.flatMap(connection => connection.tools.map(tool => {
+    const matches = usable.flatMap(({ connection }) => connection.tools.map(tool => {
       const text = `${tool.name} ${tool.description}`.toLowerCase()
       const score = tool.name === input.tool ? 1_000 : words.reduce((total, word) => total + (tool.name.toLowerCase().includes(word) ? 3 : text.includes(word) ? 1 : 0), 0)
       return { connection, tool, score }
     })).filter(match => input.tool ? match.tool.name === input.tool : !words.length || match.score > 0)
       .sort((a, b) => b.score - a.score).slice(0, 25)
-    return { apps, tools: matches.map(({ connection, tool }, index) => ({ connectionId: connection.id, tool: tool.name, readOnly: tool.readOnly,
-      description: tool.description.slice(0, index < 8 ? 1_200 : 240), ...(index < 8 && { inputSchema: tool.inputSchema }) })),
-    ...(matches.length === 25 && { note: "More actions match. Narrow the query, or pass tool for an exact schema." }) }
+    return { apps, ...(new Set(apps.map(app => app.toolkit)).size < apps.length && { accounts: "Use each app's default account unless the user names another." }),
+      tools: matches.map(({ connection, tool }, index) => ({ connectionId: connection.id, tool: tool.name, readOnly: tool.readOnly,
+        description: tool.description.slice(0, index < 8 ? 1_200 : 240), ...(index < 8 && { inputSchema: tool.inputSchema }) })),
+      ...(matches.length === 25 && { note: "More actions match. Narrow the query, or pass tool for an exact schema." }) }
   }
   /** Connected apps enabled for a project, one entry per app, for composer `@app:` mentions. */
   mentionable(projectId: string) {
-    const apps = new Map<string, { slug: string; name: string; accounts: string[] }>()
-    for (const connection of this.projectConnections(projectId).map(id => this.get(id))) {
+    const apps = new Map<string, { slug: string; name: string; accounts: string[]; defaultAccount?: string }>()
+    for (const { connection, label, isDefault } of this.access(projectId)) {
       if (connection.status !== "connected") continue
       const app = apps.get(connection.toolkitSlug) ?? { slug: connection.toolkitSlug, name: connection.name, accounts: [] }
-      app.accounts.push(accountLabel(connection, this.all()))
+      app.accounts.push(label)
+      if (isDefault) app.defaultAccount = label
       apps.set(connection.toolkitSlug, app)
     }
     return [...apps.values()].sort((a, b) => a.name.localeCompare(b.name))
   }
-  /** Tells the agent which accounts an `@app:` mention refers to. Mentions grant nothing beyond project enablement. */
+  /** Tells the agent which accounts an `@app:` mention refers to, and which one is the project's default. Mentions grant nothing beyond project enablement. */
   mentionContext(projectId: string, prompt: string) {
-    const slugs = [...new Set([...prompt.matchAll(/(?<!\S)@app:([a-z0-9_-]{1,80})(?=\s|$|[.,;:!?)])/gi)].map(match => match[1].toLowerCase()))]
+    const slugs = mentionedApps(prompt)
     if (!slugs.length) return ""
-    const enabled = this.projectConnections(projectId).map(id => this.get(id))
+    const access = this.access(projectId)
     const lines = slugs.map(slug => {
-      const all = enabled.filter(connection => connection.toolkitSlug === slug)
-      const accounts = all.filter(connection => connection.status === "connected")
-      if (!all.length) return `- @app:${slug}: not enabled for this project. Ask the user to connect it and turn it on in the project's Apps tab.`
-      if (!accounts.length) return `- @app:${slug} (${all[0].name}): needs reconnecting. Ask the user to reconnect it on the Apps page.`
-      return `- @app:${slug} (${accounts[0].name}): ${accounts.map(connection => `connectionId ${connection.id} (${accountLabel(connection, all)})`).join(", ")}`
+      const entries = access.filter(entry => entry.connection.toolkitSlug === slug)
+      const connected = entries.filter(entry => entry.connection.status === "connected")
+      if (!entries.length) return `- @app:${slug}: not enabled for this project. Ask the user to turn it on in the project's Apps tab.`
+      if (!connected.length) return `- @app:${slug} (${entries[0].connection.name}): needs reconnecting. Ask the user to reconnect it on the Apps page.`
+      const preferred = connected.find(entry => entry.isDefault) ?? (connected.length === 1 ? connected[0] : undefined)
+      const others = connected.filter(entry => entry !== preferred)
+      return `- @app:${slug} (${connected[0].connection.name}): ` +
+        (preferred ? `default connectionId ${preferred.connection.id} (${preferred.label})` : "no default, ask which account to use") +
+        (others.length ? `; other accounts ${others.map(entry => `connectionId ${entry.connection.id} (${entry.label})`).join(", ")}` : "")
     })
-    return `The user mentioned these apps. Use these accounts with helios_apps_search and helios_apps_execute, and ask which account to use when an app has several and the request does not say:\n${lines.join("\n")}`
+    return `The user mentioned these apps. Use them with helios_apps_search and helios_apps_execute. Use the default account unless the user names another:\n${lines.join("\n")}`
   }
 
   /** The saved action, for approval decisions before anything is sent. */

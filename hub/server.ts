@@ -227,7 +227,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname === "/apps/connections") result = appConnections().list()
     else if (request.method === "GET" && url.pathname === "/apps/project") {
       const id = projectId(url.searchParams.get("projectId"))
-      result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id) }
+      result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id), defaults: appConnections().projectDefaults(id) }
     }
     else if (request.method === "GET" && url.pathname === "/apps/mentions") result = appConnections().mentionable(projectId(url.searchParams.get("projectId")))
     else if (request.method === "GET" && url.pathname === "/plugins/sources") result = pluginSkills().sources()
@@ -257,7 +257,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/plugins/sources"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -416,7 +416,8 @@ const server = createServer(async (request, response) => {
           case "/answer": result = await runtime.answer(input); break
           case "/apps/key": result = input.remove === true ? appConnections().removeKey() : await appConnections().saveKey(input.key); break
           case "/apps/check": result = await appConnections().check(); break
-          case "/apps/logos": result = appConnections().logos.get(input.slugs); break
+          case "/apps/logos": result = { ...appConnections().logos.get(input.slugs), names: appConnections().names(input.slugs) }; break
+          case "/apps/rename": result = appConnections().rename(input.id, input.label); break
           case "/apps/connect": result = await appConnections().connect(input.toolkitSlug, input.reconnectId); break
           case "/apps/connect/cancel": result = await appConnections().cancel(input.id); break
           case "/apps/disconnect": result = await appConnections().disconnect(input.id); break
@@ -424,7 +425,8 @@ const server = createServer(async (request, response) => {
             const id = projectId(input.projectId)
             if (input.connectionIds !== undefined) appConnections().setProjectConnections(id, input.connectionIds)
             if (input.pluginKeys !== undefined) pluginSkills().setProjectPlugins(id, input.pluginKeys)
-            result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id) }
+            if (input.defaultApp !== undefined) appConnections().setProjectDefault(id, input.defaultApp, input.defaultConnectionId ?? null)
+            result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id), defaults: appConnections().projectDefaults(id) }
             break
           }
           case "/plugins/sources":
