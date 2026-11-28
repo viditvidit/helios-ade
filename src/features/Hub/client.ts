@@ -163,11 +163,15 @@ export class HubClient implements WorkspaceRunner {
     const project = this.identities.get(this.threadProjects.get(threadId) ?? "")
     const child = this.delegations.views().find(task => task.child.id === threadId)
     const source = project?.sources?.[threadId]
-    const targetId = child?.computerId ?? hostId ?? (recorded || modelId ? "local" : source?.sourceHost ?? project?.hostId) ?? "local"
+    // A chat worktree is pinned to its computer. Its registered source folder still routes the turn.
+    const worktree = child ? undefined : this.chatWorktree(threadId)
+    const targetId = child?.computerId ?? worktree?.computerId ?? hostId ?? (recorded || modelId ? "local" : source?.sourceHost ?? project?.hostId) ?? "local"
     const computers = await this.computers(project?.id ?? "")
     const target = computers.find(computer => computer.id === targetId)
     if (!target) throw new Error("The parent agent’s computer is unavailable.")
     if (child) return { ...target, directory: child.directory, projectFolder: child.directory }
+    if (worktree) return { ...target, directory: worktree.directory, projectDirectory: directory, projectFolder: worktree.checkout,
+      available: target.available && worktree.state === "ready" && (target.folders?.includes(worktree.checkout) ?? false) }
     if (retiredHost) return { ...target, directory: recorded?.executionDirectory ?? target.directory, available: false }
     const previous = recorded?.runtimeHostId === (target.id === "local" ? undefined : target.id) ? recorded : undefined
     const folder = previous?.executionDirectory ?? previous?.projectDirectory ?? (source?.sourceHost === target.id ? source?.sourceDirectory : undefined) ?? target.directory
