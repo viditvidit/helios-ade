@@ -38,6 +38,7 @@
     "lowlight": "^3.3.0",
     "mermaid": "^12.3.0",
     "motion": "^12.43.0",
+    "perfect-freehand": "^1.2.2",
     "radix-ui": "^1.8.1",
     "react": "^19.2",
     "react-dom": "^19.2",
