@@ -250,7 +250,7 @@ export class Delegations {
       parent: { ...parent.request, replacesTurnId: undefined, resumeOf: undefined, id: delegationContinuationId(id), participantId: parent.participantId, computerId: parent.runtimeHostId ?? "local", operation: undefined },
       parentDirectory: parent.executionDirectory ?? realpathSync(parent.request.directory),
       child, projectDirectory, computerId, checkout, projectFolder, directory: previous?.directory ?? checkout, worktree: previous?.worktree ?? Boolean(input.worktree), base: previous?.base, state: "queued",
-      target: { id, threadId: child.id, participantId, computerId, projectFolder, directory: projectDirectory, modelId, reasoningEffort, prompt: input.prompt.trim(), mode, permission },
+      target: { id, threadId: child.id, participantId, computerId, projectFolder, directory: projectDirectory, modelId, reasoningEffort, prompt: input.prompt.trim(), mode, permission, visualReplies: parent.request.visualReplies },
     }
     this.store.db.exec("BEGIN IMMEDIATE")
     try {
