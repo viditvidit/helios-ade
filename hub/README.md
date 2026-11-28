@@ -116,6 +116,10 @@ The coordinator and target save command receipts before dispatch. Stop cancels t
 
 For branch creation, staging, commits, and pushes, use native tools on the target computer. A normal Codex Build turn can use Git in each registered folder on that computer.
 
+## Chat worktrees
+
+Choose **New worktree** in the composer shelf before a chat’s first message, or turn on **Start in a worktree** in project settings. [Chat worktrees](chatWorktrees.ts) creates `helios/chat-<id>` from the selected checkout’s `HEAD` on first send. Uncommitted files stay in the source folder. Local worktrees live in the hub’s `worktrees` folder. Device worktrees live in the device service’s `contributors` folder, created through its operation receipt. The hub saves the chat’s computer, source checkout, worktree path, branch, and base commit. Every turn, queued follow-up, delegation, skill lookup, and device file request in that chat then uses the worktree. Its project access covers only the worktree. Other computers reject the chat with an error. If the hub restarts during local creation, startup checks the folder: a missing folder clears the record and a valid worktree is kept. Anything else needs inspection. Creation is never repeated automatically. Deleting the chat can remove the worktree with plain `git worktree remove`. Git keeps the branch and refuses to remove a worktree with uncommitted or untracked files. Turn removal off to leave the worktree on disk.
+
 ## Delegated chats
 
 When the desktop connects, it sends its window start time. The hub closes settled continuations held by a pause or stopped parent from a previous window session. Children retain their recorded results. Queued messages tied to that response still require explicit resume.
