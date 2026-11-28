@@ -6,7 +6,7 @@ import {
 } from "react"
 import {
   Background, ConnectionMode, Controls, Handle, MarkerType, NodeResizer, Panel, Position, ReactFlow, ReactFlowProvider,
-  SelectionMode, useReactFlow, ViewportPortal,
+  getViewportForBounds, SelectionMode, useReactFlow, ViewportPortal,
   type Connection, type Edge, type EdgeChangeset, type Node, type NodeChangeset, type NodeProps, type Viewport,
 } from "@xyflow/react"
 import {
@@ -14,6 +14,7 @@ import {
   SourceCodeIcon, SquareIcon, StickyNote01Icon, Undo02Icon, ZoomInAreaIcon,
 } from "@hugeicons/core-free-icons"
 import { Markdown } from "@tanstack/markdown/react"
+import { toBlob } from "html-to-image"
 import { getStroke } from "perfect-freehand"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
@@ -32,7 +33,10 @@ import {
   compileBoardToMermaid, scratchpadConnectableKinds, scratchpadHandleSides, scratchpadNodeShapes, scratchpadStickyColors,
   type ScratchpadBoard, type ScratchpadBoardEdge, type ScratchpadBoardNode, type ScratchpadBoardNodeKind,
   type ScratchpadHandleSide, type ScratchpadImage, type ScratchpadNodeShape, type ScratchpadStickyColor,
+  scratchpadSnapshotLimit,
 } from "@/shared/scratchpads"
+
+export type BoardSnapshot = { frameId: string | null; hash: string; size: number }
 
 type BoardNode = Node<{ element: ScratchpadBoardNode }, ScratchpadBoardNodeKind>
 type BoardEdge = Edge
@@ -373,6 +377,12 @@ type CanvasProps = {
   uploadImages?: (files: File[], pasted: boolean) => Promise<ScratchpadImage[]>
   onChange: (board: ScratchpadBoard, addedImages?: ScratchpadImage[]) => void
   onBack?: () => void
+  /** Uploads a rendered PNG; snapshots are only taken when this and `onSnapshots` are set. */
+  uploadSnapshot?: (png: Blob, name: string) => Promise<{ hash: string; size: number }>
+  /** Receives PNGs of the whole board and each frame for exactly `board`. */
+  onSnapshots?: (board: ScratchpadBoard, snapshots: BoardSnapshot[]) => void
+  /** False when the saved snapshots no longer match, so opening the board renders new ones. */
+  snapshotsCurrent?: boolean
 }
 
 const tools: { tool: Tool; label: string; key: string; icon: typeof Cursor01Icon }[] = [
@@ -386,7 +396,27 @@ const tools: { tool: Tool; label: string; key: string; icon: typeof Cursor01Icon
   { tool: "eraser", label: "Eraser", key: "E", icon: Eraser01Icon },
 ]
 
-function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages, onChange, onBack }: CanvasProps) {
+const snapshotDelay = 1500
+const snapshotMaxSide = 1200
+
+/** Renders the flow viewport cropped to `bounds` into a PNG, leaving out selection and connection chrome. */
+async function renderBounds(viewport: HTMLElement, bounds: { x: number; y: number; width: number; height: number }, background: string) {
+  const aspect = Math.max(bounds.width, 1) / Math.max(bounds.height, 1)
+  const width = Math.round(aspect >= 1 ? Math.min(snapshotMaxSide, Math.max(320, bounds.width * 1.1)) : Math.min(snapshotMaxSide, Math.max(320, bounds.height * 1.1)) * aspect)
+  const height = Math.round(width / aspect)
+  const view = getViewportForBounds(bounds, width, height, 0.1, 2, 0.06)
+  return toBlob(viewport, {
+    backgroundColor: background,
+    width,
+    height,
+    pixelRatio: 1,
+    skipFonts: true,
+    filter: node => !(node instanceof HTMLElement && (node.classList.contains("react-flow__handle") || node.classList.contains("react-flow__resize-control"))),
+    style: { width: `${width}px`, height: `${height}px`, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` },
+  })
+}
+
+function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages, onChange, onBack, uploadSnapshot, onSnapshots, snapshotsCurrent }: CanvasProps) {
   const { dark } = usePreferences()
   const flow = useReactFlow<BoardNode, BoardEdge>()
   const [nodes, setNodes] = useState<BoardNode[]>(() => board.nodes.map(toFlowNode))
@@ -403,6 +433,8 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
   const wrapper = useRef<HTMLDivElement>(null)
   const imagePicker = useRef<HTMLInputElement>(null)
   const [initialViewport] = useState(() => readViewport(viewportKey))
+  // Bumped on every change so snapshots render once edits settle; starts at 1 when the saved snapshots are stale.
+  const [changes, setChanges] = useState(snapshotsCurrent === false ? 1 : 0)
   nodesRef.current = nodes
   edgesRef.current = edges
 
@@ -422,6 +454,7 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
       setHistory(current => ({ past: [...current.past, previous].slice(-historyLimit), future: [] }))
     }
     committed.current = next
+    setChanges(count => count + 1)
     onChange(next, addedImages)
   }, [onChange])
 
@@ -434,6 +467,7 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
     setEdges(nextEdges)
     committed.current = target
     setEditingId(undefined)
+    setChanges(count => count + 1)
     onChange(target)
   }, [onChange])
 
@@ -718,6 +752,41 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
   useEffect(() => {
     if (!initialViewport) requestAnimationFrame(() => void flow.fitView({ padding: 0.2, maxZoom: 1 }))
   }, [flow, initialViewport])
+
+  // ---------- Snapshots ----------
+
+  useEffect(() => {
+    if (!changes || !uploadSnapshot || !onSnapshots) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      const target = committed.current
+      const viewport = wrapper.current?.querySelector<HTMLElement>(".react-flow__viewport")
+      if (!viewport || !target.nodes.length || editingId) return
+      const background = getComputedStyle(document.documentElement).getPropertyValue("--background").trim() || getComputedStyle(document.body).backgroundColor
+      const frames = nodesRef.current.filter(node => node.type === "frame").slice(0, scratchpadSnapshotLimit - 1)
+      const targets = [
+        { frameId: null, bounds: flow.getNodesBounds(nodesRef.current) },
+        ...frames.map(frame => ({ frameId: frame.id, bounds: flow.getNodesBounds([frame]) })),
+      ]
+      void (async () => {
+        const snapshots: BoardSnapshot[] = []
+        for (const entry of targets) {
+          if (cancelled || committed.current !== target) return
+          const png = await renderBounds(viewport, entry.bounds, background)
+          if (!png || cancelled || committed.current !== target) return
+          const uploaded = await uploadSnapshot(png, `${entry.frameId ?? "board"}.png`)
+          snapshots.push({ frameId: entry.frameId, hash: uploaded.hash, size: uploaded.size })
+        }
+        if (!cancelled && committed.current === target) onSnapshots(target, snapshots)
+      })().catch(() => {
+        // A failed render leaves the previous snapshots marked stale; agents still read the board as text.
+      })
+    }, snapshotDelay)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [changes, editingId, flow, onSnapshots, uploadSnapshot])
 
   // ---------- Freehand ----------
 

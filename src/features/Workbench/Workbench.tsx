@@ -363,6 +363,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
               if (pad) scratchpads.updatePad(projectId, pad.id, patch)
               else if (draft) scratchpads.updateDraft(projectId, draft.draftId, patch)
             }}
+            onSnapshots={pad && scratchpads ? (board, snapshots) => scratchpads.setSnapshots(projectId, pad.id, board, snapshots) : undefined}
             onSaveDraft={draft && scratchpads ? async () => {
               const saved = await scratchpads.saveDraft(projectId, draft.draftId)
               const nextTab: WorkbenchTab = { id: `scratchpad:${saved.id}`, kind: "scratchpad", scratchpadId: saved.id }
