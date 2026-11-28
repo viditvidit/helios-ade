@@ -47,11 +47,13 @@ function Diagram({ source, dark, fallback }: { source: string; dark: boolean; fa
             return render(escaped)
           })
           if (!active) return
-          const element = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement
-          if (element.localName !== "svg") return
+          // HTML labels contain void tags such as <br>, which are invalid XML. Parse as HTML, then
+          // serialize as XML so the image loads.
+          const element = new DOMParser().parseFromString(svg, "text/html").querySelector("svg")
+          if (!element) return
           const [, , width, height] = element.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number) ?? []
           const alt = element.querySelector("title")?.textContent || "Mermaid diagram"
-          url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }))
+          url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(element)], { type: "image/svg+xml" }))
           setDiagram({ url, width, height, alt })
         } finally {
           container.remove()
