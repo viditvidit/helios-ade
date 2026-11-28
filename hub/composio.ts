@@ -75,9 +75,13 @@ export class Composio {
     try { data = text ? JSON.parse(text) : undefined } catch { /* Keep the raw body for the receipt. */ }
     if (response.ok) return data as T
     const status = response.status
+    const failure = record(data), nested = record(failure.error)
+    // Composio explains rejected requests in its error body; show that instead of a generic message.
+    const detail = [nested.message, failure.message, typeof failure.error === "string" ? failure.error : undefined]
+      .find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim().slice(0, 300)
     throw new ComposioError(status === 401 || status === 403
       ? "Composio rejected the Platform API key. Check the key and its project permissions."
-      : status === 404 ? "Composio could not find this item." : "The integration service rejected the request. Check the account and try again.",
+      : status === 404 ? "Composio could not find this item." : `Composio rejected the request${detail ? `: ${detail}` : ". Check the account and try again."}`,
     `composio_${status}`, method !== "GET" && (status >= 500 || status === 408), { status, body: data })
   }
 
@@ -112,7 +116,8 @@ export class Composio {
   async link(userId: string, toolkit: string) {
     const session = await this.request<{ session_id?: string }>("POST", "/tool_router/session", undefined, {
       // This session only starts sign-in; actions run through tools/execute pinned to the saved account.
-      user_id: userId, toolkits: { enable: [toolkit] }, manage_connections: false })
+      // The API takes objects here, as Composio's SDK sends them. Multi-account lets one user add several accounts for an app.
+      user_id: userId, toolkits: { enable: [toolkit] }, manage_connections: { enable: false }, multi_account: { enable: true } })
     if (!session.session_id) throw new ComposioError("Composio did not start a sign-in session.", "composio_session")
     const link = await this.request<{ connected_account_id?: string; redirect_url?: string }>("POST",
       `/tool_router/session/${encodeURIComponent(session.session_id)}/link`, undefined, { toolkit })

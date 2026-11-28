@@ -75,7 +75,10 @@ const projectId = (value: unknown) => {
 }
 if (skills) {
   runtime.projectSkills = id => skills.skills(id).map(({ name, description }) => ({ name, description }))
-  runtime.pluginContext = run => skills.context(runProject(run), (run.resumeInput ?? run.request).prompt, !run.nativeThreadId)
+  runtime.pluginContext = run => {
+    const project = runProject(run), prompt = (run.resumeInput ?? run.request).prompt
+    return [skills.context(project, prompt, !run.nativeThreadId), apps?.mentionContext(project, prompt)].filter(Boolean).join("\n")
+  }
 }
 const chatWorktrees = new ChatWorktrees(store, runtime, directory)
 const deviceTerminals = new HostTerminals(store)
@@ -226,6 +229,7 @@ const server = createServer(async (request, response) => {
       const id = projectId(url.searchParams.get("projectId"))
       result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id) }
     }
+    else if (request.method === "GET" && url.pathname === "/apps/mentions") result = appConnections().mentionable(projectId(url.searchParams.get("projectId")))
     else if (request.method === "GET" && url.pathname === "/plugins/sources") result = pluginSkills().sources()
     else if (request.method === "GET" && url.pathname === "/usage/limits") result = url.searchParams.get("accounts") === "1"
       ? runtime.usageAccounts() : await runtime.usage(true, url.searchParams.get("accountId") ?? undefined)
