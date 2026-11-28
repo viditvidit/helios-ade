@@ -1,9 +1,9 @@
-import { gitHubReactions, gitHubRefValid, gitHubRepository, type GitHubActivity, type GitHubCommitView, type GitHubFile, type GitHubItemView, type GitHubPage, type GitHubReactionGroup, type GitHubRead, type GitHubRef, type GitHubThread, type GitHubView, type GitHubWrite } from "../src/shared/github.ts"
+import { gitHubReactions, gitHubRefValid, gitHubRepository, type GitHubActivity, type GitHubCommitView, type GitHubFile, type GitHubItemView, type GitHubLabel, type GitHubPage, type GitHubReactionGroup, type GitHubRead, type GitHubRef, type GitHubThread, type GitHubView, type GitHubWrite } from "../src/shared/github.ts"
 import { GitHubError, githubConnection, githubRemotes, type GitHubConnection } from "./githubTransport.ts"
 
 type User = { login?: string }
 type RemoteItem = {
-  node_id?: string; html_url?: string; number: number; title: string; user?: User; state: string; body?: string | null; created_at?: string; labels?: { name: string }[]
+  node_id?: string; html_url?: string; number: number; title: string; user?: User; state: string; body?: string | null; created_at?: string; labels?: ({ name: string; color?: string } | string)[]
   draft?: boolean; merged_at?: string | null; pull_request?: { merged_at?: string | null }
   head?: { ref: string }; base?: { ref: string }; changed_files?: number; additions?: number; deletions?: number; commits?: number
 }
@@ -12,7 +12,11 @@ type RemoteComment = {
   path?: string; line?: number | null; original_line?: number; in_reply_to_id?: number
 }
 type RemoteFile = { filename: string; previous_filename?: string; status: string; additions: number; deletions: number; patch?: string }
-type RemoteCommit = { sha: string; author?: User; commit: { message: string; author?: { name?: string; date?: string } }; files?: RemoteFile[] }
+type RemoteCommit = { sha: string; html_url?: string; author?: User; commit: { message: string; author?: { name?: string; date?: string }; committer?: { date?: string } }; files?: RemoteFile[] }
+type RemoteEvent = {
+  id?: number; event?: string; actor?: User; created_at?: string; label?: { name: string }; requested_reviewer?: User; requested_team?: { name?: string; slug?: string }
+  rename?: { from: string; to: string }
+}
 
 const file = (row: RemoteFile): GitHubFile => ({ path: row.filename, previousPath: row.previous_filename, state: row.status,
   additions: row.additions, deletions: row.deletions, patch: row.patch && row.patch.length <= 120_000 ? row.patch : undefined })
@@ -22,6 +26,42 @@ async function recent<T>(connection: GitHubConnection, path: string) {
   const first = await connection.request<T[]>(`${path}?per_page=100`)
   if (!first.lastPage || first.lastPage <= 1) return first.data
   return connection.get<T[]>(`${path}?per_page=100&page=${first.lastPage}`)
+}
+
+const label = (row: NonNullable<RemoteItem["labels"]>[number]): GitHubLabel =>
+  typeof row === "string" ? { name: row, color: "" } : { name: row.name, color: /^[0-9a-f]{6}$/i.test(row.color ?? "") ? row.color!.toLowerCase() : "" }
+
+const commitEntry = (row: RemoteCommit): GitHubActivity => ({
+  id: `commit-${row.sha}`, kind: "commit", author: row.author?.login ?? row.commit.author?.name ?? "", sha: row.sha, url: row.html_url,
+  body: row.commit.message.split("\n")[0], at: row.commit.committer?.date ?? row.commit.author?.date ?? "",
+})
+
+/** The state changes GitHub shows between comments. Anything else on the timeline is left out. */
+function eventPhrase(row: RemoteEvent): string | undefined {
+  switch (row.event) {
+    case "merged": return "merged this pull request"
+    case "closed": return "closed this"
+    case "reopened": return "reopened this"
+    case "ready_for_review": return "marked this pull request as ready for review"
+    case "convert_to_draft": return "marked this pull request as a draft"
+    case "head_ref_force_pushed": return "force-pushed the branch"
+    case "head_ref_deleted": return "deleted the branch"
+    case "labeled": return row.label ? `added the ${row.label.name} label` : undefined
+    case "unlabeled": return row.label ? `removed the ${row.label.name} label` : undefined
+    case "review_requested": {
+      const who = row.requested_reviewer?.login ?? row.requested_team?.name ?? row.requested_team?.slug
+      return who ? `requested a review from ${who}` : undefined
+    }
+    case "renamed": return row.rename ? `changed the title from “${row.rename.from}” to “${row.rename.to}”` : undefined
+  }
+}
+
+function eventEntries(rows: RemoteEvent[], merged: boolean): GitHubActivity[] {
+  return rows.flatMap((row, index) => {
+    // A merged pull request also lists a close event, which GitHub does not show.
+    const body = merged && row.event === "closed" ? undefined : eventPhrase(row)
+    return body && row.created_at ? [{ id: `event-${row.id ?? index}`, kind: "event" as const, author: row.actor?.login ?? "GitHub", body, at: row.created_at, state: row.event }] : []
+  })
 }
 
 const entry = (row: RemoteComment, kind: GitHubActivity["kind"]): GitHubActivity => ({
@@ -47,6 +87,16 @@ async function reactions(connection: GitHubConnection, ids: string[]) {
   return groups
 }
 
+type CommitStats = { repository: { pullRequest: { commits: { nodes: { commit: { oid: string; additions: number; deletions: number } }[] } } | null } | null }
+
+// The REST commit list has no line counts, so one GraphQL query supplies them for the Commits accordion.
+async function commitStats(connection: GitHubConnection, repo: string, number: number) {
+  const [owner, name] = repo.split("/")
+  const result = await connection.graph<CommitStats>(`query CommitStats($owner: String!, $name: String!, $number: Int!) {
+    repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits(last: 100) { nodes { commit { oid additions deletions } } } } } }`, { owner, name, number })
+  return new Map((result.repository?.pullRequest?.commits.nodes ?? []).map(({ commit }) => [commit.oid, commit]))
+}
+
 async function reviewThreads(connection: GitHubConnection, repo: string, number: number) {
   const [owner, name] = repo.split("/")
   const result = await connection.graph<ReviewThreads>(`query Threads($owner: String!, $name: String!, $number: Int!) {
@@ -65,12 +115,16 @@ async function readItem(connection: GitHubConnection, repo: string, number: numb
   const issue = await connection.get<RemoteItem>(issuePath)
   const isPull = Boolean(issue.pull_request)
   const pullPath = `/repos/${repo}/pulls/${number}`
-  const [pull, comments, reviews, inline, resolution] = await Promise.all([
+  const [pull, comments, reviews, inline, resolution, commits, stats, timeline] = await Promise.all([
     isPull ? connection.get<RemoteItem>(pullPath) : undefined,
     recent<RemoteComment>(connection, `${issuePath}/comments`),
     isPull ? recent<RemoteComment>(connection, `${pullPath}/reviews`) : [],
     isPull ? recent<RemoteComment>(connection, `${pullPath}/comments`) : [],
     isPull ? reviewThreads(connection, repo, number).catch(() => undefined) : undefined,
+    // Commits and state changes make the conversation read like GitHub's. If either list fails, the comments still open.
+    isPull ? recent<RemoteCommit>(connection, `${pullPath}/commits`).catch(() => []) : [],
+    isPull ? commitStats(connection, repo, number).catch(() => undefined) : undefined,
+    recent<RemoteEvent>(connection, `${issuePath}/timeline`).catch(() => []),
   ])
   const source = pull ?? issue
   const visibleReviews = reviews.filter(row => row.state !== "PENDING" && (row.body || row.state !== "COMMENTED"))
@@ -93,11 +147,12 @@ async function readItem(connection: GitHubConnection, repo: string, number: numb
     ...comments.map(row => withReactions(entry(row, "comment"))),
     ...visibleReviews.map(row => withReactions(entry(row, "review"))),
     ...threads.values(), ...orphans,
+    ...commits.map(row => ({ ...commitEntry(row), additions: stats?.get(row.sha)?.additions, deletions: stats?.get(row.sha)?.deletions })), ...eventEntries(timeline, Boolean(pull?.merged_at ?? issue.pull_request?.merged_at)),
   ].sort((a, b) => a.at.localeCompare(b.at))
   return {
     kind: isPull ? "pull" : "issue", repo, number, title: source.title, author: source.user?.login ?? "",
     state: source.merged_at || issue.pull_request?.merged_at ? "merged" : source.state, body: source.body ?? "",
-    createdAt: source.created_at ?? "", labels: (issue.labels ?? []).map(label => label.name), activity,
+    createdAt: source.created_at ?? "", labels: (issue.labels ?? []).map(label), activity,
     url: issue.html_url ?? `https://github.com/${repo}/${isPull ? "pull" : "issues"}/${number}`,
     nodeId: source.node_id, reactions: source.node_id && groups ? groups.get(source.node_id) ?? [] : undefined,
     ...(pull?.head && pull.base && { pull: { headRef: pull.head.ref, baseRef: pull.base.ref, draft: Boolean(pull.draft),
