@@ -8,6 +8,7 @@ import type { z } from "zod"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { accents, generativeUiRoot, generativeUiSchemas as schemas } from "./schemas"
@@ -354,15 +355,14 @@ function FormView({ props }: Props<typeof schemas.form>) {
       return <div key={field.name} className="flex min-w-0 flex-col gap-1">
         <label htmlFor={control} className="text-xs font-medium">{field.label}</label>
         {field.kind === "textarea" ? <Textarea id={control} value={value} required={field.required} placeholder={field.placeholder} onChange={event => change(event.target.value)} />
-          : field.kind === "select" ? <select id={control} value={value} required={field.required} onChange={event => change(event.target.value)}
-            className={cn(focusRing, "h-8 rounded-md border border-input bg-transparent px-2 text-[length:13px]")}>
-            <option value="">{field.placeholder ?? "Choose…"}</option>
-            {(field.options ?? []).map(option => <option key={option} value={option}>{option}</option>)}
-          </select>
-          : <Input id={control} value={value} required={field.required} placeholder={field.placeholder} onChange={event => change(event.target.value)} />}
+          : field.kind === "select" ? <Select value={value} required={field.required} onValueChange={change}>
+            <SelectTrigger id={control} className="w-full"><SelectValue placeholder={field.placeholder ?? "Choose…"} /></SelectTrigger>
+            <SelectContent>{(field.options ?? []).map(option => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent>
+          </Select>
+            : <Input id={control} value={value} required={field.required} placeholder={field.placeholder} onChange={event => change(event.target.value)} />}
       </div>
     })}
-    <div><Button type="submit" size="sm" className={focusRing} disabled={!send}>{props.submitLabel}</Button></div>
+    <div className="flex justify-end"><Button type="submit" size="sm" className={focusRing} disabled={!send}>{props.submitLabel}</Button></div>
   </form>
 }
 
