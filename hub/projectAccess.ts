@@ -31,7 +31,7 @@ export class ProjectAccess {
     const active = this.active(run)
     const project = this.store.db.prepare(`SELECT project_id, EXISTS(
       SELECT 1 FROM delegations WHERE child_id=threads.id AND json_extract(data,'$.worktree')=1
-    ) AS isolated FROM threads WHERE id=?`).get(run.threadId)
+    ) OR EXISTS(SELECT 1 FROM chat_worktrees WHERE thread_id=threads.id) AS isolated FROM threads WHERE id=?`).get(run.threadId)
     if (project?.isolated) return [active]
     const roots = this.store.projectRoots(String(project?.project_id ?? ""))
     return roots.some(root => root.hostId === active.hostId && root.directory === active.directory) ? roots : [...roots, active]

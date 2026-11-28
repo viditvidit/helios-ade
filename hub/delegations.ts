@@ -262,6 +262,8 @@ export class Delegations {
   }
 
   private checkout(threadId: string, computerId: string, folder?: string) {
+    const worktree = this.runtime.chatWorktree(threadId)
+    if (worktree?.state === "ready" && worktree.computerId === computerId) return worktree.directory
     if (computerId === "local") return realpathSync(this.store.threadFolder(threadId, "local", folder))
     const device = this.runtime.devices?.connection(computerId)
     if (device?.status !== "connected") throw new Error("The selected computer is unavailable")
