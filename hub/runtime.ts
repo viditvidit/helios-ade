@@ -833,12 +833,13 @@ export class Runtime {
     if (lock === "uncertain") throw new Error(`A workspace operation in ${directory} has an unknown outcome. Inspect the checkout and review the operation in Settings → Devices.`)
     if (lock === "busy") throw new AdmissionBusyError(`A workspace operation is running in ${directory}. Wait for it to finish.`)
   }
-  workspaceActive(directory: string, readOnly = false, hostId?: string, requestingRunId?: string) {
+  workspaceActive(directory: string, readOnly = false, hostId?: string, requestingRunId?: string, delegationParentId?: string) {
     if (this.projectWorkspaceLock(directory, hostId ?? "local")) return true
     if (this.delegationPreparation(directory, hostId ?? "local")) return true
     const checkout = hostId ? directory : realpathSync(directory)
     return [...this.runs.values()].some(run => activeRun(run.state) && (run.hostId ?? "local") === (hostId ?? "local") &&
       runOverlaps(run, checkout) &&
+      !(delegationParentId && run.state !== "uncertain" && !run.assignmentId && (run.id === delegationParentId || run.parentRunId === delegationParentId)) &&
       // A bridge command may use its own reserved sibling checkout. Other runs and checkout operations still conflict.
       !(run.id === requestingRunId && run.state === "running" && !run.stopRequested && run.request.permission === "workspace-auto" &&
         projectWritesAllowed(run) && run.workspaceRoots?.includes(checkout) &&
@@ -1003,7 +1004,10 @@ export class Runtime {
       if (run.state !== "uncertain") {
         const sameProject = projectScope && run.projectScope?.[0] === projectScope[0] && run.projectScope[1] === projectScope[1]
         const parentAndSideChat = sideChat !== Boolean(run.sideChat) && sideChatRootId === (run.sideChatRootId ?? run.threadId)
-        if (!run.assignmentId && (sameProject || parentAndSideChat)) return false
+        const parent = this.context.delegatedParent(input.threadId)
+        const runParent = this.context.delegatedParent(run.threadId)
+        const relatedDelegation = parent ? run.threadId === parent || runParent === parent : runParent === input.threadId
+        if (!run.assignmentId && (sameProject || parentAndSideChat || relatedDelegation)) return false
         if (input.mode === "plan" && run.request.mode === "plan" && (sideChat || run.sideChat || injectedContext)) return false
       }
       return (run.hostId ?? "local") === (execution?.hostId ?? "local") &&
@@ -1101,7 +1105,7 @@ export class Runtime {
       // The coordinator groups the reply. The device receives a regular prompt for a verified unsent message.
       const request = run.resumeInput ? { ...run.request, ...run.resumeInput, resumeOf: undefined } : run.request
       const input: DeviceRun = { workspaceRoots: run.workspaceRoots, parentRunId: run.parentRunId, continuationOf: run.resumeInput ? undefined : run.turn.continuationOf, coordinatorId: this.store.hubId, projectHostId: run.runtimeHostId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
-        parentThreadId: run.sideChat ? run.sideChatRootId : undefined, sharedProjectId: run.projectScope?.[1],
+        parentThreadId: run.sideChat ? run.sideChatRootId : undefined, sharedProjectId: run.projectScope?.[1] ?? (this.context.delegatedParent(run.threadId) ? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)!.project_id) : undefined),
         attachmentData: request.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")),
         request: { ...request, prompt: request.resumeOf ? resumePrompt : request.prompt, replacesTurnId: undefined, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)

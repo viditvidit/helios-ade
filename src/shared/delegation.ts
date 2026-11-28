@@ -31,6 +31,7 @@ export type DelegationView = {
   worktree: boolean
   base?: string
   state: RunState | "queued" | "preparing"
+  waitReason?: string
   error?: string
   result?: string
   inlineResult?: true
