@@ -8,7 +8,6 @@ export async function git(directory: string, args: string[], env: NodeJS.Process
 }
 export class WorktreePreparationRejected extends Error {}
 
-// Delegated worktrees require a clean checkout. Chat worktrees start from HEAD and leave uncommitted files in place.
 export async function prepareWorkspace(directory: string, root: string, id: string, branch = false, beforeCreate?: () => void, allowDirty = false) {
   let base: string
   try {

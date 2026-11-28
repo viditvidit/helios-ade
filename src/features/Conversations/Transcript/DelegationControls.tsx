@@ -79,6 +79,7 @@ export function DelegationCard({ access, task, open, models, computerName }: {
         <Button size="xs" variant="ghost" className="focus-visible:ring-2 focus-visible:ring-ring" disabled={busy} onClick={() => void act("stop")}>Stop</Button>
       </span>}
     </div>
+    {task.state === "queued" && task.waitReason && <p className="px-3 pb-2 text-xs text-muted-foreground">{task.waitReason}</p>}
     {task.error && <p className="px-3 pb-2 text-xs text-destructive">{task.error}</p>}
     {actionError && <p role="alert" className="px-3 pb-2 text-xs text-destructive">{actionError}</p>}
     {task.continuation === "stopped" && <p className="px-3 pb-2 text-xs text-muted-foreground">Parent response stopped</p>}

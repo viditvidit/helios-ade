@@ -12,7 +12,7 @@ export const delegateTool = {
       modelId: { type: "string", description: "Account-qualified model ID on the target computer; defaults to the current model" },
       reasoningEffort: { type: "string", description: "Pass the requested reasoning effort here using a supported value from the target model." },
       mode: { enum: ["plan", "build"], description: "Use plan for a read-only task on a supported agent" },
-      worktree: { type: "boolean", description: "Use a dedicated Git worktree when requested" },
+      worktree: { type: "boolean", description: "Build tasks default to a worktree from HEAD; set false to share the checkout and its uncommitted files" },
     },
   },
 }

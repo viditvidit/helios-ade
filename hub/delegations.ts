@@ -6,7 +6,6 @@ import { activeRun, delegationHoldsChat, steerPosition, type RunRequest } from "
 import { delegationContinuationId, delegationWait, parentPauseReason, responseTurnRoots, type DelegationAction, type DelegationInput, type DelegationView } from "../src/shared/delegation.ts"
 import { ensureDelegationSchema } from "./delegationSchema.ts"
 import { AdmissionBusyError } from "./queuedRuns.ts"
-import { overlappingDirectories } from "./projectCommandRunner.ts"
 import { prepareWorkspace, WorktreePreparationRejected } from "./gitWorktree.ts"
 import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
@@ -162,13 +161,10 @@ export class Delegations {
   observe(id: string, callerId: string) {
     const task = this.receipt(id)
     if (!task || task.parentRunId !== callerId) throw new Error("Choose a task delegated by this turn")
-    const parent = this.runtime.recordedRun(callerId)!
     if (task.result !== undefined) return this.resultForCaller(task)
     const child = this.runtime.recordedRun(task.target.id)
-    const sameComputer = task.computerId === (parent.hostId ?? "local")
-    const roots = parent.workspaceRoots ?? [task.parentDirectory]
     const canWait = child ? child.state !== "uncertain" : task.state !== "uncertain" && this.runtime.hasRunCapacity &&
-      (!sameComputer || roots.every(root => !overlappingDirectories(root, task.directory)))
+      !this.runtime.workspaceActive(task.directory, false, task.computerId === "local" ? undefined : task.computerId, undefined, task.parentRunId)
     return { ...this.view(task), waitForResult: canWait }
   }
 
@@ -204,7 +200,7 @@ export class Delegations {
       (input.worktree !== undefined && typeof input.worktree !== "boolean")) throw new Error("Enter a task and choose a valid execution target")
     const thread = this.store.db.prepare("SELECT p.id, p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || this.child(input.threadId)) throw new Error("Delegate from a saved parent chat")
-    const values = [input.threadId, input.prompt.trim(), input.computerId, input.modelId, Boolean(input.worktree), callerId]
+    const values = [input.threadId, input.prompt.trim(), input.computerId, input.modelId, input.worktree, callerId]
     if (input.projectFolder !== undefined || input.mode !== undefined || input.reasoningEffort !== undefined) values.push(input.projectFolder, input.mode)
     if (input.reasoningEffort !== undefined) values.push(input.reasoningEffort)
     const digest = JSON.stringify(input.continueTaskId === undefined ? values : { values, continueTaskId: input.continueTaskId })
@@ -249,7 +245,7 @@ export class Delegations {
       parentPosition: { ...steerPosition(parent.turn.parts), steerCount: parent.turn.steers?.length ?? 0 },
       parent: { ...parent.request, replacesTurnId: undefined, resumeOf: undefined, id: delegationContinuationId(id), participantId: parent.participantId, computerId: parent.runtimeHostId ?? "local", operation: undefined },
       parentDirectory: parent.executionDirectory ?? realpathSync(parent.request.directory),
-      child, projectDirectory, computerId, checkout, projectFolder, directory: previous?.directory ?? checkout, worktree: previous?.worktree ?? Boolean(input.worktree), base: previous?.base, state: "queued",
+      child, projectDirectory, computerId, checkout, projectFolder, directory: previous?.directory ?? checkout, worktree: previous?.worktree ?? (input.worktree ?? mode === "build"), base: previous?.base, state: "queued",
       target: { id, threadId: child.id, participantId, computerId, projectFolder, directory: projectDirectory, modelId, reasoningEffort, prompt: input.prompt.trim(), mode, permission, visualReplies: parent.request.visualReplies },
     }
     this.store.db.exec("BEGIN IMMEDIATE")
@@ -285,24 +281,33 @@ export class Delegations {
   private async startChild(task: Delegation) {
     try {
       if (this.checkout(task.parentThreadId, task.computerId, task.projectFolder) !== task.checkout) throw new Error("The target checkout changed")
+      if (!this.runtime.hasRunCapacity) throw new AdmissionBusyError("Three runs are already active or awaiting reconciliation")
       if (task.worktree && task.directory === task.checkout) {
         const host = task.computerId === "local" ? undefined : task.computerId
         this.runtime.requireProjectWorkspaceIdle(task.checkout, task.computerId)
-        if (this.runtime.workspaceActive(task.checkout, false, host)) return
+        const lock = host ? undefined : this.runtime.workspaceLockState(task.checkout)
+        if (lock === "uncertain") throw new Error("This workspace has uncertain work; reconcile it first")
+        if (lock === "busy") throw new AdmissionBusyError("A workspace operation is running; wait for it to finish")
+        if (this.runtime.workspaceActive(task.checkout, false, host, undefined, task.parentRunId)) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
+        task.waitReason = undefined
         task.state = "preparing"
         this.save(task)
         const result = host
           ? await this.runtime.devices!.call<{ workspace: string; base: string }>(host, "/device/workspace",
-            { command: "prepare", id: task.child.id, directory: task.checkout, workerId: task.child.id, worktreeBranch: true })
-          : await prepareWorkspace(task.checkout, join(this.directory, "contributors"), task.child.id, true)
+            { command: "prepare", id: task.child.id, directory: task.checkout, workerId: task.child.id, worktreeBranch: true, allowDirty: true, parentRunId: task.parentRunId })
+          : await prepareWorkspace(task.checkout, join(this.directory, "contributors"), task.child.id, true, undefined, true)
         task.directory = result.workspace
         task.base = result.base
         task.state = "queued"
         this.save(task)
       }
       this.runtime.start(task.target, { parentRunId: task.parentRunId })
+      if (task.waitReason) { task.waitReason = undefined; this.save(task) }
     } catch (error) {
-      if (error instanceof AdmissionBusyError) return
+      if (error instanceof AdmissionBusyError) {
+        if (task.waitReason !== error.message) { task.waitReason = error.message; this.save(task) }
+        return
+      }
       task.error = error instanceof Error ? error.message : String(error)
       if (task.state === "preparing" && !(error instanceof WorktreePreparationRejected)) {
         task.state = "uncertain"

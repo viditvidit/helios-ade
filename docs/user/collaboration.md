@@ -18,6 +18,6 @@ To check whether two checkouts agree, ask the agent to compare them. It can insp
 
 ## Run independent work
 
-A delegated chat uses the selected checkout by default. Helios serializes conflicting writes. Ask the agent to use a separate Git worktree to isolate independent edits. The target checkout must be clean. Helios creates a branch from the target’s current commit and retains the worktree so you can inspect changes and integrate them with Git.
+Build delegations use a separate Git worktree by default. Helios creates a branch from the selected checkout's current commit, leaves uncommitted files in the source checkout, and retains the worktree for inspection and Git integration. Ask the agent to use the shared checkout when the task needs those uncommitted files. The parent and its delegated chats can work concurrently; a queued card explains when a run slot or checkout operation is unavailable.
 
 For older Team assignments, see [how to upgrade a legacy workspace](../operations/hub-and-recovery.md#upgrade-a-legacy-workspace).
