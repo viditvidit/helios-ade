@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import {
   Add01Icon, Clock01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
-  MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon,
+  DashboardSquare01Icon, MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon,
 } from "@hugeicons/core-free-icons"
 import { ChatHoverDetails } from "./ChatHoverDetails"
 import { chatGitQueries } from "./chatGitQueries"
@@ -75,15 +75,20 @@ type SidebarProps = {
   connected: boolean
   browse: () => void
   selectSession: (id: string, project: Project) => void
+  /** Opens a pull request from a chat's preview card in that chat's workbench. */
+  openPullRequest?: (id: string, project: Project, url: string, root: { computerId: string; directory: string }) => void
   temporarySession: () => void
   addSession: () => void
   newProjectSession: (project: Project) => void
   onProjectAction: OnProjectAction
   onChatAction: (id: string, action: ThreadAction, trigger: HTMLElement, project: Project) => void
   openSettings: () => void
+  /** Opens the Apps page, where apps and skills are shared by every agent. */
+  openPlugins?: () => void
+  pluginsOpen?: boolean
 }
 
-export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings }: SidebarProps) {
+export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences, update } = usePreferences()
@@ -156,15 +161,16 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
     const status = sessionStatus(session, chatRunning)
     const togglePin = () => update({ pinnedChats: pinned ? pinnedChats.filter(id => id !== session.id) : [...pinnedChats, session.id] })
     return <ChatHoverDetails key={session.id} project={item} session={entry?.source ?? session} activity={entry?.status} lastChatRun={lastChatRun} chatTerminals={chatTerminals}
+      openPullRequest={openPullRequest && ((url, root) => openPullRequest(entry?.source.id ?? session.id, item, url, root))}
       open={previewChat === session.id} onOpenChange={open => {
         setPreviewChat(current => open ? session.id : current === session.id ? null : current)
       }}>{prIndicator => <li id={`${id}-chat-${session.id}`} className={cn(
         "group/chat relative flex min-w-0 items-center rounded-lg [&+li]:mt-0.5",
         pinBesideStatus && "grid grid-cols-[minmax(0,1fr)_auto_auto] [&>div]:col-span-full [&>div]:row-start-1 [&>div]:grid [&>div]:grid-cols-subgrid",
         "data-current:bg-sidebar-accent data-current:text-sidebar-accent-foreground",
-        "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]))]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
+        "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]),[data-previewing])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
         "hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
-      )} data-slot="sidebar-chat-row" data-current={isCurrent || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
+      )} data-slot="sidebar-chat-row" data-current={isCurrent || undefined} data-previewing={previewChat === session.id || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
       <ThreadMenu archived={archived.has(session.id)} closeable={!temporary && item.tabs.includes(session.id)}
         pin={temporary ? undefined : { pinned, toggle: togglePin }}
         onAction={(action, trigger) => onChatAction(session.id, action, trigger, item)}>
@@ -308,9 +314,13 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
         {connected && currentHost && <Icon icon={ComputerTerminal01Icon} size={14} />}
         <span className="truncate">{connected ? `Execution on ${currentHost}` : "Runner disconnected"}</span>
       </div>}
-      <Button className="h-[34px] w-full min-w-0 justify-start gap-2 rounded-[10px] px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" data-slot="sidebar-settings" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
-        <Icon icon={Settings01Icon} /><span>Settings</span><Kbd className={cn(sidebarShortcut, "opacity-0 group-hover/button:opacity-100 group-focus-visible/button:opacity-100")} aria-hidden="true">{modifier} ,</Kbd>
-      </Button>
+      <div className="flex items-center gap-1">
+        <Button className="h-[34px] min-w-0 flex-1 justify-start gap-2 rounded-[10px] px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" data-slot="sidebar-settings" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
+          <Icon icon={Settings01Icon} /><span>Settings</span><Kbd className={cn(sidebarShortcut, "opacity-0 group-hover/button:opacity-100 group-focus-visible/button:opacity-100")} aria-hidden="true">{modifier} ,</Kbd>
+        </Button>
+        {openPlugins && <IconButton label="Apps and skills" title="Apps and skills" aria-pressed={pluginsOpen} onClick={openPlugins}
+          className="size-[34px] shrink-0 rounded-[10px] text-muted-foreground aria-pressed:bg-sidebar-accent aria-pressed:text-foreground in-data-[density=compact]:size-7"><Icon icon={DashboardSquare01Icon} /></IconButton>}
+      </div>
     </footer>
   </aside>
 }

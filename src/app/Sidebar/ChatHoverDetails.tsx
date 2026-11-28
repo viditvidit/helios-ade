@@ -8,14 +8,15 @@ import type { TerminalTabs } from "@/features/Terminal"
 import type { ActivityStatus } from "./activityGroups"
 import { SessionTime, sideChatParent, type Project, type Session } from "@/features/Sessions"
 import type { GitQuery } from "./useChatGitStatus"
-import { ChatGitRows } from "./ChatGitRows"
+import { ChatGitRows, type OpenPullRequest } from "./ChatGitRows"
 import { chatGitQueries } from "./chatGitQueries"
 import { participantLabel } from "@/shared/runtime"
 import type { WorkspaceRunner } from "@/shared/runner"
 
-export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals, activity, open, onOpenChange, children }: {
+export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals, activity, open, onOpenChange, openPullRequest, children }: {
   chatTerminals: Record<string, TerminalTabs>
   open: boolean; onOpenChange: (open: boolean) => void
+  openPullRequest?: OpenPullRequest
   activity?: ActivityStatus
   children: (indicator?: ReactElement) => ReactElement; project: Project; session: Session; lastChatRun?: WorkspaceRunner["lastChatRun"]
 }) {
@@ -67,7 +68,8 @@ export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals,
   }, [project, session, lastChatRun, chatTerminals, visible, open])
 
   const gitRows = Array.from(queries, ([key, query]) => !open && activity && query.path === indicatorQuery?.path && query.directory === indicatorQuery.directory
-    ? null : <ChatGitRows key={key} query={query} visible={open} />)
+    ? null : <ChatGitRows key={key} query={query} visible={open}
+      openPullRequest={openPullRequest && ((url, root) => { onOpenChange(false); openPullRequest(url, root) })} />)
 
   function containsTarget(target: EventTarget | null) {
     return target instanceof Node && (row.current?.contains(target) || card.current?.contains(target))

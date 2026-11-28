@@ -5,8 +5,8 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 let renderQueue = Promise.resolve()
 
 export function MermaidDiagram({ source, fallback }: { source: string; fallback: ReactNode }) {
-  const { dark } = usePreferences()
-  return <Diagram key={`${dark}:${source}`} source={source} dark={dark} fallback={fallback} />
+  const { dark, preferences } = usePreferences()
+  return <Diagram key={`${dark}:${preferences.colorTheme}:${source}`} source={source} dark={dark} fallback={fallback} />
 }
 
 function Diagram({ source, dark, fallback }: { source: string; dark: boolean; fallback: ReactNode }) {

@@ -1,4 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core"
+import { AppearanceSettings } from "./components/AppearanceSettings"
 import { DesktopNotifications } from "./components/DesktopNotifications"
 import { WorkspaceShortcuts } from "./components/WorkspaceShortcuts"
 import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
@@ -7,8 +8,7 @@ import { TitleBar } from "@/components/TitleBar"
 import { OpenUpdatesContext } from "./OpenUpdates"
 import { settingsSections, type SettingsSection } from "./sections"
 import { useEffect, useRef, useState } from "react"
-import { ArrowLeft01Icon, ComputerIcon, Moon02Icon, Sun01Icon } from "@hugeicons/core-free-icons"
-import { RadioGroup } from "radix-ui"
+import { ArrowLeft01Icon } from "@hugeicons/core-free-icons"
 import type { FormEvent, ReactNode } from "react"
 import { TitlebarBrand } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
@@ -28,11 +28,6 @@ import { SettingRow } from "./components/SettingRow"
 import { UsagePage } from "@/features/Usage"
 
 export type SettingsPanels = Partial<Record<"agent" | "devices" | "connections" | "imports" | "project" | "updates", ReactNode>>
-const themes = [
-  { value: "system", label: "System", icon: ComputerIcon },
-  { value: "light", label: "Light", icon: Sun01Icon },
-  { value: "dark", label: "Dark", icon: Moon02Icon },
-] as const
 
 function PreferenceSelect<T extends string>({ id, value, options, onChange }: {
   id: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange: (value: T) => void
@@ -139,7 +134,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
       <TabsList data-workspace-focus tabIndex={-1} aria-label="Settings sections" className="flex w-full shrink-0 flex-wrap justify-center gap-2 px-4 pt-4 pb-2.5 @max-[440px]:gap-1" variant="navigation">
         {settingsSections.map(({ id, title }, index) => (
           <TabsTrigger className="group-data-[variant=navigation]/tabs-list:data-[state=active]:bg-[color-mix(in_srgb,#4f7bc8_13%,var(--background))] group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#315b99] dark:group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#a2c1f2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            key={id} value={id} aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`}>{title}</TabsTrigger>
+            key={id} value={id} aria-keyshortcuts={index < 9 ? `Meta+${index + 1} Control+${index + 1}` : undefined}>{title}</TabsTrigger>
         ))}
       </TabsList>
       <ScrollEdges label="Settings" viewportClassName={"px-[clamp(16px,5vw,40px)] pt-5 pb-11 [container-type:size]"} viewportSlot="settings-page" bottom={false}>
@@ -171,18 +166,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                   <Switch id="preference-native-threads" checked={prefs.showAgentNativeThreads} onCheckedChange={(showAgentNativeThreads) => update({ showAgentNativeThreads })} />
                 </SettingRow>
               </FieldGroup>}
-              {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-appearance">
-                <h3 id="settings-appearance" className="font-medium">Appearance</h3>
-                <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
-                <SettingRow title="Theme" description="System follows your operating system appearance.">
-                  <RadioGroup.Root className="inline-flex gap-0.5 rounded-lg border bg-muted p-[3px]" aria-label="Theme" orientation="horizontal" value={prefs.theme}
-                    onValueChange={(theme) => update({ theme: theme as typeof prefs.theme })}>
-                    {themes.map(({ value, label, icon }) => <RadioGroup.Item className="grid h-7 w-8 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=checked]:bg-card data-[state=checked]:text-foreground data-[state=checked]:shadow-[0_1px_2px_rgb(0_0_0/.1)]" key={value} value={value} aria-label={label}>
-                      <Icon icon={icon} size={16} />
-                    </RadioGroup.Item>)}
-                  </RadioGroup.Root>
-                </SettingRow>
-              </FieldGroup></section>}
+              {id === "appearance" && <AppearanceSettings />}
               {(id === "agent" || id === "devices" || id === "connections" || id === "imports" || id === "project" || id === "updates") && panels?.[id]}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-terminal">
                 <h3 id="settings-terminal" className="font-medium">Terminal</h3>

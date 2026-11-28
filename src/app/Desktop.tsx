@@ -31,7 +31,7 @@ import { SettingsPage, type SettingsPanels } from "@/features/Settings"
 import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
-import type { Dispatch, SetStateAction } from "react"
+import type { Dispatch, ReactNode, SetStateAction } from "react"
 import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, useComputerWorkingTrees, type EditorId } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
@@ -48,7 +48,8 @@ import {
   addSession, closeSession, copyTurns, deleteSession, editProject, editSession, loadDesktop,
   openSession, projectKey, saveDesktop, setSessionPause, SessionSearch, sideChatParent, uid, workbenchTabs,
 } from "@/features/Sessions"
-import { projectName, type Project, type Session, type ThreadAction, type Turn, type TurnReview } from "@/features/Sessions"
+import { projectName, type FileRoot, type Project, type Session, type ThreadAction, type Turn, type TurnReview } from "@/features/Sessions"
+import { gitHubRefFromUrl } from "@/shared/github"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { activeRun, delegationHoldsChat, isAcpKind } from "@/shared/runtime"
 import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withNativeTitle } from "@/features/Sessions"
@@ -72,12 +73,14 @@ type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promi
 
 const workspaceIcons = { files: File01Icon, contents: Search01Icon, model: ArtificialIntelligence04Icon, computer: ComputerIcon, permissions: Shield01Icon, attention: Alert02Icon }
 
-export function Desktop({ runner, initialState, persistence, projectFolderClient, settingsPanels, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
+export function Desktop({ runner, initialState, persistence, projectFolderClient, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
   settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId: string | undefined, initialProjectId: string | undefined, terminals: SavedTerminalTab[]) => SettingsPanels
+  /** Apps and skills shared by every agent, opened from the sidebar beside Settings. */
+  pluginsPage?: ReactNode
   runtimeRequests?: (thread: Pick<Session, "id" | "title">, hiddenDelegations: readonly DelegationView[]) => RuntimeComposerPanels
   queuedRuns?: readonly import("@/shared/runtime").QueuedRun[]
   readSource?: import("@/shared/imports").ReadSourceChat
@@ -87,6 +90,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const { preferences, update: updatePreferences } = usePreferences()
   const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel, showAgentNativeThreads, browserRemember } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [pluginsOpen, setPluginsOpen] = useState(false)
+  const showingPlugins = pluginsOpen && Boolean(pluginsPage)
   const [settingsProjectId, setSettingsProjectId] = useState<string>()
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general")
   const [selection, setSelection] = useState<{ projectId?: string; computer?: WorkspaceComputer }>()
@@ -483,6 +488,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   const newSession = useCallback(() => {
+    setPluginsOpen(false)
     if (!projectId) return void browse()
     setDesktop(state => {
       const saved = state.newDrafts?.[projectId]
@@ -627,6 +633,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [activeId, browse, chatDialog, closeSettings, connecting, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
 
   function selectSession(id: string, target = project) {
+    setPluginsOpen(false)
     if (target) {
       const chat = target.sessions.find(chat => chat.id === id)
       if (!chat || !chatVisible(chat, showAgentNativeThreads)) return
@@ -638,6 +645,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         openInWorkbench ? openChat(current, id, delegations) : openSession(current, id)))
     }
     setSettingsOpen(false)
+  }
+
+  function openPullRequest(id: string, target: Project, url: string, root: FileRoot) {
+    const ref = gitHubRefFromUrl(url)
+    if (!ref) return
+    selectSession(id, target)
+    setDesktop(state => editProject(state, projectKey(target), current =>
+      editSession(current, id, chat => openWorkbenchTab(chat, { id: uid(), kind: "github", ref, root, threadId: id }))))
+    setWorkbenchVisible(true, id)
   }
 
   function settingsTerminalTabs(): SavedTerminalTab[] {
@@ -1065,8 +1081,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         event.dataTransfer.dropEffect = "none"
       }
     }}>
-      {!settingsOpen && <Titlebar newSession={newSession} project={project} session={session} sidebar={sidebar} sidePane={sidePane}
-        sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} visibleSideChatId={visibleSideChatId} openSideChat={id => selectSession(id)}
+      {!settingsOpen && <Titlebar newSession={newSession} project={project} session={showingPlugins ? undefined : session} sidebar={sidebar} sidePane={!showingPlugins && sidePane}
+        sideChats={showingPlugins ? [] : relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} visibleSideChatId={visibleSideChatId} openSideChat={id => selectSession(id)}
         trees={trees}
         processing={project?.sessions.some(isChatWorking) ?? false}
         loading={connecting || opening || source.loading}
@@ -1087,7 +1103,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                     setSettingsProjectId(projectKey(project))
                   } else setProjectDialog({ action, projectId: projectKey(project), trigger })
                 }}
-                selectSession={selectSession} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) }))} onChatAction={chatAction} openSettings={() => openSettings()} />
+                selectSession={selectSession} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setPluginsOpen(false); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} openSettings={() => openSettings()}
+                pluginsOpen={showingPlugins} openPlugins={pluginsPage ? () => setPluginsOpen(true) : undefined} />
             </ResizablePanel>
             <WorkspaceDivider aria-label="Resize project sidebar" />
           </>}
@@ -1095,7 +1112,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             <div className="flex h-full min-w-0 flex-col">
               <main ref={settingsOpen ? undefined : mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 {!settingsOpen && workspaceAlerts}
-                {settingsOpen ? null : session && projectId && directory
+                {settingsOpen ? null : showingPlugins ? pluginsPage : session && projectId && directory
                   ? <ChatMentionCatalog.Provider value={chatMentionCatalog(sidebarProjects, projectId, selectSession)}><FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
                         <DropdownMenu.Trigger asChild><button type="button" className="inline cursor-pointer rounded-sm px-1 [font:inherit] text-inherit hover:bg-muted focus-visible:bg-muted" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>

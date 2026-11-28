@@ -2,9 +2,11 @@
 
 Project-specific views live in [Projects](Projects), with shared settings rows and headings in [components](components).
 
-[SettingsPage](SettingsPage.tsx) displays app preferences and the panels provided by the [Hub feature](../Hub/README.md). It shares the workspace title bar color, and the project sidebar retains its width when you return to the workspace. Devices, Connections, and Imports mount when Settings opens and keep their results while the user changes tabs. The Appearance control uses icons for System, Light, and Dark.
+[SettingsPage](SettingsPage.tsx) displays app preferences and the panels provided by the [Hub feature](../Hub/README.md). It shares the workspace title bar color, and the project sidebar retains its width when you return to the workspace. Devices, Connections, and Imports mount when Settings opens and keep their results while the user changes tabs.
 
 **General → Sidebar view** selects Project (the default project tree) or Activity (status groups across projects). The preference is stored on this device. In **Devices**, select an icon for **This computer** or expand an SSH device to choose its icon. Computer, laptop, and server icons are saved locally by device ID. Select **Default** to restore the standard icon.
+
+**Appearance** offers nine color themes as live previews: Helios (the default monochrome), Parchment (Cursor-like warm paper), Eggshell (ElevenLabs-like ink on paper), Indigo, Fjord, Ayu, GitHub, Tokyo Night, and Gruvbox. Each theme has light and dark palettes, defined once in [colorThemes](../../shared/colorThemes.ts) and written over the surface tokens in [theme.css](../../styles/theme.css); status, diff, syntax, and chart colors stay shared. Themes change colors only and keep the default corner radius. Customize sets Mode (System, Light, Dark, or Auto), the interface font (Geist or System), and Density. Auto uses light from 7 AM and dark from 7 PM by default on this computer’s clock; **Auto schedule** changes both hours, including schedules that cross midnight. Spotlight also lists **Use _theme_ theme** and **Switch to auto mode** commands. Every palette keeps body and muted text at 4.5:1 or better on its page, sidebar, and settings surfaces.
 
 **General → Show agent-native threads** defaults to off. Enable it to show linked source-only chats in the sidebar, Spotlight, and side-chat menus. Chats with Helios-run turns stay visible.
 
