@@ -25,14 +25,22 @@ import { closeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab } from "@/featu
 import { PlanPane, planTitle } from "@/features/Conversations"
 import { gitHubRefLabel, type GitHubItemStatus, type GitHubRef } from "@/shared/github"
 import { prColor, prIcons } from "./Git/pullRequestStatus"
+import { ScratchpadPane } from "./Scratchpads/ScratchpadPane"
+import { ScratchpadsSection } from "./Scratchpads/ScratchpadsSection"
+import type { ProjectScratchpadsStore } from "./Scratchpads/useProjectScratchpads"
 
 const GitHubPane = lazy(() => import("./GitHub/GitHubPane"))
 
-function tabTitle(tab: WorkbenchTab, chat?: Session) {
+function tabTitle(tab: WorkbenchTab, chat?: Session, scratchpads?: ProjectScratchpadsStore) {
   if (tab.kind === "panel") return tab.id === "changes" ? "Changes" : "Files"
   if (tab.kind === "file") return fileName(tab.path)
   if (tab.kind === "side-chat") return chat?.title ?? "Side chat"
   if (tab.kind === "plan") return planTitle(tab.markdown)
+  if (tab.kind === "scratchpad") {
+    const pad = tab.scratchpadId ? scratchpads?.pads.find(entry => entry.id === tab.scratchpadId) : undefined
+    const draft = tab.draftId ? scratchpads?.drafts.find(entry => entry.draftId === tab.draftId) : undefined
+    return pad?.title || draft?.title.trim() || "Untitled scratchpad"
+  }
   if (tab.kind === "github") return tab.title ?? `${tab.ref.repo ?? "GitHub"} ${gitHubRefLabel(tab.ref)}`
   if (!tab.url) return "New tab"
   try {
@@ -54,7 +62,7 @@ function revealTab(trigger: Element) {
   else if (tab.right > right) strip.scrollLeft += tab.right - right
 }
 
-export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
+export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
   projectId: string
   runner?: WorkspaceRunner
   directory: string
@@ -72,6 +80,9 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   isChatWorking: (chat: Session) => boolean
   renderSideChat: (chat: Session) => ReactNode
   createSideChat?: () => void
+  scratchpads?: ProjectScratchpadsStore
+  onDeleteScratchpad?: (id: string) => Promise<void>
+  onDiscardScratchpadDraft?: (draftId: string) => void
   terminalOpen: boolean
   toggleTerminal: () => void
   onLastTabClose: () => void
@@ -214,13 +225,37 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   useLayoutEffect(() => { setBrowserPages({}) }, [browserScope])
 
   const shortcutClass = "h-auto min-h-[70px] min-w-0 flex-col items-start gap-2 rounded-xl bg-(--settings-surface) px-3 py-2.5 text-start whitespace-normal wrap-anywhere hover:bg-accent focus-visible:bg-accent aria-pressed:bg-accent [&>svg]:text-muted-foreground"
+  function createScratchpad() {
+    const created = scratchpads?.createDraft(projectId)
+    if (!created) return
+    open({ id: `scratchpad-draft:${created.draftId}`, kind: "scratchpad", draftId: created.draftId })
+  }
   const launcher = <>
     <div className="grid auto-rows-max grid-cols-[repeat(auto-fit,minmax(min(100%,88px),1fr))] gap-2" role="group" aria-label="Workspace shortcuts">
       <Button className={shortcutClass} variant="ghost" aria-pressed={terminalOpen} onClick={toggleTerminal}><Icon icon={ComputerTerminal01Icon} />Terminal</Button>
       <Button className={shortcutClass} variant="ghost" onClick={() => open({ kind: "panel", id: "changes" })}><Icon icon={GitPullRequestIcon} />Changes</Button>
       <Button className={shortcutClass} variant="ghost" onClick={() => open({ kind: "panel", id: "files" })}><Icon icon={Folder01Icon} />Files</Button>
       {createSideChat && <Button className={shortcutClass} variant="ghost" onClick={() => createSideChat()}><Icon icon={MessageMultiple01Icon} />Side chat</Button>}
+      {scratchpads && <Button className={shortcutClass} variant="ghost" onClick={createScratchpad}><Icon icon={Note01Icon} />Scratchpad</Button>}
     </div>
+    {scratchpads && <ScratchpadsSection
+      pads={scratchpads.pads}
+      drafts={scratchpads.drafts}
+      loading={scratchpads.loading}
+      loadError={scratchpads.loadError}
+      onCreate={createScratchpad}
+      onOpenPad={id => open({ id: `scratchpad:${id}`, kind: "scratchpad", scratchpadId: id })}
+      onOpenDraft={draftId => open({ id: `scratchpad-draft:${draftId}`, kind: "scratchpad", draftId })}
+      onRenamePad={(id, title) => scratchpads.updatePad(projectId, id, { title })}
+      onDeletePad={async id => {
+        if (onDeleteScratchpad) await onDeleteScratchpad(id)
+        else await scratchpads.deletePad(projectId, id)
+      }}
+      onDiscardDraft={draftId => {
+        if (onDiscardScratchpadDraft) onDiscardScratchpadDraft(draftId)
+        else scratchpads.discardDraft(projectId, draftId)
+      }}
+    />}
     {visibleSideChats.length > 0 && <section aria-label="Side chats">
       <h2 className="mb-1 px-2 text-[length:12px] text-muted-foreground">Side chats</h2>
       <ul>
@@ -250,9 +285,9 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
           const url = tab.kind === "browser" ? browserAddresses[tab.id] ?? (preferences.browserRemember ? tab.url : undefined) : undefined
           const page = tab.kind === "browser" ? browserPages[tab.id] : undefined
           const title = page?.title || (tab.kind === "browser" && tab.id === session.id && !url ? "Preview"
-            : tabTitle(tab.kind === "browser" ? { ...tab, url: url ?? page?.url } : tab, chat))
+            : tabTitle(tab.kind === "browser" ? { ...tab, url: url ?? page?.url } : tab, chat, scratchpads))
           const icon = tab.kind === "panel" ? tab.id === "changes" ? GitPullRequestIcon : Folder01Icon
-            : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" ? Note01Icon
+            : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" || tab.kind === "scratchpad" ? Note01Icon
             : tab.kind === "github" ? "sha" in tab.ref ? GitCommitIcon : tab.pull === false ? CircleDotIcon : prIcons[tab.status ?? "open"]
             : url || page?.url ? Globe02Icon : Add01Icon
           return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted" data-slot="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
@@ -270,7 +305,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
               {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span>
                 : tab.kind === "file" ? <FileTypeIcon path={tab.path} />
                 : page?.favicon ? <img className="shrink-0 object-contain" width={14} height={14} src={page.favicon} alt="" draggable={false} />
-                : <Icon icon={icon} size={14} className={tab.kind === "github" && tab.status ? prColor(tab.status) : undefined} />}
+                : <Icon icon={icon} size={14} className={tab.kind === "github" && tab.status ? prColor(tab.status) : tab.kind === "scratchpad" && tab.scratchpadId ? "text-(--scratchpad-mention)" : undefined} />}
               <span className="truncate group-focus-visible/workbench-tab:underline group-focus-visible/workbench-tab:underline-offset-[3px]">{title}{tab.kind === "file" && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
             </TabsTrigger>}
             {active === tab.id && chat && !runner?.delegations?.views().some(task => task.child.id === chat.id) && <IconButton
@@ -310,11 +345,51 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
       if (active !== tab.id) return null
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
-      return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "github" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
+      return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
         {tab.kind === "browser" && <BrowserPane directory={directory} tabId={tab.id} url={tab.url} launcher={launcher}
           root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
           onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
         {tab.kind === "plan" && <PlanPane markdown={tab.markdown} />}
+        {tab.kind === "scratchpad" && (() => {
+          const pad = tab.scratchpadId ? scratchpads?.pads.find(entry => entry.id === tab.scratchpadId) : undefined
+          const draft = tab.draftId ? scratchpads?.drafts.find(entry => entry.draftId === tab.draftId) : undefined
+          return <ScratchpadPane
+            pad={pad}
+            draft={draft}
+            saveState={pad ? scratchpads?.saveStates[pad.id] : undefined}
+            runner={runner}
+            onChange={patch => {
+              if (!scratchpads) return
+              if (pad) scratchpads.updatePad(projectId, pad.id, patch)
+              else if (draft) scratchpads.updateDraft(projectId, draft.draftId, patch)
+            }}
+            onSaveDraft={draft && scratchpads ? async () => {
+              const saved = await scratchpads.saveDraft(projectId, draft.draftId)
+              const nextTab: WorkbenchTab = { id: `scratchpad:${saved.id}`, kind: "scratchpad", scratchpadId: saved.id }
+              edit(current => {
+                const existingTabs = workbenchTabs(current)
+                return {
+                  workbenchTabs: existingTabs.map(entry => entry.id === tab.id ? nextTab : entry),
+                  activeWorkbenchTab: current.activeWorkbenchTab === tab.id ? nextTab.id : current.activeWorkbenchTab,
+                }
+              })
+            } : undefined}
+            onDiscardDraft={draft && scratchpads ? () => {
+              if (tabs.length === 1) onLastTabClose()
+              close(tab, true)
+              if (onDiscardScratchpadDraft) onDiscardScratchpadDraft(draft.draftId)
+              else scratchpads.discardDraft(projectId, draft.draftId)
+            } : undefined}
+            onRetrySave={pad && scratchpads ? () => scratchpads.retrySave(projectId, pad.id).then(() => {}) : undefined}
+            onDelete={pad && scratchpads ? async () => {
+              if (tabs.length === 1) onLastTabClose()
+              if (onDeleteScratchpad) await onDeleteScratchpad(pad.id)
+              else await scratchpads.deletePad(projectId, pad.id)
+              close(tab, true)
+            } : undefined}
+            onMentionInChat={id => addToChat(`@scratchpad:{${id}}`)}
+          />
+        })()}
         {tab.kind === "github" && (runner?.readGitHub ? <Suspense fallback={<div role="status" aria-label="Opening from GitHub" className="m-auto grid place-items-center p-6"><HeliosMark cubesOnly size={36} decorative loading monochrome /></div>}>
           <GitHubPane tab={tab} projectId={projectId} read={runner.readGitHub} open={ref => openGitHub(tab, ref)} rename={(title, pull, status) => renameGitHub(tab.id, title, pull, status)} addToChat={addToChat} />
         </Suspense> : <p className="p-4 text-sm text-muted-foreground">Connect to the hub to open GitHub items.</p>)}

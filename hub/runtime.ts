@@ -1,4 +1,6 @@
 import { mentionedChatIds } from "../src/shared/chatMentions.ts"
+import { mentionedScratchpadIds } from "../src/shared/scratchpadMentions.ts"
+import type { ScratchpadImage } from "../src/shared/scratchpads.ts"
 import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
 import { responseTurnRoots, type DelegationView } from "../src/shared/delegation.ts"
 import { codexPermissionRequest, cursorPlanRequest, isAcpKind, participantLabel, visualRepliesModes } from "../src/shared/runtime.ts"
@@ -72,6 +74,11 @@ function referencedChats(run: StoredRun) {
   return [...new Set([...(run.chatReferences ?? []), ...steers.flatMap(item => run.steerChatReferences?.[item.id] ?? [])])]
 }
 
+function referencedScratchpads(run: StoredRun) {
+  const steers = (run.turn.steers ?? []).filter(item => item.state === "accepted")
+  return [...new Set([...(run.scratchpadReferences ?? []), ...steers.flatMap(item => run.steerScratchpadReferences?.[item.id] ?? [])])]
+}
+
 const resumePrompt = "Continue the interrupted response from where you left off."
 
 function providerPrompt(run: StoredRun) {
@@ -92,6 +99,7 @@ export class Runtime {
   /** Plugin skills shared by every agent, supplied by the coordinating hub. */
   projectSkills: (projectId: string) => import("../src/shared/runner.ts").Skill[] = () => []
   pluginContext: (run: StoredRun) => string = () => ""
+  scratchpadContext: (projectId: string, prompt: string, imagesAllowed: boolean) => { text: string; images: ScratchpadImage[] } = () => ({ text: "", images: [] })
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
   chatWorktree: (threadId: string) => ChatWorktreeView | undefined = () => undefined
@@ -241,7 +249,7 @@ export class Runtime {
   }
   readContext(caller: string | StoredRun, args: unknown) {
     const run = typeof caller === "string" ? this.contextCaller(caller) : caller
-    return this.context.read(run.threadId, args, referencedChats(run))
+    return this.context.read(run.threadId, args, referencedChats(run), referencedScratchpads(run))
   }
   private runDigest(request: RunRequest) {
     return createHash("sha256").update(JSON.stringify(request)).digest("hex")
@@ -284,7 +292,7 @@ export class Runtime {
       })) : [])
   }
 
-  view(after = 0): RuntimeView { return { worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0): RuntimeView { return { worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
@@ -900,9 +908,9 @@ export class Runtime {
     return this.start(input, { allowFolderSwitch: true, userReferences })
   }
 
-  start(input: RunRequest, { injectedContext, deviceChat, parentRunId, allowFolderSwitch, continuationOf, userReferences }: {
+  start(input: RunRequest, { injectedContext, deviceChat, parentRunId, allowFolderSwitch, continuationOf, userReferences, scratchpadImages }: {
     injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean; projectHostId?: string; projectScope?: StoredRun["projectScope"]; directory?: string; workspaceRoots?: string[] }
-    parentRunId?: string; allowFolderSwitch?: boolean; continuationOf?: string; userReferences?: string[]
+    parentRunId?: string; allowFolderSwitch?: boolean; continuationOf?: string; userReferences?: string[]; scratchpadImages?: ScratchpadImage[]
   } = {}) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || typeof input.directory !== "string") throw new Error("Invalid run request")
     validateTurnSettings(input)
@@ -1063,7 +1071,11 @@ export class Runtime {
     const previousMember = previousRuns[0]
     const origin = continuationOf && this.runs.get(continuationOf)
     const references = origin && origin.threadId === input.threadId ? referencedChats(origin) : userReferences
-    const run: StoredRun = { chatReferences: references?.length ? references : undefined, workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, resumeInput, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+    const padRefs = [...new Set([
+      ...(origin && origin.threadId === input.threadId ? referencedScratchpads(origin) : []),
+      ...mentionedScratchpadIds((resumeInput ?? input).prompt),
+    ])]
+    const run: StoredRun = { chatReferences: references?.length ? references : undefined, scratchpadReferences: padRefs.length ? padRefs : undefined, scratchpadImages: scratchpadImages?.length ? scratchpadImages : undefined, workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, resumeInput, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(!input.replacesTurnId && previousMember && (previousMember.accountId !== accountId || previousMember.hostId !== execution?.hostId || !codex && previousMember.participantId !== member.id) ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
@@ -1098,6 +1110,14 @@ export class Runtime {
     }
     const plugins = this.pluginContext(run)
     if (plugins) run.context.text += `\n${plugins}`
+    if (run.injectedContext === undefined && !run.request.operation) {
+      const projectId = run.projectScope?.[1] ?? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")
+      const targetAccount = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(account => account.id === run.accountId)
+      const imagesAllowed = targetAccount ? (!isAcp(targetAccount) || targetAccount.capabilities?.images !== false) : false
+      const padContext = projectId ? this.scratchpadContext(projectId, (run.resumeInput ?? run.request).prompt, imagesAllowed) : { text: "", images: [] }
+      if (padContext.text) run.context.text += `\n\n${padContext.text}`
+      if (padContext.images.length) run.scratchpadImages = padContext.images
+    }
     if (run.state !== "starting") return
     run.contextStatus = "ready"; this.persist(run)
     if (run.runtimeHostId) {
@@ -1107,6 +1127,8 @@ export class Runtime {
       const input: DeviceRun = { workspaceRoots: run.workspaceRoots, parentRunId: run.parentRunId, continuationOf: run.resumeInput ? undefined : run.turn.continuationOf, coordinatorId: this.store.hubId, projectHostId: run.runtimeHostId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
         parentThreadId: run.sideChat ? run.sideChatRootId : undefined, sharedProjectId: run.projectScope?.[1] ?? (this.context.delegatedParent(run.threadId) ? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)!.project_id) : undefined),
         attachmentData: request.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")),
+        scratchpadAttachments: run.scratchpadImages,
+        scratchpadAttachmentData: run.scratchpadImages?.map(file => readChatAttachment(this.store, file).toString("base64")),
         request: { ...request, prompt: request.resumeOf ? resumePrompt : request.prompt, replacesTurnId: undefined, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)
       const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/runs", input)
@@ -1121,7 +1143,10 @@ export class Runtime {
   private async launchCodex(run: StoredRun, member: Participant, importedNativeId?: string) {
     const context = run.context!
     const input = run.resumeInput ?? run.request
-    const attachments = attachmentInputs(this.store, input.attachments, "codex")
+    const attachments = [
+      ...attachmentInputs(this.store, input.attachments, "codex"),
+      ...attachmentInputs(this.store, run.scratchpadImages, "codex"),
+    ]
     const rpc = await this.process(run.accountId)
     const directory = run.executionDirectory ?? run.request.directory
     if (!codexAtLeast(rpc.version, MIN_CODEX_TURN_VERSION)) throw new Error("This Codex app-server cannot enforce the selected workspace and permissions")
@@ -1239,9 +1264,13 @@ export class Runtime {
           (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
       if (nativeCommand && input.attachments?.length) throw new Error("Send attachments in a regular message")
       const attachments = attachmentInputs(this.store, input.attachments, "acp", agent.capabilities.images === true)
+      const padImages = !nativeCommand && agent.capabilities.images === true
+        ? attachmentInputs(this.store, run.scratchpadImages, "acp", true) : []
+      const omittedPadImages = !nativeCommand && !agent.capabilities.images && run.scratchpadImages?.length
+        ? `[Note: ${run.scratchpadImages.length} scratchpad image(s) omitted because this agent does not accept image inputs.]` : ""
       const media = nativeCommand ? [] : await acpAttachments(input.prompt, cwd, agent.capabilities, account.providerKind === "antigravity", run.projectHostId ?? "local")
       const prompt = nativeCommand ? [{ type: "text", text: input.prompt }] : [
-        { type: "text", text: [run.context!.text, uiContext(run.request.visualReplies, freshSession)].filter(Boolean).join("\n\n") }, { type: "text", text: providerPrompt(run) }, ...attachments, ...media,
+        { type: "text", text: [run.context!.text, omittedPadImages, uiContext(run.request.visualReplies, freshSession)].filter(Boolean).join("\n\n") }, { type: "text", text: providerPrompt(run) }, ...attachments, ...padImages, ...media,
       ]
       if (!captureRoots.some(overlapping)) {
         const snapshots = await Promise.all(captureRoots.map(root => captureAcpTurnStart(root)))
@@ -1578,7 +1607,7 @@ export class Runtime {
     if (approval.method === codexPermissionRequest && input.decision === "cancel") return this.stop(run.threadId, run.id)
     return this.view()
   }
-  async steer(input: SteerRequest, consumeQueued?: () => void) {
+  async steer(input: SteerRequest, consumeQueued?: () => void, steerContext?: string) {
     if (!input || ![input.id, input.runId].every(id => typeof id === "string" && /^[\w-]{1,120}$/.test(id)) ||
       typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000 || /^\s*\//.test(input.prompt)) throw new Error("Enter a live follow-up without a slash command")
     const run = this.runs.get(input.runId)
@@ -1598,29 +1627,41 @@ export class Runtime {
     if (!run.runtimeHostId && !providerSteer && (!agent?.capabilities.steer || this.stoppingAcp.has(run.id))) throw new Error("This turn is not accepting live follow-ups")
     const steer: RunSteer = { id: input.id, prompt: input.prompt, state: "sending", position: steerPosition(run.turn.parts) }
     const references = mentionedChatIds(input.prompt)
-    if (consumeQueued || !run.runtimeHostId || references.length) {
+    const padRefs = mentionedScratchpadIds(input.prompt)
+    if (consumeQueued || !run.runtimeHostId || references.length || padRefs.length) {
       const previousReferences = run.steerChatReferences
+      const previousPadReferences = run.steerScratchpadReferences
       if (references.length) run.steerChatReferences = { ...previousReferences, [input.id]: references }
+      if (padRefs.length) run.steerScratchpadReferences = { ...previousPadReferences, [input.id]: padRefs }
       const previous = run.turn.steers
       run.turn.steers = [...(previous ?? []), steer]
       try { this.persist(run, undefined, undefined, consumeQueued) }
-      catch (error) { run.turn.steers = previous; run.steerChatReferences = previousReferences; throw error }
+      catch (error) { run.turn.steers = previous; run.steerChatReferences = previousReferences; run.steerScratchpadReferences = previousPadReferences; throw error }
     }
+    const resolvedPadContext = steerContext ?? (() => {
+      if (!padRefs.length) return ""
+      const projectId = run.projectScope?.[1] ?? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")
+      return projectId ? this.scratchpadContext(projectId, input.prompt, false).text : ""
+    })()
     if (run.runtimeHostId) {
       try {
-        const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/control", { id: run.id, action: "steer", steer: input })
+        const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/control", { id: run.id, action: "steer", steer: input, steerContext: resolvedPadContext || undefined })
         if (consumeQueued && !result.runs?.some(remote => remote.id === run.id && remote.turn.steers?.some(item => item.id === steer.id))) {
           throw new Error("The computer did not confirm the live follow-up.")
         }
         this.acceptDevice(run.runtimeHostId, result)
       } catch (error) {
         const pending = run.turn.steers?.find(item => item.id === steer.id)
-        if ((consumeQueued || references.length) && pending?.state === "sending") { pending.state = "uncertain"; this.persist(run) }
+        if ((consumeQueued || references.length || padRefs.length) && pending?.state === "sending") { pending.state = "uncertain"; this.persist(run) }
         throw error
       }
       return this.view()
     }
-    const prompt = "User follow-up during the current turn. Continue the original request with this guidance unless the user changes the task.\n\n" + agentProjectPrompt(steer.prompt)
+    const prompt = [
+      "User follow-up during the current turn. Continue the original request with this guidance unless the user changes the task.",
+      agentProjectPrompt(steer.prompt),
+      resolvedPadContext,
+    ].filter(Boolean).join("\n\n")
     void (providerSteer ? providerSteer(run, { ...input, prompt }) : agent!.steer(prompt)).then(
       () => { steer.state = "accepted"; this.persist(run) },
       () => { steer.state = "uncertain"; this.persist(run) },

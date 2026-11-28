@@ -39,7 +39,7 @@ The orchestration store separates thread metadata, turns, messages, activity, na
 
 On first connection, the hub imports device conversations by identity. Existing hub threads take precedence. Project names and folder registrations are saved together in the workspace snapshot. Each project keeps a stable ID and a host-qualified registration path for compatibility with saved runs. Removing a project hides its registration while preserving its folders and chats. When the first connection imports local data, the desktop keeps a recovery copy under `helios.workspace.pre-hub`. It keeps drafts and layouts locally. Later connections use the hub snapshot. Offline edits after the first import stay local. A stale shared save fails and preserves the recovery copy. Reload the current snapshot before making further shared edits.
 
-Projects can share folders. Active projects have distinct folder sets, including checkouts created by device setup or linked to a device. On upgrade the hub copies existing project records with their IDs and verifies foreign-key references before committing the schema change. Use project IDs to address each project's chats and settings.
+Projects can share folders. Active projects have distinct folder sets, including checkouts created by device setup or linked to a device. On upgrade the hub copies existing project records with their IDs and verifies foreign-key references before committing the schema change. Use project IDs to address each project's chats, scratchpads, and settings. [Scratchpads](scratchpads.ts) are strictly per-project (`project_id REFERENCES projects(id) ON DELETE CASCADE`), use optimistic revision checks (HTTP 409 on stale updates), remain read-only for agents, and inject the latest saved Markdown, compiled Mermaid flowcharts, and images when referenced with `@scratchpad:{id}` or paginated via `helios_context_read` (`scratchpadId`, `offset`), including on paired device runs.
 
 ## Accounts and source chats
 
@@ -173,6 +173,7 @@ Explicit preview sharing is configured separately. The coordinator owns session-
 | --- | --- |
 | [`server.ts`](server.ts) | Loopback HTTP entrypoint, request routing, and setup. |
 | [`store.ts`](store.ts) | SQLite state, ownership lock, and artifacts. |
+| [`scratchpads.ts`](scratchpads.ts) | Per-project Markdown notes, compiled Mermaid diagrams, and image attachments. |
 | [`runtime.ts`](runtime.ts), [`delegations.ts`](delegations.ts) | Managed runs, native bindings, and delegated chats. |
 | [`imports.ts`](imports.ts), [`remoteImports.ts`](remoteImports.ts) | Source chat discovery and access. |
 | [`hosts.ts`](hosts.ts), [`devices.ts`](devices.ts) | SSH connections, device packaging, and device access. |

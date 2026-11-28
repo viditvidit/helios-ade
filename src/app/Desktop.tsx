@@ -6,7 +6,7 @@ import { closeShell, useTerminalTabs, type SavedTerminalTab } from "@/features/T
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { Alert02Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon } from "@hugeicons/core-free-icons"
 import { useDefaultLayout } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
@@ -32,7 +32,7 @@ import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
-import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, useComputerWorkingTrees, type EditorId } from "@/features/Workbench"
+import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, useComputerWorkingTrees, useProjectScratchpads, type EditorId } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
 import { ComputerSelector } from "./ComputerSelector"
@@ -43,12 +43,12 @@ import type { ChatOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/share
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
 import { Workspace } from "./Workspace"
-import { chatMentionCatalog, ChatMentionCatalog, FindReferencedThread, type RuntimeComposerPanels } from "@/features/Conversations"
+import { chatMentionCatalog, ChatMentionCatalog, FindReferencedThread, FlushScratchpads, ScratchpadMentionCatalog, type RuntimeComposerPanels } from "@/features/Conversations"
 import {
-  addSession, closeSession, copyTurns, deleteSession, editProject, editSession, loadDesktop,
+  addSession, closeSession, closeWorkbenchTab, copyTurns, deleteSession, editProject, editSession, loadDesktop,
   openSession, projectKey, saveDesktop, setSessionPause, SessionSearch, sideChatParent, uid, workbenchTabs,
 } from "@/features/Sessions"
-import { projectName, type FileRoot, type Project, type Session, type ThreadAction, type Turn, type TurnReview } from "@/features/Sessions"
+import { projectName, type FileRoot, type Project, type Session, type ThreadAction, type Turn, type TurnReview, type WorkbenchTab } from "@/features/Sessions"
 import { gitHubRefFromUrl } from "@/shared/github"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { activeRun, delegationHoldsChat, isAcpKind } from "@/shared/runtime"
@@ -248,6 +248,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const nativeOverlay = isTauri() && mac
   const pendingInput = pendingChatInput(sidebarProjects, pendingApprovals, preferences.archivedChats)
   useDesktopActivity(sidebarProjects, pendingInput, preferences, workingChats, connecting, mac)
+  const scratchpads = useProjectScratchpads(projectId, runner)
   const { chats: chatTerminals, edit: editTerminalTabs, forget: forgetTerminals, reveal: revealTerminal } = useTerminalTabs(activeId, setStorageError)
   const terminalTabs = activeId ? chatTerminals[activeId] : undefined
   const terminal = Boolean(terminalTabs?.visible)
@@ -398,6 +399,49 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     requestAnimationFrame(() => mainRef.current?.querySelector<HTMLButtonElement>('[data-slot="workbench"] [role="tab"][data-state="active"]')?.focus({ preventScroll: true }))
     return true
   }, [activeId, chatDialog, connecting, editCurrent, opening, searchOpen, settingsOpen, setWorkbenchVisible])
+
+  const openNewScratchpad = useCallback(() => {
+    if (!activeId || !projectId || connecting || settingsOpen || searchOpen || chatDialog || opening) return false
+    const created = scratchpads.createDraft(projectId)
+    if (!created) return false
+    editCurrent(current => openWorkbenchTab(current, { id: `scratchpad-draft:${created.draftId}`, kind: "scratchpad", draftId: created.draftId }))
+    setWorkbenchVisible(true)
+    requestAnimationFrame(() => mainRef.current?.querySelector<HTMLButtonElement>('[data-slot="workbench"] [role="tab"][data-state="active"]')?.focus({ preventScroll: true }))
+    return true
+  }, [activeId, projectId, connecting, settingsOpen, searchOpen, chatDialog, opening, scratchpads, editCurrent, setWorkbenchVisible])
+
+  const openScratchpadTab = useCallback((scratchpadId: string) => {
+    if (!activeId) return
+    editCurrent(current => openWorkbenchTab(current, { id: `scratchpad:${scratchpadId}`, kind: "scratchpad", scratchpadId }))
+    setWorkbenchVisible(true)
+  }, [activeId, editCurrent, setWorkbenchVisible])
+
+  const scratchpadCatalog = useMemo(() => new Map(
+    scratchpads.pads.map(pad => [pad.id, { id: pad.id, title: pad.title, updatedAt: pad.updatedAt, open: () => openScratchpadTab(pad.id) }]),
+  ), [scratchpads.pads, openScratchpadTab])
+
+  const removeScratchpadTabs = useCallback((targetProjectId: string, match: (tab: WorkbenchTab) => boolean) => {
+    setDesktop(state => {
+      let next = editProject(state, targetProjectId, current => ({
+        ...current,
+        sessions: current.sessions.map(item => {
+          const targets = workbenchTabs(item).filter(match)
+          return targets.length ? targets.reduce((acc, tab) => closeWorkbenchTab(acc, tab.id), item) : item
+        }),
+      }))
+      const projectDraft = next.newDrafts?.[targetProjectId]
+      if (projectDraft) {
+        const targets = workbenchTabs(projectDraft).filter(match)
+        if (targets.length) {
+          next = {
+            ...next,
+            newDrafts: { ...next.newDrafts, [targetProjectId]: targets.reduce((acc, tab) => closeWorkbenchTab(acc, tab.id), projectDraft) },
+          }
+        }
+      }
+      return next
+    })
+  }, [])
 
   const toggleTerminal = useCallback(() => {
     if (!activeId) return
@@ -942,6 +986,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const computerId = executionComputer?.id ?? (modelId ? accountDevice(modelId.split("/")[0])?.hostId ?? "local" : session.importInfo?.sourceHost === "local" ? "local" : undefined)
       const projectFolder = executionComputer?.projectFolder ?? (binding ? session.importInfo?.sourceDirectory : undefined)
       const references = requestedMode || operation ? [] : mentionedChatIds(prompt)
+      await scratchpads.flushForPrompt(ownerId, prompt)
       await runner.run({ worktree: worktree && runner.chatWorktree?.(id)?.state !== "ready", mentionedChatIds: references.length ? references : undefined, directory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, replacesTurnId, resumeOf, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if ((replacesTurnId || resumeOf) && !admitted) throw error
@@ -1019,6 +1064,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (id === "chat") newSession()
     else if (id === "temporary") startTemporaryChat()
     else if (id === "browser") openWorkbenchBrowser()
+    else if (id === "scratchpad") openNewScratchpad()
     else if (id === "terminal") toggleTerminal()
     else if (id === "workbench") toggleWorkbench()
     else if (id === "sidebar") updatePreferences({ sidebarVisible: !sidebar })
@@ -1034,6 +1080,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     ...projectId ? [{ id: "temporary", label: "New temporary chat", icon: <Icon icon={Clock01Icon} />, shortcut: chordLabel("mod+shift+n"), keywords: ["temporary", "expiring"], pinned: true, run: () => runSpotlight("temporary") }] : [],
     ...inChat ? [
       { id: "browser", label: "Open browser tab", icon: <Icon icon={GlobalIcon} />, shortcut: chordLabel("mod+t"), keywords: ["web", "preview", "url"], pinned: true, run: () => runSpotlight("browser") },
+      { id: "scratchpad", label: "New scratchpad", icon: <Icon icon={Note01Icon} />, keywords: ["note", "markdown", "diagram", "mermaid", "scratchpad"], run: () => runSpotlight("scratchpad") },
       { id: "terminal", label: "Toggle terminal", icon: <Icon icon={ComputerTerminal01Icon} />, shortcut: mac ? chordLabel("mod+j") : "Ctrl+`", keywords: ["shell"], run: () => runSpotlight("terminal") },
       { id: "workbench", label: "Toggle right sidebar", icon: <Icon icon={LayoutRightIcon} />, shortcut: chordLabel("mod+alt+b"), keywords: ["workbench", "panel"], run: () => runSpotlight("workbench") },
     ] : [],
@@ -1113,7 +1160,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
               <main ref={settingsOpen ? undefined : mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 {!settingsOpen && workspaceAlerts}
                 {settingsOpen ? null : showingPlugins ? pluginsPage : session && projectId && directory
-                  ? <ChatMentionCatalog.Provider value={chatMentionCatalog(sidebarProjects, projectId, selectSession)}><FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
+                  ? <ChatMentionCatalog.Provider value={chatMentionCatalog(sidebarProjects, projectId, selectSession)}><ScratchpadMentionCatalog.Provider value={() => scratchpadCatalog}><FlushScratchpads.Provider value={prompt => scratchpads.flushForPrompt(projectId, prompt)}><FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
                         <DropdownMenu.Trigger asChild><button type="button" className="inline cursor-pointer rounded-sm px-1 [font:inherit] text-inherit hover:bg-muted focus-visible:bg-muted" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>
                         <DropdownMenu.Portal><WorkspaceMenu align="center" sideOffset={5}>
@@ -1136,6 +1183,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       reviewChat={reviewChat} reviewTrees={reviewChat ? paneTrees : undefined}
                       sideChats={relatedChats} sideChatAction={(id, action, trigger) => chatAction(id, action, trigger, chatProject)} isChatWorking={isChatWorking}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
+                      scratchpads={scratchpads}
+                      onDeleteScratchpad={async id => {
+                        await scratchpads.deletePad(projectId, id)
+                        removeScratchpadTabs(projectId, tab => tab.kind === "scratchpad" && tab.scratchpadId === id)
+                      }}
+                      onDiscardScratchpadDraft={draftId => {
+                        scratchpads.discardDraft(projectId, draftId)
+                        removeScratchpadTabs(projectId, tab => tab.kind === "scratchpad" && tab.draftId === draftId)
+                      }}
                       renderSideChat={chat => <SideChatPane key={chat.id} session={chat} directory={directory} source={paneSource} runner={runner} computer={paneComputer}
                         access={paneRoute.access} workingTrees={paneTrees} delegation={paneDelegation} routeControls={paneControls} openDelegation={selectSession}
                         targetPending={!paneComputer?.available} targetError={paneRoute.error} retryTarget={paneRoute.error ? paneRoute.retry : undefined}
@@ -1157,7 +1213,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                         stop(session)
                       }}
                       showChanges={showChanges}
-                      closeTerminal={toggleTerminal} /></FindReferencedThread.Provider></ChatMentionCatalog.Provider>
+                      closeTerminal={toggleTerminal} /></FindReferencedThread.Provider></FlushScratchpads.Provider></ScratchpadMentionCatalog.Provider></ChatMentionCatalog.Provider>
                   : <SessionRouteFrame>
                       <SessionPanelFrame>
                         <div className="flex flex-1 flex-col items-center px-5 py-8">
