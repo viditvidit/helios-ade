@@ -13,7 +13,7 @@ The working directory recorded for a turn. A normal Codex Build turn can also us
 The shared conversation in a Helios project. It can contain turns from several participants and linked history.
 
 **Participant**
-An agent’s binding to a native session in a shared chat. Codex reuses the same binding across folders, models, and reasoning levels on the same account and computer. Each run records where it worked. Following the active agent opens that checkout, including an isolated worker worktree.
+An agent’s binding to a native session in a shared chat. Codex reuses the same binding across folders, models, and reasoning levels on the same account and computer. Each run records where it worked. Following the active agent opens that checkout, including a chat worktree or an isolated worker worktree.
 
 **Native session**
 The provider-owned conversation bound to a participant. Its identity belongs to the original provider account.

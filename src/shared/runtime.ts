@@ -49,7 +49,9 @@ export type RunView = { projectDirectory?: string; modelId?: string; branch?: st
 export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; providerKind?: ProviderKind; options?: { id: string; label: string }[]; questions?: { id: string; question: string; isSecret?: boolean; multiple?: boolean; allowsOther?: boolean; options?: { id?: string; label: string; description?: string }[] | null }[] }
 export type QueuedRun = { id: string; threadId: string; prompt: string; state: "waiting" | "ready" | "held"; reason?: string; steerRunId?: string }
 export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { id: string; action: "edit"; prompt: string } | { id: string; action: "steer"; runId: string }
-export type RuntimeView = { runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[] }
+/** A chat's own Git worktree, created from `checkout` on its first send. */
+export type ChatWorktreeView = { threadId: string; computerId: string; checkout: string; directory: string; branch: string; base: string; state: "preparing" | "ready" | "uncertain"; error?: string }
+export type RuntimeView = { runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[]; worktrees?: ChatWorktreeView[] }
 export type AgentLogin = { verificationUrl?: string; userCode?: string; needsCode?: boolean; loopback?: boolean }
 export type LoginStatus = { state: "pending" | "connected" | "ended" }
 

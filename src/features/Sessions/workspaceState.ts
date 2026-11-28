@@ -47,6 +47,8 @@ export type WorkbenchTab =
 
 export type Session = {
   temporary?: boolean
+  /** The new chat's Local or New worktree choice. Unset follows the project default. */
+  worktree?: boolean
   /** Set when the user renames the chat; agent titles no longer replace it. */
   titleRenamed?: true
   participantId?: string
