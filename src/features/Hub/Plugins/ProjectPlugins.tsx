@@ -50,7 +50,7 @@ export function ProjectPlugins({ client, projectId }: { client: HubClient; proje
         {apps.map(([slug, accounts]) => {
           const on = accounts.filter(account => enabled?.connectionIds.includes(account.id))
           // The project's choice, or the first account turned on, matching how the hub picks the default.
-          const chosen = on.find(account => account.id === enabled?.defaults[slug]) ?? on[0]
+          const chosen = on.find(account => account.id === enabled?.defaults?.[slug]) ?? on[0]
           return <li key={slug} className="px-4 py-3">
             <div className="flex items-center gap-3">
               <AppLogo slug={slug} name={accounts[0].name} className="size-9 p-1.5" />

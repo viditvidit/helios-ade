@@ -62,5 +62,5 @@ export type PluginSourceView = {
   plugins: (PluginView & { key: string })[]
 }
 
-/** `defaults` maps an app slug to the project's default connection for it. */
-export type ProjectPlugins = { connectionIds: string[]; pluginKeys: string[]; defaults: Record<string, string> }
+/** `defaults` maps an app slug to the project's default connection for it. Hubs started before defaults existed omit it. */
+export type ProjectPlugins = { connectionIds: string[]; pluginKeys: string[]; defaults?: Record<string, string> }
