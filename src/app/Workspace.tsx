@@ -5,9 +5,10 @@ import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
 import { WorkspaceDivider } from "./WorkspaceDivider"
 import { Spinner } from "@/components/ui/spinner"
 import { ChatPreviewLinks, PreviewLinks, type OpenPreview } from "@/shared/previewLinks"
+import { GitHubLinks, type OpenGitHub } from "@/shared/githubLinks"
 import { AssistantWorkspace, type RuntimeComposerPanels } from "@/features/Conversations"
 import { checkoutAccess, useWorkspaceAccess } from "@/features/Hub"
-import { Workbench } from "@/features/Workbench"
+import { useGitHubPrefetch, Workbench } from "@/features/Workbench"
 import { workingTreeChangeCount, type WorkingTree } from "@/features/Workbench"
 import type { SendPrompt, WorkspaceRunner } from "@/shared/runner"
 import { SessionRouteFrame } from "@/components/SessionFrame"
@@ -78,6 +79,8 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const resolved = Boolean(viewed) || !workspaceAccess.remote(directory)
   const activeDirectory = viewed?.directory || (resolved ? projectFolders?.find(folder => folder.hostId === computerId)?.directory : undefined)
   const activeRoot = useMemo(() => activeDirectory ? { computerId, directory: activeDirectory } : undefined, [computerId, activeDirectory])
+  const linkedChats = useMemo(() => [session, ...sideChats], [session, sideChats])
+  useGitHubPrefetch(runner?.readGitHub, projectId, linkedChats, (chatId, runId) => runner?.previewRunRoot?.(chatId, runId), activeRoot)
   const { roots, accessFor } = useMemo(() => {
     const registered = [
       ...(projectFolders ?? []).map(folder => ({ computerId: folder.hostId, directory: folder.directory })),
@@ -105,6 +108,10 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const nameFor = (root: FileRoot) => delegationComputerName?.(root.computerId) ?? root.computerId
   const workingTree = trees[0]
   const changeCount = trees.reduce((sum, tree, index) => sum + workingTreeChangeCount(tree.data, index === 0 ? session.files : []), 0)
+  const openGitHub: OpenGitHub = (ref, root, threadId) => {
+    edit(current => openWorkbenchTab(current, { id: uid(), kind: "github", ref, root, threadId }))
+    showWorkbench()
+  }
   function openPlan(markdown: string) {
     const id = uid()
     edit(current => openWorkbenchTab(current, { id, kind: "plan", markdown }))
@@ -135,7 +142,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     setRevealedFolder({ root, path })
     edit(current => openWorkbenchTab(current, { kind: "panel", id: "files" }))
     showWorkbench()
-  } }}><MessageFiles.Provider value={{ directory: computer?.directory || commandComputer?.directory || directory, open: openFile }}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
+  } }}><MessageFiles.Provider value={{ directory: computer?.directory || commandComputer?.directory || directory, open: openFile }}><GitHubLinks.Provider value={openGitHub}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={terminalLayout.onLayoutChanged}>
       <ResizablePanel id="workspace" minSize={terminal ? "38%" : 0}>
         <ResizableGroup orientation="horizontal" onLayoutChanged={(layout, { isUserInteraction }) => {
@@ -179,5 +186,5 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         </ResizablePanel>
       </>}
     </ResizableGroup>
-  </SessionRouteFrame></OpenedPlans.Provider></OpenPlan.Provider></MessageFiles.Provider></ProjectRoots.Provider>
+  </SessionRouteFrame></OpenedPlans.Provider></OpenPlan.Provider></GitHubLinks.Provider></MessageFiles.Provider></ProjectRoots.Provider>
 }

@@ -146,6 +146,10 @@ Paired Linux devices [discover TCP listeners](previewDiscovery.ts) owned by Heli
 
 Explicit preview sharing is configured separately. The coordinator owns session-scoped port watches for mapped devices. A project watch connects a selected development port to a loopback port on the other computer over SSH. Local-to-device watches use remote stream-local forwarding and a device-side Node listener. Closing the settings panel leaves watches running. Stopping a watch or stopping the hub releases its SSH process. [Usage and examples](../features.md#preview-tunnels-for-cross-device-testing)
 
+## GitHub reads
+
+[GitHub reads](github.ts) open one PR, issue, or commit for a workbench tab. `/github` accepts a chat's registered project folder, its chat or delegated worktree, or a directory recorded by one of its runs. The hub reads local checkouts itself and relays device checkouts to `/device/github`, so a device needs a current runtime from **Settings → Updates**. The [transport](githubTransport.ts) takes the token from GitHub CLI on the computer that owns the checkout and keeps it there. Reads are cached for 15 seconds per credential, and **Refresh** bypasses the cache. A link that names its repository reads that repository with this account. Shorthand such as `PR #42` uses the checkout's GitHub remote and asks for a repository when there are several. Reads cover the description, comments, reviews, review threads, PR commits, state changes from the issue timeline, label colors, and changed-file patches. If the commit or timeline list fails, the comments still open. One GraphQL query adds reaction counts and resolution state; if it fails, the item still opens without those controls. Writes are limited to a conversation comment, a review-thread reply, a reaction toggle, and resolving or unresolving a thread. Reactions and resolution are idempotent GraphQL mutations. A comment that GitHub does not confirm keeps its draft and asks for a refresh before trying again. Each write clears this credential’s read cache.
+
 ## Where things live
 
 | Entry | Responsibility |
@@ -155,6 +159,7 @@ Explicit preview sharing is configured separately. The coordinator owns session-
 | [`runtime.ts`](runtime.ts), [`delegations.ts`](delegations.ts) | Managed runs, native bindings, and delegated chats. |
 | [`imports.ts`](imports.ts), [`remoteImports.ts`](remoteImports.ts) | Source chat discovery and access. |
 | [`hosts.ts`](hosts.ts), [`devices.ts`](devices.ts) | SSH connections, device packaging, and device access. |
+| [`github.ts`](github.ts), [`githubTransport.ts`](githubTransport.ts) | Read-only GitHub items through the checkout computer’s GitHub CLI login. |
 
 Each turn carries the desktop's **Visual replies** setting as `visualReplies`. With **Prefer visuals**, a new native session receives the full component guide and a note to present flows, comparisons, status, metrics, and next steps as an `openui-lang` fence; later turns get a short reminder because the guide stays in native history. **When asked** adds a one-line pointer, and **Off** adds nothing. Queued follow-ups inherit the originating turn's setting. The context bridge's `helios_ui_guide` tool returns the generated syntax guide from [`generativeUi.ts`](generativeUi.ts) locally, without a hub request. The guide is generated from the renderer's schemas, so hub and device packages need no OpenUI runtime. Workspace auto approves it with the other bridge reads.
 

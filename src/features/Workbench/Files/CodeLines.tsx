@@ -44,7 +44,7 @@ export function CodeLines({ lines, view = "source", viewer = false, label, wrap,
   const largest = lines.reduce((highest, line) => Math.max(highest, line.number ?? 0), 0)
   const gutter = Math.max(2, String(largest).length)
   let offset = 0
-  return <div ref={viewport} className={`select-text font-mono text-[length:12px]/[1.65] [tab-size:4] data-viewer:min-h-0 data-viewer:flex-auto data-viewer:overflow-auto data-viewer:overscroll-contain data-viewer:bg-background data-viewer:py-2 data-diff:max-w-full data-diff:overflow-x-auto data-diff:bg-card! [&_mark]:rounded-[2px] [&_mark]:bg-accent [&_mark]:text-inherit ${syntax.syntax}`} data-viewer={viewer || undefined} data-diff={view === "diff" || undefined} style={{ "--code-gutter": `calc(${gutter}ch + 18px)` } as CSSProperties}
+  return <div ref={viewport} className={`select-text font-mono text-[length:12px]/[1.65] [tab-size:4] data-viewer:min-h-0 data-viewer:flex-auto data-viewer:overflow-auto data-viewer:overscroll-contain data-viewer:bg-background data-viewer:py-2 data-diff:max-w-full data-diff:bg-card! [&_mark]:rounded-[2px] [&_mark]:bg-accent [&_mark]:text-inherit ${!wrap && view === "diff" ? "overflow-x-auto" : ""} ${syntax.syntax}`} data-viewer={viewer || undefined} data-diff={view === "diff" || undefined} style={{ "--code-gutter": `calc(${gutter}ch + 18px)` } as CSSProperties}
     data-wrap={wrap || undefined} tabIndex={0} role="region" aria-label={label}>
     <code className={cn("block bg-inherit [font:inherit]", wrap ? "w-full min-w-0" : "min-w-max")}>{lines.map((line, index) => {
       const start = offset
@@ -58,7 +58,8 @@ export function CodeLines({ lines, view = "source", viewer = false, label, wrap,
         view === "diff" && line.kind === "delete" && "bg-(--destructive-background)",
         view === "diff" && line.kind === "meta" && "text-muted-foreground",
         view === "diff" && line.kind === "hunk" && "bg-muted text-muted-foreground")} data-slot="code-row" data-kind={line.kind}>
-        <span className={cn("sticky start-0 border-s-2 border-transparent bg-inherit ps-1.5 pe-2 text-end text-muted-foreground select-none",
+        <span className={cn("border-s-2 border-transparent bg-inherit ps-1.5 pe-2 text-end text-muted-foreground select-none",
+          !wrap && "sticky start-0",
           line.kind === "insert" && "border-(--diff-additions) text-(--diff-additions)",
           line.kind === "delete" && "border-(--diff-deletions) text-(--diff-deletions)",
           line.kind === "hunk" && "hidden")} aria-hidden="true">{line.number}</span>

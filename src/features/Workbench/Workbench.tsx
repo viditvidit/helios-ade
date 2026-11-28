@@ -1,7 +1,7 @@
 import type { PreviewRoute } from "@/shared/previewPorts"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { Add01Icon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
+import { Add01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
+import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
@@ -23,12 +23,17 @@ import type { WorkspaceAccess } from "@/shared/hosts"
 import type { FileRoot } from "@/features/Sessions"
 import { closeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions"
 import { PlanPane, planTitle } from "@/features/Conversations"
+import { gitHubRefLabel, type GitHubItemStatus, type GitHubRef } from "@/shared/github"
+import { prColor, prIcons } from "./Git/pullRequestStatus"
+
+const GitHubPane = lazy(() => import("./GitHub/GitHubPane"))
 
 function tabTitle(tab: WorkbenchTab, chat?: Session) {
   if (tab.kind === "panel") return tab.id === "changes" ? "Changes" : "Files"
   if (tab.kind === "file") return fileName(tab.path)
   if (tab.kind === "side-chat") return chat?.title ?? "Side chat"
   if (tab.kind === "plan") return planTitle(tab.markdown)
+  if (tab.kind === "github") return tab.title ?? `${tab.ref.repo ?? "GitHub"} ${gitHubRefLabel(tab.ref)}`
   if (!tab.url) return "New tab"
   try {
     return new URL(tab.url).host || "Browser"
@@ -167,6 +172,37 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     })
   }
 
+  // GitHub links join the chat draft the way generative UI actions do during a run.
+  function addToChat(text: string) {
+    edit(current => ({ draft: current.draft.trim() ? `${current.draft.trimEnd()}\n\n${text}` : text }))
+    // The composer shows the new draft a frame later. Focus it then and put the caret after the added text.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const field = document.querySelector<HTMLElement>(`[data-chat-id="${CSS.escape(session.id)}"] [role="textbox"]`)
+      if (!field) return
+      field.focus({ preventScroll: true })
+      const range = document.createRange()
+      range.selectNodeContents(field)
+      range.collapse(false)
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+      field.scrollTop = field.scrollHeight
+    }))
+  }
+
+  // A reference inside a GitHub item reads through the same checkout. Choosing a repository replaces the shorthand tab.
+  function openGitHub(from: Extract<WorkbenchTab, { kind: "github" }>, ref: GitHubRef) {
+    open(from.ref.repo ? { ...from, id: uid(), ref, title: undefined, pull: undefined, status: undefined } : { ...from, ref })
+  }
+
+  function renameGitHub(id: string, title: string, pull: boolean, status: GitHubItemStatus | undefined) {
+    edit(current => {
+      const tabs = workbenchTabs(current)
+      return tabs.some(tab => tab.id === id && tab.kind === "github" && (tab.title !== title || tab.pull !== pull || tab.status !== status))
+        ? { workbenchTabs: tabs.map(tab => tab.id === id && tab.kind === "github" ? { ...tab, title, pull, status } : tab) } : {}
+    })
+  }
+
   function savePage(id: string, page: BrowserPage) {
     setBrowserPages(pages => {
       const current = pages[id]
@@ -216,7 +252,9 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
           const title = page?.title || (tab.kind === "browser" && tab.id === session.id && !url ? "Preview"
             : tabTitle(tab.kind === "browser" ? { ...tab, url: url ?? page?.url } : tab, chat))
           const icon = tab.kind === "panel" ? tab.id === "changes" ? GitPullRequestIcon : Folder01Icon
-            : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" ? Note01Icon : url || page?.url ? Globe02Icon : Add01Icon
+            : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" ? Note01Icon
+            : tab.kind === "github" ? "sha" in tab.ref ? GitCommitIcon : tab.pull === false ? CircleDotIcon : prIcons[tab.status ?? "open"]
+            : url || page?.url ? Globe02Icon : Add01Icon
           return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted" data-slot="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
             {chat ? <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
               onAction={(action, trigger) => { if (action === "rename" || action === "delete") sideChatAction(chat.id, action, trigger) }}>
@@ -227,12 +265,12 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
                 <span className="truncate group-focus-visible/workbench-tab:underline group-focus-visible/workbench-tab:underline-offset-[3px]">{title}</span>
               </TabsTrigger>
             </ThreadMenu> : <TabsTrigger className="group/workbench-tab min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
-              value={tab.id} title={title} aria-description={working ? "Working" : tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : url} aria-keyshortcuts="Delete"
+              value={tab.id} title={title} aria-description={working ? "Working" : tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : tab.kind === "github" ? tab.status : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
               {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span>
                 : tab.kind === "file" ? <FileTypeIcon path={tab.path} />
                 : page?.favicon ? <img className="shrink-0 object-contain" width={14} height={14} src={page.favicon} alt="" draggable={false} />
-                : <Icon icon={icon} size={14} />}
+                : <Icon icon={icon} size={14} className={tab.kind === "github" && tab.status ? prColor(tab.status) : undefined} />}
               <span className="truncate group-focus-visible/workbench-tab:underline group-focus-visible/workbench-tab:underline-offset-[3px]">{title}{tab.kind === "file" && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
             </TabsTrigger>}
             {active === tab.id && chat && !runner?.delegations?.views().some(task => task.child.id === chat.id) && <IconButton
@@ -271,11 +309,15 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
       }
       if (active !== tab.id) return null
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
-      return <TabsContent key={tab.id} value={tab.id} className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
+      const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
+      return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "github" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
         {tab.kind === "browser" && <BrowserPane directory={directory} tabId={tab.id} url={tab.url} launcher={launcher}
           root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
           onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
         {tab.kind === "plan" && <PlanPane markdown={tab.markdown} />}
+        {tab.kind === "github" && (runner?.readGitHub ? <Suspense fallback={<div role="status" aria-label="Opening from GitHub" className="m-auto grid place-items-center p-6"><HeliosMark cubesOnly size={36} decorative loading monochrome /></div>}>
+          <GitHubPane tab={tab} projectId={projectId} read={runner.readGitHub} open={ref => openGitHub(tab, ref)} rename={(title, pull, status) => renameGitHub(tab.id, title, pull, status)} addToChat={addToChat} />
+        </Suspense> : <p className="p-4 text-sm text-muted-foreground">Connect to the hub to open GitHub items.</p>)}
         {tab.kind === "side-chat" && (chat ? renderSideChat(chat) : <p className="p-4 text-muted-foreground">This side chat is no longer available.</p>)}
       </TabsContent>
     })}

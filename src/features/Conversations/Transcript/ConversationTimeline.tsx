@@ -236,7 +236,7 @@ export function ConversationTimeline({ turns, delegatedTurnId, models, running, 
             !turn.continuationOf && <PromptMessage turn={turn} previousParts={groups[index - 1]?.at(-1)?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} readAttachment={readAttachment} resend={editFrom && !turn.senderName && (turn.prompt.trim() || turn.attachments?.length) ? prompt => editFrom(turn.id, prompt) : undefined} />}
           {hasResponse && <Message className="group/response">
             <MessageContent>
-              <div className="flex items-center gap-[7px] font-medium">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantLabel(turn.participantName, turn.providerKind)}</span>
+              <div className="flex items-center gap-[7px] font-medium select-none">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantLabel(turn.participantName, turn.providerKind)}</span>
                 {model && <span className="truncate text-xs">{model}{effort && ` · ${effort}`}</span>}
               </span></div>
               {headerTasks.map(task => <Fragment key={task.id}>{renderDelegation?.(task)}</Fragment>)}

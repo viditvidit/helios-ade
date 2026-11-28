@@ -1,0 +1,84 @@
+import { execFile } from "node:child_process"
+import { createHash } from "node:crypto"
+import { promisify } from "node:util"
+import { gitHubRepository } from "../src/shared/github.ts"
+import { git } from "./gitWorktree.ts"
+
+const run = promisify(execFile)
+const cache = new Map<string, { expires: number; response: GitHubResponse<unknown> }>()
+type GitHubResponse<T> = { data: T; more: boolean; lastPage?: number }
+
+export class GitHubError extends Error {}
+
+export function gitHubRepositoryFromRemote(url: string) {
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^?#\s]+)\/?$/i.exec(url.trim())
+  const repo = match?.[1].replace(/\/$/, "").replace(/\.git$/i, "").toLowerCase()
+  return repo && gitHubRepository.test(repo) ? repo : undefined
+}
+
+/** GitHub repositories named by the checkout's fetch remotes. */
+export async function githubRemotes(directory: string) {
+  const names = (await git(directory, ["remote"], { LC_ALL: "C" }).catch(() => "")).trim().split("\n")
+    .filter(name => name && !name.startsWith("-")).slice(0, 32)
+  const repos = await Promise.all(names.map(name => git(directory, ["remote", "get-url", "--", name])
+    .then(gitHubRepositoryFromRemote, () => undefined)))
+  return [...new Set(repos.filter(repo => repo !== undefined))]
+}
+
+/** Reads GitHub with the GitHub CLI login on this computer. The token never leaves it. */
+export async function githubConnection(refresh = false) {
+  let token: string
+  try {
+    token = (await run("gh", ["auth", "token", "--hostname", "github.com"], {
+      env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: 5_000, maxBuffer: 8_192,
+    })).stdout.trim()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new GitHubError("Install GitHub CLI on this computer to open GitHub items.")
+    throw new GitHubError("Sign in to GitHub CLI on this computer to open GitHub items.")
+  }
+  if (!token || /\s/.test(token)) throw new GitHubError("Sign in to GitHub CLI on this computer to open GitHub items.")
+  const key = createHash("sha256").update(token).digest("hex")
+
+  // Reads are GET requests and GraphQL queries. Anything else is a write and is never repeated.
+  async function request<T>(path: string, method = "GET", body?: unknown): Promise<GitHubResponse<T>> {
+    const reading = method === "GET" || (path === "/graphql" && /^\s*query\b/.test(String((body as { query?: unknown })?.query)))
+    const cacheKey = `${key}:${path}${body === undefined ? "" : JSON.stringify(body)}`
+    const saved = reading && !refresh ? cache.get(cacheKey) : undefined
+    if (saved && saved.expires > Date.now()) return saved.response as GitHubResponse<T>
+    const response = await fetch(`https://api.github.com${path}`, {
+      method, redirect: "error", signal: AbortSignal.timeout(12_000),
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Helios",
+        ...(body !== undefined && { "Content-Type": "application/json" }) },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    }).catch(() => {
+      throw new GitHubError(reading ? "Could not reach GitHub from this computer." : "GitHub didn’t confirm this change. Refresh to check before trying again.")
+    })
+    if (!reading) for (const entry of cache.keys()) if (entry.startsWith(`${key}:`)) cache.delete(entry)
+    if (!response.ok) {
+      const result = await response.json().catch(() => null) as { message?: unknown } | null
+      if (response.status === 401) throw new GitHubError("GitHub rejected this login. Sign in to GitHub CLI again on this computer.")
+      if (response.status === 429 || response.headers.get("x-ratelimit-remaining") === "0") throw new GitHubError("GitHub rate limit reached. Try again shortly.")
+      if (response.status === 403 || response.status === 404) throw new GitHubError(reading ? "This GitHub account can’t find that item." : "This GitHub account can’t make that change.")
+      if (!reading && response.status >= 500) throw new GitHubError("GitHub didn’t confirm this change. Refresh to check before trying again.")
+      throw new GitHubError(typeof result?.message === "string" ? result.message.slice(0, 400) : `GitHub rejected the request (${response.status}).`)
+    }
+    const data = response.status === 204 ? null as T : await response.json().catch(() => { throw new GitHubError("GitHub returned an unreadable response.") }) as T
+    const links = response.headers.get("link") ?? ""
+    const lastPage = /<[^>]*[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(links)?.[1]
+    const result = { data, more: /rel="next"/.test(links), lastPage: lastPage === undefined ? undefined : Number(lastPage) }
+    if (reading) {
+      if (cache.size >= 128) cache.delete(cache.keys().next().value!)
+      cache.set(cacheKey, { response: result, expires: Date.now() + 15_000 })
+    }
+    return result
+  }
+  async function graph<T>(query: string, variables: Record<string, unknown>) {
+    const { data } = await request<{ data?: T; errors?: { message?: string }[] }>("/graphql", "POST", { query, variables })
+    if (data.errors?.length || !data.data) throw new GitHubError(data.errors?.[0]?.message?.slice(0, 400) ?? "GitHub couldn’t complete this request.")
+    return data.data
+  }
+  return { request, graph, get: <T>(path: string) => request<T>(path).then(result => result.data),
+    send: <T>(method: string, path: string, body?: unknown) => request<T>(path, method, body).then(result => result.data) }
+}
+
+export type GitHubConnection = Awaited<ReturnType<typeof githubConnection>>

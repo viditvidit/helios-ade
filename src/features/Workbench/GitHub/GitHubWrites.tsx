@@ -1,0 +1,142 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
+import { DropdownMenu } from "radix-ui"
+import { BubbleChatAddIcon, QuoteDownIcon, SmileIcon } from "@hugeicons/core-free-icons"
+import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/IconButton"
+import { Icon } from "@/components/ui/icon"
+import { Textarea } from "@/components/ui/textarea"
+import { WorkspaceMenu } from "@/components/WorkspaceMenu"
+import { gitHubReactions, type GitHubActivity, type GitHubReaction, type GitHubReactionGroup, type GitHubRoute, type GitHubWrite } from "@/shared/github"
+import type { ReadGitHub } from "./githubCache"
+
+type Actions = {
+  send: (write: GitHubWrite) => Promise<void>
+  /** Adds a quote to the conversation comment box. */
+  quote: (entry: GitHubActivity) => void
+  /** Appends a direct comment link to the chat composer. */
+  addToChat?: (url: string) => void
+  /** Prefixes this tab's draft keys, so drafts survive switching workbench tabs. */
+  draftKey: string
+}
+export const GitHubActions = createContext<Actions | undefined>(undefined)
+
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+/** Sends a write on the tab's checkout, then reloads the item so GitHub's result is what the reader shows. */
+export function useGitHubWrite(read: ReadGitHub, route: GitHubRoute, reload: () => void) {
+  return async (write: GitHubWrite) => {
+    await read({ ...route, write })
+    reload()
+  }
+}
+
+const blockquote = (text: string) => text.trim() ? text.trim().slice(0, 1_500).split("\n").map(line => `> ${line}`).join("\n") : ""
+const place = (entry: GitHubActivity) => entry.path ? ` on \`${entry.path}${entry.line != null ? `:${entry.line}` : ""}\`` : ""
+
+/** What a message did, such as "approved these changes". Reviews without text still say this much. */
+export function activityLabel(entry: GitHubActivity) {
+  if (entry.kind === "review") return { APPROVED: "approved these changes", CHANGES_REQUESTED: "requested changes", DISMISSED: "had a review dismissed" }[entry.state ?? ""] ?? "reviewed"
+  return entry.replies ? "commented on a line" : "commented"
+}
+
+/** A quote for the comment box. */
+export function quoted(entry: GitHubActivity) {
+  return `> **@${entry.author}**${place(entry)}${entry.url ? ` ([GitHub](${entry.url}))` : ""}:\n${blockquote(entry.body)}`
+}
+
+export function chatReference(item: { kind: "issue" | "pull"; repo: string; number: number; url: string }, commentUrl?: string) {
+  const label = `${item.repo} ${item.kind === "pull" ? "PR" : "Issue"}#${item.number}`
+  return commentUrl ? `[${label} comment](${commentUrl})\n\n` : `[${label}](${item.url})`
+}
+
+// Drafts outlive the pane, which unmounts while another workbench tab is open. They last for this desktop window.
+const drafts = new Map<string, string>()
+
+/** Comment and reply text keyed by tab, kept when the pane unmounts and cleared once GitHub accepts the post. */
+export function useGitHubDraft(key: string) {
+  const [value, setValue] = useState(() => drafts.get(key) ?? "")
+  const update = useCallback((next: string | ((current: string) => string)) => setValue(current => {
+    const text = typeof next === "function" ? next(current) : next
+    if (text) drafts.set(key, text)
+    else drafts.delete(key)
+    return text
+  }), [key])
+  return [value, update] as const
+}
+
+/** A comment form that keeps its text when GitHub rejects or can't confirm the post. */
+export function GitHubCommentForm({ label, submitLabel = "Comment", submit, value, setValue, cancel, autoFocus }: {
+  label: string; submitLabel?: string; submit: (body: string) => Promise<void>; value: string; setValue: (value: string) => void; cancel?: () => void; autoFocus?: boolean
+}) {
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string>()
+  const field = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { if (autoFocus) field.current?.focus() }, [autoFocus])
+  async function post() {
+    if (!value.trim() || sending) return
+    setSending(true); setError(undefined)
+    try { await submit(value); setValue("") } catch (cause) { setError(errorText(cause)) } finally { setSending(false) }
+  }
+  return <form className="space-y-2" onSubmit={event => { event.preventDefault(); void post() }}>
+    <Textarea ref={field} aria-label={label} placeholder={label} value={value} rows={3} maxLength={65_536} readOnly={sending} aria-busy={sending || undefined}
+      className="min-h-18 border-border/30 text-sm read-only:opacity-70"
+      onChange={event => setValue(event.target.value)} onKeyDown={event => {
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void post() }
+        if (event.key === "Escape" && cancel) { event.preventDefault(); cancel() }
+      }} />
+    {error && <p role="alert" className="wrap-anywhere text-xs text-destructive">{error}</p>}
+    <div className="flex justify-end gap-1.5">
+      {cancel && <Button type="button" size="xs" variant="ghost" onClick={cancel}>Cancel</Button>}
+      <Button type="submit" size="xs" disabled={!value.trim() || sending}>{sending ? "Posting…" : submitLabel}</Button>
+    </div>
+  </form>
+}
+
+/** Reaction chips with an optimistic toggle. The next read replaces the local guess with GitHub's counts. */
+export function GitHubReactions({ subjectId, groups }: { subjectId?: string; groups?: GitHubReactionGroup[] }) {
+  const actions = useContext(GitHubActions)
+  const [pending, setPending] = useState<{ content: GitHubReaction; viewer: boolean }>()
+  const [error, setError] = useState<string>()
+  useEffect(() => setPending(undefined), [groups])
+  if (!actions || !subjectId || !groups) return null
+  const shown = (Object.keys(gitHubReactions) as GitHubReaction[]).flatMap(content => {
+    const group = groups.find(entry => entry.content === content) ?? { content, count: 0, viewer: false }
+    if (pending?.content !== content) return group.count ? [group] : []
+    const count = group.count + (pending.viewer === group.viewer ? 0 : pending.viewer ? 1 : -1)
+    return count > 0 ? [{ content, count, viewer: pending.viewer }] : []
+  })
+  function toggle(content: GitHubReaction) {
+    const viewer = !(pending?.content === content ? pending.viewer : groups!.find(group => group.content === content)?.viewer)
+    setPending({ content, viewer }); setError(undefined)
+    actions!.send({ kind: "react", subjectId: subjectId!, content, remove: !viewer }).catch(cause => { setPending(undefined); setError(errorText(cause)) })
+  }
+  return <>
+    {shown.map(group => <Button key={group.content} size="xs" variant="ghost" aria-pressed={group.viewer}
+      aria-label={`${group.content.toLowerCase().replace("_", " ")}, ${group.count}`}
+      className="rounded-full border border-border/30 px-1.5 tabular-nums aria-pressed:border-(--file-mention)/40 aria-pressed:bg-accent"
+      onClick={() => toggle(group.content)}><span aria-hidden="true">{gitHubReactions[group.content]}</span>{group.count}</Button>)}
+    <DropdownMenu.Root modal={false}>
+      <DropdownMenu.Trigger asChild><IconButton size="icon-xs" label="Add reaction" title="Add reaction" className="text-muted-foreground"><Icon icon={SmileIcon} size={13} /></IconButton></DropdownMenu.Trigger>
+      <DropdownMenu.Portal><WorkspaceMenu variant="thread" align="start" sideOffset={4} className="flex min-w-0 gap-0.5 [&_[role^=menuitem]]:justify-center [&_[role^=menuitem]]:px-1.5">
+        {(Object.entries(gitHubReactions) as [GitHubReaction, string][]).map(([content, emoji]) =>
+          <DropdownMenu.Item key={content} aria-label={content.toLowerCase().replace("_", " ")} onSelect={() => toggle(content)}>{emoji}</DropdownMenu.Item>)}
+      </WorkspaceMenu></DropdownMenu.Portal>
+    </DropdownMenu.Root>
+    {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
+  </>
+}
+
+/** Reactions, quote reply, and add to chat in a footer beneath a GitHub message. */
+export function GitHubMessageActions({ entry }: { entry: GitHubActivity }) {
+  const actions = useContext(GitHubActions)
+  if (!actions) return null
+  const { url } = entry
+  const { addToChat } = actions
+  return <div className="mt-2 flex flex-wrap items-center gap-1">
+    <GitHubReactions subjectId={entry.nodeId} groups={entry.reactions} />
+    <span className="ms-auto flex flex-wrap items-center justify-end gap-0.5">
+      {entry.body.trim() && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => actions.quote(entry)}><Icon icon={QuoteDownIcon} />Quote reply</Button>}
+      {url && addToChat && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => addToChat(url)}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>}
+    </span>
+  </div>
+}
