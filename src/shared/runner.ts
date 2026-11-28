@@ -6,6 +6,7 @@ export type ChatPermission = typeof chatPermissions[number]
 
 export type Model = { id: string; name: string; provider?: string; providerKind?: import("./runtime.js").ProviderKind; capabilities?: import("./runtime.js").ProviderCapabilities; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }
 export type Skill = { name: string; description: string }
+export type AppMention = { slug: string; name: string; accounts: string[] }
 export type ChatOperation = { kind: "compact" | "goal" } | { kind: "review"; baseBranch?: string }
 export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation, keepDraft?: boolean, attachments?: ChatAttachment[], resumeOf?: string) => Promise<void>
 
@@ -65,6 +66,8 @@ export interface WorkspaceRunner {
   steer?: (request: import("./runtime.js").SteerRequest) => Promise<void>
   stop?: (threadId: string) => Promise<void>
   skills?: (threadId: string, modelId: string, computerId?: string, projectFolder?: string, projectId?: string, native?: boolean) => Promise<Skill[]>
+  /** Connected apps enabled for a project, offered as `@app:` mentions. */
+  apps?: (projectId: string) => Promise<AppMention[]>
   uploadAttachment?: (file: Blob, name: string, mimeType: ChatAttachment["mimeType"]) => Promise<ChatAttachment>
   readAttachment?: (hash: string) => Promise<Blob>
   readTurnPatch?: (runId: string, hash: string) => Promise<string>

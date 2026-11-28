@@ -1,7 +1,8 @@
+import { AppBrandLogo, appBrand, appName } from "@/components/AppBrandLogo"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext } from "react"
 import { ChatMentionCatalog } from "./chatMentionCatalog"
-import { BubbleChatIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { BubbleChatIcon, CubeIcon, DashboardSquare01Icon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench"
 import type { PromptToken } from "./promptTokens"
@@ -17,6 +18,10 @@ function ChatLabel({ id, interactive }: { id: string; interactive?: boolean }) {
 export function PromptTokenLabel({ mention, computerName, interactive }: { mention: PromptToken; computerName?: (id: string) => string | undefined; interactive?: boolean }) {
   const { kind, name } = mention
   if (kind === "chat") return <ChatLabel id={name} interactive={interactive} />
+  if (kind === "app") return <span className="font-medium text-foreground" data-mention-kind="app" title={`App: ${appName(name)}`}>
+    {appBrand(name) ? <span className="me-1 inline-block size-3.5 align-[-0.125em]"><AppBrandLogo slug={name} /></span>
+      : <Icon icon={DashboardSquare01Icon} size={14} className="me-1 inline-block align-[-0.125em] text-muted-foreground" />}{appName(name)}
+  </span>
   const label = kind === "skill" ? name.split(":").at(-1) : kind === "device" ? computerName?.(name) ?? name : name.split("/").at(-1)
   const icon = kind === "skill" ? CubeIcon : Folder01Icon
   const location = mention.root && (mention.root.hostId === "local" ? "This computer" : computerName?.(mention.root.hostId) ?? mention.root.hostId)

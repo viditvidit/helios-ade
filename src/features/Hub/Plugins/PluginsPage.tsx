@@ -137,8 +137,8 @@ function AppDetails({ client, app, accounts, configured, changed, close }: {
       {accounts.length > 0 && <section className="mt-8">
         <h3 className="mb-2 text-sm font-medium">Accounts</h3>
         <ul className="divide-y divide-border/30 rounded-xl border border-border/30 bg-background">
-          {accounts.map(account => {
-            const label = accountLabel(account) ?? `${account.toolCount} action${account.toolCount === 1 ? "" : "s"}`
+          {accounts.map((account, index) => {
+            const label = accountLabel(account) ?? `Account ${index + 1}`
             return <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm" title={label}>{label}</p>
