@@ -108,7 +108,7 @@ function KeyPrompt({ client, saved }: { client: HubClient; saved: (status: AppKe
 }
 
 function AppDetails({ client, app, accounts, configured, changed, close }: {
-  client: HubClient; app: { slug: string; name: string; description?: string; categories?: string[]; unavailableReason?: string }
+  client: HubClient; app: { slug: string; name: string; description?: string; categories?: string[]; authNote?: string }
   accounts: AppConnectionView[]; configured: boolean; changed: (rows: AppConnectionView[]) => void; close: () => void
 }) {
   const [busy, setBusy] = useState("")
@@ -131,9 +131,9 @@ function AppDetails({ client, app, accounts, configured, changed, close }: {
       {app.description && <p className="mt-1 text-sm text-muted-foreground">{app.description}</p>}
       {!!app.categories?.length && <p className="mt-3 flex flex-wrap gap-1.5">{app.categories.map(category =>
         <span key={category} className="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">{titleCase(category)}</span>)}</p>}
-      {app.unavailableReason ? <p className="mt-6 text-sm text-muted-foreground">{app.unavailableReason}</p>
-        : <Button className="mt-6 w-full rounded-full" disabled={!configured || busy === "new"} onClick={() => void connect({ toolkitSlug: app.slug }, "new")}>
-          <Icon icon={PlusSignIcon} />{busy === "new" ? "Opening sign-in…" : accounts.length ? "Add another account" : "Connect"}</Button>}
+      <Button className="mt-6 w-full rounded-full" disabled={!configured || busy === "new"} onClick={() => void connect({ toolkitSlug: app.slug }, "new")}>
+        <Icon icon={PlusSignIcon} />{busy === "new" ? "Opening sign-in…" : accounts.length ? "Add another account" : "Connect"}</Button>
+      {app.authNote && <p className="mt-3 text-xs leading-5 text-muted-foreground">{app.authNote}</p>}
       {accounts.length > 0 && <section className="mt-8">
         <h3 className="mb-2 text-sm font-medium">Accounts</h3>
         <ul className="divide-y divide-border/30 rounded-xl border border-border/30 bg-background">
@@ -298,7 +298,7 @@ export function PluginsPage({ client }: { client: HubClient }) {
             {Array.from({ length: 8 }, (_, index) => <div key={index} className="flex items-center gap-4 p-3 motion-safe:animate-pulse"><div className="size-11 rounded-xl bg-muted" /><div className="flex-1 space-y-2"><div className="h-3 w-24 rounded bg-muted" /><div className="h-3 w-3/4 rounded bg-muted" /></div></div>)}</div>}
           {catalog && !items.length && <p className="py-20 text-center text-sm text-muted-foreground">No apps match. Try another name.</p>}
           {groups.filter(group => group.entries.length).map(group => <Group key={group.title} title={group.title}>
-            {group.entries.map(item => <AppRow key={item.slug} slug={item.slug} name={item.name} description={item.unavailableReason ?? item.description}
+            {group.entries.map(item => <AppRow key={item.slug} slug={item.slug} name={item.name} description={item.description}
               state={rowState(accounts.get(item.slug))} selected={selected === item.slug} select={setSelected} />)}
           </Group>)}
           {catalog && !query && !showAll && items.length > SHOWN + FEATURED.length && <div className="mt-10 flex justify-center"><Button variant="ghost" className="rounded-full" onClick={() => setShowAll(true)}>Show all apps</Button></div>}
