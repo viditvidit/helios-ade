@@ -20,7 +20,7 @@ export function TranscriptFind({ transcript, revision, pauseAutoFollow }: {
       const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT)
       while (walker.nextNode()) {
         const node = walker.currentNode as Text
-        if (!node.length || node.parentElement?.closest('[aria-hidden="true"], [hidden], .sr-only, button, textarea')) continue
+        if (!node.length || node.parentElement?.closest('[aria-hidden="true"], [hidden], .sr-only, textarea')) continue
         nodes.push({ node, start: text.length })
         text += node.data
       }
