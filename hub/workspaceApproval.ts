@@ -36,13 +36,13 @@ function workspaceFile(path: unknown, roots: string[], create: boolean, moveSour
 type Fields = Record<string, unknown>
 const only = (fields: Fields, keys: readonly string[]) => Object.keys(fields).every(key => keys.includes(key))
 const commonFields = ["toolCallId", "kind", "status", "title", "content", "locations"]
-const bridgeTools = ["helios_project_exec", "helios_project_read", "helios_context_read", "helios_ui_guide"]
+const bridgeTools = ["helios_project_exec", "helios_project_read", "helios_context_read", "helios_ui_guide", "helios_apps_search", "helios_apps_execute", "helios_skill_read"]
 
 function bridgeRequest(run: StoredRun, tool: Fields, cursor: boolean) {
   const name = bridgeTools.find(name => cursor ? tool.title === `helios_context-${name}: ${name}` :
     tool.name === `mcp_helios_context_${name}`)
   if (!name) return false
-  // Commands have a separate hub approval, context reads require a transcript grant, and the UI guide is static text.
+  // Commands and app writes have a separate hub approval, app search and skill reads use saved text, context reads require a transcript grant, and the UI guide is static text.
   if (name !== "helios_project_read") return true
   let args = record(tool.rawInput)
   if (cursor) {
