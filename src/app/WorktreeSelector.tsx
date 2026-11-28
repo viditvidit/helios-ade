@@ -5,7 +5,7 @@ import { Icon } from "@/components/ui/icon"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import type { ChatWorktreeView } from "@/shared/runtime"
 
-const triggerClass = "h-[26px] min-w-0 max-w-[160px] flex-[0_1_auto] rounded-full px-2 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]"
+const triggerClass = "h-[26px] min-w-0 max-w-[160px] flex-[0_1_auto] rounded-full ps-2 pe-1.5 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]"
 
 /** Chooses Local or New worktree before a chat's first message, then shows the recorded choice. */
 export function WorktreeSelector({ editable, worktree, chosen, onChange }: {

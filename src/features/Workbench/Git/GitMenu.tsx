@@ -135,7 +135,7 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
     }
   }}>
     <Popover.Trigger asChild>
-      <Button type="button" variant="ghost" size="sm" onPointerEnter={() => setWarm(true)} onFocus={() => setWarm(true)} className="h-[26px] min-w-0 flex-[0_1_auto] rounded-full px-2 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]" aria-label={`Git, ${label}`}>
+      <Button type="button" variant="ghost" size="sm" onPointerEnter={() => setWarm(true)} onFocus={() => setWarm(true)} className="h-[26px] min-w-0 flex-[0_1_auto] rounded-full ps-2 pe-1.5 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]" aria-label={`Git, ${label}`}>
         {branch && !detached && states.has(branch) ? <><Icon icon={prIcons[states.get(branch)!]} className={prColor(states.get(branch))} /><span className="truncate">{label}</span></> : <WorkspaceBranch variant="detail" branch={label} />}
         <Icon icon={ArrowDown01Icon} size={12} />
       </Button>
