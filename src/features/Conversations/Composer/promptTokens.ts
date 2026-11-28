@@ -18,7 +18,11 @@ export function promptTokens(value: string, skillNames?: readonly string[]): Pro
   const qualified = qualifiedProjectMentions(value).map(({ kind, token, offset, target: root }) => ({
     start: offset, token, kind, name: root.path || root.directory, root,
   }))
-  const references = [...legacy, ...qualified, ...chatMentions(value)]
+  // `@app:<slug>` names a connected app; the hub tells the agent which enabled accounts it means.
+  const apps = [...value.matchAll(/(?<!\S)@app:([a-z0-9_-]{1,80})(?=\s|$|[.,;:!?)])/gi)]
+    .filter(match => !fences.some(({ start, end }) => match.index >= start && match.index < end))
+    .map(match => ({ start: match.index, token: match[0], kind: "app", name: match[1].toLowerCase() }))
+  const references = [...legacy, ...qualified, ...chatMentions(value), ...apps]
   const skills = skillMentions(value).filter(({ token, name }) => token.includes("$") || skillNames?.includes(name))
     .filter(skill => !references.some(entry => skill.start >= entry.start && skill.start < entry.start + entry.token.length))
   return [...references, ...skills].sort((a, b) => a.start - b.start)

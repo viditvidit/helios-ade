@@ -370,6 +370,7 @@ export class HubClient implements WorkspaceRunner {
     await this.queue
     return this.api("/skills", { threadId, modelId, computerId, projectFolder, projectId, native })
   }
+  apps: NonNullable<WorkspaceRunner["apps"]> = projectId => this.api(`/apps/mentions?projectId=${encodeURIComponent(projectId)}`)
   /** The desktop's Visual replies preference, sent with each new turn. */
   visualReplies?: VisualReplies
   run: WorkspaceRunner["run"] = async (request, options) => {

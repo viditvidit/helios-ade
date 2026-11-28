@@ -207,6 +207,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const skillProject = commandComputer?.projectId
   // Codex lists native skills; every agent can use the project's Helios plugin skills.
   const nativeSkills = Boolean(commandModel?.capabilities?.skills)
+  const listApps = runner?.apps
+  const loadApps = useCallback(() => listApps!(skillProject!), [listApps, skillProject])
   const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer, skillFolder, skillProject, nativeSkills), [discoverSkills, session.id, skillModel, skillComputer, skillFolder, skillProject, nativeSkills])
   const sessionCommands = native && commandModel
     ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
@@ -413,7 +415,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         {dragging && canAttach && <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] border border-dashed bg-card/95 text-sm text-muted-foreground">Drop files to attach</div>}
         <PromptMentions chatId={session.id} directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           recentFiles={() => runner?.recentFileChanges?.(session.id) ?? []}
-          commands={menuCommands} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined}
+          commands={menuCommands} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
             running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}
