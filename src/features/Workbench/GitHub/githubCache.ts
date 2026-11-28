@@ -18,7 +18,11 @@ export function readGitHubCached<T>(read: ReadGitHub, request: GitHubRequest & {
   const id = key(request)
   const saved = entries.get(id)
   if (saved && !refresh && (saved.value === undefined || Date.now() - saved.at < fresh)) return saved.promise as Promise<T>
-  const entry: Entry = { promise: read({ ...request, refresh }), at: Date.now(), value: saved?.value }
+  const previous = saved?.value
+  // An unchanged revalidation keeps the cached object, so an open tab doesn't re-render (and jolt) mid-scroll.
+  const promise = read({ ...request, refresh }).then(value =>
+    previous !== undefined && JSON.stringify(previous) === JSON.stringify(value) ? previous : value)
+  const entry: Entry = { promise, at: Date.now(), value: previous }
   entries.set(id, entry)
   entry.promise.then(value => { entry.value = value; entry.at = Date.now() }, () => { if (entries.get(id) === entry) entries.delete(id) })
   return entry.promise as Promise<T>

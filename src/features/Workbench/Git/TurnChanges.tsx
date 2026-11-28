@@ -90,8 +90,8 @@ export function ReviewFileList({ files, review, renderDiff, empty, expanded, fin
   return <div ref={viewport} data-review-scroll className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
       <div>{files.map((file, index) => {
         const open = finding || expanded !== exceptions.has(file.path)
-        return <section key={file.path} data-file-path={file.path} aria-label={file.path}>
-          <header className="group/file sticky top-0 z-10 flex min-w-0 select-none items-center gap-1.5 border-y border-border/30 bg-(--settings-surface) px-2 py-1.5 text-xs">
+        return <section key={file.path} data-file-path={file.path} aria-label={file.path} className="border-b border-border/30">
+          <header className={`group/file sticky top-0 z-10 flex min-w-0 select-none items-center gap-1.5 bg-(--settings-surface) px-2 py-1.5 text-xs ${open ? "border-b border-border/30" : ""}`}>
             <IconButton label={(open ? "Collapse " : "Expand ") + file.path} size="icon-xs" aria-expanded={open} disabled={finding}
               onClick={() => setExceptions(current => {
                 const next = new Set(current)
