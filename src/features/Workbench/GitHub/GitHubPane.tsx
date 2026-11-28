@@ -15,7 +15,7 @@ import { GitHubActivity } from "./GitHubActivity"
 import { GitHubFiles } from "./GitHubFiles"
 import { GitHubLabels } from "./GitHubLabels"
 import { GitHubMarkdown } from "./GitHubMarkdown"
-import { chatReference, GitHubActions, GitHubCommentForm, GitHubReactions, quoted, useGitHubWrite } from "./GitHubWrites"
+import { chatReference, useGitHubDraft, GitHubActions, GitHubCommentForm, GitHubReactions, quoted, useGitHubWrite } from "./GitHubWrites"
 import { useGitHubRead, type ReadGitHub } from "./githubCache"
 
 type Tab = Extract<WorkbenchTab, { kind: "github" }>
@@ -127,7 +127,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
   const [section, setSection] = useState("summary")
   // Commits load on first visit, then stay mounted so switching back keeps the selection and scroll.
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set(["summary", "files"]))
-  const [comment, setComment] = useState("")
+  const [comment, setComment] = useGitHubDraft(`${tab.id}:comment`)
   const commentBox = useRef<HTMLDivElement>(null)
   const route: GitHubRoute = { projectId, threadId: tab.threadId, hostId: tab.root.computerId, directory: tab.root.directory }
   const result = useGitHubRead<GitHubView>(read, { ...route, read: { kind: "item", ref: tab.ref } }, revision)
@@ -198,7 +198,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
       commentBox.current?.querySelector("textarea")?.focus({ preventScroll: true })
     })
   }
-  const actions = { send, quote, addToChat: addToChat && ((url: string) => addToChat(chatReference(view, url))) }
+  const actions = { send, quote, draftKey: tab.id, addToChat: addToChat && ((url: string) => addToChat(chatReference(view, url))) }
   const summary = <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-4 py-4 [scrollbar-gutter:stable]">
     <div className="space-y-2 rounded-lg border border-border/30 bg-card p-3">
       {view.kind === "pull" && <p className="text-xs text-muted-foreground wrap-anywhere">{view.repo}</p>}

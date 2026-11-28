@@ -8,7 +8,7 @@ import type { GitHubActivity as Entry, GitHubRef } from "@/shared/github"
 import { FileTypeIcon } from "../Files/FileTypeIcon"
 import { prColor, prIcons } from "../Git/pullRequestStatus"
 import { GitHubMarkdown } from "./GitHubMarkdown"
-import { activityLabel, GitHubActions, GitHubCommentForm, GitHubMessageActions } from "./GitHubWrites"
+import { activityLabel, GitHubActions, GitHubCommentForm, GitHubMessageActions, useGitHubDraft } from "./GitHubWrites"
 
 function isReviewEvent(entry: Entry) {
   return entry.kind === "review" && (entry.state === "APPROVED" || !entry.body.trim())
@@ -68,8 +68,8 @@ function Thread({ entry, repo, number, active, open }: { entry: Entry; repo: str
   const anchored = Boolean(active && [entry, ...entry.replies ?? []].some(message => message.url?.endsWith(active)))
   const [showResolved, setShowResolved] = useState(!thread?.resolved || anchored)
   const expanded = !thread?.resolved || showResolved
-  const [replying, setReplying] = useState(false)
-  const [reply, setReply] = useState("")
+  const [reply, setReply] = useGitHubDraft(`${actions?.draftKey}:reply:${entry.id}`)
+  const [replying, setReplying] = useState(Boolean(reply))
   const [resolving, setResolving] = useState(false)
   const [error, setError] = useState<string>()
   const canToggle = thread && (thread.resolved ? thread.canUnresolve : thread.canResolve)
