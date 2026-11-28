@@ -25,6 +25,8 @@ import { DeviceGithub } from "./deviceGithub.ts"
 import { Hosts } from "./hosts.ts"
 import { Delegations } from "./delegations.ts"
 import { ChatWorktrees } from "./chatWorktrees.ts"
+import { requestGitHub as runGitHub } from "./github.ts"
+import type { GitHubRequest } from "../src/shared/github.ts"
 import { modelRunsOn } from "../src/shared/devices.ts"
 import { Runtime } from "./runtime.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
@@ -79,6 +81,21 @@ async function stopHostRuns(hostId: string) {
 }
 
 const delegations = new Delegations(store, runtime, directory)
+// GitHub reads and writes use a checkout this chat may already reach: a registered project folder, its worktree, or a recorded run directory.
+async function requestGitHub({ projectId, threadId, hostId, directory: folder, read, write, refresh }: GitHubRequest) {
+  if (process.env.HELIOS_DEVICE === "1") throw new Error("Open GitHub items from the coordinating desktop.")
+  if (typeof threadId !== "string" || typeof hostId !== "string" || typeof folder !== "string" || !folder.startsWith("/") || folder.includes("\0")) throw new Error("Choose a checkout for this GitHub item.")
+  const worker = [runtime.delegatedWorkspace(threadId), runtime.chatWorktree(threadId)].some(row => row?.computerId === hostId && row.directory === folder)
+  const recorded = runtime.view().runs.some(run => run.threadId === threadId && (run.runtimeHostId ?? run.hostId ?? "local") === hostId && run.executionDirectory === folder)
+  if (!worker && !recorded) {
+    const chat = store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(threadId)
+    if (chat) store.threadFolder(threadId, hostId, folder)
+    else store.projectFolder(store.registeredProjectId(projectId) ?? "", hostId, folder)
+  }
+  if (hostId === "local") return runGitHub(folder, { read, write, refresh })
+  if (devices.connection(hostId).status !== "connected") throw new Error("This computer is unavailable. Reconnect it in Devices.")
+  return devices.call(hostId, "/device/github", { directory: folder, read, write, refresh })
+}
 function deviceUpdateBlockers() {
   const blockers: string[] = []
   const openTerminals = deviceTerminals.openTerminals()
@@ -204,7 +221,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/desktop/session", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -229,6 +246,11 @@ const server = createServer(async (request, response) => {
             } else result = await devices.projectFolder(input.hostId, input.directory, "verify")
             break
           }
+          case "/github": result = await requestGitHub(input); break
+          case "/device/github":
+            if (process.env.HELIOS_DEVICE !== "1" || typeof input.directory !== "string" || !input.directory.startsWith("/") || input.directory.includes("\0")) throw new Error("Choose a device checkout for GitHub.")
+            result = await runGitHub(input.directory, input)
+            break
           case "/project/git":
             if (process.env.HELIOS_DEVICE === "1") throw new Error("Local Git actions belong to the desktop hub")
             result = await hosts.localGit(input, checkout => {
