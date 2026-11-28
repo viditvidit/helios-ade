@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import {
   Add01Icon, Clock01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
-  MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon,
+  DashboardSquare01Icon, MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon,
 } from "@hugeicons/core-free-icons"
 import { ChatHoverDetails } from "./ChatHoverDetails"
 import { chatGitQueries } from "./chatGitQueries"
@@ -81,9 +81,12 @@ type SidebarProps = {
   onProjectAction: OnProjectAction
   onChatAction: (id: string, action: ThreadAction, trigger: HTMLElement, project: Project) => void
   openSettings: () => void
+  /** Opens the Apps page, where apps and skills are shared by every agent. */
+  openPlugins?: () => void
+  pluginsOpen?: boolean
 }
 
-export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings }: SidebarProps) {
+export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences, update } = usePreferences()
@@ -308,9 +311,13 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
         {connected && currentHost && <Icon icon={ComputerTerminal01Icon} size={14} />}
         <span className="truncate">{connected ? `Execution on ${currentHost}` : "Runner disconnected"}</span>
       </div>}
-      <Button className="h-[34px] w-full min-w-0 justify-start gap-2 rounded-[10px] px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" data-slot="sidebar-settings" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
-        <Icon icon={Settings01Icon} /><span>Settings</span><Kbd className={cn(sidebarShortcut, "opacity-0 group-hover/button:opacity-100 group-focus-visible/button:opacity-100")} aria-hidden="true">{modifier} ,</Kbd>
-      </Button>
+      <div className="flex items-center gap-1">
+        <Button className="h-[34px] min-w-0 flex-1 justify-start gap-2 rounded-[10px] px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" data-slot="sidebar-settings" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
+          <Icon icon={Settings01Icon} /><span>Settings</span><Kbd className={cn(sidebarShortcut, "opacity-0 group-hover/button:opacity-100 group-focus-visible/button:opacity-100")} aria-hidden="true">{modifier} ,</Kbd>
+        </Button>
+        {openPlugins && <IconButton label="Apps and skills" title="Apps and skills" aria-pressed={pluginsOpen} onClick={openPlugins}
+          className="size-[34px] shrink-0 rounded-[10px] text-muted-foreground aria-pressed:bg-sidebar-accent aria-pressed:text-foreground in-data-[density=compact]:size-7"><Icon icon={DashboardSquare01Icon} /></IconButton>}
+      </div>
     </footer>
   </aside>
 }

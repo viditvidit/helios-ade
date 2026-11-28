@@ -366,9 +366,9 @@ export class HubClient implements WorkspaceRunner {
   }
   steer: NonNullable<WorkspaceRunner["steer"]> = async input => { await this.api("/steer", input); await this.refreshRuntime() }
   async stop(threadId: string) { await this.api("/stop", { threadId }); await this.refreshRuntime() }
-  skills: NonNullable<WorkspaceRunner["skills"]> = async (threadId, modelId, computerId, projectFolder, projectId) => {
+  skills: NonNullable<WorkspaceRunner["skills"]> = async (threadId, modelId, computerId, projectFolder, projectId, native) => {
     await this.queue
-    return this.api("/skills", { threadId, modelId, computerId, projectFolder, projectId })
+    return this.api("/skills", { threadId, modelId, computerId, projectFolder, projectId, native })
   }
   /** The desktop's Visual replies preference, sent with each new turn. */
   visualReplies?: VisualReplies

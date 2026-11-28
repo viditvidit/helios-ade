@@ -11,6 +11,7 @@ import type { DesktopState } from "@/features/Sessions"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { WorkspaceAccessContext } from "./Workspace/workspaceAccess"
 import { ProjectsSettings, SettingRow } from "@/features/Settings"
+import { PluginsPage } from "./Plugins/PluginsPage"
 import { ProjectSettings } from "./Projects/ProjectSettings"
 import { UpdateSettings } from "./Updates/UpdateSettings"
 import { DeviceIconPicker } from "./Devices/DeviceIconPicker"
@@ -71,7 +72,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
 
   if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
 
-  const desktop = <Desktop queuedRuns={controls.view.queued} initialState={initialState} runner={runner ?? client} persistence={client} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
+  const desktop = <Desktop pluginsPage={client && <PluginsPage client={client} />} queuedRuns={controls.view.queued} initialState={initialState} runner={runner ?? client} persistence={client} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? (thread, hiddenDelegations) => ({
       requests: inlinePlanId => <RuntimeRequests key={thread.id} client={client} view={controls.view} inlinePlanId={inlinePlanId}
         approvalDrafts={approvalDrafts} thread={thread} hiddenDelegations={hiddenDelegations} />,

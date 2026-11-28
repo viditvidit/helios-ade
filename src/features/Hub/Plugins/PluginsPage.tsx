@@ -1,0 +1,355 @@
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
+import { Alert02Icon, Cancel01Icon, CubeIcon, PlusSignIcon, Search01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import { cn } from "cn"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Icon } from "@/components/ui/icon"
+import { IconButton } from "@/components/IconButton"
+import { Input } from "@/components/ui/input"
+import { ScrollEdges } from "@/components/ScrollEdges"
+import { WebLink } from "@/components/WebLink"
+import type { AppCatalog, AppCatalogEntry, AppConnectionView, AppKeyStatus, PluginSourceView } from "@/shared/apps"
+import type { HubClient } from "../client"
+import { AppLogo, useAppLogos } from "./AppLogo"
+
+type Section = "browse" | "connected" | "skills"
+type Plugin = PluginSourceView["plugins"][number] & { source: PluginSourceView }
+
+const SHOWN = 72
+const FEATURED = ["gmail", "googledrive", "googlecalendar", "outlook", "github", "slack", "notion", "linear", "figma", "supabase", "vercel", "discord", "jira", "todoist", "spotify"]
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+const titleCase = (value: string) => value.replace(/\b\w/g, letter => letter.toUpperCase())
+const categoryOf = (item: AppCatalogEntry) => item.categories[0] || "Other"
+const accountLabel = (connection: AppConnectionView) => connection.identity?.email ?? connection.identity?.name
+const rowClass = "group flex w-full items-center gap-4 rounded-xl p-3 text-start hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-muted"
+// Off-screen rows skip layout and paint until they scroll into view, so long lists stay smooth.
+const rowItemClass = "[content-visibility:auto] [contain-intrinsic-size:auto_68px]"
+
+type RowState = "available" | "connected" | "reconnect"
+/** Memoized so hovering, selecting, or a status poll re-renders only the rows that changed. */
+const AppRow = memo(function AppRow({ slug, name, description, tag, state, selected, select }: {
+  slug: string; name: string; description?: string; tag?: string; state: RowState; selected: boolean; select: (slug: string) => void
+}) {
+  return <li className={rowItemClass}>
+    <button type="button" aria-pressed={selected} className={rowClass} onClick={() => select(slug)}>
+      <AppLogo slug={slug} name={name} />
+      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{name}</span>
+        {description && <span className="mt-0.5 block truncate text-sm text-muted-foreground">{description}</span>}
+        {tag && <span title={tag} className="mt-1 inline-block max-w-full truncate rounded-full bg-muted px-2 py-0.5 align-top text-xs text-muted-foreground">{tag}</span>}
+      </span>
+      <span className="shrink-0 text-muted-foreground">
+        {state === "reconnect" ? <Icon icon={Alert02Icon} className="size-4 text-destructive" /> : state === "connected" ? <Icon icon={Tick02Icon} className="size-4" /> : <Icon icon={PlusSignIcon} className="size-5 opacity-60 group-hover:opacity-100" />}
+        <span className="sr-only">{state === "reconnect" ? "Reconnect required" : state === "connected" ? "Connected" : "Connect"}</span>
+      </span>
+    </button>
+  </li>
+})
+const rowState = (rows: AppConnectionView[] = []): RowState => rows.some(row => row.status === "reconnect" || row.status === "failed") ? "reconnect" : rows.length ? "connected" : "available"
+
+function openSignIn(url: string) {
+  if (isTauri()) return invoke("open_external_url", { url })
+  window.open(url, "_blank", "noopener,noreferrer")
+  return Promise.resolve()
+}
+
+function matches(text: string, query: string) {
+  return text.toLowerCase().includes(query.trim().toLowerCase())
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="mt-9">
+    <h2 className="mb-4 text-sm font-medium">{title}</h2>
+    <ul className="grid gap-x-8 gap-y-1 lg:grid-cols-2">{children}</ul>
+  </section>
+}
+
+function ConfirmRemove({ title, description, action, run, close }: { title: string; description: string; action: string; run: () => Promise<void>; close: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true); setError("")
+    try { await run(); close() } catch (cause) { setError(message(cause)) } finally { setBusy(false) }
+  }
+  return <Dialog open onOpenChange={open => { if (!open && !busy) close() }}>
+    <DialogContent>
+      <form className="space-y-4" onSubmit={submit}>
+        <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <DialogFooter>
+          <Button type="button" variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
+          <Button type="submit" variant="destructive" disabled={busy}>{action}</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>
+}
+
+function KeyPrompt({ client, saved }: { client: HubClient; saved: (status: AppKeyStatus) => void }) {
+  const [key, setKey] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true); setError("")
+    try { saved(await client.api<AppKeyStatus>("/apps/key", { key })) } catch (cause) { setError(message(cause)) } finally { setBusy(false) }
+  }
+  return <form onSubmit={submit} className="mx-auto mt-16 flex max-w-md flex-col items-center gap-3 text-center">
+    <h2 className="text-base font-medium">Add your Composio key</h2>
+    <p className="text-sm text-muted-foreground">Helios uses a Composio Platform project API key to connect apps for every agent. It stays on this computer, and agents never receive it.</p>
+    <div className="mt-2 flex w-full gap-2">
+      <Input type="password" aria-label="Composio Platform API key" autoComplete="off" spellCheck={false} required disabled={busy} value={key}
+        placeholder="Platform API key" className="h-10 rounded-full" aria-invalid={Boolean(error)} onChange={event => { setKey(event.target.value); setError("") }} />
+      <Button type="submit" className="h-10 rounded-full px-5" disabled={busy || !key.trim()}>{busy ? "Checking…" : "Save"}</Button>
+    </div>
+    {error && <p role="alert" className="text-sm text-destructive wrap-anywhere">{error}</p>}
+  </form>
+}
+
+function AppDetails({ client, app, accounts, configured, changed, close }: {
+  client: HubClient; app: { slug: string; name: string; description?: string; categories?: string[]; unavailableReason?: string }
+  accounts: AppConnectionView[]; configured: boolean; changed: (rows: AppConnectionView[]) => void; close: () => void
+}) {
+  const [busy, setBusy] = useState("")
+  const [error, setError] = useState("")
+  const [removing, setRemoving] = useState<AppConnectionView>()
+  async function perform(id: string, action: () => Promise<void>) {
+    setBusy(id); setError("")
+    try { await action() } catch (cause) { setError(message(cause)) } finally { setBusy("") }
+  }
+  const connect = (body: object, id: string) => perform(id, async () => {
+    const pending = await client.api<AppConnectionView>("/apps/connect", body)
+    changed(await client.api<AppConnectionView[]>("/apps/connections"))
+    if (pending.authorizationUrl) await openSignIn(pending.authorizationUrl)
+  })
+  return <aside aria-label={`${app.name} details`} className="flex h-full min-h-0 w-[min(420px,44vw)] shrink-0 flex-col border-s border-border/30 bg-sidebar max-sm:absolute max-sm:inset-y-0 max-sm:end-0 max-sm:z-10 max-sm:w-[min(420px,92vw)]">
+    <div className="flex justify-end p-2"><IconButton label="Close details" onClick={close}><Icon icon={Cancel01Icon} /></IconButton></div>
+    <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
+      <AppLogo slug={app.slug} name={app.name} className="size-14 bg-background p-2.5 shadow-xs ring-1 ring-border/30" />
+      <h2 className="mt-4 text-lg font-semibold tracking-tight">{app.name}</h2>
+      {app.description && <p className="mt-1 text-sm text-muted-foreground">{app.description}</p>}
+      {!!app.categories?.length && <p className="mt-3 flex flex-wrap gap-1.5">{app.categories.map(category =>
+        <span key={category} className="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">{titleCase(category)}</span>)}</p>}
+      {app.unavailableReason ? <p className="mt-6 text-sm text-muted-foreground">{app.unavailableReason}</p>
+        : <Button className="mt-6 w-full rounded-full" disabled={!configured || busy === "new"} onClick={() => void connect({ toolkitSlug: app.slug }, "new")}>
+          <Icon icon={PlusSignIcon} />{busy === "new" ? "Opening sign-in…" : accounts.length ? "Add another account" : "Connect"}</Button>}
+      {accounts.length > 0 && <section className="mt-8">
+        <h3 className="mb-2 text-sm font-medium">Accounts</h3>
+        <ul className="divide-y divide-border/30 rounded-xl border border-border/30 bg-background">
+          {accounts.map(account => {
+            const label = accountLabel(account) ?? `${account.toolCount} action${account.toolCount === 1 ? "" : "s"}`
+            return <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm" title={label}>{label}</p>
+                <p className={cn("text-xs", account.status === "connected" ? "text-muted-foreground" : account.status === "pending" ? "text-(--waiting)" : "text-destructive")}>
+                  {account.status === "connected" ? "Connected" : account.status === "pending" ? "Waiting for sign-in" : account.error ?? "Reconnect required"}</p>
+              </div>
+              {account.status === "pending" ? <>
+                {account.authorizationUrl && <WebLink href={account.authorizationUrl}>Continue</WebLink>}
+                <Button size="sm" variant="ghost" disabled={busy === account.id}
+                  onClick={() => void perform(account.id, async () => changed(await client.api<AppConnectionView[]>("/apps/connect/cancel", { id: account.id })))}>Cancel</Button>
+              </> : <>
+                {account.status !== "connected" && <Button size="sm" variant="outline" disabled={!configured || busy === account.id} onClick={() => void connect({ reconnectId: account.id }, account.id)}>Reconnect</Button>}
+                <Button size="sm" variant="ghost" disabled={busy === account.id} aria-label={`Remove ${label}`} onClick={() => setRemoving(account)}>Remove</Button>
+              </>}
+            </li>
+          })}
+        </ul>
+        <p className="mt-3 text-xs text-muted-foreground">Turn an account on for a project in its settings under Plugins. Every agent in that project can then use it.</p>
+      </section>}
+      {error && <p role="alert" className="mt-4 text-sm text-destructive wrap-anywhere">{error}</p>}
+    </div>
+    {removing && <ConfirmRemove title={`Remove ${accountLabel(removing) ?? app.name}?`} action="Remove account" close={() => setRemoving(undefined)}
+      description="This deletes the account from Composio and turns it off in every project."
+      run={async () => changed(await client.api<AppConnectionView[]>("/apps/disconnect", { id: removing.id }))} />}
+  </aside>
+}
+
+function PluginDetails({ plugin, close, busy, update, remove }: { plugin: Plugin; close: () => void; busy: boolean; update: () => void; remove: () => void }) {
+  return <aside aria-label={`${plugin.name} details`} className="flex h-full min-h-0 w-[min(420px,44vw)] shrink-0 flex-col border-s border-border/30 bg-sidebar max-sm:absolute max-sm:inset-y-0 max-sm:end-0 max-sm:z-10 max-sm:w-[min(420px,92vw)]">
+    <div className="flex justify-end p-2"><IconButton label="Close details" onClick={close}><Icon icon={Cancel01Icon} /></IconButton></div>
+    <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
+      <span aria-hidden className="grid size-14 place-items-center rounded-xl bg-background text-muted-foreground ring-1 ring-border/30"><Icon icon={CubeIcon} className="size-6" /></span>
+      <h2 className="mt-4 text-lg font-semibold tracking-tight">{plugin.name}</h2>
+      {plugin.description && <p className="mt-1 text-sm text-muted-foreground">{plugin.description}</p>}
+      <p className="mt-3 text-xs text-muted-foreground wrap-anywhere">From {plugin.source.name} · {plugin.source.url}</p>
+      <div className="mt-6 flex gap-2">
+        <Button size="sm" variant="outline" className="rounded-full" disabled={busy || plugin.source.updating} onClick={update}>{busy ? "Updating…" : "Update marketplace"}</Button>
+        <Button size="sm" variant="ghost" className="rounded-full" disabled={busy} onClick={remove}>Remove marketplace</Button>
+      </div>
+      <section className="mt-8">
+        <h3 className="mb-2 text-sm font-medium">Skills</h3>
+        <ul className="divide-y divide-border/30 rounded-xl border border-border/30 bg-background">
+          {plugin.skills.map(skill => <li key={skill.name} className="px-4 py-3">
+            <p className="font-mono text-[length:13px]">/{skill.name}</p>
+            {skill.description && <p className="mt-0.5 text-xs text-muted-foreground">{skill.description}</p>}
+          </li>)}
+        </ul>
+        <p className="mt-3 text-xs text-muted-foreground">Turn this plugin on for a project in its settings under Plugins. Its skills then appear under / for every agent.</p>
+      </section>
+    </div>
+  </aside>
+}
+
+export function PluginsPage({ client }: { client: HubClient }) {
+  const [section, setSection] = useState<Section>("browse")
+  const [search, setSearch] = useState("")
+  const [key, setKey] = useState<AppKeyStatus>()
+  const [connections, setConnections] = useState<AppConnectionView[]>([])
+  const [catalog, setCatalog] = useState<AppCatalog>()
+  const [sources, setSources] = useState<PluginSourceView[]>()
+  const [selected, setSelected] = useState<string>()
+  const [error, setError] = useState("")
+  const [showAll, setShowAll] = useState(false)
+  const [sourceUrl, setSourceUrl] = useState("")
+  const [busy, setBusy] = useState("")
+  const [removing, setRemoving] = useState<"key" | PluginSourceView>()
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    void Promise.all([client.api<AppKeyStatus>("/apps/key", undefined, signal), client.api<AppConnectionView[]>("/apps/connections", undefined, signal)])
+      .then(([key, rows]) => { setKey(key); setConnections(rows) }, cause => { if (!signal.aborted) setError(message(cause)) })
+    void client.api<PluginSourceView[]>("/plugins/sources", undefined, signal).then(setSources, cause => { if (!signal.aborted) setError(message(cause)) })
+    return () => controller.abort()
+  }, [client])
+  const loadCatalog = useCallback((refresh = false, signal?: AbortSignal) =>
+    client.api<AppCatalog>(`/apps/catalog${refresh ? "?refresh=1" : ""}`, undefined, signal ?? AbortSignal.timeout(70_000))
+      .then(result => { setCatalog(result); setError("") }, cause => { if (!signal?.aborted) setError(message(cause)) }), [client])
+  useEffect(() => {
+    if (!key?.configured) return
+    const controller = new AbortController()
+    void loadCatalog(false, controller.signal)
+    return () => controller.abort()
+  }, [key?.configured, loadCatalog])
+  const signingIn = connections.some(connection => connection.status === "pending")
+  useEffect(() => {
+    if (!signingIn) return
+    const controller = new AbortController()
+    const timer = setInterval(() => void client.api<AppConnectionView[]>("/apps/connections", undefined, controller.signal).then(setConnections, () => {}), 2000)
+    return () => { clearInterval(timer); controller.abort() }
+  }, [client, signingIn])
+  useEffect(() => {
+    if (!selected) return
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) setSelected(undefined) }
+    window.addEventListener("keydown", close)
+    return () => window.removeEventListener("keydown", close)
+  }, [selected])
+
+  const accounts = useMemo(() => {
+    const groups = new Map<string, AppConnectionView[]>()
+    for (const connection of connections) groups.set(connection.toolkitSlug, [...groups.get(connection.toolkitSlug) ?? [], connection])
+    return groups
+  }, [connections])
+  // Typing stays responsive while the list filters in the background.
+  const query = useDeferredValue(search.trim().toLowerCase())
+  const searchable = useMemo(() => (catalog?.items ?? []).map(item => ({ item, text: `${item.name} ${item.slug} ${item.description} ${item.categories.join(" ")}`.toLowerCase() })), [catalog])
+  const items = useMemo(() => query ? searchable.filter(entry => entry.text.includes(query)).map(entry => entry.item) : searchable.map(entry => entry.item), [query, searchable])
+  const groups = useMemo(() => {
+    if (query) return [{ title: "Results", entries: items }]
+    const featured = FEATURED.flatMap(slug => items.filter(item => item.slug === slug))
+    const rest = items.filter(item => !featured.includes(item)).sort((a, b) => categoryOf(a).localeCompare(categoryOf(b)) || a.name.localeCompare(b.name))
+    const shown = showAll ? rest : rest.slice(0, SHOWN)
+    return [{ title: "Popular", entries: featured }, ...[...new Set(shown.map(categoryOf))].map(category =>
+      ({ title: titleCase(category), entries: shown.filter(item => categoryOf(item) === category) }))]
+  }, [items, query, showAll])
+  const connectedApps = [...accounts].filter(([slug, rows]) => !query || matches(`${slug} ${rows.map(row => `${row.name} ${accountLabel(row) ?? ""}`).join(" ")}`, query))
+  const plugins: Plugin[] = (sources ?? []).flatMap(source => source.plugins.filter(plugin => plugin.skills.length && !plugin.unavailableReason).map(plugin => ({ ...plugin, source })))
+    .filter(plugin => !query || matches(`${plugin.name} ${plugin.description} ${plugin.skills.map(skill => skill.name).join(" ")}`, query))
+  const selectedPlugin = section === "skills" ? plugins.find(plugin => plugin.key === selected) : undefined
+  const selectedApp = section !== "skills" && selected ? catalog?.items.find(item => item.slug === selected)
+    ?? (accounts.get(selected) && { slug: selected, name: accounts.get(selected)![0].name }) : undefined
+
+  async function sourceAction(id: string, body: object) {
+    setBusy(id); setError("")
+    try { setSources(await client.api<PluginSourceView[]>("/plugins/sources", body, AbortSignal.timeout(180_000))); return true }
+    catch (cause) { setError(message(cause)); return false } finally { setBusy("") }
+  }
+  const shownSlugs = useMemo(() => section === "browse" ? groups.flatMap(group => group.entries.map(item => item.slug))
+    : section === "connected" ? [...accounts.keys()] : [], [accounts, groups, section])
+  useAppLogos(client, shownSlugs)
+
+  return <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
+    <ScrollEdges label="Apps and skills" viewportClassName="px-6 pb-12 sm:px-10" bottom={false}>
+      <div className="mx-auto max-w-6xl">
+        <header className="pt-10">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="min-w-0"><h1 className="text-2xl font-semibold tracking-tight">Apps</h1>
+              <p className="mt-1 text-sm text-muted-foreground">Connect apps and add skills that every agent can use.</p></div>
+            <label className="relative w-full sm:w-64">
+              <Icon icon={Search01Icon} className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input aria-label={section === "skills" ? "Search skills" : "Search apps"} placeholder={section === "skills" ? "Search skills" : "Search apps"} value={search}
+                onChange={event => setSearch(event.target.value)} className="h-10 rounded-full border-border/60 ps-9 shadow-none" />
+            </label>
+          </div>
+          <div className="mt-5 flex gap-1" role="group" aria-label="Show">
+            {([["browse", "Browse"], ["connected", "Connected"], ["skills", "Skills"]] as const).map(([value, label]) =>
+              <button key={value} type="button" aria-pressed={section === value} onClick={() => { setSection(value); setSelected(undefined) }}
+                className={cn("rounded-full px-4 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                  section === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground")}>{label}</button>)}
+          </div>
+        </header>
+        {error && <p role="alert" className="mt-6 flex items-center gap-2 text-sm text-destructive wrap-anywhere"><Icon icon={Alert02Icon} className="size-4 shrink-0" />{error}</p>}
+
+        {section === "browse" && (key && !key.configured ? <KeyPrompt client={client} saved={setKey} /> : <>
+          {catalog?.stale && <p role="status" className="mt-6 text-sm text-muted-foreground">Showing the saved catalog. {catalog.error}</p>}
+          {!catalog && !error && <div role="status" className="mt-10 grid gap-x-8 gap-y-1 lg:grid-cols-2"><span className="sr-only">Loading apps</span>
+            {Array.from({ length: 8 }, (_, index) => <div key={index} className="flex items-center gap-4 p-3 motion-safe:animate-pulse"><div className="size-11 rounded-xl bg-muted" /><div className="flex-1 space-y-2"><div className="h-3 w-24 rounded bg-muted" /><div className="h-3 w-3/4 rounded bg-muted" /></div></div>)}</div>}
+          {catalog && !items.length && <p className="py-20 text-center text-sm text-muted-foreground">No apps match. Try another name.</p>}
+          {groups.filter(group => group.entries.length).map(group => <Group key={group.title} title={group.title}>
+            {group.entries.map(item => <AppRow key={item.slug} slug={item.slug} name={item.name} description={item.unavailableReason ?? item.description}
+              state={rowState(accounts.get(item.slug))} selected={selected === item.slug} select={setSelected} />)}
+          </Group>)}
+          {catalog && !query && !showAll && items.length > SHOWN + FEATURED.length && <div className="mt-10 flex justify-center"><Button variant="ghost" className="rounded-full" onClick={() => setShowAll(true)}>Show all apps</Button></div>}
+        </>)}
+
+        {section === "connected" && <>
+          {!connectedApps.length ? <p className="py-20 text-center text-sm text-muted-foreground">{connections.length ? "No connected apps match." : "No apps connected yet. Browse apps to connect one."}</p>
+            : <Group title="Connected apps">{connectedApps.map(([slug, rows]) => {
+              const label = rows.length > 1 ? `${rows.length} accounts` : accountLabel(rows[0])
+              const name = catalog?.items.find(item => item.slug === slug)?.name ?? rows[0].name
+              return <AppRow key={slug} slug={slug} name={name} tag={label} state={rowState(rows)} selected={selected === slug} select={setSelected} />
+            })}</Group>}
+          {key?.configured && <p className="mt-12 text-xs text-muted-foreground">
+            {key.source === "environment" ? "The Composio key is set by COMPOSIO_API_KEY in the hub environment." : <>The Composio key is saved in this computer’s credential store. <button type="button" className="font-medium text-foreground underline-offset-4 hover:underline focus-visible:underline" onClick={() => setRemoving("key")}>Remove key</button></>}
+            {" "}<button type="button" className="font-medium text-foreground underline-offset-4 hover:underline focus-visible:underline" disabled={busy === "check"}
+              onClick={() => { setBusy("check"); void client.api<AppConnectionView[]>("/apps/check", {}).then(setConnections, cause => setError(message(cause))).finally(() => setBusy("")) }}>{busy === "check" ? "Checking…" : "Check accounts"}</button>
+          </p>}
+        </>}
+
+        {section === "skills" && <>
+          <form className="mt-8 flex max-w-xl gap-2" onSubmit={event => { event.preventDefault(); void sourceAction("add", { action: "add", url: sourceUrl }).then(added => { if (added) setSourceUrl("") }) }}>
+            <Input aria-label="Marketplace repository" spellCheck={false} autoCapitalize="none" placeholder="Add a marketplace: owner/repo or https://…" value={sourceUrl}
+              disabled={busy === "add"} className="h-10 rounded-full" onChange={event => { setSourceUrl(event.target.value); setError("") }} />
+            <Button type="submit" className="h-10 rounded-full px-5" disabled={busy === "add" || !sourceUrl.trim()}>{busy === "add" ? "Adding…" : "Add"}</Button>
+          </form>
+          <p className="mt-2 text-xs text-muted-foreground">Public Git repositories in the Claude Code plugin format. Skills are read as text, and Helios never runs their files.</p>
+          {sources?.filter(source => source.error).map(source => <p key={source.id} className="mt-4 text-sm text-destructive wrap-anywhere">{source.name}: {source.error}</p>)}
+          {sources && !plugins.length && <p className="py-20 text-center text-sm text-muted-foreground">{sources.length ? "No skills match." : "No marketplaces yet. Add one to browse its skills."}</p>}
+          {(sources ?? []).map(source => {
+            const entries = plugins.filter(plugin => plugin.source.id === source.id)
+            return entries.length > 0 && <Group key={source.id} title={source.name}>{entries.map(plugin => <li key={plugin.key} className={rowItemClass}>
+              <button type="button" aria-pressed={selected === plugin.key} className={rowClass} onClick={() => setSelected(plugin.key)}>
+                <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground"><Icon icon={CubeIcon} className="size-5" /></span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{plugin.name}</span>
+                  <span className="mt-0.5 block truncate text-sm text-muted-foreground">{plugin.description || plugin.skills.map(skill => `/${skill.name}`).join(" ")}</span></span>
+                <span className="shrink-0 text-xs text-muted-foreground">{plugin.skills.length} skill{plugin.skills.length === 1 ? "" : "s"}</span>
+              </button>
+            </li>)}</Group>
+          })}
+        </>}
+      </div>
+    </ScrollEdges>
+    {selectedApp && <AppDetails key={selectedApp.slug} client={client} app={selectedApp} accounts={accounts.get(selectedApp.slug) ?? []} configured={Boolean(key?.configured)}
+      changed={setConnections} close={() => setSelected(undefined)} />}
+    {selectedPlugin && <PluginDetails key={selectedPlugin.key} plugin={selectedPlugin} close={() => setSelected(undefined)} busy={busy === selectedPlugin.source.id}
+      update={() => void sourceAction(selectedPlugin.source.id, { action: "refresh", id: selectedPlugin.source.id })} remove={() => setRemoving(selectedPlugin.source)} />}
+    {removing === "key" && <ConfirmRemove title="Remove the Composio key?" action="Remove key" close={() => setRemoving(undefined)}
+      description="Agents lose access to connected apps until you add a key again. Accounts stay in Composio."
+      run={async () => setKey(await client.api<AppKeyStatus>("/apps/key", { remove: true }))} />}
+    {removing && removing !== "key" && <ConfirmRemove title={`Remove ${removing.name}?`} action="Remove marketplace" close={() => setRemoving(undefined)}
+      description="Its plugins are turned off in every project and the downloaded copy is deleted."
+      run={async () => { setSources(await client.api<PluginSourceView[]>("/plugins/sources", { action: "remove", id: removing.id })); setSelected(undefined) }} />}
+  </div>
+}
