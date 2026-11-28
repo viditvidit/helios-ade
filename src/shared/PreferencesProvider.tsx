@@ -4,9 +4,15 @@ import type { DeviceKind } from "./devices"
 import type { Mode } from "./runner"
 import type { ShortcutOverrides } from "./workspaceShortcuts"
 import type { VisualReplies } from "./runtime"
+import { applyAppearance, type ColorThemeId, type UiFont } from "./colorThemes"
 
 export type Preferences = {
-  theme: "system" | "light" | "dark"
+  theme: "system" | "light" | "dark" | "auto"
+  /** Hours of the day when Auto mode switches to light and to dark. */
+  autoLightAt: number
+  autoDarkAt: number
+  colorTheme: ColorThemeId
+  uiFont: UiFont
   density: "comfortable" | "compact"
   sidebarView: "project" | "activity"
   deviceIcons: Record<string, DeviceKind>
@@ -42,6 +48,10 @@ export type Preferences = {
 
 const defaults: Preferences = {
   theme: "system",
+  autoLightAt: 7,
+  autoDarkAt: 19,
+  colorTheme: "helios",
+  uiFont: "geist",
   density: "comfortable",
   sidebarView: "project",
   deviceIcons: {},
@@ -71,13 +81,24 @@ const defaults: Preferences = {
 }
 
 const storageKey = "helios.preferences.v1"
+
+function minuteOfDay() {
+  const now = new Date()
+  return now.getHours() * 60 + now.getMinutes()
+}
+
+/** Dark from the dark hour until the light hour, including schedules that wrap past midnight. */
+function scheduledDark(minute: number, lightAt: number, darkAt: number) {
+  const light = lightAt * 60, dark = darkAt * 60
+  return light < dark ? minute < light || minute >= dark : minute >= dark && minute < light
+}
 const colorQuery = "(prefers-color-scheme: dark)"
 
 function readPreferences(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null")
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
-      const { palette: _previousPalette, ...preferences } = saved
+      const { palette: _previousPalette, corners: _previousCorners, ...preferences } = saved
       const groups = preferences.collapsedActivityGroups
       if (Array.isArray(groups) && groups.includes("Needs Input")) {
         preferences.collapsedActivityGroups = groups.map(group => group === "Needs Input" ? "Needs Attention" : group)
@@ -102,7 +123,9 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
   const [preferences, setPreferences] = useState(readPreferences)
   const [systemDark, setSystemDark] = useState(() => window.matchMedia(colorQuery).matches)
   const [storageError, setStorageError] = useState(false)
+  const [minute, setMinute] = useState(minuteOfDay)
   const dark = preferences.theme === "dark" || (preferences.theme === "system" && systemDark)
+    || (preferences.theme === "auto" && scheduledDark(minute, preferences.autoLightAt, preferences.autoDarkAt))
   const update = useCallback((patch: Partial<Preferences> | ((current: Preferences) => Partial<Preferences>)) => {
     setPreferences(current => {
       const next = typeof patch === "function" ? patch(current) : patch
@@ -114,7 +137,15 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
     const root = document.documentElement
     root.classList.toggle("dark", dark)
     root.dataset.density = preferences.density
-  }, [dark, preferences.density])
+    applyAppearance(root, { themeId: preferences.colorTheme, dark, font: preferences.uiFont })
+  }, [dark, preferences.density, preferences.colorTheme, preferences.uiFont])
+
+  useEffect(() => {
+    if (preferences.theme !== "auto") return
+    setMinute(minuteOfDay())
+    const timer = window.setInterval(() => setMinute(minuteOfDay()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [preferences.theme])
 
   useEffect(() => {
     const scheme = window.matchMedia(colorQuery)
