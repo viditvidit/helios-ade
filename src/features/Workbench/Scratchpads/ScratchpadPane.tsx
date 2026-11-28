@@ -2,7 +2,7 @@ import syntax from "@/shared/highlightCode.module.css"
 import { isValidElement, lazy, Suspense, useMemo, useRef, useState } from "react"
 import type { ComponentPropsWithoutRef, ReactNode } from "react"
 import {
-  Add01Icon, AtIcon, Cancel01Icon, Delete02Icon, Edit03Icon, EyeIcon, GitForkIcon, Image01Icon,
+  AtIcon, Cancel01Icon, Delete02Icon, Edit03Icon, EyeIcon, GitForkIcon, Image01Icon,
 } from "@hugeicons/core-free-icons"
 import { Markdown } from "@tanstack/markdown/react"
 import { Button } from "@/components/ui/button"
@@ -20,14 +20,15 @@ import { highlightCode, type CodeNode } from "@/shared/highlightCode"
 import { rasterMimeType } from "@/shared/chatImages"
 import type { WorkspaceRunner } from "@/shared/runner"
 import {
-  scratchpadImageBytesLimit,
-  scratchpadImageLimit,
+  compileBoardToMermaid,
+  scratchpadBoardImageBytesLimit,
+  scratchpadBoardImageLimit,
   scratchpadImageMimeTypes,
   type Scratchpad,
-  type ScratchpadDiagram,
+  type ScratchpadBoard,
   type ScratchpadImage,
 } from "@/shared/scratchpads"
-import { starterScratchpadDiagram, type ScratchpadDraft, type ScratchpadSaveState } from "./useProjectScratchpads"
+import { starterScratchpadBoard, type ScratchpadDraft, type ScratchpadSaveState } from "./useProjectScratchpads"
 
 const ScratchpadFlowCanvas = lazy(() => import("./ScratchpadFlowCanvas"))
 
@@ -61,12 +62,12 @@ function renderCodeToken(node: CodeNode, index: number): ReactNode {
 
 function ScratchpadPreview({
   markdown,
-  diagrams,
+  boardMermaid,
   images,
   readAttachment,
 }: {
   markdown: string
-  diagrams: ScratchpadDiagram[]
+  boardMermaid: string
   images: ScratchpadImage[]
   readAttachment?: WorkspaceRunner["readAttachment"]
 }) {
@@ -95,16 +96,16 @@ function ScratchpadPreview({
     },
   }), [imageMap, readAttachment])
 
-  const extraDiagrams = diagrams.filter(diagram => diagram.mermaid.trim() && !markdown.includes(diagram.mermaid.trim()))
+  const showBoard = Boolean(boardMermaid && !markdown.includes(boardMermaid))
 
   return <MarkdownSurface as="article" className={`min-h-0 flex-1 overflow-auto overscroll-contain bg-background p-4 ${syntax.syntax}`} tabIndex={0} aria-label="Scratchpad preview">
     {markdown.trim()
       ? <Markdown components={components}>{markdown}</Markdown>
-      : !extraDiagrams.length && <p className="text-sm text-muted-foreground">Nothing written yet.</p>}
-    {extraDiagrams.map(diagram => <section key={diagram.id} className="mt-4">
-      <h3 className="mb-1 text-xs font-medium text-muted-foreground">{diagram.title}</h3>
-      <MermaidDiagram source={diagram.mermaid} fallback={<pre className="rounded-sm bg-muted p-2 text-xs">{diagram.mermaid}</pre>} />
-    </section>)}
+      : !showBoard && <p className="text-sm text-muted-foreground">Nothing written yet.</p>}
+    {showBoard && <section className="mt-4">
+      <h3 className="mb-1 text-xs font-medium text-muted-foreground">Board</h3>
+      <MermaidDiagram source={boardMermaid} fallback={<pre className="rounded-sm bg-muted p-2 text-xs">{boardMermaid}</pre>} />
+    </section>}
   </MarkdownSurface>
 }
 
@@ -124,7 +125,7 @@ export function ScratchpadPane({
   draft?: ScratchpadDraft
   saveState?: ScratchpadSaveState
   runner?: WorkspaceRunner
-  onChange: (patch: { title?: string; markdown?: string; diagrams?: ScratchpadDiagram[]; images?: ScratchpadImage[] }) => void
+  onChange: (patch: { title?: string; markdown?: string; board?: ScratchpadBoard; images?: ScratchpadImage[] }) => void
   onSaveDraft?: () => Promise<void>
   onDiscardDraft?: () => void
   onRetrySave?: () => Promise<void>
@@ -134,7 +135,7 @@ export function ScratchpadPane({
   const entry = pad ?? draft
   const isDraft = Boolean(!pad && draft)
   const [view, setView] = useState<"edit" | "preview">("edit")
-  const [editingDiagramId, setEditingDiagramId] = useState<string>()
+  const [editingBoard, setEditingBoard] = useState(false)
   const [savingDraft, setSavingDraft] = useState(false)
   const [actionError, setActionError] = useState("")
   const [confirmDiscard, setConfirmDiscard] = useState(false)
@@ -150,8 +151,9 @@ export function ScratchpadPane({
     return <p className="p-4 text-sm text-muted-foreground">This scratchpad is no longer available.</p>
   }
 
-  const activeDiagram = editingDiagramId ? entry.diagrams.find(item => item.id === editingDiagramId) : undefined
-  const nonEmpty = Boolean(entry.title.trim() || entry.markdown.trim() || entry.diagrams.length || entry.images.length)
+  const boardMermaid = compileBoardToMermaid(entry.board, entry.images)
+  const boardElements = entry.board.nodes.length
+  const nonEmpty = Boolean(entry.title.trim() || entry.markdown.trim() || boardElements || entry.images.length)
 
   async function addImages(incoming: File[], pasted = false) {
     if (!incoming.length) return
@@ -164,12 +166,12 @@ export function ScratchpadPane({
     setImageError("")
     try {
       const currentImages = entry!.images
-      if (currentImages.length + incoming.length > scratchpadImageLimit) {
-        throw new Error(`Scratchpads can have up to ${scratchpadImageLimit} images.`)
+      if (currentImages.length + incoming.length > scratchpadBoardImageLimit) {
+        throw new Error(`Scratchpads can have up to ${scratchpadBoardImageLimit} images.`)
       }
       const totalSize = [...currentImages, ...incoming].reduce((sum, file) => sum + file.size, 0)
-      if (totalSize > scratchpadImageBytesLimit) {
-        throw new Error("Scratchpad images can total up to 8 MiB.")
+      if (totalSize > scratchpadBoardImageBytesLimit) {
+        throw new Error("Scratchpad images can total up to 32 MiB.")
       }
       const prepared = await Promise.all(incoming.map(async file => {
         const mimeType = imageMimeType(file)
@@ -193,26 +195,21 @@ export function ScratchpadPane({
     }
   }
 
-  function addDiagram() {
-    const diagram = starterScratchpadDiagram()
-    onChange({ diagrams: [...entry!.diagrams, diagram] })
-    setEditingDiagramId(diagram.id)
-  }
-
-  function updateDiagram(next: ScratchpadDiagram) {
-    onChange({ diagrams: entry!.diagrams.map(item => item.id === next.id ? next : item) })
+  function openBoard() {
+    if (!entry!.board.nodes.some(node => node.kind === "shape")) onChange({ board: starterScratchpadBoard(entry!.board) })
+    setEditingBoard(true)
   }
 
   function insertMermaidInNotes(mermaid: string) {
     const fence = `\`\`\`mermaid\n${mermaid}\n\`\`\``
     const current = entry!.markdown.trimEnd()
     if (current.includes(mermaid.trim())) {
-      setEditingDiagramId(undefined)
+      setEditingBoard(false)
       setView("edit")
       return
     }
     onChange({ markdown: current ? `${current}\n\n${fence}` : fence })
-    setEditingDiagramId(undefined)
+    setEditingBoard(false)
     setView("edit")
   }
 
@@ -308,12 +305,11 @@ export function ScratchpadPane({
 
     {actionError && <p role="alert" className="border-b border-border/30 px-3 py-1.5 text-xs text-destructive">{actionError}</p>}
 
-    {activeDiagram ? <Suspense fallback={<div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground" role="status"><Spinner />Loading diagram editor…</div>}>
+    {editingBoard ? <Suspense fallback={<div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground" role="status"><Spinner />Loading diagram editor…</div>}>
       <ScratchpadFlowCanvas
-        key={activeDiagram.id}
-        diagram={activeDiagram}
-        onChange={updateDiagram}
-        onBack={() => setEditingDiagramId(undefined)}
+        board={entry.board}
+        onChange={board => onChange({ board })}
+        onBack={() => setEditingBoard(false)}
         onInsertIntoNotes={insertMermaidInNotes}
       />
     </Suspense> : <>
@@ -329,8 +325,8 @@ export function ScratchpadPane({
           </Button>
         </div>
         <span className="ms-auto" />
-        <Button type="button" size="xs" variant="ghost" onClick={addDiagram}>
-          <Icon icon={GitForkIcon} />Add diagram
+        <Button type="button" size="xs" variant="ghost" onClick={openBoard}>
+          <Icon icon={GitForkIcon} />Board
         </Button>
         <Button type="button" size="xs" variant="ghost" disabled={!runner?.uploadAttachment || uploadingImage} onClick={() => imagePicker.current?.click()}>
           <Icon icon={Image01Icon} />{uploadingImage ? "Adding…" : "Add image"}
@@ -348,30 +344,18 @@ export function ScratchpadPane({
           onPasteFiles={files => { void addImages(files, true) }}
           className="block min-h-[220px] flex-1 overflow-y-auto px-4 py-3 text-[length:14px] leading-relaxed whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-[color-mix(in_srgb,var(--muted-foreground)_82%,var(--card))] data-empty:before:content-[attr(data-placeholder)]"
         />
-      </div> : <ScratchpadPreview markdown={entry.markdown} diagrams={entry.diagrams} images={entry.images} readAttachment={runner?.readAttachment} />}
+      </div> : <ScratchpadPreview markdown={entry.markdown} boardMermaid={boardMermaid} images={entry.images} readAttachment={runner?.readAttachment} />}
 
-      {(entry.diagrams.length > 0 || entry.images.length > 0) && <div className="max-h-[42%] space-y-3 overflow-auto border-t border-border/30 bg-(--settings-surface) p-3">
-        {entry.diagrams.length > 0 && <section aria-label="Scratchpad diagrams" className="space-y-2">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-medium text-muted-foreground">Diagrams ({entry.diagrams.length})</h3>
-            <Button type="button" size="xs" variant="ghost" onClick={addDiagram}><Icon icon={Add01Icon} />New</Button>
+      {(Boolean(boardMermaid) || entry.images.length > 0) && <div className="max-h-[42%] space-y-3 overflow-auto border-t border-border/30 bg-(--settings-surface) p-3">
+        {boardMermaid && <section aria-label="Scratchpad board" className="rounded-xl border border-border/30 bg-card p-2.5">
+          <div className="mb-2 flex items-center gap-1.5">
+            <Icon icon={GitForkIcon} size={14} className="shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate text-xs font-medium">Board</span>
+            <span className="text-[11px] text-muted-foreground">{boardElements} elements</span>
+            <Button type="button" size="xs" variant="outline" onClick={openBoard}>Edit board</Button>
+            <CopyButton text={boardMermaid} content="code" />
           </div>
-          <div className="space-y-2">
-            {entry.diagrams.map(diagram => <div key={diagram.id} className="rounded-xl border border-border/30 bg-card p-2.5">
-              <div className="mb-2 flex items-center gap-1.5">
-                <Icon icon={GitForkIcon} size={14} className="shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate text-xs font-medium">{diagram.title}</span>
-                <span className="text-[11px] text-muted-foreground">{diagram.nodes.length} nodes</span>
-                <Button type="button" size="xs" variant="outline" onClick={() => setEditingDiagramId(diagram.id)}>Edit flow</Button>
-                <CopyButton text={diagram.mermaid} content="code" />
-                <IconButton size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-destructive" label={`Delete ${diagram.title}`}
-                  onClick={() => onChange({ diagrams: entry.diagrams.filter(item => item.id !== diagram.id) })}>
-                  <Icon icon={Delete02Icon} size={13} />
-                </IconButton>
-              </div>
-              <MermaidDiagram source={diagram.mermaid} fallback={<pre className="overflow-auto rounded-sm bg-muted p-2 text-[11px]">{diagram.mermaid}</pre>} />
-            </div>)}
-          </div>
+          <MermaidDiagram source={boardMermaid} fallback={<pre className="overflow-auto rounded-sm bg-muted p-2 text-[11px]">{boardMermaid}</pre>} />
         </section>}
 
         {entry.images.length > 0 && <section aria-label="Scratchpad images" className="space-y-2">
@@ -383,7 +367,15 @@ export function ScratchpadPane({
               </div>
               <Button type="button" size="icon-xs" variant="outline" className="absolute right-1 top-1"
                 aria-label={`Remove ${image.name}`}
-                onClick={() => onChange({ images: entry.images.filter((_, itemIndex) => itemIndex !== index) })}>
+                onClick={() => onChange({
+                  images: entry.images.filter((_, itemIndex) => itemIndex !== index),
+                  board: {
+                    ...entry.board,
+                    nodes: entry.board.nodes.filter(node => node.kind !== "image" || node.hash !== image.hash),
+                    edges: entry.board.edges.filter(edge => ![edge.source, edge.target].some(id =>
+                      entry.board.nodes.some(node => node.id === id && node.kind === "image" && node.hash === image.hash))),
+                  },
+                })}>
                 <Icon icon={Cancel01Icon} />
               </Button>
             </li>)}

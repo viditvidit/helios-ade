@@ -4,7 +4,9 @@ import { Conflict } from "./store.ts"
 import { rasterMimeType } from "../src/shared/chatImages.ts"
 import { mentionedScratchpadIds } from "../src/shared/scratchpadMentions.ts"
 import {
+  currentScratchpadSnapshots,
   scratchpadAgentDocument,
+  scratchpadImageBytesLimit,
   scratchpadImageLimit,
   scratchpadInlineContextBudget,
   scratchpadInlinePerPadBudget,
@@ -20,8 +22,9 @@ function rowToScratchpad(row: Record<string, unknown>): Scratchpad {
     projectId: String(row.project_id),
     title: String(row.title),
     markdown: String(row.markdown),
-    diagrams: JSON.parse(String(row.diagrams ?? "[]")),
+    board: JSON.parse(String(row.board)),
     images: JSON.parse(String(row.images ?? "[]")),
+    snapshots: JSON.parse(String(row.snapshots ?? "[]")),
     revision: Number(row.revision),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -39,8 +42,9 @@ export class ScratchpadsStore {
         project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         title TEXT NOT NULL,
         markdown TEXT NOT NULL,
-        diagrams TEXT NOT NULL DEFAULT '[]',
+        board TEXT NOT NULL,
         images TEXT NOT NULL DEFAULT '[]',
+        snapshots TEXT NOT NULL DEFAULT '[]',
         revision INTEGER NOT NULL DEFAULT 1,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
@@ -93,10 +97,16 @@ export class ScratchpadsStore {
       if (bytes.length !== image.size) throw new Error(`Scratchpad image size changed: ${image.name}`)
       if (rasterMimeType(bytes) !== image.mimeType) throw new Error(`Unsupported scratchpad image: ${image.name}`)
     }
+    for (const snapshot of input.snapshots ?? []) {
+      const bytes = this.store.artifact(snapshot.hash)
+      if (bytes.length !== snapshot.size || rasterMimeType(bytes) !== "image/png") throw new Error("Scratchpad snapshots must be PNG images.")
+    }
 
     const now = Date.now()
-    const diagrams = JSON.stringify(input.diagrams)
+    const board = JSON.stringify(input.board)
     const images = JSON.stringify(input.images)
+    const snapshotsFor = (revision: number) =>
+      input.snapshots ? JSON.stringify(input.snapshots.map(snapshot => ({ ...snapshot, revision }))) : undefined
 
     this.store.db.exec("BEGIN IMMEDIATE")
     try {
@@ -113,15 +123,15 @@ export class ScratchpadsStore {
         const nextRevision = currentRevision + 1
         this.store.db.prepare(`
           UPDATE scratchpads
-          SET title=?, markdown=?, diagrams=?, images=?, revision=?, updated_at=?
+          SET title=?, markdown=?, board=?, images=?, snapshots=COALESCE(?, snapshots), revision=?, updated_at=?
           WHERE id=? AND project_id=?
-        `).run(input.title, input.markdown, diagrams, images, nextRevision, now, id, projectId)
+        `).run(input.title, input.markdown, board, images, snapshotsFor(nextRevision) ?? null, nextRevision, now, id, projectId)
       } else {
         id = randomUUID()
         this.store.db.prepare(`
-          INSERT INTO scratchpads(id, project_id, title, markdown, diagrams, images, revision, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
-        `).run(id, projectId, input.title, input.markdown, diagrams, images, now, now)
+          INSERT INTO scratchpads(id, project_id, title, markdown, board, images, snapshots, revision, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        `).run(id, projectId, input.title, input.markdown, board, images, snapshotsFor(1) ?? "[]", now, now)
       }
       const saved = this.get(projectId, id)!
       this.store.db.exec("COMMIT")
@@ -148,14 +158,17 @@ export class ScratchpadsStore {
   mentionContext(projectId: string, prompt: string, imagesAllowed = true): {
     text: string
     images: ScratchpadImage[]
+    revisions: Record<string, number>
   } {
     const ids = mentionedScratchpadIds(prompt)
-    if (!ids.length) return { text: "", images: [] }
+    if (!ids.length) return { text: "", images: [], revisions: {} }
+    const revisions: Record<string, number> = {}
 
     const lines: string[] = []
     const images: ScratchpadImage[] = []
     const seenImages = new Set<string>()
     let remaining = scratchpadInlineContextBudget
+    let imageBytes = 0
 
     for (const id of ids) {
       const pad = this.get(projectId, id)
@@ -163,13 +176,15 @@ export class ScratchpadsStore {
         lines.push(`- @scratchpad:{${id}}: unavailable or deleted in this project.`)
         continue
       }
+      revisions[pad.id] = pad.revision
       const document = scratchpadAgentDocument(pad)
       const limit = Math.max(0, Math.min(scratchpadInlinePerPadBudget, remaining))
       const excerpt = limit > 0 ? document.slice(0, limit) : ""
       remaining -= excerpt.length
       const truncated = excerpt.length < document.length
-      const omittedImages = !imagesAllowed && pad.images.length
-        ? `\n[Note: ${pad.images.length} image(s) in this scratchpad were omitted because the selected agent does not accept image inputs.]`
+      const imageCount = pad.images.length + currentScratchpadSnapshots(pad).length
+      const omittedImages = !imagesAllowed && imageCount
+        ? `\n[Note: ${imageCount} image(s) in this scratchpad, including board snapshots, were omitted because the selected agent does not accept image inputs.]`
         : ""
       const readHint = truncated
         ? `\n[Excerpt truncated at ${excerpt.length} of ${document.length} chars. Call helios_context_read with {"scratchpadId": "${pad.id}", "offset": ${excerpt.length}} to read the rest.]`
@@ -178,9 +193,19 @@ export class ScratchpadsStore {
         `### @scratchpad:{${pad.id}} — ${JSON.stringify(pad.title)} (revision ${pad.revision}, updated ${new Date(pad.updatedAt).toISOString()})\n${excerpt}${readHint}${omittedImages}`,
       )
       if (imagesAllowed) {
-        for (const image of pad.images) {
+        // Current board snapshots first: they show drawings and layout the text cannot.
+        const frames = new Map(pad.board.nodes.flatMap(node => node.kind === "frame" ? [[node.id, node.title]] : []))
+        const snapshots: ScratchpadImage[] = currentScratchpadSnapshots(pad).map(snapshot => ({
+          hash: snapshot.hash,
+          name: `${(snapshot.frameId ? frames.get(snapshot.frameId) : pad.title)?.trim().replace(/[\x00-\x1f\x7f/\\]/g, "-").slice(0, 200) || "Board"} snapshot.png`,
+          mimeType: "image/png",
+          size: snapshot.size,
+        }))
+        for (const image of [...snapshots, ...pad.images]) {
           if (seenImages.has(image.hash) || images.length >= scratchpadImageLimit) continue
+          if (imageBytes + image.size > scratchpadImageBytesLimit) continue
           seenImages.add(image.hash)
+          imageBytes += image.size
           images.push(image)
         }
       }
@@ -192,6 +217,7 @@ export class ScratchpadsStore {
         ...lines,
       ].join("\n\n"),
       images,
+      revisions,
     }
   }
 }

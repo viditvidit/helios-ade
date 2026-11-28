@@ -99,7 +99,7 @@ export class Runtime {
   /** Plugin skills shared by every agent, supplied by the coordinating hub. */
   projectSkills: (projectId: string) => import("../src/shared/runner.ts").Skill[] = () => []
   pluginContext: (run: StoredRun) => string = () => ""
-  scratchpadContext: (projectId: string, prompt: string, imagesAllowed: boolean) => { text: string; images: ScratchpadImage[] } = () => ({ text: "", images: [] })
+  scratchpadContext: (projectId: string, prompt: string, imagesAllowed: boolean) => { text: string; images: ScratchpadImage[]; revisions: Record<string, number> } = () => ({ text: "", images: [], revisions: {} })
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
   chatWorktree: (threadId: string) => ChatWorktreeView | undefined = () => undefined
@@ -1114,9 +1114,10 @@ export class Runtime {
       const projectId = run.projectScope?.[1] ?? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")
       const targetAccount = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(account => account.id === run.accountId)
       const imagesAllowed = targetAccount ? (!isAcp(targetAccount) || targetAccount.capabilities?.images !== false) : false
-      const padContext = projectId ? this.scratchpadContext(projectId, (run.resumeInput ?? run.request).prompt, imagesAllowed) : { text: "", images: [] }
+      const padContext = projectId ? this.scratchpadContext(projectId, (run.resumeInput ?? run.request).prompt, imagesAllowed) : { text: "", images: [], revisions: {} }
       if (padContext.text) run.context.text += `\n\n${padContext.text}`
       if (padContext.images.length) run.scratchpadImages = padContext.images
+      if (Object.keys(padContext.revisions).length) run.scratchpadRevisions = padContext.revisions
     }
     if (run.state !== "starting") return
     run.contextStatus = "ready"; this.persist(run)

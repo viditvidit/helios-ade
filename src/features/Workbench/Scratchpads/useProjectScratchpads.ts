@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { WorkspaceRunner } from "@/shared/runner"
 import {
-  compileFlowToMermaid,
   deriveScratchpadTitle,
+  emptyScratchpadBoard,
   type Scratchpad,
-  type ScratchpadDiagram,
+  type ScratchpadBoard,
   type ScratchpadImage,
 } from "@/shared/scratchpads"
 import { mentionedScratchpadIds } from "@/shared/scratchpadMentions"
@@ -15,7 +15,7 @@ export type ScratchpadDraft = {
   projectId: string
   title: string
   markdown: string
-  diagrams: ScratchpadDiagram[]
+  board: ScratchpadBoard
   images: ScratchpadImage[]
   updatedAt: number
 }
@@ -25,7 +25,7 @@ export type ScratchpadSaveState = {
   error?: string
 }
 
-const DRAFT_STORAGE_KEY = "helios.scratchpadDrafts.v1"
+const DRAFT_STORAGE_KEY = "helios.scratchpadDrafts.v2"
 
 function loadDrafts(): Record<string, ScratchpadDraft[]> {
   try {
@@ -45,19 +45,18 @@ function saveDrafts(drafts: Record<string, ScratchpadDraft[]>) {
   }
 }
 
-export function starterScratchpadDiagram(): ScratchpadDiagram {
-  const nodes = [
-    { id: "n-start", label: "Start", shape: "stadium" as const, x: 40, y: 40 },
-    { id: "n-step", label: "Process", shape: "rect" as const, x: 40, y: 160 },
-  ]
-  const edges = [{ id: "e-start-step", source: "n-start", target: "n-step" }]
+/** Two connected shapes to start a board. */
+export function starterScratchpadBoard(board: ScratchpadBoard): ScratchpadBoard {
+  const start = `shape-${uid().slice(0, 8)}`
+  const step = `shape-${uid().slice(0, 8)}`
   return {
-    id: uid(),
-    title: "Architecture flow",
-    direction: "TD",
-    nodes,
-    edges,
-    mermaid: compileFlowToMermaid({ direction: "TD", nodes, edges }),
+    ...board,
+    nodes: [
+      ...board.nodes,
+      { id: start, kind: "shape", shape: "stadium", label: "Start", x: 40, y: 40 },
+      { id: step, kind: "shape", shape: "rect", label: "Process", x: 40, y: 160 },
+    ],
+    edges: [...board.edges, { id: `edge-${uid().slice(0, 8)}`, source: start, target: step }],
   }
 }
 
@@ -121,7 +120,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
           projectId: targetProjectId,
           title: deriveScratchpadTitle(pad.title, pad.markdown),
           markdown: pad.markdown,
-          diagrams: pad.diagrams,
+          board: pad.board,
           images: pad.images,
           expectedRevision: pad.revision,
         })
@@ -131,7 +130,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
             if (entry.id !== padId) return entry
             const editedAgain = entry.markdown !== pad.markdown ||
               entry.title !== pad.title ||
-              entry.diagrams !== pad.diagrams ||
+              entry.board !== pad.board ||
               entry.images !== pad.images
             return editedAgain ? { ...entry, revision: saved.revision, updatedAt: saved.updatedAt } : saved
           })
@@ -171,7 +170,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
       projectId: targetProjectId,
       title: "",
       markdown: "",
-      diagrams: [],
+      board: emptyScratchpadBoard(),
       images: [],
       updatedAt: Date.now(),
     }
@@ -206,7 +205,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
       projectId: targetProjectId,
       title: deriveScratchpadTitle(draft.title, draft.markdown),
       markdown: draft.markdown,
-      diagrams: draft.diagrams,
+      board: draft.board,
       images: draft.images,
     })
     setDraftsByProject(current => ({
@@ -222,7 +221,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
     return saved
   }, [])
 
-  const updatePad = useCallback((targetProjectId: string, padId: string, patch: Partial<Pick<Scratchpad, "title" | "markdown" | "diagrams" | "images">>) => {
+  const updatePad = useCallback((targetProjectId: string, padId: string, patch: Partial<Pick<Scratchpad, "title" | "markdown" | "board" | "images">>) => {
     setPadsByProject(current => ({
       ...current,
       [targetProjectId]: (current[targetProjectId] ?? []).map(pad =>
