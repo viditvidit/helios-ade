@@ -175,6 +175,8 @@ export function catalogEntry(item: Record<string, unknown>) {
     slug: String(item.slug), name: String(item.name ?? item.slug), description: String(meta.description ?? ""), ...(icon && { icon }),
     categories: (Array.isArray(meta.categories) ? meta.categories : []).map(category => String(record(category).name ?? "")).filter(Boolean),
     auth: item.no_auth === true ? "none" as const : schemes.includes("OAUTH2") ? "oauth" as const : "managed" as const,
-    ...(item.no_auth !== true && !schemes.some(scheme => managed.includes(scheme)) && { unavailableReason: "This app needs administrator setup in Composio before it can be connected." }),
+    // Like Atom, only OAuth without a Composio-provided OAuth app may need setup; API-key apps collect the key at sign-in.
+    // This is a note, not a block: Composio's own error explains a sign-in it cannot start.
+    ...(item.no_auth !== true && schemes.includes("OAUTH2") && !managed.includes("OAUTH2") && { authNote: "This app may need its own OAuth app configured in Composio before sign-in works." }),
   }
 }

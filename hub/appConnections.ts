@@ -108,7 +108,8 @@ export class AppConnections {
     const cached = row ? { items: JSON.parse(String(row.data)) as AppCatalogEntry[], fetchedAt: Number(row.fetched_at) } : undefined
     const matches = (items: AppCatalogEntry[]) => !query ? items : items.filter(item =>
       `${item.name} ${item.slug} ${item.description} ${item.categories.join(" ")}`.toLowerCase().includes(query.toLowerCase()))
-    if (cached && !refresh && Date.now() - cached.fetchedAt < CATALOG_TTL) return { items: matches(cached.items), fetchedAt: cached.fetchedAt, stale: false }
+    // Catalogs saved before authNote replaced the old blocking flag are refreshed once.
+    if (cached && !refresh && Date.now() - cached.fetchedAt < CATALOG_TTL && !cached.items.some(item => "unavailableReason" in item)) return { items: matches(cached.items), fetchedAt: cached.fetchedAt, stale: false }
     try {
       const items = (await this.composio.pages<Record<string, unknown>>("/toolkits", { limit: 1000, sort_by: "usage" })).map(catalogEntry)
       const fetchedAt = Date.now()
@@ -151,7 +152,6 @@ export class AppConnections {
     }
     if (typeof toolkitSlug !== "string" || !/^[a-z0-9_-]{1,80}$/i.test(toolkitSlug)) throw new Error("Choose an app to connect.")
     const entry = (await this.catalog()).items.find(item => item.slug === toolkitSlug)
-    if (entry?.unavailableReason) throw new Error(entry.unavailableReason)
     const tools = await this.composio.tools(toolkitSlug)
     if (!tools.length) throw new Error("This app has no supported actions.")
     const generation = this.composio.generation()

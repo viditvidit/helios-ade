@@ -13,8 +13,8 @@ export type AppCatalogEntry = {
   icon?: string
   categories: string[]
   auth: "none" | "oauth" | "managed"
-  /** Set when Composio cannot host sign-in for this app without administrator setup. */
-  unavailableReason?: string
+  /** Set when sign-in may need an OAuth app configured in Composio. Connect stays available. */
+  authNote?: string
 }
 
 export type AppCatalog = {
