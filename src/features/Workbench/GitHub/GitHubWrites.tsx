@@ -51,8 +51,8 @@ export function chatReference(item: { kind: "issue" | "pull"; repo: string; numb
 }
 
 /** A comment form that keeps its text when GitHub rejects or can't confirm the post. */
-export function GitHubCommentForm({ label, submit, value, setValue, cancel, autoFocus }: {
-  label: string; submit: (body: string) => Promise<void>; value: string; setValue: (value: string) => void; cancel?: () => void; autoFocus?: boolean
+export function GitHubCommentForm({ label, submitLabel = "Comment", submit, value, setValue, cancel, autoFocus }: {
+  label: string; submitLabel?: string; submit: (body: string) => Promise<void>; value: string; setValue: (value: string) => void; cancel?: () => void; autoFocus?: boolean
 }) {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string>()
@@ -72,7 +72,7 @@ export function GitHubCommentForm({ label, submit, value, setValue, cancel, auto
     {error && <p role="alert" className="wrap-anywhere text-xs text-destructive">{error}</p>}
     <div className="flex justify-end gap-1.5">
       {cancel && <Button type="button" size="xs" variant="ghost" onClick={cancel}>Cancel</Button>}
-      <Button type="submit" size="xs" disabled={!value.trim() || sending}>{sending ? "Posting…" : "Comment"}</Button>
+      <Button type="submit" size="xs" disabled={!value.trim() || sending}>{sending ? "Posting…" : submitLabel}</Button>
     </div>
   </form>
 }
@@ -117,7 +117,7 @@ export function GitHubMessageActions({ entry }: { entry: GitHubActivity }) {
   if (!actions) return null
   return <div className="mt-2 flex flex-wrap items-center gap-1">
     <GitHubReactions subjectId={entry.nodeId} groups={entry.reactions} />
-    <span className="ms-auto flex items-center gap-0.5">
+    <span className="ms-auto flex flex-wrap items-center justify-end gap-0.5">
       {entry.body.trim() && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => actions.quote(entry)}><Icon icon={QuoteDownIcon} />Quote reply</Button>}
       {actions.addToChat && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => actions.addToChat!(entry)}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>}
     </span>

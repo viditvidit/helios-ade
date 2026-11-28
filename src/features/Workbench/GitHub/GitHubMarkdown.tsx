@@ -7,6 +7,7 @@ import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
 /** GitHub-authored Markdown. Raw HTML and remote images stay out; GitHub links open in the workbench. */
 export function GitHubMarkdown({ text, open }: { text: string; open: (ref: GitHubRef) => void }) {
   return <MarkdownSurface className="wrap-anywhere text-sm"><Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
+    pre: ({ children }) => <pre className="max-h-none! overflow-visible! whitespace-pre-wrap">{children}</pre>,
     a: ({ href, children }) => {
       const ref = href && gitHubRefFromUrl(href)
       if (ref) return <a href={href} className="text-(--file-mention) underline-offset-2 hover:underline" onClick={event => {
