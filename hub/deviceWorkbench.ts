@@ -52,6 +52,12 @@ export class DeviceWorkbench {
       if (this.runtime.workspaceActive(location.directory, false, location.hostId)) throw new Error('Stop or reconcile work on this checkout before changing Git state')
     })
   }
+  /** The SSH destination and real checkout path for opening a device file in a desktop editor. */
+  editor(input: Scope) {
+    const location = this.target(input)
+    const host = this.hosts.host(location.hostId)
+    return { target: host.target, sshPort: host.sshPort, directory: location.directory }
+  }
   preview(input: Scope & { url: string }) { return this.hosts.preview(this.target(input).hostId, input.url) }
   async attach(input: Scope & { sessionId: string; owner: number; previousOwner?: number; resumeOnly?: boolean; size: { cols: number; rows: number } }) {
     const location = this.target(input)
