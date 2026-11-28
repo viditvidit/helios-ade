@@ -1,4 +1,4 @@
-import { ArtificialIntelligence04Icon, ComputerIcon, Folder01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
+import { ArtificialIntelligence04Icon, ComputerIcon, DashboardSquare01Icon, Folder01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Icon } from "@/components/ui/icon"
 import { useEffect, useState } from "react"
@@ -10,6 +10,7 @@ import type { WorkspaceComputer } from "@/shared/hosts"
 import { projectKey, type Project } from "@/features/Sessions"
 import { PreviewTunnels } from "./PreviewTunnels"
 import { ProjectAgentDefaults } from "./ProjectAgentDefaults"
+import { ProjectPlugins } from "../Plugins/ProjectPlugins"
 import { ProjectFoldersDialog, projectFolderGroups } from "./ProjectFoldersDialog"
 import type { HubClient } from "../client"
 
@@ -45,6 +46,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
     <TabsList aria-label="Project settings">
       <TabsTrigger value="computers"><Icon icon={ComputerIcon} />Computers</TabsTrigger>
       <TabsTrigger value="agents"><Icon icon={ArtificialIntelligence04Icon} />Agents</TabsTrigger>
+      {client && project.id && <TabsTrigger value="plugins"><Icon icon={DashboardSquare01Icon} />Apps</TabsTrigger>}
     </TabsList>
     <TabsContent value="computers" className="space-y-4">
       <section className="rounded-lg border bg-(--settings-surface)">
@@ -94,6 +96,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
         models={client.models} defaults={project.agentDefaults} busy={busy} save={agentDefaults => perform(() => update({ agentDefaults }))} />
         : <p className="rounded-lg border bg-(--settings-surface) p-4 text-muted-foreground">Connect your hub to set project agent defaults.</p>}
     </TabsContent>
+    {client && project.id && <TabsContent value="plugins"><ProjectPlugins client={client} projectId={project.id} /></TabsContent>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </Tabs>
 }

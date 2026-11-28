@@ -64,7 +64,7 @@ export interface WorkspaceRunner {
   queueFollowUp?: (id: string, runId: string, prompt: string, settings?: import("./runtime.js").QueuedTurnSettings) => Promise<void>
   steer?: (request: import("./runtime.js").SteerRequest) => Promise<void>
   stop?: (threadId: string) => Promise<void>
-  skills?: (threadId: string, modelId: string, computerId?: string, projectFolder?: string, projectId?: string) => Promise<Skill[]>
+  skills?: (threadId: string, modelId: string, computerId?: string, projectFolder?: string, projectId?: string, native?: boolean) => Promise<Skill[]>
   uploadAttachment?: (file: Blob, name: string, mimeType: ChatAttachment["mimeType"]) => Promise<ChatAttachment>
   readAttachment?: (hash: string) => Promise<Blob>
   readTurnPatch?: (runId: string, hash: string) => Promise<string>
