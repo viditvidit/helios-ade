@@ -259,6 +259,7 @@ export class HubClient implements WorkspaceRunner {
     if (!response.ok) throw new Error("Attachment is unavailable.")
     return response.blob()
   }
+  readGitHub: NonNullable<WorkspaceRunner["readGitHub"]> = (request, signal) => this.api("/github", request, signal)
   readTurnPatch = (runId: string, hash: string) =>
     this.api<string>(`/runs/diff?${new URLSearchParams({ runId, hash })}`)
   readSource: import("@/shared/imports").ReadSourceChat = async (id, signal) => {

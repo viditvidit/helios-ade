@@ -12,6 +12,7 @@ const badgeVariants = cva(
         running: "bg-(--running-background) text-(--running)",
         waiting: "bg-(--waiting-background) text-(--waiting)",
         success: "bg-(--success-background) text-(--success)",
+        warning: "bg-(--attention-background) text-(--attention)",
         error: "bg-(--destructive-background) text-destructive",
         default: "bg-primary text-primary-foreground [a]:hover:bg-primary/80",
         secondary:

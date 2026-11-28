@@ -13,6 +13,9 @@ import { PromptTokenLabel } from "../Composer/PromptTokenLabel"
 import { promptTokens, type PromptToken } from "../Composer/promptTokens"
 import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
 import type { Root } from "mdast"
+import { gitHubRefFromUrl } from "@/shared/github"
+import { GitHubLink } from "./GitHubLink"
+import { gitHubMentionRef, gitHubMentionScheme, githubMentions } from "./githubMentions"
 
 function mentionLinks(skillNames?: readonly string[]) {
   return (tree: Root) => {
@@ -168,6 +171,12 @@ const markdownComponents: Components = {
       return <span>{children}</span>
     }
     if (href?.startsWith("thread://")) return <ThreadMention href={href}>{children}</ThreadMention>
+    if (href?.startsWith(gitHubMentionScheme)) {
+      const reference = gitHubMentionRef(href)
+      return reference ? <GitHubLink reference={reference}>{children}</GitHubLink> : <span>{children}</span>
+    }
+    const reference = href && gitHubRefFromUrl(href)
+    if (reference) return <GitHubLink reference={reference} href={href}>{children}</GitHubLink>
     if (href && /^https?:\/\//i.test(href)) return <WebLink href={href}>{children}</WebLink>
     const path = href && filePath(href)
     return path ? <FileMention path={path} /> : <span className={href && isCodexMention(href) ? "text-(--file-mention)" : undefined}>{children}</span>
@@ -184,10 +193,11 @@ const markdownComponents: Components = {
   },
 }
 const transformUrl = (url: string, key: string) =>
-  (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:"))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
+  (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:") || url.startsWith(gitHubMentionScheme))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
 
 export const MessageText = memo(function MessageText({ text, inBubble, skillNames }: { text: string; inBubble?: boolean; skillNames?: readonly string[] }) {
-  const plugins = useMemo(() => [remarkGfm, () => mentionLinks(skillNames)], [skillNames])
+  // Contextual GitHub shorthand belongs to agent prose, not the user's own prompt.
+  const plugins = useMemo(() => [remarkGfm, () => mentionLinks(skillNames), ...(inBubble ? [] : [githubMentions])], [skillNames, inBubble])
   return <MarkdownSurface className={inBubble ? "[&>:first-child]:mt-0! [&>:last-child]:mb-0!" : undefined}>
     <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={markdownComponents}>{text}</Markdown>
   </MarkdownSurface>
