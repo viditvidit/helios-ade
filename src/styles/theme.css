@@ -37,6 +37,7 @@
   --running: #754607;
   --running-background: #fff0d4;
   --attention: #b04900;
+  --attention-background: #f7ede6;
   --stopped: #b44349;
   --waiting: #535353;
   --waiting-background: #efefef;
@@ -75,6 +76,7 @@
   --running: #ffc469;
   --running-background: #382912;
   --attention: #f1c658;
+  --attention-background: #2a2412;
   --stopped: #e68a8d;
   --waiting: #d1d1d1;
   --waiting-background: #282828;

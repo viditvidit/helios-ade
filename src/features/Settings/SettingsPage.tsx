@@ -161,6 +161,9 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 <SettingRow id="running-message-action" title="Follow-ups during a run" description={`Enter and the send button use this action. ${modifier}+Enter uses the other action. Steering requires a supported agent.`}>
                   <PreferenceSelect id="running-message-action" value={prefs.runningMessageAction} options={[["queue", "Queue"], ["steer", "Steer"]]} onChange={runningMessageAction => update({ runningMessageAction })} />
                 </SettingRow>
+                <SettingRow id="visual-replies" title="Visual replies" description="Let agents answer with tables, stats, charts, checklists, and clickable choices. Applies to new turns.">
+                  <PreferenceSelect id="visual-replies" value={prefs.visualReplies} options={[["prefer", "Prefer visuals"], ["auto", "When asked"], ["off", "Off"]]} onChange={visualReplies => update({ visualReplies })} />
+                </SettingRow>
                 <SettingRow id="preference-native-threads" title="Show agent-native threads" description="Include linked Codex, Cursor, and Antigravity history in chat lists.">
                   <Switch id="preference-native-threads" checked={prefs.showAgentNativeThreads} onCheckedChange={(showAgentNativeThreads) => update({ showAgentNativeThreads })} />
                 </SettingRow>

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import type { PropsWithChildren } from "react"
 import type { DeviceKind } from "./devices"
 import type { Mode } from "./runner"
+import type { VisualReplies } from "./runtime"
 
 export type Preferences = {
   theme: "system" | "light" | "dark"
@@ -23,6 +24,7 @@ export type Preferences = {
   showAgentNativeThreads: boolean
   sendOn: "ctrlEnter" | "enter"
   runningMessageAction: "queue" | "steer"
+  visualReplies: VisualReplies
   defaultMode: Mode
   defaultModel?: string
   terminalFont: number
@@ -50,6 +52,7 @@ const defaults: Preferences = {
   showAgentNativeThreads: false,
   sendOn: "ctrlEnter",
   runningMessageAction: "queue",
+  visualReplies: "prefer",
   defaultMode: "plan",
   terminalFont: 12,
   terminalScrollback: 3000,

@@ -1,7 +1,7 @@
 import { mentionedChatIds } from "../src/shared/chatMentions.ts"
 import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
 import { responseTurnRoots, type DelegationView } from "../src/shared/delegation.ts"
-import { codexPermissionRequest, cursorPlanRequest, isAcpKind, participantLabel } from "../src/shared/runtime.ts"
+import { codexPermissionRequest, cursorPlanRequest, isAcpKind, participantLabel, visualRepliesModes } from "../src/shared/runtime.ts"
 import type { ProviderKind } from "../src/shared/runtime.ts"
 import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivity.ts"
 import { deviceKind } from "./deviceKind.ts"
@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url"
 import type { Hosts } from "./hosts.ts"
 import { Participants } from "./participants.ts"
 import { SharedContext } from "./context.ts"
+import { uiContext } from "./generativeUi.ts"
 import type { Participant } from "../src/shared/participants.ts"
 import { randomUUID } from "node:crypto"
 import { CursorUsageAuth } from "./cursorUsageAuth.ts"
@@ -56,12 +57,13 @@ function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
 }
 
-function validateTurnSettings(input: Pick<RunRequest, "mode" | "modelId" | "permission" | "operation" | "agentMode" | "reasoningEffort" | "serviceTier" | "projectFolder">) {
+function validateTurnSettings(input: Pick<RunRequest, "mode" | "modelId" | "permission" | "operation" | "agentMode" | "reasoningEffort" | "serviceTier" | "projectFolder" | "visualReplies">) {
   if (!["plan", "build"].includes(input.mode) || typeof input.modelId !== "string") throw new Error("Invalid run request")
   if (input.permission !== undefined && (!chatPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid chat permission")
   if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
   if (input.agentMode !== undefined && (typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
   if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
+  if (input.visualReplies !== undefined && !visualRepliesModes.includes(input.visualReplies)) throw new Error("Invalid visual replies setting")
   if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) throw new Error("Invalid project folder")
 }
 
@@ -1108,7 +1110,7 @@ export class Runtime {
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
-      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" } } }
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" } } }
     const operation = run.request.operation
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"
@@ -1124,6 +1126,7 @@ export class Runtime {
       ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
       approvalPolicy, approvalsReviewer: reviewer, sandbox }
+    const freshSession = !run.nativeThreadId
     const result = await rpc.request<{ thread: { id: string; status?: { type: string }; canAcceptDirectInput?: boolean | null }; reasoningEffort?: string | null }>(
       run.nativeThreadId ? "thread/resume" : "thread/start",
       run.nativeThreadId ? { ...settings, threadId: run.nativeThreadId, excludeTurns: true } : { ...settings, ephemeral: false },
@@ -1155,7 +1158,7 @@ export class Runtime {
     const turn = await rpc.request<{ turn: { id: string } }>("turn/start", {
       cwd: directory,
       ...(modern ? { runtimeWorkspaceRoots: roots, environments: [{ environmentId: "local", cwd: directory, runtimeWorkspaceRoots: roots }] } : { effort }),
-      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [...(context.text ? [{ type: "text", text: context.text }] : []), { type: "text", text: providerPrompt(run) }, ...attachments, ...skillInputs], model,
+      threadId: run.nativeThreadId, clientUserMessageId: run.id, input: [{ type: "text", text: [context.text, uiContext(run.request.visualReplies, freshSession)].filter(Boolean).join("\n\n") }, { type: "text", text: providerPrompt(run) }, ...attachments, ...skillInputs], model,
       serviceTierForTurn: run.request.serviceTier,
       approvalPolicy, approvalsReviewer: reviewer,
       sandboxPolicy: plan ? { type: "readOnly", networkAccess: false } : full ? { type: "dangerFullAccess" } : { type: "workspaceWrite", writableRoots: roots, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
@@ -1185,6 +1188,7 @@ export class Runtime {
     const overlapping = (directory: string) => [...this.runs.values()].some(other => other !== run && other.hostId === run.hostId &&
       runOverlaps(other, directory) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
     try {
+      const freshSession = !run.nativeThreadId
       const sessionId = await agent.open(cwd, [mcp], run.nativeThreadId, this.agentSetup.authMethod(account))
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
       run.nativeThreadId = sessionId
@@ -1209,7 +1213,7 @@ export class Runtime {
       const attachments = attachmentInputs(this.store, input.attachments, "acp", agent.capabilities.images === true)
       const media = nativeCommand ? [] : await acpAttachments(input.prompt, cwd, agent.capabilities, account.providerKind === "antigravity", run.projectHostId ?? "local")
       const prompt = nativeCommand ? [{ type: "text", text: input.prompt }] : [
-        { type: "text", text: run.context!.text }, { type: "text", text: providerPrompt(run) }, ...attachments, ...media,
+        { type: "text", text: [run.context!.text, uiContext(run.request.visualReplies, freshSession)].filter(Boolean).join("\n\n") }, { type: "text", text: providerPrompt(run) }, ...attachments, ...media,
       ]
       if (!captureRoots.some(overlapping)) {
         const snapshots = await Promise.all(captureRoots.map(root => captureAcpTurnStart(root)))

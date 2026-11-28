@@ -1,0 +1,61 @@
+// Component schemas for generative UI replies. The renderer and scripts/generateUiGuide.ts both read this file,
+// so it imports only Zod and stays free of React and path aliases.
+import { z } from "zod"
+
+const tone = z.enum(["neutral", "success", "warning", "error"])
+
+const text = { name: "Text", description: "A paragraph of plain text. Use for short notes between components.",
+  props: z.object({ text: z.string(), muted: z.boolean().optional().describe("Secondary text") }) }
+
+const callout = { name: "Callout", description: "A highlighted note, warning, or result.",
+  props: z.object({ title: z.string(), text: z.string().optional(), tone: tone.optional() }) }
+
+const stats = { name: "Stats", description: "A row of two to four key numbers.",
+  props: z.object({ items: z.array(z.object({
+    label: z.string(), value: z.string().describe("Formatted value, such as \"42 ms\" or \"98%\""),
+    detail: z.string().optional().describe("Change or context, such as \"+12% since Monday\""), tone: tone.optional(),
+  })) }) }
+
+const table = { name: "Table", description: "Rows of comparable records. Keep cells short.",
+  props: z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.union([z.string(), z.number()]))), caption: z.string().optional() }) }
+
+const barChart = { name: "BarChart", description: "Horizontal bars comparing up to 12 values on one scale.",
+  props: z.object({ data: z.array(z.object({ label: z.string(), value: z.number() })), unit: z.string().optional().describe("Suffix such as \"ms\" or \"%\"") }) }
+
+const checklist = { name: "Checklist", description: "Steps or requirements with their status.",
+  props: z.object({ items: z.array(z.object({ label: z.string(), done: z.boolean(), detail: z.string().optional() })) }) }
+
+const choices = { name: "Choices", description: "Buttons the user can click to send a follow-up. Use for next steps or a pick-one decision.",
+  props: z.object({ options: z.array(z.object({
+    label: z.string(), message: z.string().optional().describe("Message sent when clicked; defaults to the label"), description: z.string().optional(),
+  })), prompt: z.string().optional() }) }
+
+const form = { name: "Form", description: "Collects a few values and sends them as a follow-up message.",
+  props: z.object({ fields: z.array(z.object({
+    name: z.string(), label: z.string(), kind: z.enum(["text", "textarea", "select"]).optional(),
+    options: z.array(z.string()).optional().describe("Choices for a select field"), placeholder: z.string().optional(), required: z.boolean().optional(),
+  })), submitLabel: z.string() }) }
+
+// A child slot lists the props schemas it accepts; OpenUI resolves each to its component by name.
+const leaves = [text.props, callout.props, stats.props, table.props, barChart.props, checklist.props, choices.props, form.props] as const
+
+const card = { name: "Card", description: "Groups related content under a title.",
+  props: z.object({ title: z.string(), children: z.array(z.union(leaves)), description: z.string().optional() }) }
+
+
+const tabs = { name: "Tabs", description: "Switches between two to five alternative views.",
+  props: z.object({ items: z.array(z.object({ label: z.string(), children: z.array(z.union([card.props, ...leaves])) })) }) }
+
+const stack = { name: "Stack", description: "The root. Lays out its children vertically.",
+  props: z.object({ children: z.array(z.union([tabs.props, card.props, ...leaves])) }) }
+
+export const generativeUiSchemas = { stack, tabs, card, text, callout, stats, table, barChart, checklist, choices, form }
+export const generativeUiRoot = stack.name
+
+export const generativeUiExamples = [`Comparison with a decision:
+\`\`\`openui-lang
+root = Stack([summary, options, next])
+summary = Stats([{label: "Bundle", value: "182 KB", detail: "-24 KB", tone: "success"}, {label: "Build", value: "41 s"}])
+options = Table(["Option", "Effort", "Risk"], [["Lazy-load charts", "Low", "Low"], ["Split vendor chunk", "Medium", "Medium"]])
+next = Choices([{label: "Lazy-load charts"}, {label: "Split vendor chunk"}], "Which should I implement?")
+\`\`\``]
