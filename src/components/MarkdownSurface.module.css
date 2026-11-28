@@ -17,11 +17,12 @@
   margin-bottom: 0;
 }
 
-.markdown :is(p, ul, ol, table, blockquote, pre):not([data-message-code] *) {
+/* Generative UI components own their spacing and table styles. */
+.markdown :is(p, ul, ol, table, blockquote, pre):not([data-message-code] *, [data-generative-ui] *) {
   margin-block: 8px;
 }
 
-.markdown ul {
+.markdown ul:not([data-generative-ui] *) {
   list-style: disc;
 }
 
@@ -29,11 +30,11 @@
   list-style: decimal;
 }
 
-.markdown :is(ul, ol) {
+.markdown :is(ul, ol):not([data-generative-ui] *) {
   padding-inline-start: 22px;
 }
 
-.markdown :is(h1, h2, h3, h4) {
+.markdown :is(h1, h2, h3, h4):not([data-generative-ui] *) {
   margin-block: 10px 6px;
   font-size: 1.1em;
   font-weight: 500;
@@ -60,7 +61,7 @@
   padding: 0;
 }
 
-.markdown table {
+.markdown table:not([data-generative-ui] *) {
   display: block;
   overflow: auto;
   border-collapse: collapse;
@@ -70,7 +71,7 @@
   border-color: color-mix(in oklab, var(--border) 30%, transparent);
 }
 
-.markdown :is(th, td) {
+.markdown :is(th, td):not([data-generative-ui] *) {
   min-width: 100px;
   border-width: 1px;
   padding: 4px 6px;
