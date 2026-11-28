@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import type { PropsWithChildren } from "react"
 import type { DeviceKind } from "./devices"
 import type { Mode } from "./runner"
+import type { ShortcutOverrides } from "./workspaceShortcuts"
 import type { VisualReplies } from "./runtime"
 
 export type Preferences = {
@@ -24,6 +25,9 @@ export type Preferences = {
   showAgentNativeThreads: boolean
   sendOn: "ctrlEnter" | "enter"
   runningMessageAction: "queue" | "steer"
+  shortcuts: ShortcutOverrides
+  notifyForInput: boolean
+  notifyForReply: boolean
   visualReplies: VisualReplies
   defaultMode: Mode
   defaultModel?: string
@@ -52,6 +56,9 @@ const defaults: Preferences = {
   showAgentNativeThreads: false,
   sendOn: "ctrlEnter",
   runningMessageAction: "queue",
+  shortcuts: {},
+  notifyForInput: false,
+  notifyForReply: false,
   visualReplies: "prefer",
   defaultMode: "plan",
   terminalFont: 12,

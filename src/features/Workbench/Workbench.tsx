@@ -202,7 +202,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     </section>}
   </>
 
-  return <Tabs value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0 data-side-chat:bg-background data-browser:bg-background" data-slot="workbench"
+  return <Tabs data-workspace-focus tabIndex={-1} value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0 data-side-chat:bg-background data-browser:bg-background" data-slot="workbench"
     onFocusCapture={markWorkbenchFocus} onPointerDownCapture={markWorkbenchFocus}
     data-side-chat={activeTab?.kind === "side-chat" || undefined} data-browser={activeTab?.kind === "browser" || undefined}>
     <header ref={heading} data-slot="workbench-header" className="relative flex min-h-(--header-height) shrink-0 items-center">

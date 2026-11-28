@@ -104,3 +104,8 @@ body,
   --header-height: 34px;
   --thread-gutter: 14px;
 }
+
+::highlight(helios-transcript-match) {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}

@@ -62,7 +62,7 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
         }}>Reconcile</Button>
         {reconcileError?.id === run.id && <p role="alert" className="basis-full wrap-anywhere text-xs text-destructive">{reconcileError.text}</p>}
       </div>)}
-      {approval && <div key={approval.id} aria-describedby={origin ? `${approval.id}-origin` : undefined} tabIndex={-1} className="flex min-h-0 flex-col"
+      {approval && <div key={approval.id} data-approval-id={approval.id} aria-describedby={origin ? `${approval.id}-origin` : undefined} tabIndex={-1} className="flex min-h-0 flex-col"
         ref={node => {
           if (node && approval.id === focusOnApproval.current) {
             focusOnApproval.current = undefined
