@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import { canOpenRemotely, editors, installedEditors, openInEditor, preferredEditor, rememberEditor, type Editor, type EditorId } from "./editorLaunch"
+import { canOpenRemotely, editors, installedEditors, openInEditor, rememberEditor, usePreferredEditor, type Editor, type EditorId } from "./editorLaunch"
 
 const logos: Partial<Record<EditorId, [ComponentType<SVGProps<SVGSVGElement>>, ComponentType<SVGProps<SVGSVGElement>>?]>> = {
   cursor: [CursorLight, CursorDark], vscode: [VisualStudioCode], zed: [ZedLight, ZedDark],
@@ -45,7 +45,7 @@ function useEditors(directory: string) {
  */
 export function OpenInEditor({ directory, path, compact = false }: { directory: string; path: string; compact?: boolean }) {
   const { access, available, loaded } = useEditors(directory)
-  const [chosen, setChosen] = useState(preferredEditor)
+  const chosen = usePreferredEditor()
   const [error, setError] = useState<string>()
   const [opening, setOpening] = useState(false)
   if (!loaded || !available.length) return null
@@ -54,7 +54,7 @@ export function OpenInEditor({ directory, path, compact = false }: { directory: 
   async function open(target: Editor) {
     setError(undefined)
     setOpening(true)
-    if (target.id !== editor.id) { setChosen(target.id); rememberEditor(target.id) }
+    if (target.id !== editor.id) rememberEditor(target.id)
     try { await openInEditor(access, target, directory, path) }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setOpening(false) }

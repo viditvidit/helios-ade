@@ -50,9 +50,9 @@ export function ChangesReview({ session, review, runner, trees, openFile, active
   const commit = typeof source === "object" ? source : undefined
   const owner = commit && repository
   const history = useCommitFiles(commit, owner)
-  // Recorded turn files open from the checkout that ran the turn.
+  // Recorded turn files open only from the checkout that ran the turn, never a stand-in for it.
   const turnRoot = selected && session && runner?.previewRunRoot?.(session.id, selected.id)
-  const turnTree = (turnRoot && trees.find(tree => sameFileRoot(tree.root, turnRoot))) || repository
+  const turnTree = turnRoot ? trees.find(tree => sameFileRoot(tree.root, turnRoot)) : undefined
   const select = (next: Source) => {
     setChoice({ review, source: next })
   }

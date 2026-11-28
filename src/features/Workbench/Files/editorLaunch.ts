@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
+import { useSyncExternalStore } from "react"
 import type { EditorLocation, WorkspaceAccess } from "@/shared/hosts"
 
 /** Must match the editor IDs in `src-tauri/src/project/editor.rs`. */
@@ -30,9 +31,17 @@ export function installedEditors() {
 }
 
 const preferenceKey = "helios:editor"
-export const preferredEditor = () => localStorage.getItem(preferenceKey) as EditorId | null
+const listeners = new Set<() => void>()
+const readPreference = () => localStorage.getItem(preferenceKey) as EditorId | null
+/** Every mounted editor control follows the last editor chosen on this desktop. */
+export const usePreferredEditor = () => useSyncExternalStore(subscribe, readPreference)
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
 export function rememberEditor(id: EditorId) {
   try { localStorage.setItem(preferenceKey, id) } catch { /* Storage is optional. */ }
+  listeners.forEach(listener => listener())
 }
 
 /** Splits `user@host` or an SSH config alias the way the editors' SSH remotes read it. */
