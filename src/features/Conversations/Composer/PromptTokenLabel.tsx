@@ -2,7 +2,8 @@ import { AppLogo, useAppName } from "@/components/AppLogo"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext } from "react"
 import { ChatMentionCatalog } from "./chatMentionCatalog"
-import { BubbleChatIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { ScratchpadMentionCatalog } from "./scratchpadMentionCatalog"
+import { BubbleChatIcon, CubeIcon, Folder01Icon, Note01Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench"
 import type { PromptToken } from "./promptTokens"
@@ -23,9 +24,18 @@ function ChatLabel({ id, interactive }: { id: string; interactive?: boolean }) {
     : <span className="text-(--file-mention)" title={chat?.detail ?? id}>{label}</span>
 }
 
+function ScratchpadLabel({ id, interactive }: { id: string; interactive?: boolean }) {
+  const pad = useContext(ScratchpadMentionCatalog)().get(id)
+  const label = <><Icon icon={Note01Icon} size={14} className="me-1 inline-block align-[-0.125em]" />{pad?.title ?? "Unavailable scratchpad"}</>
+  return interactive && pad
+    ? <button type="button" className="text-left text-(--scratchpad-mention) hover:underline focus-visible:underline" onClick={pad.open} title={`Open scratchpad: ${pad.title}`}>{label}</button>
+    : <span className="text-(--scratchpad-mention)" title={pad?.title ?? id}>{label}</span>
+}
+
 export function PromptTokenLabel({ mention, computerName, interactive }: { mention: PromptToken; computerName?: (id: string) => string | undefined; interactive?: boolean }) {
   const { kind, name } = mention
   if (kind === "chat") return <ChatLabel id={name} interactive={interactive} />
+  if (kind === "scratchpad") return <ScratchpadLabel id={name} interactive={interactive} />
   if (kind === "app") return <AppLabel slug={name} />
   const label = kind === "skill" ? name.split(":").at(-1) : kind === "device" ? computerName?.(name) ?? name : name.split("/").at(-1)
   const icon = kind === "skill" ? CubeIcon : Folder01Icon

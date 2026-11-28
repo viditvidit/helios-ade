@@ -8,6 +8,8 @@ import type { Runtime } from './runtime.ts'
 import type { DeviceRun, DevicePoll } from '../src/shared/devices.ts'
 import { git, prepareWorkspace, WorktreePreparationRejected } from './gitWorktree.ts'
 import { importChatAttachments } from './chatAttachments.ts'
+import { validateScratchpadImages } from '../src/shared/scratchpads.ts'
+import { rasterMimeType } from '../src/shared/chatImages.ts'
 
 export class DeviceService {
   private store: Store
@@ -67,6 +69,25 @@ export class DeviceService {
       if (model !== input.request.modelId) throw new Error('The original Codex account changed')
     }
     importChatAttachments(this.store, input.request.attachments, input.attachmentData)
+    let scratchpadImages: ReturnType<typeof validateScratchpadImages> | undefined
+    if (input.scratchpadAttachments !== undefined || input.scratchpadAttachmentData !== undefined) {
+      scratchpadImages = validateScratchpadImages(input.scratchpadAttachments)
+      if (!Array.isArray(input.scratchpadAttachmentData) || scratchpadImages.length !== input.scratchpadAttachmentData.length) {
+        throw new Error('Scratchpad image data is missing.')
+      }
+      const contents = scratchpadImages.map((file, index) => {
+        const data = input.scratchpadAttachmentData![index]
+        if (typeof data !== 'string' || data.length !== 4 * Math.ceil(file.size / 3) || !/^[a-z0-9+/]*={0,2}$/i.test(data)) {
+          throw new Error('Invalid scratchpad image data.')
+        }
+        const bytes = Buffer.from(data, 'base64')
+        if (bytes.length !== file.size || createHash('sha256').update(bytes).digest('hex') !== file.hash || rasterMimeType(bytes) !== file.mimeType) {
+          throw new Error('Scratchpad image data does not match its receipt.')
+        }
+        return bytes
+      })
+      for (const bytes of contents) this.store.putArtifact(bytes)
+    }
     this.store.db.exec('BEGIN IMMEDIATE')
     try {
       if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
@@ -89,7 +110,7 @@ export class DeviceService {
     return this.runtime.start({ ...input.request, directory: String(existing?.directory ?? directory), threadId }, {
       injectedContext: input.context, deviceChat: { rootId, directory, workspaceRoots: roots, sideChat: input.sideChat === true, projectHostId: input.projectHostId,
         projectScope: input.sharedProjectId === undefined ? undefined : [input.coordinatorId, input.sharedProjectId] },
-      parentRunId: input.parentRunId, continuationOf: input.continuationOf,
+      parentRunId: input.parentRunId, continuationOf: input.continuationOf, scratchpadImages,
     })
   }
   poll(after: number): DevicePoll {
@@ -119,7 +140,7 @@ export class DeviceService {
     this.store.db.prepare('UPDATE device_context SET response=? WHERE id=? AND response IS NULL').run(JSON.stringify(input), input.id)
     return {}
   }
-  async control(input: { id: string; action: string; steer?: SteerRequest; approval?: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> } }) {
+  async control(input: { id: string; action: string; steer?: SteerRequest; steerContext?: string; approval?: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> } }) {
     if (!/^[\w-]{1,120}$/.test(input.id) || !['stop', 'reconcile', 'answer', 'steer'].includes(input.action)) throw new Error('Invalid device action')
     if (!this.owns(input.id)) {
       if (input.action === 'answer' || input.action === 'steer') throw new Error('Unknown delegated run')
@@ -130,7 +151,7 @@ export class DeviceService {
     if (!run) return { missing: true, runtime: this.runtime.view() }
     if (input.action === 'stop') return this.runtime.stop(run.threadId, run.id)
     if (input.action === 'reconcile') return run.state === 'uncertain' ? this.runtime.reconcile(run.id) : this.runtime.view()
-    if (input.action === 'steer' && input.steer?.runId === run.id) return this.runtime.steer(input.steer)
+    if (input.action === 'steer' && input.steer?.runId === run.id) return this.runtime.steer(input.steer, undefined, input.steerContext)
     if (input.action === 'answer' && input.approval && this.runtime.view().approvals.some(a => a.id === input.approval!.id && a.runId === run.id)) return this.runtime.answer(input.approval)
     throw new Error('Invalid device action')
   }

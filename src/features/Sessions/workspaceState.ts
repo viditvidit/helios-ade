@@ -45,6 +45,7 @@ export type WorkbenchTab =
   | { id: string; kind: "browser"; url?: string; preview?: import("@/shared/previewPorts").PreviewRoute }
   | { id: string; kind: "side-chat"; chatId: string }
   | { id: string; kind: "plan"; markdown: string }
+  | { id: string; kind: "scratchpad"; scratchpadId?: string; draftId?: string }
   /** A PR, issue, or commit read through the GitHub login on its recorded checkout. */
   | { id: string; kind: "github"; ref: import("@/shared/github").GitHubRef; root: FileRoot; threadId: string; title?: string; pull?: boolean; status?: GitHubItemStatus }
 
@@ -106,6 +107,9 @@ export function openWorkbenchTab(session: Session, tab: WorkbenchTab): Session {
     (entry.kind === "file" && tab.kind === "file" && entry.path === tab.path && entry.directory === tab.directory &&
       entry.root?.computerId === tab.root?.computerId && entry.root?.directory === tab.root?.directory) ||
     (entry.kind === "plan" && tab.kind === "plan" && entry.markdown === tab.markdown) ||
+    (entry.kind === "scratchpad" && tab.kind === "scratchpad" &&
+      ((tab.scratchpadId && entry.scratchpadId === tab.scratchpadId) ||
+       (tab.draftId && entry.draftId === tab.draftId))) ||
     (entry.kind === "github" && tab.kind === "github" && sameGitHubRef(entry.ref, tab.ref) &&
       entry.root.computerId === tab.root.computerId && entry.root.directory === tab.root.directory))
   const updated = existing && tab.kind !== "panel" ? { ...existing.kind === "github" && existing, ...tab, id: existing.id } : tab
