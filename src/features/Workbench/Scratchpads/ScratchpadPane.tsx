@@ -1,8 +1,8 @@
 import syntax from "@/shared/highlightCode.module.css"
-import { isValidElement, lazy, Suspense, useMemo, useRef, useState } from "react"
+import { isValidElement, lazy, Suspense, useCallback, useMemo, useRef, useState } from "react"
 import type { ComponentPropsWithoutRef, ReactNode } from "react"
 import {
-  AtIcon, Cancel01Icon, Delete02Icon, Edit03Icon, EyeIcon, GitForkIcon, Image01Icon,
+  AtIcon, Cancel01Icon, DashboardSquare01Icon, Delete02Icon, Edit03Icon, EyeIcon, Image01Icon,
 } from "@hugeicons/core-free-icons"
 import { Markdown } from "@tanstack/markdown/react"
 import { Button } from "@/components/ui/button"
@@ -10,7 +10,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { Input } from "@/components/ui/input"
-import { CopyButton } from "@/components/CopyButton"
 import { MarkdownEditor } from "@/components/MarkdownEditor"
 import { MarkdownSurface } from "@/components/MarkdownSurface"
 import { MermaidDiagram } from "@/components/MermaidDiagram"
@@ -28,9 +27,9 @@ import {
   type ScratchpadBoard,
   type ScratchpadImage,
 } from "@/shared/scratchpads"
-import { starterScratchpadBoard, type ScratchpadDraft, type ScratchpadSaveState } from "./useProjectScratchpads"
+import type { ScratchpadDraft, ScratchpadSaveState } from "./useProjectScratchpads"
 
-const ScratchpadFlowCanvas = lazy(() => import("./ScratchpadFlowCanvas"))
+const ScratchpadBoardCanvas = lazy(() => import("./ScratchpadBoardCanvas"))
 
 const imageExtensions: Record<ScratchpadImage["mimeType"], string> = {
   "image/png": ".png",
@@ -134,8 +133,7 @@ export function ScratchpadPane({
 }) {
   const entry = pad ?? draft
   const isDraft = Boolean(!pad && draft)
-  const [view, setView] = useState<"edit" | "preview">("edit")
-  const [editingBoard, setEditingBoard] = useState(false)
+  const [view, setView] = useState<"board" | "notes" | "preview">("board")
   const [savingDraft, setSavingDraft] = useState(false)
   const [actionError, setActionError] = useState("")
   const [confirmDiscard, setConfirmDiscard] = useState(false)
@@ -146,33 +144,23 @@ export function ScratchpadPane({
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
   const imagePicker = useRef<HTMLInputElement>(null)
+  // The board canvas calls back after async uploads; read the newest pad and handler, not a render's copy.
+  const latest = useRef({ entry, onChange })
+  latest.current = { entry, onChange }
 
-  if (!entry) {
-    return <p className="p-4 text-sm text-muted-foreground">This scratchpad is no longer available.</p>
-  }
-
-  const boardMermaid = compileBoardToMermaid(entry.board, entry.images)
-  const boardElements = entry.board.nodes.length
-  const nonEmpty = Boolean(entry.title.trim() || entry.markdown.trim() || boardElements || entry.images.length)
-
-  async function addImages(incoming: File[], pasted = false) {
-    if (!incoming.length) return
+  const uploadImages = useCallback(async (incoming: File[], pasted = false): Promise<ScratchpadImage[]> => {
     const upload = runner?.uploadAttachment
-    if (!upload) {
-      setImageError("Connect to the hub to upload images.")
-      return
+    if (!upload) throw new Error("Connect to the hub to upload images.")
+    const currentImages = latest.current.entry?.images ?? []
+    if (currentImages.length + incoming.length > scratchpadBoardImageLimit) {
+      throw new Error(`Scratchpads can have up to ${scratchpadBoardImageLimit} images.`)
+    }
+    const totalSize = [...currentImages, ...incoming].reduce((sum, file) => sum + file.size, 0)
+    if (totalSize > scratchpadBoardImageBytesLimit) {
+      throw new Error("Scratchpad images can total up to 32 MiB.")
     }
     setUploadingImage(true)
-    setImageError("")
     try {
-      const currentImages = entry!.images
-      if (currentImages.length + incoming.length > scratchpadBoardImageLimit) {
-        throw new Error(`Scratchpads can have up to ${scratchpadBoardImageLimit} images.`)
-      }
-      const totalSize = [...currentImages, ...incoming].reduce((sum, file) => sum + file.size, 0)
-      if (totalSize > scratchpadBoardImageBytesLimit) {
-        throw new Error("Scratchpad images can total up to 32 MiB.")
-      }
       const prepared = await Promise.all(incoming.map(async file => {
         const mimeType = imageMimeType(file)
         if (rasterMimeType(new Uint8Array(await file.slice(0, 12).arrayBuffer())) !== mimeType) {
@@ -183,34 +171,47 @@ export function ScratchpadPane({
           : file.name
         return { file, name: name.replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 255), mimeType }
       }))
-      const uploaded = await Promise.all(prepared.map(async ({ file, name, mimeType }) => {
-        const result = await upload(file, name, mimeType)
-        return result as ScratchpadImage
-      }))
-      onChange({ images: [...currentImages, ...uploaded] })
-    } catch (error) {
-      setImageError(error instanceof Error ? error.message : String(error))
+      return await Promise.all(prepared.map(async ({ file, name, mimeType }) => await upload(file, name, mimeType) as ScratchpadImage))
     } finally {
       setUploadingImage(false)
     }
+  }, [runner?.uploadAttachment])
+
+  const changeBoard = useCallback((board: ScratchpadBoard, addedImages?: ScratchpadImage[]) => {
+    const { entry: current, onChange: change } = latest.current
+    if (!current) return
+    const placed = (value: ScratchpadBoard) => new Set(value.nodes.flatMap(node => node.kind === "image" ? [node.hash] : []))
+    const before = placed(current.board)
+    const after = placed(board)
+    // An image deleted from the board leaves the pad; Notes attachments were never placed and stay.
+    const kept = current.images.filter(image => !before.has(image.hash) || after.has(image.hash))
+    const known = new Set(kept.map(image => image.hash))
+    const fresh = (addedImages ?? []).filter(image => !known.has(image.hash))
+    const images = [...kept, ...fresh]
+    change(images.length !== current.images.length || fresh.length ? { board, images } : { board })
+  }, [])
+
+  if (!entry) {
+    return <p className="p-4 text-sm text-muted-foreground">This scratchpad is no longer available.</p>
   }
 
-  function openBoard() {
-    if (!entry!.board.nodes.some(node => node.kind === "shape")) onChange({ board: starterScratchpadBoard(entry!.board) })
-    setEditingBoard(true)
-  }
+  const boardMermaid = compileBoardToMermaid(entry.board, entry.images)
+  const placedImages = new Set(entry.board.nodes.flatMap(node => node.kind === "image" ? [node.hash] : []))
+  const notesImages = entry.images.filter(image => !placedImages.has(image.hash))
+  const nonEmpty = Boolean(entry.title.trim() || entry.markdown.trim() || entry.board.nodes.length || entry.images.length)
 
-  function insertMermaidInNotes(mermaid: string) {
-    const fence = `\`\`\`mermaid\n${mermaid}\n\`\`\``
-    const current = entry!.markdown.trimEnd()
-    if (current.includes(mermaid.trim())) {
-      setEditingBoard(false)
-      setView("edit")
-      return
+  /** Notes images are attachments listed under the notes; board images become board elements. */
+  async function addNotesImages(incoming: File[], pasted = false) {
+    if (!incoming.length) return
+    setImageError("")
+    try {
+      const uploaded = await uploadImages(incoming, pasted)
+      const current = latest.current.entry?.images ?? []
+      const known = new Set(current.map(image => image.hash))
+      latest.current.onChange({ images: [...current, ...uploaded.filter(image => !known.has(image.hash))] })
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : String(error))
     }
-    onChange({ markdown: current ? `${current}\n\n${fence}` : fence })
-    setEditingBoard(false)
-    setView("edit")
   }
 
   async function handleSaveDraft() {
@@ -240,6 +241,12 @@ export function ScratchpadPane({
     }
   }
 
+  const views = [
+    { id: "board" as const, label: "Board", icon: DashboardSquare01Icon },
+    { id: "notes" as const, label: "Notes", icon: Edit03Icon },
+    { id: "preview" as const, label: "Preview", icon: EyeIcon },
+  ]
+
   return <div
     className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
     onDragEnter={event => {
@@ -260,20 +267,22 @@ export function ScratchpadPane({
     onDrop={event => {
       dragDepth.current = 0
       setDragging(false)
+      // The board places dropped images where they land.
+      if (event.defaultPrevented) return
       const files = Array.from(event.dataTransfer.files)
       if (!files.length) return
       event.preventDefault()
-      void addImages(files)
+      void addNotesImages(files)
     }}
   >
     <input ref={imagePicker} type="file" hidden multiple accept=".png,.jpg,.jpeg,.gif,.webp" aria-label="Add scratchpad image"
       onChange={event => {
-        void addImages(Array.from(event.currentTarget.files ?? []))
+        void addNotesImages(Array.from(event.currentTarget.files ?? []))
         event.currentTarget.value = ""
       }} />
 
-    {dragging && <div className="pointer-events-none absolute inset-2 z-20 grid place-items-center rounded-xl border border-dashed border-border bg-card/95 text-sm text-muted-foreground">
-      Drop images to add to scratchpad
+    {dragging && <div className="pointer-events-none absolute inset-2 z-20 grid place-items-center rounded-xl border border-dashed border-border bg-card/80 text-sm text-muted-foreground">
+      {view === "board" ? "Drop images onto the board" : "Drop images to attach to notes"}
     </div>}
 
     <header className="flex flex-wrap items-center gap-1.5 border-b border-border/30 px-3 py-2">
@@ -305,90 +314,67 @@ export function ScratchpadPane({
 
     {actionError && <p role="alert" className="border-b border-border/30 px-3 py-1.5 text-xs text-destructive">{actionError}</p>}
 
-    {editingBoard ? <Suspense fallback={<div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground" role="status"><Spinner />Loading diagram editor…</div>}>
-      <ScratchpadFlowCanvas
-        board={entry.board}
-        onChange={board => onChange({ board })}
-        onBack={() => setEditingBoard(false)}
-        onInsertIntoNotes={insertMermaidInNotes}
-      />
-    </Suspense> : <>
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-border/30 bg-(--settings-surface) px-2.5 py-1.5">
-        <div className="inline-flex rounded-md bg-muted p-0.5" role="tablist" aria-label="Scratchpad view">
-          <Button type="button" role="tab" aria-selected={view === "edit"} size="xs" variant={view === "edit" ? "secondary" : "ghost"}
-            className={view === "edit" ? "bg-background shadow-xs" : ""} onClick={() => setView("edit")}>
-            <Icon icon={Edit03Icon} />Write
-          </Button>
-          <Button type="button" role="tab" aria-selected={view === "preview"} size="xs" variant={view === "preview" ? "secondary" : "ghost"}
-            className={view === "preview" ? "bg-background shadow-xs" : ""} onClick={() => setView("preview")}>
-            <Icon icon={EyeIcon} />Preview
-          </Button>
-        </div>
-        <span className="ms-auto" />
-        <Button type="button" size="xs" variant="ghost" onClick={openBoard}>
-          <Icon icon={GitForkIcon} />Board
-        </Button>
-        <Button type="button" size="xs" variant="ghost" disabled={!runner?.uploadAttachment || uploadingImage} onClick={() => imagePicker.current?.click()}>
-          <Icon icon={Image01Icon} />{uploadingImage ? "Adding…" : "Add image"}
-        </Button>
+    <div className="flex flex-wrap items-center gap-1.5 border-b border-border/30 bg-(--settings-surface) px-2.5 py-1.5">
+      <div className="inline-flex rounded-md bg-muted p-0.5" role="tablist" aria-label="Scratchpad view">
+        {views.map(entry => <Button key={entry.id} type="button" role="tab" aria-selected={view === entry.id} size="xs"
+          variant={view === entry.id ? "secondary" : "ghost"} className={view === entry.id ? "bg-background shadow-xs" : ""}
+          onClick={() => setView(entry.id)}>
+          <Icon icon={entry.icon} />{entry.label}
+        </Button>)}
       </div>
+      <span className="ms-auto" />
+      {view === "notes" && <Button type="button" size="xs" variant="ghost" disabled={!runner?.uploadAttachment || uploadingImage} onClick={() => imagePicker.current?.click()}>
+        <Icon icon={Image01Icon} />{uploadingImage ? "Adding…" : "Add image"}
+      </Button>}
+    </div>
 
-      {imageError && <p role="alert" className="border-b border-border/30 px-3 py-1.5 text-xs text-destructive">{imageError}</p>}
+    {imageError && view !== "board" && <p role="alert" className="border-b border-border/30 px-3 py-1.5 text-xs text-destructive">{imageError}</p>}
 
-      {view === "edit" ? <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-        <MarkdownEditor
-          aria-label="Scratchpad markdown"
-          placeholder="Write real-time Markdown notes… Paste or drop images, or add a React Flow diagram."
-          value={entry.markdown}
-          change={markdown => onChange({ markdown })}
-          onPasteFiles={files => { void addImages(files, true) }}
-          className="block min-h-[220px] flex-1 overflow-y-auto px-4 py-3 text-[length:14px] leading-relaxed whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-[color-mix(in_srgb,var(--muted-foreground)_82%,var(--card))] data-empty:before:content-[attr(data-placeholder)]"
-        />
-      </div> : <ScratchpadPreview markdown={entry.markdown} boardMermaid={boardMermaid} images={entry.images} readAttachment={runner?.readAttachment} />}
+    {view === "board" && <Suspense fallback={<div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground" role="status"><Spinner />Loading board…</div>}>
+      <ScratchpadBoardCanvas
+        key={pad?.id ?? draft?.draftId}
+        board={entry.board}
+        images={entry.images}
+        viewportKey={pad?.id ?? draft?.draftId ?? "scratchpad"}
+        readAttachment={runner?.readAttachment}
+        uploadImages={runner?.uploadAttachment ? uploadImages : undefined}
+        onChange={changeBoard}
+      />
+    </Suspense>}
 
-      {(Boolean(boardMermaid) || entry.images.length > 0) && <div className="max-h-[42%] space-y-3 overflow-auto border-t border-border/30 bg-(--settings-surface) p-3">
-        {boardMermaid && <section aria-label="Scratchpad board" className="rounded-xl border border-border/30 bg-card p-2.5">
-          <div className="mb-2 flex items-center gap-1.5">
-            <Icon icon={GitForkIcon} size={14} className="shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate text-xs font-medium">Board</span>
-            <span className="text-[11px] text-muted-foreground">{boardElements} elements</span>
-            <Button type="button" size="xs" variant="outline" onClick={openBoard}>Edit board</Button>
-            <CopyButton text={boardMermaid} content="code" />
-          </div>
-          <MermaidDiagram source={boardMermaid} fallback={<pre className="overflow-auto rounded-sm bg-muted p-2 text-[11px]">{boardMermaid}</pre>} />
-        </section>}
+    {view === "notes" && <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+      <MarkdownEditor
+        aria-label="Scratchpad markdown"
+        placeholder="Write real-time Markdown notes… Paste or drop images to attach them."
+        value={entry.markdown}
+        change={markdown => onChange({ markdown })}
+        onPasteFiles={files => { void addNotesImages(files, true) }}
+        className="block min-h-[220px] flex-1 overflow-y-auto px-4 py-3 text-[length:14px] leading-relaxed whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-[color-mix(in_srgb,var(--muted-foreground)_82%,var(--card))] data-empty:before:content-[attr(data-placeholder)]"
+      />
+      {notesImages.length > 0 && <section aria-label="Attached images" className="space-y-2 border-t border-border/30 bg-(--settings-surface) p-3">
+        <h3 className="text-xs font-medium text-muted-foreground">Attached images ({notesImages.length})</h3>
+        <ul className="flex flex-wrap items-center gap-2">
+          {notesImages.map(image => <li key={image.hash} className="relative flex items-center rounded-lg border border-border/30 bg-card">
+            <div className="grid h-18 w-24 place-items-center">
+              <ChatImage source={image.hash} alt={image.name} attachment={image.mimeType} readAttachment={runner?.readAttachment} thumbnail expandable />
+            </div>
+            <Button type="button" size="icon-xs" variant="outline" className="absolute right-1 top-1"
+              aria-label={`Remove ${image.name}`}
+              onClick={() => onChange({ images: entry.images.filter(item => item.hash !== image.hash) })}>
+              <Icon icon={Cancel01Icon} />
+            </Button>
+          </li>)}
+        </ul>
+      </section>}
+    </div>}
 
-        {entry.images.length > 0 && <section aria-label="Scratchpad images" className="space-y-2">
-          <h3 className="text-xs font-medium text-muted-foreground">Images ({entry.images.length})</h3>
-          <ul className="flex flex-wrap items-center gap-2">
-            {entry.images.map((image, index) => <li key={`${image.hash}:${index}`} className="relative flex items-center rounded-lg border border-border/30 bg-card">
-              <div className="grid h-18 w-24 place-items-center">
-                <ChatImage source={image.hash} alt={image.name} attachment={image.mimeType} readAttachment={runner?.readAttachment} thumbnail expandable />
-              </div>
-              <Button type="button" size="icon-xs" variant="outline" className="absolute right-1 top-1"
-                aria-label={`Remove ${image.name}`}
-                onClick={() => onChange({
-                  images: entry.images.filter((_, itemIndex) => itemIndex !== index),
-                  board: {
-                    ...entry.board,
-                    nodes: entry.board.nodes.filter(node => node.kind !== "image" || node.hash !== image.hash),
-                    edges: entry.board.edges.filter(edge => ![edge.source, edge.target].some(id =>
-                      entry.board.nodes.some(node => node.id === id && node.kind === "image" && node.hash === image.hash))),
-                  },
-                })}>
-                <Icon icon={Cancel01Icon} />
-              </Button>
-            </li>)}
-          </ul>
-        </section>}
-      </div>}
-    </>}
+    {view === "preview" && <ScratchpadPreview markdown={entry.markdown} boardMermaid={boardMermaid} images={entry.images} readAttachment={runner?.readAttachment} />}
 
     <Dialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Discard unsaved scratchpad?</DialogTitle>
-          <DialogDescription>This draft has unsaved notes, diagrams, or images that will be permanently discarded.</DialogDescription>
+          <DialogDescription>This draft has unsaved notes, board elements, or images that will be permanently discarded.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => setConfirmDiscard(false)}>Keep editing</Button>
