@@ -73,11 +73,11 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
   const send = useGitHubWrite(read, route, reload)
 
   const url = gitHubRefUrl(view && view.kind !== "choose" ? { ...tab.ref, repo: view.repo } : tab.ref, view?.kind === "pull" ? "pull" : undefined)
-  const toolbar = <div className="flex shrink-0 items-center gap-1">
+  const toolbar = <div className="flex flex-wrap items-center gap-1">
     {view && view.kind !== "choose" && view.kind !== "commit" && addToChat && <Button size="xs" variant="ghost" className="text-muted-foreground"
       onClick={() => addToChat(chatReference(view))}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>}
     <IconButton size="icon-xs" label="Refresh" title="Refresh" disabled={result.loading} onClick={reload}>
-      <Icon icon={ReloadIcon} size={13} className={result.loading && view ? "animate-spin" : undefined} /></IconButton>
+      <Icon icon={ReloadIcon} size={13} className={result.loading && view ? "motion-safe:animate-spin" : undefined} /></IconButton>
     {url && <span className="text-xs"><WebLink href={url}>Open on GitHub</WebLink></span>}
   </div>
 
@@ -92,8 +92,8 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
   </div>
 
   const header = <header className="space-y-1.5 border-b border-border/30 px-4 py-3">
-    <div className="flex items-start gap-2">
-      <h2 className="min-w-0 flex-1 text-base font-semibold wrap-anywhere">{view.title} <span className="font-normal text-muted-foreground">{view.kind === "commit" ? view.sha.slice(0, 7) : `#${view.number}`}</span></h2>
+    <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
+      <h2 className="min-w-0 flex-1 basis-48 text-base font-semibold wrap-anywhere">{view.title} <span className="font-normal text-muted-foreground">{view.kind === "commit" ? view.sha.slice(0, 7) : `#${view.number}`}</span></h2>
       {toolbar}
     </div>
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -101,8 +101,8 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
         {view.kind === "pull" && <Icon icon={prIcons[view.pull?.draft && view.state === "open" ? "draft" : view.state as keyof typeof prIcons] ?? prIcons.open} size={13} />}
         {view.kind === "pull" && view.pull?.draft && view.state === "open" ? "Draft" : view.state}
       </span>}
-      <span>{view.repo}</span>
-      <span>{view.author}</span>
+      <span className="wrap-anywhere">{view.repo}</span>
+      <span className="wrap-anywhere">{view.author}</span>
       <SessionTime timestamp={Date.parse(view.kind === "commit" ? view.at ?? "" : view.createdAt)} trailing />
       {view.kind === "pull" && view.pull && <>
         <code className="wrap-anywhere">{view.pull.headRef} → {view.pull.baseRef}</code>
@@ -126,14 +126,15 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
     setSection("summary")
     requestAnimationFrame(() => {
       commentBox.current?.scrollIntoView({ block: "nearest" })
-      commentBox.current?.querySelector("textarea")?.focus()
+      commentBox.current?.querySelector("textarea")?.focus({ preventScroll: true })
     })
   }
   const actions = { send, quote, addToChat: addToChat && ((entry: Entry) => addToChat(chatReference(view, entry))) }
-  const summary = <div className="min-h-0 flex-1 space-y-5 overflow-auto px-4 py-4">
+  const summary = <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-4 py-4 [scrollbar-gutter:stable]">
     {view.body ? <GitHubMarkdown text={view.body} open={open} /> : <p className="text-sm text-muted-foreground">No description provided.</p>}
     <div className="flex flex-wrap items-center gap-1"><GitHubReactions subjectId={view.nodeId} groups={view.reactions} /></div>
     <section className="space-y-3 border-t border-border/30 pt-4" aria-label="Conversation">
+      <h3 className="text-sm font-semibold">Conversation</h3>
       <GitHubActivity activity={view.activity} repo={view.repo} number={view.number} anchor={"anchor" in tab.ref ? tab.ref.anchor : undefined} open={open} />
     </section>
     <div ref={commentBox}>

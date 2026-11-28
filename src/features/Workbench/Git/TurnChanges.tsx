@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { startTransition, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { TurnReview } from "@/features/Sessions"
 import type { WorkspaceRunner } from "@/shared/runner"
@@ -45,8 +45,12 @@ function VisibleDiff({ children, force }: { force: boolean; children: React.Reac
   useEffect(() => {
     if (!placeholder.current || visible) return
     const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) setVisible(true)
-    }, { root: placeholder.current.closest("[data-review-scroll]"), rootMargin: "320px" })
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect()
+        // Parsing and highlighting a patch should yield to input while scrolling.
+        startTransition(() => setVisible(true))
+      }
+    }, { root: placeholder.current.closest("[data-review-scroll]"), rootMargin: "320px 0px" })
     observer.observe(placeholder.current)
     return () => observer.disconnect()
   }, [visible, force])
