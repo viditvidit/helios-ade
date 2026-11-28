@@ -1,8 +1,8 @@
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { ComponentProps } from "react"
-import { ArrowLeft01Icon, ArrowRight01Icon, BubbleChatIcon, CommandLineIcon, CubeIcon, DashboardSquare01Icon, Folder01Icon } from "@hugeicons/core-free-icons"
-import { AppBrandLogo, appBrand } from "@/components/AppBrandLogo"
+import { ArrowLeft01Icon, ArrowRight01Icon, BubbleChatIcon, CommandLineIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { AppLogo, rememberAppNames } from "@/components/AppLogo"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { FileTypeIcon } from "@/features/Workbench"
@@ -107,8 +107,8 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     })) : []),
     ...fileOptions.filter(option => option.change),
     ...matchingApps.map(app => ({
-      label: app.name, path: "", detail: app.accounts.length > 1 ? `App · ${app.accounts.length} accounts` : `App · ${app.accounts[0]}`, title: app.accounts.join(", "),
-      icon: appBrand(app.slug, app.name) ? <span className="inline-block size-3.5"><AppBrandLogo slug={app.slug} name={app.name} /></span> : <Icon icon={DashboardSquare01Icon} size={14} />,
+      label: app.name, path: "", detail: `App · ${app.defaultAccount ?? app.accounts[0]}${app.accounts.length > 1 ? ` +${app.accounts.length - 1}` : ""}`, title: app.accounts.join(", "),
+      icon: <AppLogo slug={app.slug} name={app.name} className="size-3.5 rounded-none p-0" />,
       token: "@app:" + app.slug,
     })),
     ...matchingDevices.map(device => ({
@@ -134,11 +134,15 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const index = options.length ? Math.max(0, options.findIndex(option => option.token === active)) : -1
 
   useEffect(() => {
-    if (!wantApps || !loadApps || apps?.load === loadApps) return
+    // Reload each time the menu opens, so apps turned on in project settings appear without reopening the chat.
+    if (!wantApps || !loadApps) return
     let cancelled = false
-    void loadApps().then(entries => { if (!cancelled) setApps({ load: loadApps, entries }) }, () => { if (!cancelled) setApps({ load: loadApps, entries: [] }) })
+    void loadApps().then(entries => {
+      rememberAppNames(entries)
+      if (!cancelled) setApps({ load: loadApps, entries })
+    }, () => { if (!cancelled) setApps({ load: loadApps, entries: [] }) })
     return () => { cancelled = true }
-  }, [wantApps, loadApps, apps?.load])
+  }, [wantApps, loadApps])
 
   useEffect(() => {
     if (!wantSkills || !loadSkills) return

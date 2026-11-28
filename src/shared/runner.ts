@@ -6,7 +6,7 @@ export type ChatPermission = typeof chatPermissions[number]
 
 export type Model = { id: string; name: string; provider?: string; providerKind?: import("./runtime.js").ProviderKind; capabilities?: import("./runtime.js").ProviderCapabilities; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }
 export type Skill = { name: string; description: string }
-export type AppMention = { slug: string; name: string; accounts: string[] }
+export type AppMention = { slug: string; name: string; accounts: string[]; defaultAccount?: string }
 export type ChatOperation = { kind: "compact" | "goal" } | { kind: "review"; baseBranch?: string }
 export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation, keepDraft?: boolean, attachments?: ChatAttachment[], resumeOf?: string) => Promise<void>
 

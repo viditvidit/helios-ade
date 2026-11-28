@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react"
 import { CubeIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { AppLogo, useAppLogos } from "./AppLogo"
+import { AppLogo } from "@/components/AppLogo"
 import type { AppConnectionView, PluginSourceView, ProjectPlugins as Enabled } from "@/shared/apps"
 import type { HubClient } from "../client"
 
@@ -26,13 +27,17 @@ export function ProjectPlugins({ client, projectId }: { client: HubClient; proje
     return () => controller.abort()
   }, [client, projectId])
 
-  async function save(change: Partial<Enabled>) {
+  async function save(change: Partial<Enabled> | { defaultApp: string; defaultConnectionId: string }) {
     setBusy(true); setError("")
     try { setEnabled(await client.api<Enabled>("/apps/project", { projectId, ...change })) }
     catch (cause) { setError(message(cause)) } finally { setBusy(false) }
   }
-  useAppLogos(client, connections.map(connection => connection.toolkitSlug))
   const toggle = (list: string[], id: string, on: boolean) => on ? [...list, id] : list.filter(item => item !== id)
+  // One group per app, so a project can turn on several accounts and pick its default.
+  const apps = [...connections.reduce((groups, connection) => groups.set(connection.toolkitSlug, [...groups.get(connection.toolkitSlug) ?? [], connection]),
+    new Map<string, AppConnectionView[]>())]
+  const label = (account: AppConnectionView, accounts: AppConnectionView[]) =>
+    account.label ?? account.identity?.email ?? account.identity?.name ?? `Account ${accounts.indexOf(account) + 1}`
   const plugins = sources.flatMap(source => source.plugins.filter(plugin => !plugin.unavailableReason && plugin.skills.length).map(plugin => ({ ...plugin, source: source.name })))
   const empty = (text: string) => <p className="px-4 py-3 text-sm text-muted-foreground">{text}</p>
 
@@ -40,20 +45,37 @@ export function ProjectPlugins({ client, projectId }: { client: HubClient; proje
     {error && <p role="alert" className="text-sm text-destructive wrap-anywhere">{error}</p>}
     <section aria-labelledby="project-apps" className="rounded-lg border bg-(--settings-surface)">
       <header className="border-b px-4 py-3"><h3 id="project-apps" className="font-medium">Apps</h3>
-        <p className="text-xs text-muted-foreground">Every agent in this project can use enabled accounts. Actions that change app data ask first unless the turn uses Codex Auto or Full access.</p></header>
-      {!connections.length ? empty("No apps connected. Open Apps beside Settings in the sidebar to connect one.") : <ul className="divide-y divide-border/30">
-        {connections.map(connection => {
-          const id = `project-app-${connection.id}`
-          const account = connection.identity?.email ?? connection.identity?.name
-          return <li key={connection.id} className="flex items-center gap-3 px-4 py-2.5">
-            <AppLogo slug={connection.toolkitSlug} name={connection.name} className="size-9 p-1.5" />
-            <label htmlFor={id} className="min-w-0 flex-1">
-              <span className="block text-sm font-medium wrap-anywhere">{connection.name}</span>
-              <span className={connection.status === "connected" ? "block truncate text-xs text-muted-foreground" : "block text-xs text-(--attention)"}>
-                {connection.status === "connected" ? account : connection.status === "pending" ? "Signing in" : "Needs reconnect"}</span>
-            </label>
-            <Switch id={id} disabled={busy || !enabled} checked={enabled?.connectionIds.includes(connection.id) ?? false}
-              onCheckedChange={on => void save({ connectionIds: toggle(enabled!.connectionIds, connection.id, on) })} />
+        <p className="text-xs text-muted-foreground">Every agent in this project can use the accounts turned on here. With several accounts for one app, agents use the default unless you name another. Actions that change app data ask first unless the turn uses Codex Auto or Full access.</p></header>
+      {!apps.length ? empty("No apps connected. Open Apps beside Settings in the sidebar to connect one.") : <ul className="divide-y divide-border/30">
+        {apps.map(([slug, accounts]) => {
+          const on = accounts.filter(account => enabled?.connectionIds.includes(account.id))
+          // The project's choice, or the first account turned on, matching how the hub picks the default.
+          const chosen = on.find(account => account.id === enabled?.defaults[slug]) ?? on[0]
+          return <li key={slug} className="px-4 py-3">
+            <div className="flex items-center gap-3">
+              <AppLogo slug={slug} name={accounts[0].name} className="size-9 p-1.5" />
+              <span className="min-w-0 flex-1 text-sm font-medium wrap-anywhere">{accounts[0].name}</span>
+              {on.length > 1 && <label className="flex items-center gap-2 text-xs text-muted-foreground">Default
+                <Select value={chosen?.id} disabled={busy} onValueChange={id => void save({ defaultApp: slug, defaultConnectionId: id })}>
+                  <SelectTrigger size="sm" aria-label={`Default ${accounts[0].name} account`} className="max-w-48"><SelectValue /></SelectTrigger>
+                  <SelectContent position="popper" align="end">{on.map(account => <SelectItem key={account.id} value={account.id}>{label(account, accounts)}</SelectItem>)}</SelectContent>
+                </Select>
+              </label>}
+            </div>
+            <ul className="ms-12 mt-1.5 space-y-1">
+              {accounts.map(account => {
+                const id = `project-app-${account.id}`
+                return <li key={account.id} className="flex min-h-8 items-center gap-3">
+                  <label htmlFor={id} className="min-w-0 flex-1 truncate text-sm">
+                    {label(account, accounts)}
+                    {account.status !== "connected" && <span className="ms-2 text-xs text-(--attention)">{account.status === "pending" ? "Signing in" : "Needs reconnect"}</span>}
+                    {accounts.length > 1 && account === chosen && <span className="ms-2 text-xs text-muted-foreground">Default</span>}
+                  </label>
+                  <Switch id={id} disabled={busy || !enabled} checked={enabled?.connectionIds.includes(account.id) ?? false}
+                    onCheckedChange={value => void save({ connectionIds: toggle(enabled!.connectionIds, account.id, value) })} />
+                </li>
+              })}
+            </ul>
           </li>
         })}
       </ul>}

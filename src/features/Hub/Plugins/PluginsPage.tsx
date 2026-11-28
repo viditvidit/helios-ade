@@ -11,7 +11,7 @@ import { ScrollEdges } from "@/components/ScrollEdges"
 import { WebLink } from "@/components/WebLink"
 import type { AppCatalog, AppCatalogEntry, AppConnectionView, AppKeyStatus, PluginSourceView } from "@/shared/apps"
 import type { HubClient } from "../client"
-import { AppLogo, useAppLogos } from "./AppLogo"
+import { AppLogo, rememberAppNames } from "@/components/AppLogo"
 
 type Section = "browse" | "connected" | "skills"
 type Plugin = PluginSourceView["plugins"][number] & { source: PluginSourceView }
@@ -21,7 +21,19 @@ const FEATURED = ["gmail", "googledrive", "googlecalendar", "outlook", "github",
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 const titleCase = (value: string) => value.replace(/\b\w/g, letter => letter.toUpperCase())
 const categoryOf = (item: AppCatalogEntry) => item.categories[0] || "Other"
-const accountLabel = (connection: AppConnectionView) => connection.identity?.email ?? connection.identity?.name
+const accountLabel = (connection: AppConnectionView) => connection.label ?? connection.identity?.email ?? connection.identity?.name
+const identityLabel = (connection: AppConnectionView) => connection.identity?.email ?? connection.identity?.name
+
+/** Renames an account in place. Enter saves, Escape cancels, and an empty name restores the default label. */
+function AccountName({ value, placeholder, save, cancel }: { value: string; placeholder: string; save: (label: string) => Promise<void>; cancel: () => void }) {
+  const [draft, setDraft] = useState(value)
+  const [busy, setBusy] = useState(false)
+  return <form className="flex min-w-0 flex-1 gap-1.5" onSubmit={event => { event.preventDefault(); setBusy(true); void save(draft).finally(() => setBusy(false)) }}>
+    <Input autoFocus aria-label="Account name" maxLength={60} value={draft} placeholder={placeholder} disabled={busy} className="h-8 min-w-0 flex-1"
+      onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); cancel() } }} />
+    <Button size="sm" type="submit" disabled={busy}>Save</Button>
+  </form>
+}
 const rowClass = "group flex w-full items-center gap-4 rounded-xl p-3 text-start hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-muted"
 // Off-screen rows skip layout and paint until they scroll into view, so long lists stay smooth.
 const rowItemClass = "[content-visibility:auto] [contain-intrinsic-size:auto_68px]"
@@ -114,6 +126,7 @@ function AppDetails({ client, app, accounts, configured, changed, close }: {
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
   const [removing, setRemoving] = useState<AppConnectionView>()
+  const [renaming, setRenaming] = useState<string>()
   async function perform(id: string, action: () => Promise<void>) {
     setBusy(id); setError("")
     try { await action() } catch (cause) { setError(message(cause)) } finally { setBusy("") }
@@ -138,12 +151,18 @@ function AppDetails({ client, app, accounts, configured, changed, close }: {
         <h3 className="mb-2 text-sm font-medium">Accounts</h3>
         <ul className="divide-y divide-border/30 rounded-xl border border-border/30 bg-background">
           {accounts.map((account, index) => {
-            const label = accountLabel(account) ?? `Account ${index + 1}`
+            const fallback = identityLabel(account) ?? `Account ${index + 1}`
+            const label = account.label ?? fallback
+            if (renaming === account.id) return <li key={account.id} className="flex items-center px-4 py-3">
+              <AccountName value={account.label ?? ""} placeholder={fallback} cancel={() => setRenaming(undefined)}
+                save={label => perform(account.id, async () => { changed(await client.api<AppConnectionView[]>("/apps/rename", { id: account.id, label })); setRenaming(undefined) })} />
+            </li>
             return <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm" title={label}>{label}</p>
-                <p className={cn("text-xs", account.status === "connected" ? "text-muted-foreground" : account.status === "pending" ? "text-(--waiting)" : "text-destructive")}>
-                  {account.status === "connected" ? "Connected" : account.status === "pending" ? "Waiting for sign-in" : account.error ?? "Reconnect required"}</p>
+                <p className={cn("truncate text-xs", account.status === "connected" ? "text-muted-foreground" : account.status === "pending" ? "text-(--waiting)" : "text-destructive")}>
+                  {account.status === "connected" ? (account.label && identityLabel(account) ? identityLabel(account) : "Connected")
+                    : account.status === "pending" ? "Waiting for sign-in" : account.error ?? "Reconnect required"}</p>
               </div>
               {account.status === "pending" ? <>
                 {account.authorizationUrl && <WebLink href={account.authorizationUrl}>Continue</WebLink>}
@@ -151,12 +170,13 @@ function AppDetails({ client, app, accounts, configured, changed, close }: {
                   onClick={() => void perform(account.id, async () => changed(await client.api<AppConnectionView[]>("/apps/connect/cancel", { id: account.id })))}>Cancel</Button>
               </> : <>
                 {account.status !== "connected" && <Button size="sm" variant="outline" disabled={!configured || busy === account.id} onClick={() => void connect({ reconnectId: account.id }, account.id)}>Reconnect</Button>}
+                <Button size="sm" variant="ghost" disabled={busy === account.id} aria-label={`Rename ${label}`} onClick={() => setRenaming(account.id)}>Rename</Button>
                 <Button size="sm" variant="ghost" disabled={busy === account.id} aria-label={`Remove ${label}`} onClick={() => setRemoving(account)}>Remove</Button>
               </>}
             </li>
           })}
         </ul>
-        <p className="mt-3 text-xs text-muted-foreground">Turn an account on for a project in its settings under Plugins. Every agent in that project can then use it.</p>
+        <p className="mt-3 text-xs text-muted-foreground">Name accounts to tell them apart. Turn an account on for a project in its settings under Apps, and pick the project's default when it has several.</p>
       </section>}
       {error && <p role="alert" className="mt-4 text-sm text-destructive wrap-anywhere">{error}</p>}
     </div>
@@ -186,7 +206,7 @@ function PluginDetails({ plugin, close, busy, update, remove }: { plugin: Plugin
             {skill.description && <p className="mt-0.5 text-xs text-muted-foreground">{skill.description}</p>}
           </li>)}
         </ul>
-        <p className="mt-3 text-xs text-muted-foreground">Turn this plugin on for a project in its settings under Plugins. Its skills then appear under / for every agent.</p>
+        <p className="mt-3 text-xs text-muted-foreground">Turn this plugin on for a project in its settings under Apps. Its skills then appear under / for every agent.</p>
       </section>
     </div>
   </aside>
@@ -216,7 +236,7 @@ export function PluginsPage({ client }: { client: HubClient }) {
   }, [client])
   const loadCatalog = useCallback((refresh = false, signal?: AbortSignal) =>
     client.api<AppCatalog>(`/apps/catalog${refresh ? "?refresh=1" : ""}`, undefined, signal ?? AbortSignal.timeout(70_000))
-      .then(result => { setCatalog(result); setError("") }, cause => { if (!signal?.aborted) setError(message(cause)) }), [client])
+      .then(result => { setCatalog(result); rememberAppNames(result.items); setError("") }, cause => { if (!signal?.aborted) setError(message(cause)) }), [client])
   useEffect(() => {
     if (!key?.configured) return
     const controller = new AbortController()
@@ -266,9 +286,6 @@ export function PluginsPage({ client }: { client: HubClient }) {
     try { setSources(await client.api<PluginSourceView[]>("/plugins/sources", body, AbortSignal.timeout(180_000))); return true }
     catch (cause) { setError(message(cause)); return false } finally { setBusy("") }
   }
-  const shownSlugs = useMemo(() => section === "browse" ? groups.flatMap(group => group.entries.map(item => item.slug))
-    : section === "connected" ? [...accounts.keys()] : [], [accounts, groups, section])
-  useAppLogos(client, shownSlugs)
 
   return <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
     <ScrollEdges label="Apps and skills" viewportClassName="px-6 pb-12 sm:px-10" bottom={false}>
@@ -307,7 +324,7 @@ export function PluginsPage({ client }: { client: HubClient }) {
         {section === "connected" && <>
           {!connectedApps.length ? <p className="py-20 text-center text-sm text-muted-foreground">{connections.length ? "No connected apps match." : "No apps connected yet. Browse apps to connect one."}</p>
             : <Group title="Connected apps">{connectedApps.map(([slug, rows]) => {
-              const label = rows.length > 1 ? `${rows.length} accounts` : accountLabel(rows[0])
+              const label = rows.map((row, index) => accountLabel(row) ?? `Account ${index + 1}`).join(", ")
               const name = catalog?.items.find(item => item.slug === slug)?.name ?? rows[0].name
               return <AppRow key={slug} slug={slug} name={name} tag={label} state={rowState(rows)} selected={selected === slug} select={setSelected} />
             })}</Group>}
