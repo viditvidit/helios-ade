@@ -174,7 +174,19 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   // GitHub excerpts join the chat draft the way generative UI actions do during a run.
   function addToChat(text: string) {
     edit(current => ({ draft: current.draft.trim() ? `${current.draft.trimEnd()}\n\n${text}` : text }))
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-chat-id="${CSS.escape(session.id)}"] [role="textbox"]`)?.focus({ preventScroll: true }))
+    // The composer shows the new draft a frame later. Focus it then and put the caret after the added text.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const field = document.querySelector<HTMLElement>(`[data-chat-id="${CSS.escape(session.id)}"] [role="textbox"]`)
+      if (!field) return
+      field.focus({ preventScroll: true })
+      const range = document.createRange()
+      range.selectNodeContents(field)
+      range.collapse(false)
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+      field.scrollTop = field.scrollHeight
+    }))
   }
 
   // A reference inside a GitHub item reads through the same checkout. Choosing a repository replaces the shorthand tab.

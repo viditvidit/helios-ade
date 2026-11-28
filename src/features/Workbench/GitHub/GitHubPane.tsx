@@ -14,7 +14,7 @@ import { prColor, prIcons } from "../Git/pullRequestStatus"
 import { GitHubActivity } from "./GitHubActivity"
 import { GitHubFiles } from "./GitHubFiles"
 import { GitHubMarkdown } from "./GitHubMarkdown"
-import { GitHubActions, GitHubCommentForm, GitHubReactions, quoted, useGitHubWrite } from "./GitHubWrites"
+import { chatReference, GitHubActions, GitHubCommentForm, GitHubReactions, quoted, useGitHubWrite } from "./GitHubWrites"
 import { useGitHubRead, type ReadGitHub } from "./githubCache"
 
 type Tab = Extract<WorkbenchTab, { kind: "github" }>
@@ -74,8 +74,8 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
 
   const url = gitHubRefUrl(view && view.kind !== "choose" ? { ...tab.ref, repo: view.repo } : tab.ref, view?.kind === "pull" ? "pull" : undefined)
   const toolbar = <div className="flex shrink-0 items-center gap-1">
-    {view && view.kind !== "choose" && view.kind !== "commit" && addToChat && <IconButton size="icon-xs" label="Add to chat" title="Add to chat"
-      onClick={() => addToChat(`[${view.repo}#${view.number} ${view.title}](${view.url})`)}><Icon icon={BubbleChatAddIcon} size={13} /></IconButton>}
+    {view && view.kind !== "choose" && view.kind !== "commit" && addToChat && <Button size="xs" variant="ghost" className="text-muted-foreground"
+      onClick={() => addToChat(chatReference(view))}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>}
     <IconButton size="icon-xs" label="Refresh" title="Refresh" disabled={result.loading} onClick={reload}>
       <Icon icon={ReloadIcon} size={13} className={result.loading && view ? "animate-spin" : undefined} /></IconButton>
     {url && <span className="text-xs"><WebLink href={url}>Open on GitHub</WebLink></span>}
@@ -129,7 +129,7 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
       commentBox.current?.querySelector("textarea")?.focus()
     })
   }
-  const actions = { send, quote, addToChat: addToChat && ((entry: Entry) => addToChat(quoted(entry))) }
+  const actions = { send, quote, addToChat: addToChat && ((entry: Entry) => addToChat(chatReference(view, entry))) }
   const summary = <div className="min-h-0 flex-1 space-y-5 overflow-auto px-4 py-4">
     {view.body ? <GitHubMarkdown text={view.body} open={open} /> : <p className="text-sm text-muted-foreground">No description provided.</p>}
     <div className="flex flex-wrap items-center gap-1"><GitHubReactions subjectId={view.nodeId} groups={view.reactions} /></div>
@@ -145,7 +145,7 @@ export default function GitHubPane({ tab, projectId, read, open, rename, addToCh
     {view.kind === "issue" ? <div className="flex min-h-0 flex-1 flex-col">{header}{summary}</div> :
     <Tabs value={section} onValueChange={setSection} className="min-h-0 flex-1 gap-0">
       {header}
-      <TabsList variant="line" className="shrink-0 px-3" aria-label="Pull request views">
+      <TabsList variant="line" className="shrink-0 border-b border-border/30 px-3" aria-label="Pull request views">
         <TabsTrigger value="summary">Summary</TabsTrigger>
         <TabsTrigger value="files">Files {view.pull?.changes ? <span className="text-muted-foreground">{view.pull.changes}</span> : null}</TabsTrigger>
       </TabsList>
