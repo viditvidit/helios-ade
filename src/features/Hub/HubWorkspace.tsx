@@ -12,6 +12,7 @@ import type { WorkspaceRunner } from "@/shared/runner"
 import { WorkspaceAccessContext } from "./Workspace/workspaceAccess"
 import { ProjectsSettings, SettingRow } from "@/features/Settings"
 import { PluginsPage } from "./Plugins/PluginsPage"
+import { setAppLogoLoader } from "@/components/AppLogo"
 import { ProjectSettings } from "./Projects/ProjectSettings"
 import { UpdateSettings } from "./Updates/UpdateSettings"
 import { DeviceIconPicker } from "./Devices/DeviceIconPicker"
@@ -48,6 +49,11 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const approvalDrafts = useApprovalDrafts(controls.view.approvals)
   const { preferences } = usePreferences()
   useEffect(() => { if (client) client.visualReplies = preferences.visualReplies }, [client, preferences.visualReplies])
+  // App logos and names come from the hub, for the Apps page and for @app mentions in chats.
+  useEffect(() => {
+    setAppLogoLoader(client && (slugs => client.api("/apps/logos", { slugs })))
+    return () => setAppLogoLoader(undefined)
+  }, [client])
 
   useEffect(() => {
     if (!automaticHub) return
