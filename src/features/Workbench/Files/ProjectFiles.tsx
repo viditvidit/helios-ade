@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/file-tree"
 import { FileTypeIcon, fileType } from "./FileTypeIcon"
 import { FileFind } from "./FileFind"
+import { OpenInEditor } from "./OpenInEditor"
 import { DiffSource, useFileDiff } from "./FileDiff"
 import { workingTreeFileRevision } from "../Git/Changes"
 import type { GitChanges } from "../Git/projectGit"
@@ -59,6 +60,7 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
       <FileTypeIcon path={path} /><span className="flex-[1_1_5rem] truncate text-foreground">{path}</span>
       {revision && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>}
       {markdown && !showDiff && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>}
+      <OpenInEditor directory={directory} path={path} />
       <IconButton label="Wrap lines" title="Wrap lines" size="icon-xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={!showPreview && wrap} disabled={!searchText} onClick={() => {
         if (showPreview) setPreview(false)
         setWrap(showPreview || !wrap)
