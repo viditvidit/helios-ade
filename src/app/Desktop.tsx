@@ -1033,11 +1033,12 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const access = checkoutAccess(runner, { computerId: folder.hostId, directory: folder.directory }, project.directory, projectId)
       if (!access) return []
       const remote = folder.hostId !== "local"
-      const where = [projectFolders.length > 1 && folder.directory.split("/").pop(), remote && computerName(folder.hostId)].filter(Boolean).join(" · ")
+      // Name the folder itself so entries for a multi-folder project stay distinct.
+      const folderName = folder.directory.replace(/\/+$/, "").split("/").pop() || projectName(project)
       return editors.filter(editor => desktopEditors.includes(editor.id) && (!remote || canOpenRemotely(editor))).map(editor => ({
         id: `editor:${editor.id}:${folder.hostId}:${folder.directory}`,
-        label: editor.id === "finder" ? `Reveal ${projectName(project)} in Finder` : `Open ${projectName(project)} in ${editor.label}`,
-        hint: where || undefined, icon: <EditorLogo editor={editor} />, keywords: ["editor", "ide", editor.label, folder.directory],
+        label: editor.id === "finder" ? `Reveal ${folderName} in Finder` : `Open ${folderName} in ${editor.label}`,
+        hint: computerName(folder.hostId), icon: <EditorLogo editor={editor} />, keywords: ["editor", "ide", editor.label, projectName(project), folder.directory],
         launch: () => openInEditor(access, editor, folder.directory, ""),
       }))
     }) : [],
