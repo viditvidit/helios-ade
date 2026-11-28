@@ -90,6 +90,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
     <TabsContent value="agents" forceMount className="data-[state=inactive]:hidden">
       {client ? <ProjectAgentDefaults computers={computers.filter(row => row.directory)} hostId={hostId}
         mode={project.defaultMode} saveMode={defaultMode => perform(() => update({ defaultMode }))}
+        worktree={project.defaultWorktree} saveWorktree={defaultWorktree => perform(() => update({ defaultWorktree }))}
         models={client.models} defaults={project.agentDefaults} busy={busy} save={agentDefaults => perform(() => update({ agentDefaults }))} />
         : <p className="rounded-lg border bg-(--settings-surface) p-4 text-muted-foreground">Connect your hub to set project agent defaults.</p>}
     </TabsContent>
