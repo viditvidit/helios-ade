@@ -28,10 +28,26 @@ export function useGitHubWrite(read: ReadGitHub, route: GitHubRoute, reload: () 
   }
 }
 
+const blockquote = (text: string) => text.trim() ? text.trim().slice(0, 1_500).split("\n").map(line => `> ${line}`).join("\n") : ""
+const place = (entry: GitHubActivity) => entry.path ? ` on \`${entry.path}${entry.line != null ? `:${entry.line}` : ""}\`` : ""
+
+/** What a message did, such as "approved these changes". Reviews without text still say this much. */
+export function activityLabel(entry: GitHubActivity) {
+  if (entry.kind === "review") return { APPROVED: "approved these changes", CHANGES_REQUESTED: "requested changes", DISMISSED: "had a review dismissed" }[entry.state ?? ""] ?? "reviewed"
+  return entry.replies ? "commented on a line" : "commented"
+}
+
+/** A quote for the comment box. */
 export function quoted(entry: GitHubActivity) {
-  const lines = entry.body.trim().slice(0, 1_500).split("\n").map(line => `> ${line}`).join("\n")
-  const place = entry.path ? ` on \`${entry.path}${entry.line != null ? `:${entry.line}` : ""}\`` : ""
-  return `> **@${entry.author}**${place}${entry.url ? ` ([GitHub](${entry.url}))` : ""}:\n${lines}`
+  return `> **@${entry.author}**${place(entry)}${entry.url ? ` ([GitHub](${entry.url}))` : ""}:\n${blockquote(entry.body)}`
+}
+
+/** What Add to chat puts in the composer: `owner/repo PR#42`, then who said what when a comment is chosen. */
+export function chatReference(item: { kind: "issue" | "pull"; repo: string; number: number; url: string }, entry?: GitHubActivity) {
+  const link = `[${item.repo} ${item.kind === "pull" ? "PR" : "Issue"}#${item.number}](${item.url})`
+  if (!entry) return link
+  const quote = blockquote(entry.body)
+  return `${link} · @${entry.author}${place(entry)}${quote ? `\n${quote}` : ` ${activityLabel(entry)}`}\n\n`
 }
 
 /** A comment form that keeps its text when GitHub rejects or can't confirm the post. */
@@ -95,13 +111,15 @@ export function GitHubReactions({ subjectId, groups }: { subjectId?: string; gro
   </>
 }
 
-/** Reactions, quote reply, and add to chat beneath a GitHub message. */
+/** Reactions, quote reply, and add to chat in a footer beneath a GitHub message. */
 export function GitHubMessageActions({ entry }: { entry: GitHubActivity }) {
   const actions = useContext(GitHubActions)
   if (!actions) return null
-  return <div className="mt-1.5 flex flex-wrap items-center gap-1">
+  return <div className="mt-2 flex flex-wrap items-center gap-1">
     <GitHubReactions subjectId={entry.nodeId} groups={entry.reactions} />
-    <IconButton size="icon-xs" label="Quote reply" title="Quote reply" className="text-muted-foreground" onClick={() => actions.quote(entry)}><Icon icon={QuoteDownIcon} size={13} /></IconButton>
-    {actions.addToChat && <IconButton size="icon-xs" label="Add to chat" title="Add to chat" className="text-muted-foreground" onClick={() => actions.addToChat!(entry)}><Icon icon={BubbleChatAddIcon} size={13} /></IconButton>}
+    <span className="ms-auto flex items-center gap-0.5">
+      {entry.body.trim() && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => actions.quote(entry)}><Icon icon={QuoteDownIcon} />Quote reply</Button>}
+      {actions.addToChat && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => actions.addToChat!(entry)}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>}
+    </span>
   </div>
 }

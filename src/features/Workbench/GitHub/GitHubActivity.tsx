@@ -5,25 +5,23 @@ import { Icon } from "@/components/ui/icon"
 import { SessionTime } from "@/features/Sessions"
 import type { GitHubActivity as Entry, GitHubRef } from "@/shared/github"
 import { GitHubMarkdown } from "./GitHubMarkdown"
-import { GitHubActions, GitHubCommentForm, GitHubMessageActions } from "./GitHubWrites"
+import { activityLabel, GitHubActions, GitHubCommentForm, GitHubMessageActions } from "./GitHubWrites"
 
-function action(entry: Entry) {
-  if (entry.kind === "review") return { APPROVED: "approved these changes", CHANGES_REQUESTED: "requested changes", DISMISSED: "had a review dismissed" }[entry.state ?? ""] ?? "reviewed"
-  return entry.replies ? "commented on a line" : "commented"
-}
-
-function Message({ entry, label, active, open }: { entry: Entry; label: string; active?: string; open: (ref: GitHubRef) => void }) {
+function Message({ entry, label, active, open, reply }: { entry: Entry; label: string; active?: string; open: (ref: GitHubRef) => void; reply?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   const highlighted = Boolean(active && entry.url?.endsWith(active))
   useEffect(() => { if (highlighted) ref.current?.scrollIntoView({ block: "nearest" }) }, [highlighted])
-  return <div ref={ref} className={`min-w-0 px-3 py-2.5 ${highlighted ? "bg-accent/60" : ""}`}>
-    <p className="flex flex-wrap items-baseline gap-x-1.5 text-xs text-muted-foreground">
-      <strong className="text-sm font-medium text-foreground">{entry.author}</strong>
+  return <div ref={ref} className={`min-w-0 ${highlighted ? "bg-accent/60" : ""}`}>
+    <header className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2 text-xs text-muted-foreground ${reply ? "bg-muted/25" : "bg-muted/45"}`}>
+      <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-[10px] font-semibold text-foreground uppercase">{entry.author.charAt(0)}</span>
+      <strong className="text-sm font-semibold text-foreground">{entry.author}</strong>
       <span className={entry.state === "APPROVED" ? "text-(--success)" : undefined}>{label}</span>
       <SessionTime timestamp={Date.parse(entry.at)} trailing />
-    </p>
-    {entry.body && <div className="mt-1.5"><GitHubMarkdown text={entry.body} open={open} /></div>}
-    <GitHubMessageActions entry={entry} />
+    </header>
+    <div className="px-3 pt-2.5 pb-2">
+      {entry.body.trim() && <GitHubMarkdown text={entry.body} open={open} />}
+      <GitHubMessageActions entry={entry} />
+    </div>
   </div>
 }
 
@@ -53,9 +51,9 @@ function Thread({ entry, repo, number, active, open }: { entry: Entry; repo: str
       {thread?.resolved && <span className="shrink-0 text-muted-foreground">Resolved</span>}
     </header>}
     {expanded && <>
-      <Message entry={entry} label={action(entry)} active={active} open={open} />
-      {entry.replies?.map(message => <div key={message.id} className="border-t border-border/30 bg-muted/15">
-        <Message entry={message} label="replied" active={active} open={open} />
+      <Message entry={entry} label={activityLabel(entry)} active={active} open={open} />
+      {entry.replies?.map(message => <div key={message.id} className="border-t border-border/50">
+        <Message entry={message} label="replied" active={active} open={open} reply />
       </div>)}
       {actions && <div className="border-t border-border/30 px-3 py-2">
         {replying ? <GitHubCommentForm label="Reply to this conversation" value={reply} setValue={setReply} autoFocus cancel={() => setReplying(false)}
@@ -76,14 +74,14 @@ export function GitHubActivity({ activity, repo, number, anchor, open }: { activ
   return <ol className="space-y-3" aria-label="Activity">
     {activity.map(entry => <li key={entry.id} className="flex min-w-0 gap-2">
       <Icon icon={entry.state === "APPROVED" ? CheckmarkCircle02Icon : Message01Icon} size={14} className="mt-3 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1 overflow-hidden rounded-lg border border-border/30 bg-card">
+      <div className="min-w-0 flex-1 overflow-hidden rounded-lg border border-border/60 bg-card">
         {entry.replies ? <Thread entry={entry} repo={repo} number={number} active={anchor} open={open} />
           : <>
             {entry.path && <header className="flex min-w-0 items-center gap-2 border-b border-border/30 bg-muted/45 px-3 py-1.5 text-xs">
               <Icon icon={File01Icon} size={13} className="shrink-0 text-muted-foreground" />
               <code className="min-w-0 wrap-anywhere">{entry.path}{entry.line != null && <span className="text-muted-foreground"> · Line {entry.line}</span>}</code>
             </header>}
-            <Message entry={entry} label={entry.kind === "inline" ? "replied" : action(entry)} active={anchor} open={open} />
+            <Message entry={entry} label={entry.kind === "inline" ? "replied" : activityLabel(entry)} active={anchor} open={open} />
           </>}
       </div>
     </li>)}
