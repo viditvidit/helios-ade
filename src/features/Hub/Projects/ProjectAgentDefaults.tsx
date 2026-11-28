@@ -3,6 +3,7 @@ import { useState } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { ModelPicker } from "@/components/Models/ModelPicker"
+import { Switch } from "@/components/ui/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SettingRow } from "@/features/Settings"
 import { modelRunsOn } from "@/shared/devices"
@@ -10,12 +11,14 @@ import type { WorkspaceComputer } from "@/shared/hosts"
 import type { ProjectPreferences } from "@/shared/hub"
 import type { Model } from "@/shared/runner"
 
-export function ProjectAgentDefaults({ computers, hostId, models, defaults, mode, saveMode, busy, save }: {
+export function ProjectAgentDefaults({ computers, hostId, models, defaults, mode, saveMode, worktree, saveWorktree, busy, save }: {
   computers: WorkspaceComputer[]
   hostId?: string
   models: readonly Model[]
   mode?: ProjectPreferences["defaultMode"]
   saveMode: (mode: "plan" | "build") => Promise<boolean>
+  worktree?: boolean
+  saveWorktree: (worktree: boolean) => Promise<boolean>
   defaults?: ProjectPreferences["agentDefaults"]
   busy: boolean
   save: (defaults: NonNullable<ProjectPreferences["agentDefaults"]>) => Promise<boolean>
@@ -50,6 +53,9 @@ export function ProjectAgentDefaults({ computers, hostId, models, defaults, mode
           <SelectTrigger id="project-default-mode"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="plan">Plan</SelectItem><SelectItem value="build">Build</SelectItem></SelectContent>
         </Select>
+      </SettingRow>
+      <SettingRow id="project-default-worktree" title="Start in a worktree" description="New chats get their own Git branch and checkout. You can still choose Local before the first message.">
+        <Switch id="project-default-worktree" checked={worktree === true} disabled={busy} onCheckedChange={checked => void saveWorktree(checked)} />
       </SettingRow>
       <SettingRow id="project-agent-computer" title="Computer" description={computer.available ? computer.directory : "This computer is unavailable."}>
         <Select value={computer.id} disabled={busy} onValueChange={id => { setSelectedComputer(id); setDraftAccount(undefined) }}>

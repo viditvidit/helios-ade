@@ -73,6 +73,8 @@ export class HubClient implements WorkspaceRunner {
     if (!this.identities.has(projectId)) throw new Error("Save this project in the hub before adding a device.")
     return this.api<{ directory: string }>("/devices/setup-project", { projectId, hostId, directory: destination, sourceDirectory }, AbortSignal.timeout(190_000))
   }
+  chatWorktree = (threadId: string) => this.runtime.worktrees?.find(worktree => worktree.threadId === threadId)
+  removeChatWorktree = async (threadId: string) => { await this.api("/worktrees/remove", { threadId }); await this.refreshRuntime() }
   lastCheckout = (threadId: string, computerId: string, folders: readonly string[]) => {
     const run = this.runtime.runs.slice().reverse().find(run => run.threadId === threadId && !run.assignmentId &&
       (run.runtimeHostId ?? run.hostId ?? "local") === computerId && Boolean(run.nativeTurnId || activeRun(run.state) || run.state === "completed") &&
@@ -373,7 +375,7 @@ export class HubClient implements WorkspaceRunner {
     const model = this.models.find(model => model.id === modelId)
     const { reasoningEffort, serviceTier } = modelTurnSettings(model, request)
     const permission = request.mode === "build" && !request.operation ? turnPermission(model, request.permission) : undefined
-    const input = { id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission, attachments: request.attachments, visualReplies: this.visualReplies }
+    const input = { worktree: request.worktree || undefined, id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission, attachments: request.attachments, visualReplies: this.visualReplies }
     await this.api("/runs", input)
     void this.refreshRuntime()
     return new Promise<void>((resolve, reject) => {
@@ -465,7 +467,7 @@ export class HubClient implements WorkspaceRunner {
       const identity = p.id ? this.identities.get(p.id) : [...this.identities.values()].find(project => sameProjectFolder(project, { hostId, directory: p.directory }))
       const id = p.id ?? identity?.id ?? crypto.randomUUID()
       const workspaceId = p.workspaceId ?? identity?.workspaceId ?? crypto.randomUUID()
-      return { id, workspaceId, hostId, directory: p.directory, registration: p.registration, name: p.name, folders: p.folders, agentDefaults: p.agentDefaults, defaultMode: p.defaultMode, sessions: p.sessions.map(t => ({
+      return { id, workspaceId, hostId, directory: p.directory, registration: p.registration, name: p.name, folders: p.folders, agentDefaults: p.agentDefaults, defaultMode: p.defaultMode, defaultWorktree: p.defaultWorktree, sessions: p.sessions.map(t => ({
         id: t.id, title: t.title, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
       })) }
     })

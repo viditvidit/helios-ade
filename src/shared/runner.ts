@@ -43,6 +43,9 @@ export interface WorkspaceRunner {
   checkoutInUse?: (computerId: string, directory: string) => boolean
   usage?: import("./usage.js").UsageSource
   lastCheckout?: (threadId: string, computerId: string, folders: readonly string[]) => string | undefined
+  /** The chat's own Git worktree, when it started in one. */
+  chatWorktree?: (threadId: string) => import("./runtime.js").ChatWorktreeView | undefined
+  removeChatWorktree?: (threadId: string) => Promise<void>
   recentFileChanges?: (threadId: string) => import("./projectReference.js").ProjectReference[]
   resolvePreview?: (projectId: string, route: import("./previewPorts.js").PreviewRoute) => Promise<string>
   previewRunRoot?: (chatId: string, runId: string) => { computerId: string; directory: string } | undefined
@@ -66,7 +69,7 @@ export interface WorkspaceRunner {
   modelCatalogReady?: boolean
   models?: readonly Model[]
   run(
-    request: { mentionedChatIds?: string[]; computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; replacesTurnId?: string; resumeOf?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
+    request: { worktree?: boolean; mentionedChatIds?: string[]; computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; replacesTurnId?: string; resumeOf?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }
