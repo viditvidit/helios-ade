@@ -102,7 +102,13 @@ export class HubClient implements WorkspaceRunner {
   }
 
   lastChatRun = (id: string) => {
-    const run = this.runtime.runs.filter(run => run.threadId === id && (run.modelId || run.nativeTurnId || run.state === "completed")).at(-1)
+    const runs = this.runtime.runs
+    let index = runs.length - 1
+    for (; index >= 0; index--) {
+      const candidate = runs[index]
+      if (candidate.threadId === id && (candidate.modelId || candidate.nativeTurnId || candidate.state === "completed")) break
+    }
+    const run = runs[index]
     if (!run) return
     const host = run.hostId ?? run.runtimeHostId
     const model = this.models.find(option => option.id === run.modelId)
