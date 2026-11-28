@@ -267,14 +267,19 @@ function graphLabel(node: ScratchpadBoardNode, images: Map<string, ScratchpadIma
 export const scratchpadConnectableKinds: ReadonlySet<ScratchpadBoardNodeKind> = new Set(["shape", "note", "sticky", "image"])
 const graphKinds = scratchpadConnectableKinds
 
-/** Mermaid for every shape plus any note, sticky or image joined by an arrow, with frames as subgraphs. */
-export function compileBoardToMermaid(board: ScratchpadBoard, images: ScratchpadImage[] = []) {
-  const placed = placeNodes(board)
+/** Every shape plus any note, sticky or image joined by an arrow, in reading order (the Mermaid `n0`, `n1`… order). */
+function graphMembers(board: ScratchpadBoard, placed = placeNodes(board)) {
   const connected = new Set(board.edges.flatMap(edge => [edge.source, edge.target]))
-  const imageMap = new Map(images.map(image => [image.hash, image]))
-  const members = [...placed.values()]
+  return [...placed.values()]
     .filter(entry => graphKinds.has(entry.node.kind) && (entry.node.kind === "shape" || connected.has(entry.node.id)))
     .sort(readingOrder)
+}
+
+/** Mermaid for the board's graph with frames as subgraphs. Notes and stickies are labeled by their first line. */
+export function compileBoardToMermaid(board: ScratchpadBoard, images: ScratchpadImage[] = []) {
+  const placed = placeNodes(board)
+  const imageMap = new Map(images.map(image => [image.hash, image]))
+  const members = graphMembers(board, placed)
   if (!members.length) return ""
 
   const usedFrames = new Set<string>()
@@ -325,11 +330,14 @@ export function currentScratchpadSnapshots(pad: Pick<Scratchpad, "snapshots" | "
 }
 
 /**
- * The agent-readable text for a pad: the Notes panel, a Mermaid flowchart of the board's connected
- * elements, then each frame's loose notes, stickies, images and hand-drawn marks in reading order.
+ * The agent-readable text for a pad: the Notes panel, a Mermaid flowchart of the board's graph, then
+ * every note, sticky, image and hand-drawn mark by frame in reading order. Notes and stickies always
+ * appear in full here, tagged with their diagram node when the flowchart includes them, because the
+ * flowchart shows only their first line.
  */
 export function scratchpadAgentDocument(
   pad: Pick<Scratchpad, "title" | "markdown" | "board" | "images" | "snapshots" | "revision" | "updatedAt">,
+  { snapshotNote = true }: { snapshotNote?: boolean } = {},
 ) {
   const sections: string[] = []
   const notes = pad.markdown.trim()
@@ -339,14 +347,14 @@ export function scratchpadAgentDocument(
   if (mermaid && !notes.includes(mermaid)) sections.push(`## Board diagram\n\n\`\`\`mermaid\n${mermaid}\n\`\`\``)
 
   const placed = placeNodes(pad.board)
-  const connected = new Set(pad.board.edges.flatMap(edge => [edge.source, edge.target]))
+  const graphIds = new Map(graphMembers(pad.board, placed).map((entry, index) => [entry.node.id, `n${index}`]))
   const imageMap = new Map(pad.images.map(image => [image.hash, image]))
   const placedImages = new Set<string>()
   const byFrame = new Map<string | undefined, Placed[]>()
   for (const entry of placed.values()) {
     if (entry.node.kind === "image") placedImages.add(entry.node.hash)
-    const loose = entry.node.kind === "stroke" || (graphKinds.has(entry.node.kind) && entry.node.kind !== "shape" && !connected.has(entry.node.id))
-    if (!loose) continue
+    // Shapes are fully described by the flowchart; everything else is listed.
+    if (entry.node.kind === "shape" || entry.node.kind === "frame") continue
     byFrame.set(entry.frame, [...byFrame.get(entry.frame) ?? [], entry])
   }
 
@@ -360,9 +368,10 @@ export function scratchpadAgentDocument(
     let strokes = 0
     for (const entry of entries.sort(readingOrder)) {
       const node = entry.node
-      if (node.kind === "note" && node.markdown.trim()) lines.push(quoteBlock(node.markdown))
-      else if (node.kind === "sticky" && node.text.trim()) lines.push(`- Sticky: ${node.text.trim().replace(/\s*\n\s*/g, " / ")}`)
-      else if (node.kind === "image") lines.push(`- Image: ${imageMap.get(node.hash)?.name ?? "image"}`)
+      const tag = graphIds.has(node.id) ? ` (diagram node ${graphIds.get(node.id)})` : ""
+      if (node.kind === "note" && node.markdown.trim()) lines.push(`Note${tag}:\n${quoteBlock(node.markdown)}`)
+      else if (node.kind === "sticky" && node.text.trim()) lines.push(`Sticky${tag}:\n${quoteBlock(node.text)}`)
+      else if (node.kind === "image") lines.push(`Image${tag}: ${imageMap.get(node.hash)?.name ?? "image"}`)
       else if (node.kind === "stroke") strokes++
     }
     if (strokes) lines.push(`- ${strokes} hand-drawn mark${strokes === 1 ? "" : "s"}; see the snapshot image if one is attached.`)
@@ -373,7 +382,7 @@ export function scratchpadAgentDocument(
   if (unplaced.length) sections.push(`Attached images (${unplaced.length}): ${unplaced.map(image => image.name).join(", ")}`)
 
   const snapshots = currentScratchpadSnapshots(pad).length
-  if (pad.board.nodes.length && !snapshots) sections.push("[No current board snapshot; the board changed after its last render.]")
+  if (snapshotNote && pad.board.nodes.length && !snapshots) sections.push("[No current board snapshot; the board changed after its last render.]")
 
   return sections.join("\n\n") || "(Empty scratchpad)"
 }

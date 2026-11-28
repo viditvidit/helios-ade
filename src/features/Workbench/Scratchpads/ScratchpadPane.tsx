@@ -1,25 +1,18 @@
-import syntax from "@/shared/highlightCode.module.css"
-import { isValidElement, lazy, Suspense, useCallback, useMemo, useRef, useState } from "react"
-import type { ComponentPropsWithoutRef, ReactNode } from "react"
+import { lazy, Suspense, useCallback, useRef, useState } from "react"
 import {
-  AtIcon, Cancel01Icon, DashboardSquare01Icon, Delete02Icon, Edit03Icon, EyeIcon, Image01Icon,
+  AtIcon, Cancel01Icon, DashboardSquare01Icon, Delete02Icon, Edit03Icon, Image01Icon,
 } from "@hugeicons/core-free-icons"
-import { Markdown } from "@tanstack/markdown/react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { Input } from "@/components/ui/input"
 import { MarkdownEditor } from "@/components/MarkdownEditor"
-import { MarkdownSurface } from "@/components/MarkdownSurface"
-import { MermaidDiagram } from "@/components/MermaidDiagram"
 import { Spinner } from "@/components/ui/spinner"
 import { ChatImage } from "@/features/Conversations"
-import { highlightCode, type CodeNode } from "@/shared/highlightCode"
 import { rasterMimeType } from "@/shared/chatImages"
 import type { WorkspaceRunner } from "@/shared/runner"
 import {
-  compileBoardToMermaid,
   scratchpadBoardImageBytesLimit,
   scratchpadBoardImageLimit,
   scratchpadImageMimeTypes,
@@ -51,64 +44,6 @@ function imageMimeType(file: File): ScratchpadImage["mimeType"] {
   throw new Error(`${file.name} is unsupported. Choose a PNG, JPEG, GIF, or WebP image.`)
 }
 
-function renderCodeToken(node: CodeNode, index: number): ReactNode {
-  if (node.type === "text") return node.value
-  if (node.type !== "element") return null
-  const classes = node.properties.className
-  return <span key={index} className={Array.isArray(classes) ? classes.join(" ") : undefined}>
-    {node.children.map((child, childIndex) => renderCodeToken(child, childIndex))}
-  </span>
-}
-
-function ScratchpadPreview({
-  markdown,
-  boardMermaid,
-  images,
-  readAttachment,
-}: {
-  markdown: string
-  boardMermaid: string
-  images: ScratchpadImage[]
-  readAttachment?: WorkspaceRunner["readAttachment"]
-}) {
-  const imageMap = useMemo(() => new Map(images.map(image => [image.hash, image])), [images])
-  const components = useMemo(() => ({
-    pre({ children, ...props }: ComponentPropsWithoutRef<"pre"> & { "data-lang"?: string }) {
-      const code = <pre {...props}>{children}</pre>
-      if (props["data-lang"]?.toLowerCase() !== "mermaid" || !isValidElement<{ children?: ReactNode }>(children)) return code
-      const text = children.props.children
-      return typeof text === "string" ? <MermaidDiagram source={text} fallback={code} /> : code
-    },
-    code({ className, children, ...props }: ComponentPropsWithoutRef<"code">) {
-      const grammar = className?.match(/\blanguage-(\S+)/)?.[1]
-      const tokens = typeof children === "string" ? highlightCode(children, grammar) : undefined
-      return <code className={className} {...props}>
-        {tokens?.map((token, index) => renderCodeToken(token, index)) ?? children}
-      </code>
-    },
-    img({ src, alt }: ComponentPropsWithoutRef<"img">) {
-      const hash = src?.startsWith("helios-artifact:") ? src.slice("helios-artifact:".length) : undefined
-      const match = hash ? imageMap.get(hash) : undefined
-      if (hash && match) {
-        return <ChatImage source={hash} alt={alt || match.name} attachment={match.mimeType} readAttachment={readAttachment} expandable />
-      }
-      return <span className="text-xs text-muted-foreground">{alt || "Image"}</span>
-    },
-  }), [imageMap, readAttachment])
-
-  const showBoard = Boolean(boardMermaid && !markdown.includes(boardMermaid))
-
-  return <MarkdownSurface as="article" className={`min-h-0 flex-1 overflow-auto overscroll-contain bg-background p-4 ${syntax.syntax}`} tabIndex={0} aria-label="Scratchpad preview">
-    {markdown.trim()
-      ? <Markdown components={components}>{markdown}</Markdown>
-      : !showBoard && <p className="text-sm text-muted-foreground">Nothing written yet.</p>}
-    {showBoard && <section className="mt-4">
-      <h3 className="mb-1 text-xs font-medium text-muted-foreground">Board</h3>
-      <MermaidDiagram source={boardMermaid} fallback={<pre className="rounded-sm bg-muted p-2 text-xs">{boardMermaid}</pre>} />
-    </section>}
-  </MarkdownSurface>
-}
-
 export function ScratchpadPane({
   pad,
   draft,
@@ -136,7 +71,7 @@ export function ScratchpadPane({
 }) {
   const entry = pad ?? draft
   const isDraft = Boolean(!pad && draft)
-  const [view, setView] = useState<"board" | "notes" | "preview">("board")
+  const [view, setView] = useState<"board" | "notes">("board")
   const [savingDraft, setSavingDraft] = useState(false)
   const [actionError, setActionError] = useState("")
   const [confirmDiscard, setConfirmDiscard] = useState(false)
@@ -150,6 +85,9 @@ export function ScratchpadPane({
   // The board canvas calls back after async uploads; read the newest pad and handler, not a render's copy.
   const latest = useRef({ entry, onChange })
   latest.current = { entry, onChange }
+  // Every image this pane has seen, so undoing a board deletion can bring the image's record back.
+  const catalog = useRef(new Map<string, ScratchpadImage>())
+  for (const image of entry?.images ?? []) catalog.current.set(image.hash, image)
 
   const uploadImages = useCallback(async (incoming: File[], pasted = false): Promise<ScratchpadImage[]> => {
     const upload = runner?.uploadAttachment
@@ -194,18 +132,23 @@ export function ScratchpadPane({
     const before = placed(current.board)
     const after = placed(board)
     // An image deleted from the board leaves the pad; Notes attachments were never placed and stay.
+    for (const image of addedImages ?? []) catalog.current.set(image.hash, image)
     const kept = current.images.filter(image => !before.has(image.hash) || after.has(image.hash))
     const known = new Set(kept.map(image => image.hash))
-    const fresh = (addedImages ?? []).filter(image => !known.has(image.hash))
-    const images = [...kept, ...fresh]
-    change(images.length !== current.images.length || fresh.length ? { board, images } : { board })
+    const restored = [...after].flatMap(hash => {
+      const image = known.has(hash) ? undefined : catalog.current.get(hash)
+      if (image) known.add(hash)
+      return image ? [image] : []
+    })
+    const images = [...kept, ...restored]
+    const same = images.length === current.images.length && images.every((image, index) => image.hash === current.images[index].hash)
+    change(same ? { board } : { board, images })
   }, [])
 
   if (!entry) {
     return <p className="p-4 text-sm text-muted-foreground">This scratchpad is no longer available.</p>
   }
 
-  const boardMermaid = compileBoardToMermaid(entry.board, entry.images)
   const placedImages = new Set(entry.board.nodes.flatMap(node => node.kind === "image" ? [node.hash] : []))
   const notesImages = entry.images.filter(image => !placedImages.has(image.hash))
   const nonEmpty = Boolean(entry.title.trim() || entry.markdown.trim() || entry.board.nodes.length || entry.images.length)
@@ -254,7 +197,6 @@ export function ScratchpadPane({
   const views = [
     { id: "board" as const, label: "Board", icon: DashboardSquare01Icon },
     { id: "notes" as const, label: "Notes", icon: Edit03Icon },
-    { id: "preview" as const, label: "Preview", icon: EyeIcon },
   ]
 
   return <div
@@ -345,6 +287,7 @@ export function ScratchpadPane({
         key={pad?.id ?? draft?.draftId}
         board={entry.board}
         images={entry.images}
+        notes={entry.markdown}
         viewportKey={pad?.id ?? draft?.draftId ?? "scratchpad"}
         readAttachment={runner?.readAttachment}
         uploadImages={runner?.uploadAttachment ? uploadImages : undefined}
@@ -381,7 +324,6 @@ export function ScratchpadPane({
       </section>}
     </div>}
 
-    {view === "preview" && <ScratchpadPreview markdown={entry.markdown} boardMermaid={boardMermaid} images={entry.images} readAttachment={runner?.readAttachment} />}
 
     <Dialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
       <DialogContent>
