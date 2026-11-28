@@ -24,13 +24,13 @@ import { CopyButton } from "@/components/CopyButton"
 import { IconButton } from "@/components/IconButton"
 import { MarkdownEditor } from "@/components/MarkdownEditor"
 import { MarkdownSurface } from "@/components/MarkdownSurface"
-import { MermaidDiagram } from "@/components/MermaidDiagram"
 import { ChatImage } from "@/features/Conversations"
 import { uid } from "@/features/Sessions"
 import { usePreferences } from "@/shared/PreferencesProvider"
+import { ScratchpadDocument } from "./ScratchpadDocument"
 import type { WorkspaceRunner } from "@/shared/runner"
 import {
-  compileBoardToMermaid, scratchpadConnectableKinds, scratchpadHandleSides, scratchpadNodeShapes, scratchpadStickyColors,
+  scratchpadAgentDocument, scratchpadConnectableKinds, scratchpadHandleSides, scratchpadNodeShapes, scratchpadStickyColors,
   type ScratchpadBoard, type ScratchpadBoardEdge, type ScratchpadBoardNode, type ScratchpadBoardNodeKind,
   type ScratchpadHandleSide, type ScratchpadImage, type ScratchpadNodeShape, type ScratchpadStickyColor,
   scratchpadSnapshotLimit,
@@ -287,7 +287,7 @@ function NoteNode({ id, data, selected }: NodeProps<BoardNode>) {
   const editing = board.editingId === id
   return <div data-selected={selected || undefined} className="group size-full">
     <NodeResizer isVisible={selected} minWidth={120} minHeight={48} />
-    <div className={`size-full overflow-hidden rounded-lg border border-border/30 bg-card shadow-xs ${selectionRing(selected)}`}>
+    <div className={`size-full overflow-hidden rounded-md border ${selected || editing ? "border-ring/60" : "border-transparent group-hover:border-border/40"}`}>
       {editing
         ? <MarkdownEditor aria-label="Note markdown" placeholder="Write Markdown…" autoFocus value={element.markdown}
             change={markdown => board.updateElement(id, { markdown })}
@@ -372,6 +372,8 @@ const nodeTypes = { shape: ShapeNode, note: NoteNode, sticky: StickyNode, image:
 type CanvasProps = {
   board: ScratchpadBoard
   images: ScratchpadImage[]
+  /** The Notes tab's Markdown, shown with the board in the agent view. */
+  notes: string
   viewportKey: string
   readAttachment?: WorkspaceRunner["readAttachment"]
   uploadImages?: (files: File[], pasted: boolean) => Promise<ScratchpadImage[]>
@@ -416,7 +418,7 @@ async function renderBounds(viewport: HTMLElement, bounds: { x: number; y: numbe
   })
 }
 
-function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages, onChange, onBack, uploadSnapshot, onSnapshots, snapshotsCurrent }: CanvasProps) {
+function CanvasInner({ board, images, notes, viewportKey, readAttachment, uploadImages, onChange, onBack, uploadSnapshot, onSnapshots, snapshotsCurrent }: CanvasProps) {
   const { dark } = usePreferences()
   const flow = useReactFlow<BoardNode, BoardEdge>()
   const [nodes, setNodes] = useState<BoardNode[]>(() => board.nodes.map(toFlowNode))
@@ -440,7 +442,9 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
 
   const imageMap = useMemo(() => new Map(images.map(image => [image.hash, image])), [images])
   const currentBoard = useMemo(() => toBoard(nodes, edges), [nodes, edges])
-  const mermaid = useMemo(() => showMermaid ? compileBoardToMermaid(currentBoard, images) : "", [showMermaid, currentBoard, images])
+  const agentDocument = useMemo(() => showMermaid
+    ? scratchpadAgentDocument({ title: "", markdown: notes, board: currentBoard, images, snapshots: [], revision: 0, updatedAt: 0 }, { snapshotNote: false })
+    : "", [showMermaid, notes, currentBoard, images])
 
   /** Apply a new state, send it to the pane, and optionally record the previous committed state for undo. */
   const commit = useCallback((nextNodes: BoardNode[], nextEdges: BoardEdge[], { record = true, addedImages }: { record?: boolean; addedImages?: ScratchpadImage[] } = {}) => {
@@ -873,7 +877,8 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
       onPaste={handlePaste}
       onPointerMove={event => { pointer.current = { x: event.clientX, y: event.clientY } }}
       onPointerLeave={() => { pointer.current = undefined }}
-      onPointerDown={event => { if (!editableTarget(event.target)) wrapper.current?.focus({ preventScroll: true }) }}
+      // Capture phase: React Flow's pan handler stops pointer events before they bubble, which would leave focus (and ⌘Z, ⌘W) in the composer.
+      onPointerDownCapture={event => { if (!editableTarget(event.target)) wrapper.current?.focus({ preventScroll: true }) }}
       onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault() }}
       onDrop={handleDrop}>
       <input ref={imagePicker} type="file" hidden multiple accept=".png,.jpg,.jpeg,.gif,.webp" aria-label="Add images to board"
@@ -904,9 +909,8 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
           selectionOnDrag={tool === "select"}
           selectionMode={SelectionMode.Partial}
           panOnScroll
+          panOnScrollSpeed={1}
           zoomOnDoubleClick={false}
-          snapToGrid
-          snapGrid={[8, 8]}
           minZoom={0.2}
           maxZoom={3}
           className={dark ? "dark" : "light"}
@@ -915,7 +919,7 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
         >
           <Background gap={16} size={1} />
           <Controls showInteractive={false} position="bottom-left" />
-          <Panel position="top-left" className="m-2! flex flex-wrap items-center gap-0.5 rounded-lg border border-border/30 bg-card p-0.5 shadow-xs" aria-label="Board tools">
+          <Panel position="top-center" className="mt-2! flex max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-0.5 rounded-lg border border-border/30 bg-card p-0.5 shadow-xs" aria-label="Board tools">
             {onBack && <IconButton size="icon-xs" label="Back to notes" title="Back to notes" onClick={onBack}><Icon icon={ArrowLeft01Icon} size={14} /></IconButton>}
             {tools.map(entry => <IconButton key={entry.tool} size="icon-xs" variant={tool === entry.tool ? "secondary" : "ghost"}
               aria-pressed={tool === entry.tool} label={entry.label} title={`${entry.label} (${entry.key})`} onClick={() => setTool(entry.tool)}>
@@ -928,7 +932,7 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
             <IconButton size="icon-xs" label="Undo" title="Undo (⌘Z)" disabled={!history.past.length} onClick={undo}><Icon icon={Undo02Icon} size={14} /></IconButton>
             <IconButton size="icon-xs" label="Redo" title="Redo (⇧⌘Z)" disabled={!history.future.length} onClick={redo}><Icon icon={Redo02Icon} size={14} /></IconButton>
             <IconButton size="icon-xs" label="Fit board" title="Fit board" onClick={() => void flow.fitView({ padding: 0.2, maxZoom: 1 })}><Icon icon={ZoomInAreaIcon} size={14} /></IconButton>
-            <IconButton size="icon-xs" variant={showMermaid ? "secondary" : "ghost"} aria-pressed={showMermaid} label="Show agent Mermaid" title="Show the Mermaid agents read"
+            <IconButton size="icon-xs" variant={showMermaid ? "secondary" : "ghost"} aria-pressed={showMermaid} label="Show what agents read" title="Show what agents read"
               onClick={() => setShowMermaid(open => !open)}><Icon icon={SourceCodeIcon} size={14} /></IconButton>
           </Panel>
 
@@ -1006,17 +1010,12 @@ function CanvasInner({ board, images, viewportKey, readAttachment, uploadImages,
 
       {error && <p role="alert" className="border-t border-border/30 px-3 py-1.5 text-xs text-destructive">{error}</p>}
 
-      {showMermaid && <div className="max-h-[40%] overflow-auto border-t border-border/30 bg-(--settings-surface) p-3">
+      {showMermaid && <div className="max-h-[45%] overflow-auto border-t border-border/30 bg-(--settings-surface) p-3">
         <div className="mb-2 flex items-center gap-2">
-          <span className="text-xs font-medium text-muted-foreground">What agents read as a diagram</span>
-          {mermaid && <CopyButton text={mermaid} content="code" />}
+          <span className="text-xs font-medium text-muted-foreground">What agents read</span>
+          <CopyButton text={agentDocument} content="code" />
         </div>
-        {mermaid
-          ? <>
-            <MermaidDiagram source={mermaid} fallback={<pre className="overflow-auto rounded-sm bg-muted p-2 text-[11px]">{mermaid}</pre>} />
-            <pre className="mt-2 overflow-auto rounded-sm bg-muted p-2 font-mono text-[11px] text-muted-foreground">{mermaid}</pre>
-          </>
-          : <p className="text-xs text-muted-foreground">Add shapes or connect notes with arrows to build a diagram.</p>}
+        <ScratchpadDocument markdown={agentDocument} images={images} readAttachment={readAttachment} label="What agents read" className="text-[length:13px]" />
       </div>}
     </div>
   </BoardContext.Provider>
