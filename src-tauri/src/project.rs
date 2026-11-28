@@ -9,6 +9,7 @@ use std::{
 
 use serde::Serialize;
 
+pub mod editor;
 pub mod git_actions;
 pub mod history;
 
