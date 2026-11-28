@@ -1,3 +1,5 @@
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import type { MouseEvent } from "react"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { WebLink } from "@/components/WebLink"
@@ -5,6 +7,13 @@ import { prColor, prIcons } from "@/features/Workbench"
 import { useChatGitStatus, type GitQuery } from "./useChatGitStatus"
 
 export type OpenPullRequest = (url: string, root: { computerId: string; directory: string }) => void
+
+/** A modified or middle click opens GitHub in the system browser, as WebLink does; the desktop webview cannot open it. */
+function openExternally(event: MouseEvent<HTMLAnchorElement>, url: string) {
+  if (!isTauri()) return
+  event.preventDefault()
+  void invoke("open_external_url", { url }).catch(() => {})
+}
 
 export function ChatGitRows({ query, visible, iconOnly, openPullRequest }: { query: GitQuery; visible: boolean; iconOnly?: boolean; openPullRequest?: OpenPullRequest }) {
   const status = useChatGitStatus(query)
@@ -32,11 +41,10 @@ export function ChatGitRows({ query, visible, iconOnly, openPullRequest }: { que
     <span className="sr-only">{state ?? "Unknown status"} pull request</span>
     {openPullRequest && query.computerId
       ? <a href={path} className="truncate text-(--file-mention) underline-offset-2 hover:underline" onClick={event => {
-        // A modified click keeps the GitHub page in the external browser.
-        if (event.metaKey || event.ctrlKey || event.shiftKey) return
+        if (event.metaKey || event.ctrlKey || event.shiftKey) { openExternally(event, path); return }
         event.preventDefault()
         openPullRequest(path, { computerId: query.computerId!, directory: query.directory })
-      }}>{label}</a>
+      }} onAuxClick={event => { if (event.button === 1) openExternally(event, path) }}>{label}</a>
       : <WebLink href={path} truncate>{label}</WebLink>}
   </div>
   return <div className="flex min-w-0 items-center gap-2" title={state ? `${path} · ${state} PR` : path}>
