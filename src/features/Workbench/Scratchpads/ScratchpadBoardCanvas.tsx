@@ -6,7 +6,7 @@ import {
 } from "react"
 import {
   Background, ConnectionMode, Controls, Handle, MarkerType, NodeResizeControl, NodeResizer, Panel, ResizeControlVariant, Position, ReactFlow, ReactFlowProvider,
-  getViewportForBounds, SelectionMode, useReactFlow, ViewportPortal,
+  SelectionMode, useReactFlow, ViewportPortal,
   type Connection, type Edge, type EdgeChangeset, type Node, type NodeChangeset, type NodeProps, type Viewport,
 } from "@xyflow/react"
 import {
@@ -14,8 +14,6 @@ import {
   SourceCodeIcon, SquareIcon, StickyNote01Icon, Undo02Icon, ZoomInAreaIcon,
 } from "@hugeicons/core-free-icons"
 import { Markdown } from "@tanstack/markdown/react"
-import { toBlob } from "html-to-image"
-import { getStroke } from "perfect-freehand"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
@@ -28,11 +26,13 @@ import { ChatImage } from "@/features/Conversations"
 import { uid } from "@/features/Sessions"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { ScratchpadDocument } from "./ScratchpadDocument"
+import { readSnapshotTheme, renderBoardPng } from "./boardSnapshot"
+import { round, stickyTokens, strokeExtent, strokePadding, strokePath } from "./boardStrokes"
 import type { WorkspaceRunner } from "@/shared/runner"
 import {
   scratchpadAgentDocument, scratchpadConnectableKinds, scratchpadHandleSides, scratchpadNodeShapes, scratchpadStickyColors,
   type ScratchpadBoard, type ScratchpadBoardEdge, type ScratchpadBoardNode, type ScratchpadBoardNodeKind,
-  type ScratchpadHandleSide, type ScratchpadImage, type ScratchpadNodeShape, type ScratchpadStickyColor,
+  type ScratchpadHandleSide, type ScratchpadImage, type ScratchpadNodeShape,
   scratchpadSnapshotLimit,
 } from "@/shared/scratchpads"
 
@@ -46,30 +46,7 @@ type CreateTool = Exclude<Tool, "select" | "hand" | "draw" | "eraser">
 const clipboardPrefix = "helios-board:"
 const viewportStorageKey = "helios.scratchpadViewports.v1"
 const historyLimit = 100
-const strokeSize = 4
-const strokePadding = strokeSize * 2
 const strokePointLimit = 2000
-
-/** Outline polygon from perfect-freehand as a closed quadratic SVG path. */
-function strokePath(points: number[][]) {
-  const outline = getStroke(points, { size: strokeSize, thinning: 0.5, smoothing: 0.5, streamline: 0.5, simulatePressure: !points.some(point => point.length === 3) })
-  if (!outline.length) return ""
-  const path: (string | number)[] = ["M", round(outline[0][0]), round(outline[0][1]), "Q"]
-  outline.forEach(([x0, y0], index) => {
-    const [x1, y1] = outline[(index + 1) % outline.length]
-    path.push(round(x0), round(y0), round((x0 + x1) / 2), round((y0 + y1) / 2))
-  })
-  path.push("Z")
-  return path.join(" ")
-}
-
-/** The drawn size of a stroke's points, which its SVG viewBox keeps when the node is resized. */
-function strokeExtent(points: number[][]) {
-  return {
-    width: Math.max(...points.map(point => point[0])) + strokePadding,
-    height: Math.max(...points.map(point => point[1])) + strokePadding,
-  }
-}
 
 const defaultSizes: Record<CreateTool | "image", { width: number; height: number }> = {
   shape: { width: 140, height: 56 },
@@ -81,10 +58,6 @@ const defaultSizes: Record<CreateTool | "image", { width: number; height: number
 
 const shapeLabels: Record<ScratchpadNodeShape, string> = {
   rect: "Box", rounded: "Rounded", diamond: "Decision", stadium: "Start / End", cylinder: "Database", circle: "Circle",
-}
-
-const stickyTokens: Record<ScratchpadStickyColor, string> = {
-  1: "--chart-indigo", 2: "--chart-pink", 3: "--chart-cyan", 4: "--chart-violet", 5: "--chart-teal",
 }
 
 const handlePositions: Record<ScratchpadHandleSide, Position> = {
@@ -141,10 +114,6 @@ function toFlowEdge(edge: ScratchpadBoardEdge): BoardEdge {
     data: { dashed: edge.dashed === true },
     ...(edge.dashed ? { style: { strokeDasharray: "6 4" } } : {}),
   }
-}
-
-function round(value: number) {
-  return Math.round(value * 100) / 100
 }
 
 function side(value: string | null | undefined): ScratchpadHandleSide | undefined {
@@ -401,24 +370,6 @@ const tools: { tool: Tool; label: string; key: string; icon: typeof Cursor01Icon
 ]
 
 const snapshotDelay = 1500
-const snapshotMaxSide = 1200
-
-/** Renders the flow viewport cropped to `bounds` into a PNG, leaving out selection and connection chrome. */
-async function renderBounds(viewport: HTMLElement, bounds: { x: number; y: number; width: number; height: number }, background: string) {
-  const aspect = Math.max(bounds.width, 1) / Math.max(bounds.height, 1)
-  const width = Math.round(aspect >= 1 ? Math.min(snapshotMaxSide, Math.max(320, bounds.width * 1.1)) : Math.min(snapshotMaxSide, Math.max(320, bounds.height * 1.1)) * aspect)
-  const height = Math.round(width / aspect)
-  const view = getViewportForBounds(bounds, width, height, 0.1, 2, 0.06)
-  return toBlob(viewport, {
-    backgroundColor: background,
-    width,
-    height,
-    pixelRatio: 1,
-    skipFonts: true,
-    filter: node => !(node instanceof HTMLElement && (node.classList.contains("react-flow__handle") || node.classList.contains("react-flow__resize-control"))),
-    style: { width: `${width}px`, height: `${height}px`, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` },
-  })
-}
 
 function CanvasInner({ board, images, notes, viewportKey, readAttachment, uploadImages, onChange, onBack, uploadSnapshot, onSnapshots, snapshotsCurrent }: CanvasProps) {
   const { dark } = usePreferences()
@@ -761,27 +712,37 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
 
   // ---------- Snapshots ----------
 
+  // Image bytes as data URLs, so the rasterized SVG can embed them without tainting the canvas.
+  const imageData = useRef(new Map<string, string>())
+
   useEffect(() => {
     if (!changes || !uploadSnapshot || !onSnapshots) return
     let cancelled = false
     const timer = window.setTimeout(() => {
       const target = committed.current
-      const viewport = wrapper.current?.querySelector<HTMLElement>(".react-flow__viewport")
-      if (!viewport || !target.nodes.length || editingId) return
-      const background = getComputedStyle(document.documentElement).getPropertyValue("--background").trim() || getComputedStyle(document.body).backgroundColor
-      const frames = nodesRef.current.filter(node => node.type === "frame").slice(0, scratchpadSnapshotLimit - 1)
-      const targets = [
-        { frameId: null, bounds: flow.getNodesBounds(nodesRef.current) },
-        ...frames.map(frame => ({ frameId: frame.id, bounds: flow.getNodesBounds([frame]) })),
-      ]
+      if (!target.nodes.length) return
       void (async () => {
+        for (const node of target.nodes) {
+          if (node.kind !== "image" || imageData.current.has(node.hash) || !readAttachment) continue
+          const blob = await readAttachment(node.hash).catch(() => undefined)
+          if (!blob) continue
+          const url = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(String(reader.result))
+            reader.onerror = () => reject(reader.error)
+            reader.readAsDataURL(new Blob([blob], { type: imageMap.get(node.hash)?.mimeType }))
+          })
+          imageData.current.set(node.hash, url)
+        }
+        const theme = readSnapshotTheme()
+        const frames = target.nodes.filter(node => node.kind === "frame").slice(0, scratchpadSnapshotLimit - 1)
         const snapshots: BoardSnapshot[] = []
-        for (const entry of targets) {
+        for (const frameId of [null, ...frames.map(frame => frame.id)]) {
           if (cancelled || committed.current !== target) return
-          const png = await renderBounds(viewport, entry.bounds, background)
+          const png = await renderBoardPng(target, frameId, theme, imageData.current)
           if (!png || cancelled || committed.current !== target) return
-          const uploaded = await uploadSnapshot(png, `${entry.frameId ?? "board"}.png`)
-          snapshots.push({ frameId: entry.frameId, hash: uploaded.hash, size: uploaded.size })
+          const uploaded = await uploadSnapshot(png, `${frameId ?? "board"}.png`)
+          snapshots.push({ frameId, hash: uploaded.hash, size: uploaded.size })
         }
         if (!cancelled && committed.current === target) onSnapshots(target, snapshots)
       })().catch(() => {
@@ -792,7 +753,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [changes, editingId, flow, onSnapshots, uploadSnapshot])
+  }, [changes, imageMap, onSnapshots, readAttachment, uploadSnapshot])
 
   // ---------- Freehand ----------
 
