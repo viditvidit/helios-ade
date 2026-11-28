@@ -30,6 +30,11 @@ type Connection = {
 const CATALOG_TTL = 86_400_000
 const SIGN_IN_WINDOW = 10 * 60_000
 const ENDED = new Set(["FAILED", "EXPIRED", "INACTIVE", "REVOKED"])
+/** The account's email or name, or its position among the same app's accounts, so several accounts stay distinguishable. */
+function accountLabel(connection: Connection, connections: Connection[]) {
+  const peers = connections.filter(other => other.toolkitSlug === connection.toolkitSlug).sort((a, b) => a.createdAt - b.createdAt)
+  return connection.identity?.email ?? connection.identity?.name ?? `Account ${peers.findIndex(other => other.id === connection.id) + 1}`
+}
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export class AppConnections {
@@ -201,6 +206,11 @@ export class AppConnections {
           if (controller.signal.aborted) return
           if (account?.status === "ACTIVE") {
             if (!this.ownAccount(connection, account)) { this.finish(connection, "failed", "Composio returned a different account."); return }
+            // Two rows for one Composio account would let removing either one break the other.
+            if (this.all().some(other => other.id !== id && other.accountId === connection.accountId)) {
+              this.finish({ ...connection, accountId: undefined }, "failed", "This account is already connected. Sign in with a different account to add another.")
+              return
+            }
             const identity = await this.composio.identity(connection.toolkitSlug, account, this.userId())
             if (controller.signal.aborted) return
             const previous = this.get(id).previousAccountId
@@ -256,7 +266,8 @@ export class AppConnections {
       .filter(connection => input.connectionId === undefined || connection.id === input.connectionId)
     const apps = enabled.map(connection => {
       const view = this.view(connection, generation)
-      return { connectionId: view.id, app: view.name, toolkit: view.toolkitSlug, status: view.status, ...(view.identity && { account: view.identity }), ...(view.error && { error: view.error }) }
+      // Several accounts can share an app; give each one a label the agent can repeat back to the user.
+      return { connectionId: view.id, app: view.name, toolkit: view.toolkitSlug, account: accountLabel(connection, enabled), status: view.status, ...(view.error && { error: view.error }) }
     })
     if (!enabled.length) return { apps, tools: [], note: "No apps are enabled for this project. Ask the user to connect and enable apps in Helios project settings." }
     const words = typeof input.query === "string" ? input.query.toLowerCase().split(/[^a-z0-9]+/).filter(word => word.length > 1) : []
@@ -270,6 +281,32 @@ export class AppConnections {
       description: tool.description.slice(0, index < 8 ? 1_200 : 240), ...(index < 8 && { inputSchema: tool.inputSchema }) })),
     ...(matches.length === 25 && { note: "More actions match. Narrow the query, or pass tool for an exact schema." }) }
   }
+  /** Connected apps enabled for a project, one entry per app, for composer `@app:` mentions. */
+  mentionable(projectId: string) {
+    const apps = new Map<string, { slug: string; name: string; accounts: string[] }>()
+    for (const connection of this.projectConnections(projectId).map(id => this.get(id))) {
+      if (connection.status !== "connected") continue
+      const app = apps.get(connection.toolkitSlug) ?? { slug: connection.toolkitSlug, name: connection.name, accounts: [] }
+      app.accounts.push(accountLabel(connection, this.all()))
+      apps.set(connection.toolkitSlug, app)
+    }
+    return [...apps.values()].sort((a, b) => a.name.localeCompare(b.name))
+  }
+  /** Tells the agent which accounts an `@app:` mention refers to. Mentions grant nothing beyond project enablement. */
+  mentionContext(projectId: string, prompt: string) {
+    const slugs = [...new Set([...prompt.matchAll(/(?<!\S)@app:([a-z0-9_-]{1,80})(?=\s|$|[.,;:!?)])/gi)].map(match => match[1].toLowerCase()))]
+    if (!slugs.length) return ""
+    const enabled = this.projectConnections(projectId).map(id => this.get(id))
+    const lines = slugs.map(slug => {
+      const all = enabled.filter(connection => connection.toolkitSlug === slug)
+      const accounts = all.filter(connection => connection.status === "connected")
+      if (!all.length) return `- @app:${slug}: not enabled for this project. Ask the user to connect it and turn it on in the project's Apps tab.`
+      if (!accounts.length) return `- @app:${slug} (${all[0].name}): needs reconnecting. Ask the user to reconnect it on the Apps page.`
+      return `- @app:${slug} (${accounts[0].name}): ${accounts.map(connection => `connectionId ${connection.id} (${accountLabel(connection, all)})`).join(", ")}`
+    })
+    return `The user mentioned these apps. Use these accounts with helios_apps_search and helios_apps_execute, and ask which account to use when an app has several and the request does not say:\n${lines.join("\n")}`
+  }
+
   /** The saved action, for approval decisions before anything is sent. */
   action(id: string, slug: string) {
     const connection = this.get(id)
