@@ -653,7 +653,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (kind === "rename") {
       const title = chatName.trim()
       if (!title) return
-      updateSession(ownerId, id, (session) => ({ ...session, title }))
+      updateSession(ownerId, id, (session) => ({ ...session, title, titleRenamed: true }))
       setChatDialog(undefined)
       return
     }

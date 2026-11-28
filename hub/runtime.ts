@@ -1742,7 +1742,10 @@ export class Runtime {
       for (const pending of run.turn.steers ?? []) {
         if (pending.state !== "accepted" && !steers?.some(steer => steer.id === pending.id)) (steers ??= []).push(pending)
       }
-      run.turn = { ...incoming.turn, steers, modelId: run.request.modelId, reasoningEffort: incoming.turn.reasoningEffort ?? run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      const nativeTitle = run.turn.nativeTitle
+      run.turn = { ...incoming.turn, nativeTitle, steers, modelId: run.request.modelId, reasoningEffort: incoming.turn.reasoningEffort ?? run.request.reasoningEffort, id: run.id, prompt: run.turn.prompt, attachments: run.turn.attachments, replacesTurnId: run.turn.replacesTurnId, continuationOf: run.turn.continuationOf, participantId: run.participantId, participantName: run.participantName, senderName: run.turn.senderName, handoffFrom: run.turn.handoffFrom }
+      // A device sees only its own participant's runs, so the coordinator decides which session names the chat.
+      this.recordNativeTitle(run, incoming.turn.nativeTitle)
       if (run.context && run.contextStatus === "delivered") run.context.delivery = "acknowledged"
       this.persist(run)
       affected.delete(run.id)

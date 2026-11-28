@@ -47,6 +47,8 @@ export type WorkbenchTab =
 
 export type Session = {
   temporary?: boolean
+  /** Set when the user renames the chat; agent titles no longer replace it. */
+  titleRenamed?: true
   participantId?: string
   parentThreadId?: string
   importInfo?: import("@/shared/imports").ImportInfo
@@ -245,11 +247,11 @@ export function promptTitle(prompt: string, attachmentName: string | undefined, 
   return (prompt || attachmentName || fallback).replace(/\s+/g, " ").slice(0, 80)
 }
 
-/** Adopts the latest agent-given title while the chat still has its raw or an earlier agent title. */
+/** Adopts the latest agent-given title until the user renames the chat. */
 export function withNativeTitle(session: Session, previous: readonly Turn[]): Session {
   const title = [...session.turns].reverse().find(turn => turn.nativeTitle)?.nativeTitle
   const first = previous[0]
-  if (!title || title === session.title || !first) return session
+  if (session.titleRenamed || !title || title === session.title || !first) return session
   const unchanged = session.title === promptTitle(first.prompt, first.attachments?.[0]?.name, session.title) ||
     previous.some(turn => turn.nativeTitle === session.title)
   return unchanged ? { ...session, title } : session
