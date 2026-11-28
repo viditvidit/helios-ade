@@ -17,7 +17,8 @@ export const GitHubFiles = memo(function GitHubFiles({ files, more, loadMore, lo
   const [wrap, setWrap] = useState(true)
   const [expanded, setExpanded] = useState(true)
   return <ReviewFindContext.Provider value={find}><div className="isolate flex min-h-0 flex-1 flex-col">
-    <header className="relative z-20 flex min-h-9 shrink-0 flex-wrap items-center gap-1 border-b border-border/30 bg-(--settings-surface) px-3 text-xs text-muted-foreground select-none">
+    {/* The toolbar overlaps the list by 1px: WebKit can leave a half-pixel row of scrolled content above the sticky file header. */}
+    <header className="relative z-20 -mb-px flex min-h-9 shrink-0 flex-wrap items-center gap-1 border-b border-border/30 bg-(--settings-surface) px-3 text-xs text-muted-foreground select-none">
       <span className="flex min-w-0 items-center gap-1.5">{label ?? <>{files.length}{more ? "+" : ""} {files.length === 1 ? "file" : "files"}</>}
         <TurnDiffTotals compact files={changes} incomplete={more} /></span>
       <div className="ms-auto flex items-center gap-0.5">

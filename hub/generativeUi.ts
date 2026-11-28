@@ -12,7 +12,7 @@ export const uiGuideTool = {
 
 export const uiGuideResult = generativeUiGuide
 
-const preferNote = "The user prefers visual replies. When a reply explains a flow, compares options, reports status or metrics, or ends with next steps, present those parts as an openui-lang fence and keep the surrounding prose short. Use plain Markdown for code, short answers, and anything that is not structured."
+const preferNote = "The user prefers visual replies without having to ask. When a reply explains how something works, an architecture or flow, compares options, reports status or metrics, or ends with next steps, lead with an openui-lang fence (or a mermaid fence for a branching diagram) and keep the surrounding prose to a few sentences. Use plain Markdown for code, short answers, and anything that is not structured."
 
 /**
  * Turn context for the user's Visual replies setting. A new native session gets the full guide once;
