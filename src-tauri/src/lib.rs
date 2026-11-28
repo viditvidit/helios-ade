@@ -45,9 +45,12 @@ pub fn run() {
         .on_menu_event(workspace_menu::on_event);
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(terminal::Terminals::default())
         .manage(managed_hub::ManagedHub::default())
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            workspace_menu::set_workspace_shortcuts,
             browser::browser_control,
             browser::open_codex_thread,
             browser::open_external_url,

@@ -2,7 +2,7 @@ import { FileViewKey, useWorkbenchViewState } from "../useWorkbenchViewState"
 import { ArrowRight01Icon, ReloadIcon, TextWrapIcon } from "@hugeicons/core-free-icons"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { useReducedMotion } from "motion/react"
-import { lazy, Suspense, useContext, useEffect, useState } from "react"
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { ScrollEdges } from "@/components/ScrollEdges"
@@ -128,9 +128,29 @@ export function ProjectFiles({ chatId, directory, roots, activeRoot, revealedFol
   const project = useContext(ProjectRoots)
   const [query, setQuery] = useWorkbenchViewState(chatId + ":files-query", "")
   useEffect(() => { if (revealedFolder) setQuery("") }, [revealedFolder])
+  const search = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const node = search.current
+    function activate(event: Event) {
+      const contents = (event as CustomEvent<boolean>).detail
+      const input = node?.querySelector<HTMLInputElement>("[data-project-file-search]")
+      if (!input) return
+      const { term } = parseProjectSearch(input.value)
+      setQuery(contents ? "/contents " + term : term)
+      input.focus()
+      requestAnimationFrame(() => input.setSelectionRange(contents ? "/contents ".length : 0, input.value.length))
+    }
+    node?.addEventListener("helios-project-search", activate)
+    return () => node?.removeEventListener("helios-project-search", activate)
+  }, [setQuery])
   const searching = Boolean(parseProjectSearch(query).term)
   const grouped = roots.length > 1
-  return <div className="flex min-h-0 flex-[1_1_auto] flex-col">
+  return <div ref={search} data-project-search className="flex min-h-0 flex-[1_1_auto] flex-col" onKeyDown={event => {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing || !searching ||
+      !(event.target instanceof HTMLInputElement) || !event.target.hasAttribute("data-project-file-search")) return
+    const result = search.current?.querySelector<HTMLButtonElement>("[data-project-search-result]")
+    if (result) { event.preventDefault(); result.click() }
+  }}>
     <div className="shrink-0 pb-[7px] pt-2">
       <ProjectSearchInput target="project files" query={query} setQuery={setQuery} />
     </div>
@@ -205,7 +225,7 @@ function ProjectFileTree({ stateKey, directory, grouped, initiallyOpen, query, l
         {results.data && <>
           {results.data.entries.length ? <ul className="px-2 pt-0.5 pb-2">
             {results.data.entries.map(({ path, line, excerpt }) => <li key={path}>
-              <Button variant="ghost" className="h-auto min-h-8 w-full min-w-0 justify-start gap-[7px] py-[5px] text-start font-normal focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" size="sm" title={path} onClick={() => openFile(path)}>
+              <Button variant="ghost" className="h-auto min-h-8 w-full min-w-0 justify-start gap-[7px] py-[5px] text-start font-normal focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" size="sm" title={path} data-project-search-result onClick={() => openFile(path)}>
                 <FileTypeIcon path={path} />
                 <span className="grid min-w-0 grid-cols-1">
                   <span className="truncate">{path}{line === null ? "" : `:${line}`}</span>

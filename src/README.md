@@ -4,6 +4,8 @@
 
 The React renderer composes the desktop shell and owns the workspace UI. [`main.tsx`](main.tsx) mounts the router and preferences provider, then opens [HubWorkspace](features/Hub/HubWorkspace.tsx). The [app shell](app/Desktop.tsx) coordinates navigation, project selection by stable ID, computer selection, execution checkout resolution, and workspace panes. The titlebar groups branch summaries by computer and Changes groups files by checkout. All registered folders appear in Files. The [project sidebar](app/Sidebar/ProjectSidebar.tsx) lists registered projects and keeps expansion and chat pins in device preferences. Pinned and Temporary share a chat row layout with the project name beneath the title. The sidebar excludes delegated chats. Its chat rows display the Helios activity mark for runs in the chat or its side chats. [Chat previews](app/Sidebar/ChatHoverDetails.tsx) stay open across the row and its card so you can reach PR links. Each preview lists the computers with open terminals in that chat or its side chats. Its PR links come from user messages and agent replies in the hovered chat. Each project's new-session draft stays in the local view state until the first send registers a chat with the hub. The titlebar's workbench toggle saves one visibility preference for draft and started chats.
 
+[Workspace shortcuts](app/workspaceFocus.ts) follow pane focus and reuse existing UI actions. [Desktop activity](app/useDesktopActivity.ts) looks up pending requests on their originating chats and delivers native notifications from renderer state.
+
 | Feature | What it owns |
 | --- | --- |
 | [Conversations](features/Conversations/README.md) | Composer, transcript, plan decisions, and delegation controls. |

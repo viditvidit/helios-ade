@@ -227,7 +227,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
     update({ expandedProjects: open ? [...expandedProjects, key] : expandedProjects.filter(id => id !== key) })
   }
 
-  return <aside className="@container flex h-full w-full min-w-0 flex-col bg-sidebar text-sidebar-foreground" aria-label="Project sidebar">
+  return <aside data-workspace-focus tabIndex={-1} className="@container flex h-full w-full min-w-0 flex-col bg-sidebar text-sidebar-foreground" aria-label="Project sidebar">
     <header className="flex items-center gap-1 px-2.5 pt-2.5 pb-1">
       <Button className="h-[34px] w-full min-w-0 flex-1 justify-start gap-2 px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" onClick={project ? addSession : browse} disabled={opening}>
         <Icon icon={project ? Add01Icon : FolderAddIcon} /><span>{project ? "New session" : "Open project"}</span>
