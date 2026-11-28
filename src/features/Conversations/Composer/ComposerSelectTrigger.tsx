@@ -22,7 +22,7 @@ export function ComposerSelectTrigger({ name, value, label, permission, descript
   const setting = permission ? permissions[permission] : undefined
   const text = setting?.label ?? label ?? name
   const title = text === name ? name : `${name} · ${text}`
-  return <SelectTrigger size="sm" aria-label={title} title={title} aria-description={description}
+  return <SelectTrigger data-workspace-picker={permission ? "permissions" : undefined} size="sm" aria-label={title} title={title} aria-description={description}
     className="shrink-0 gap-1 rounded-full border-transparent bg-transparent font-normal hover:enabled:bg-secondary data-[state=open]:enabled:bg-secondary disabled:bg-transparent disabled:text-muted-foreground [&>svg:last-child]:size-3">
     <Icon icon={setting?.icon ?? modeIcons[value ?? ""] ?? Settings02Icon} className="size-3.5 @min-[42rem]/composer:hidden" />
     <span className="hidden max-w-40 truncate @min-[42rem]/composer:inline">{text}</span>

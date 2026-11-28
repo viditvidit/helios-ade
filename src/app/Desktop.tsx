@@ -21,12 +21,15 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
+import { eventShortcut, macMenuShortcut, shortcutKey, workspaceShortcutIds, type WorkspaceShortcut } from "@/shared/workspaceShortcuts"
+import { pendingChatInput, useDesktopActivity } from "./useDesktopActivity"
+import { cycleWorkspaceFocus, findInWorkspace, openWorkspacePicker, rememberWorkspaceFocus } from "./workspaceFocus"
 import { WorkspaceDivider } from "./WorkspaceDivider"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { SettingsPage, type SettingsPanels } from "@/features/Settings"
 import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import type { Dispatch, SetStateAction } from "react"
 import { closeBrowser, discardBrowser, fileRootKey, useComputerWorkingTrees } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
@@ -229,6 +232,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [activeId, chatVisibility, updatePreferences])
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
+  const pendingInput = pendingChatInput(sidebarProjects, pendingApprovals, preferences.archivedChats)
+  useDesktopActivity(sidebarProjects, pendingInput, preferences, workingChats, connecting, mac)
   const { chats: chatTerminals, edit: editTerminalTabs, forget: forgetTerminals, reveal: revealTerminal } = useTerminalTabs(activeId, setStorageError)
   const terminalTabs = activeId ? chatTerminals[activeId] : undefined
   const terminal = Boolean(terminalTabs?.visible)
@@ -479,10 +484,75 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     requestAnimationFrame(() => mainRef.current?.querySelector<HTMLElement>('[data-slot="session-start"] [role="textbox"]')?.focus())
   }, [browse, projectId])
 
+  function runWorkspaceShortcut(id: WorkspaceShortcut, from: Element | null, previewFocused = false) {
+    if (id === "focusNext") return cycleWorkspaceFocus(previewFocused ? document.querySelector('[data-slot="workbench"]') : from, 1)
+    if (id === "attention") {
+      const current = pendingInput.findIndex(({ chat }) => chat.id === (visibleSideChatId ?? activeId))
+      const next = pendingInput[(current + 1) % pendingInput.length]
+      if (!next) return false
+      selectSession(next.chat.id, next.project)
+      requestAnimationFrame(() => {
+        const scope = next.chat.parentThreadId ? document.querySelector('[data-slot="workbench"]') : mainRef.current
+        const chat = scope?.querySelector(`[data-chat-id="${CSS.escape(next.chat.id)}"]`)
+        const request = chat?.querySelector<HTMLElement>(`[data-approval-id="${CSS.escape(next.request.id)}"]`)
+        const field = request?.querySelector<HTMLElement>('input:not([type="hidden"]), textarea')
+        const focus = field ?? request ?? chat?.querySelector<HTMLElement>('[data-composer-position]')
+        focus?.focus()
+      })
+      return true
+    }
+    // Terminals own Ctrl+letter chords on non-Mac platforms, so only chat-wide actions remain available there.
+    if (settingsOpen || !activeId || from?.closest('[data-slot="session-bottom-pane"]') && (!mac || id !== "files" && id !== "contents")) return false
+    if (id === "find") return findInWorkspace(from, previewFocused)
+    if (id === "model" || id === "computer" || id === "permissions") return openWorkspacePicker(from, id)
+    setWorkbenchVisible(true)
+    editCurrent(current => openWorkbenchTab(current, { kind: "panel", id: "files" }))
+    requestAnimationFrame(() => document.querySelector("[data-project-search]")?.dispatchEvent(
+      new CustomEvent("helios-project-search", { detail: id === "contents" }),
+    ))
+    return true
+  }
+
+  const readWorkspaceKey = useEffectEvent((id: WorkspaceShortcut) => shortcutKey(id, preferences.shortcuts))
+  const dispatchWorkspaceShortcut = useEffectEvent((id: WorkspaceShortcut | undefined, from: Element | null, previewFocused = false) => {
+    if (!id || connecting || chatDialog || opening || searchOpen ||
+      document.querySelector('[data-slot="dialog-content"][data-state="open"], [data-slot="thread-menu"], [data-slot="workspace-menu"], [data-slot="git-menu"], [role="listbox"][data-state="open"]')) return false
+    return runWorkspaceShortcut(id, from, previewFocused)
+  })
+
+  useEffect(() => {
+    document.addEventListener("focusin", rememberWorkspaceFocus)
+    function onNativeShortcut(event: Event) {
+      const detail = (event as CustomEvent<{ id: WorkspaceShortcut; preview: boolean }>).detail
+      if (!detail || !workspaceShortcutIds.includes(detail.id)) return
+      const target = document.activeElement
+      if (target?.hasAttribute("data-shortcut-recording")) {
+        target.dispatchEvent(new CustomEvent("helios-record-shortcut", { bubbles: true, detail: readWorkspaceKey(detail.id) }))
+      } else if (dispatchWorkspaceShortcut(detail.id, target, detail.preview)) {
+        event.preventDefault()
+      }
+    }
+    window.addEventListener("helios-workspace-shortcut", onNativeShortcut)
+    return () => {
+      document.removeEventListener("focusin", rememberWorkspaceFocus)
+      window.removeEventListener("helios-workspace-shortcut", onNativeShortcut)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!nativeOverlay) return
+    const bindings = Object.fromEntries(workspaceShortcutIds.map(id => [id, macMenuShortcut(shortcutKey(id, preferences.shortcuts))]))
+    void invoke("set_workspace_shortcuts", { bindings }).catch(console.error)
+  }, [nativeOverlay, preferences.shortcuts])
+
   useEffect(() => {
     function onShortcut(event: KeyboardEvent) {
       if (connecting) return
-      if (chatDialog || event.defaultPrevented || (!event.metaKey && !event.ctrlKey) || event.repeat || event.isComposing) return
+      if (chatDialog || event.defaultPrevented || event.repeat || event.isComposing) return
+      const chord = eventShortcut(event, mac)
+      const action = chord ? workspaceShortcutIds.find(id => shortcutKey(id, preferences.shortcuts) === chord) : undefined
+      if (dispatchWorkspaceShortcut(action, document.activeElement)) { event.preventDefault(); return }
+      if (!event.metaKey && !event.ctrlKey) return
       const key = event.key.toLowerCase()
       if (!event.altKey && !event.shiftKey && key === "k" && searchOpen) {
         event.preventDefault()
@@ -544,7 +614,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       window.removeEventListener("keydown", onShortcut)
       window.removeEventListener("helios-new-workbench-tab", onNewWorkbenchTab)
     }
-  }, [activeId, browse, chatDialog, closeSettings, connecting, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
+  }, [activeId, browse, chatDialog, closeSettings, connecting, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
 
   function selectSession(id: string, target = project) {
     if (target) {

@@ -92,7 +92,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
     setOpen(next)
   }}>
     <Popover.Trigger asChild>
-      <Button type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "min-w-0 shrink rounded-full border-transparent bg-transparent px-1.5 font-normal hover:enabled:bg-secondary data-[state=open]:enabled:bg-secondary disabled:bg-transparent disabled:text-muted-foreground" : "min-w-0"} disabled={disabled} aria-label={accessibleLabel} title={showAccount ? selectionLabel : undefined}>
+      <Button data-workspace-picker={inline ? "model" : undefined} type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "min-w-0 shrink rounded-full border-transparent bg-transparent px-1.5 font-normal hover:enabled:bg-secondary data-[state=open]:enabled:bg-secondary disabled:bg-transparent disabled:text-muted-foreground" : "min-w-0"} disabled={disabled} aria-label={accessibleLabel} title={showAccount ? selectionLabel : undefined}>
         {selected && <AgentIcon agent={selectedAgent} compact size={16} />}{fastIcon}<span className="truncate">{selectionLabel}</span>
         {reasoning && <span className={`shrink-0 text-xs text-muted-foreground ${inline ? "@max-[24rem]/composer:hidden" : ""}`}>{reasoning}</span>}
         <Icon icon={ArrowDown01Icon} data-icon="inline-end" />

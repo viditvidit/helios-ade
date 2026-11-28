@@ -48,7 +48,7 @@ export function ProjectSearchInput({ target, query, setQuery }: {
   return <div className="px-3">
     <InputGroup className="h-[30px] border-border/30 bg-card transition-none dark:bg-card">
       <InputGroupAddon><Icon icon={Search01Icon} size={14} /></InputGroupAddon>
-      <InputGroupInput className="appearance-none text-[length:12px] text-foreground shadow-none transition-none" ref={input} type="search" aria-label={label} placeholder={`Search ${target}…`}
+      <InputGroupInput data-project-file-search={target === "project files" ? "" : undefined} className="appearance-none text-[length:12px] text-foreground shadow-none transition-none" ref={input} type="search" aria-label={label} placeholder={`Search ${target}…`}
         value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
       {scope === "names" && <InputGroupAddon align="inline-end">
         <InputGroupButton className="font-mono text-[length:11px]/[1.4] text-muted-foreground" aria-label="Search file contents" onClick={() => {

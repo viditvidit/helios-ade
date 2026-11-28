@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 
 export function useChatScroll(id: string, empty: boolean, reply?: string) {
   const scroller = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
   const footer = useRef<HTMLDivElement>(null)
   const following = useRef(true)
+  const pauseAutoFollow = useCallback(() => { following.current = false }, [])
   const pending = useRef<number | undefined>(undefined)
   const [atLatest, setAtLatest] = useState(true)
   const [atTop, setAtTop] = useState(true)
@@ -56,7 +57,7 @@ export function useChatScroll(id: string, empty: boolean, reply?: string) {
     if (previous.id === id && reply && reply !== previous.reply && !following.current && scroll &&
       scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 24) setUnread(true)
   }, [id, reply])
-  return { scroller, transcript, footer, atLatest, atTop, unread, latest, events: {
+  return { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events: {
     onScroll: () => {
       const scroll = scroller.current
       if (!scroll) return

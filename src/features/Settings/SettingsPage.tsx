@@ -1,3 +1,6 @@
+import { isTauri } from "@tauri-apps/api/core"
+import { DesktopNotifications } from "./components/DesktopNotifications"
+import { WorkspaceShortcuts } from "./components/WorkspaceShortcuts"
 import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
 import { SettingsHeading } from "./components/SettingsHeading"
 import { TitleBar } from "@/components/TitleBar"
@@ -133,7 +136,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
         </>}>
         <TitlebarBrand nativeOverlay={nativeOverlay} loading={connecting} />
       </TitleBar>
-      <TabsList aria-label="Settings sections" className="flex w-full shrink-0 flex-wrap justify-center gap-2 px-4 pt-4 pb-2.5 @max-[440px]:gap-1" variant="navigation">
+      <TabsList data-workspace-focus tabIndex={-1} aria-label="Settings sections" className="flex w-full shrink-0 flex-wrap justify-center gap-2 px-4 pt-4 pb-2.5 @max-[440px]:gap-1" variant="navigation">
         {settingsSections.map(({ id, title }, index) => (
           <TabsTrigger className="group-data-[variant=navigation]/tabs-list:data-[state=active]:bg-[color-mix(in_srgb,#4f7bc8_13%,var(--background))] group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#315b99] dark:group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#a2c1f2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             key={id} value={id} aria-keyshortcuts={`Meta+${index + 1} Control+${index + 1}`}>{title}</TabsTrigger>
@@ -145,7 +148,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
           {settingsSections.map(({ id, title, description }) => (
             <TabsContent key={id} value={id} data-slot="settings-section" className="flex flex-col gap-[18px] data-[state=inactive]:hidden" forceMount={id === "devices" || id === "connections" || id === "imports" ? true : undefined}>
               {(id !== "project" || !panels?.project) && <header className="flex flex-col gap-1">
-                <SettingsHeading id={"settings-" + id}>{title}</SettingsHeading>
+                <SettingsHeading data-focus-default id={"settings-" + id}>{title}</SettingsHeading>
                 <p className="text-muted-foreground">{description}</p>
               </header>}
               {id === "general" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
@@ -211,10 +214,12 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 <ExternalPreviewSetting />
                 <BrowserHomeField key={prefs.browserHome} browserHome={prefs.browserHome} save={(browserHome) => update({ browserHome })} />
               </FieldGroup>}
+              {id === "general" && isTauri() && <DesktopNotifications />}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-shortcuts">
                 <h3 id="settings-shortcuts" className="font-medium">Shortcuts</h3>
                 <div className="rounded-lg border bg-(--settings-surface) divide-y divide-border">
                 {shortcuts.map(([label, ...keys]) => <div key={label} className="flex min-h-11 items-center justify-between gap-2 px-4 py-2"><span>{label}</span><span className="flex gap-1">{keys.map((key) => <Kbd key={key}>{key}</Kbd>)}</span></div>)}
+                <WorkspaceShortcuts mac={modifier === "⌘"} />
               </div></section>}
               {id === "general" && <div className="flex justify-end">
                 <Button variant="outline" size="sm" onClick={reset}>Restore defaults</Button>

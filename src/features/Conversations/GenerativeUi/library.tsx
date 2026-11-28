@@ -1,4 +1,4 @@
-import { useContext, useId, useState, type FormEvent, type ReactNode } from "react"
+import { useContext, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { createLibrary, defineComponent, type ComponentRenderProps } from "@openuidev/react-lang"
 import { AlertCircleIcon, Alert02Icon, CheckmarkCircle02Icon, CircleIcon, InformationCircleIcon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { scaleLinear } from "d3-scale"
@@ -42,13 +42,22 @@ function StackView({ props, renderNode }: Props<typeof schemas.stack>) {
 function TabsView({ props, renderNode }: Props<typeof schemas.tabs>) {
   const items = props.items ?? []
   if (!items.length) return null
-  return <Tabs defaultValue="0" className="min-w-0 gap-2">
+  // A shorter panel would clamp the transcript's scroll position and shift the tab list, so keep the previous height.
+  const panels = useRef<HTMLDivElement>(null)
+  const [value, setValue] = useState("0")
+  const [held, setHeld] = useState<number>()
+  return <Tabs value={value} onValueChange={next => {
+    setHeld((panels.current?.firstElementChild as HTMLElement | null)?.offsetHeight)
+    setValue(next)
+  }} className="min-w-0 gap-2">
     <TabsList className="max-w-full overflow-x-auto">
       {items.map((item, index) => <TabsTrigger key={index} value={String(index)}>{item.label}</TabsTrigger>)}
     </TabsList>
-    {items.map((item, index) => <TabsContent key={index} value={String(index)} className="min-w-0">
-      <Children items={item.children ?? []} render={renderNode} />
-    </TabsContent>)}
+    <div ref={panels} style={{ minHeight: held }}>
+      {items.map((item, index) => <TabsContent key={index} value={String(index)} className="min-w-0">
+        <Children items={item.children ?? []} render={renderNode} />
+      </TabsContent>)}
+    </div>
   </Tabs>
 }
 

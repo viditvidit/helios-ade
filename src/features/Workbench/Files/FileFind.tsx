@@ -40,7 +40,7 @@ export function FileFind({ text, showSource, onMatch, label = "Find in file", op
     if (next) showSource?.()
   }}>
     <Popover.Trigger asChild>
-      <IconButton label={label} size="icon-xs" title={label} disabled={!text && controlledOpen === undefined}><Icon icon={Search01Icon} /></IconButton>
+      <IconButton data-workspace-find label={label} size="icon-xs" title={label} disabled={!text && controlledOpen === undefined}><Icon icon={Search01Icon} /></IconButton>
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content data-slot="code-find" className="z-50 flex w-[335px] max-w-[calc(100vw-20px)] items-center gap-1 rounded-lg border bg-popover p-1.5" align="end" sideOffset={6} aria-label={label}>
