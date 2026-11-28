@@ -426,14 +426,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       })
       else saveDevice(false)
     }
-    if (receipt || !running.size) return save()
+    if (receipt) return save()
     const timer = window.setTimeout(save, 250)
     window.addEventListener("pagehide", save, { once: true })
     return () => {
       window.clearTimeout(timer)
       window.removeEventListener("pagehide", save)
     }
-  }, [desktop, running.size, persistence, browserRemember])
+  }, [desktop, persistence, browserRemember])
 
   function saveProject(next: Project, previous?: Project) {
     return new Promise<void>((resolve, reject) => {

@@ -2,10 +2,11 @@
 import { createInterface } from "node:readline"
 import { delegateTool, delegationStatusTool, projectExecTool, projectReadTool } from "./coordinationTools.ts"
 import { contextTool } from "./context.ts"
+import { uiGuideResult, uiGuideTool } from "./generativeUi.ts"
 
 const token = process.env.HELIOS_CONTEXT_TOKEN
 const endpoint = process.env.HELIOS_CONTEXT_URL
-const tools = [contextTool, delegateTool, delegationStatusTool, projectReadTool, projectExecTool]
+const tools = [contextTool, delegateTool, delegationStatusTool, projectReadTool, projectExecTool, uiGuideTool]
 if (!token || !endpoint || !/^http:\/\/127\.0\.0\.1:\d+\/context\/read$/.test(endpoint)) throw new Error("Missing context connection")
 createInterface({ input: process.stdin }).on("line", line => {
   void (async () => {
@@ -19,6 +20,8 @@ createInterface({ input: process.stdin }).on("line", line => {
       if (request.method === "tools/list") { send({ result: { tools } }); return }
       const { name, arguments: args } = request.params ?? {}
       if (request.method !== "tools/call" || !tools.some(tool => tool.name === name)) { send({ error: { code: -32601, message: "Tool unavailable in this chat" } }); return }
+      // The guide is static text, so it needs no hub request.
+      if (name === uiGuideTool.name) { send({ result: { content: [{ type: "text", text: uiGuideResult }] } }); return }
       const reader = name === contextTool.name
       const waitingForTask = name === delegationStatusTool.name && typeof (args as { waitForTaskId?: unknown } | undefined)?.waitForTaskId === "string"
       const call = () => fetch(reader ? endpoint : endpoint.replace("/context/read", "/context/team"), { method: "POST",

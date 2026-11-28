@@ -23,6 +23,7 @@ import { PendingApprovals } from "./Approvals/pendingApprovals"
 import { RuntimeRequests } from "./Approvals/RuntimeRequests"
 import { PlanApprovalActions } from "./Approvals/ApprovalCard"
 import { useApprovalDrafts } from "./Approvals/useApprovalDrafts"
+import { usePreferences } from "@/shared/PreferencesProvider"
 
 const managedHubPort = 1422
 
@@ -44,6 +45,8 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [, hostChanged] = useState(0)
   const controls = useRuntimeControls(client)
   const approvalDrafts = useApprovalDrafts(controls.view.approvals)
+  const { preferences } = usePreferences()
+  useEffect(() => { if (client) client.visualReplies = preferences.visualReplies }, [client, preferences.visualReplies])
 
   useEffect(() => {
     if (!automaticHub) return

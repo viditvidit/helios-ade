@@ -24,6 +24,18 @@ Delegations for the opening prompt appear beneath the model details. Delegations
 
 Messages and plans render fences labeled `mermaid` as theme-aware diagrams on the code-block background. Helios retries a sequence diagram with escaped semicolons in notes if the original diagram fails to render. The code block’s copy button copies the original Mermaid source, which stays visible when a diagram cannot render.
 
+### Generative UI replies
+
+In agent replies only, agents can write an `openui-lang` fence (or `openui`) to show structured parts of a reply as native components. [`GenerativeUi/schemas.ts`](GenerativeUi/schemas.ts) defines the components and their props with Zod: Stack, Tabs, Card, Text, Callout, Stats, Table, BarChart, Checklist, Choices, and Form. [`GenerativeUi/library.tsx`](GenerativeUi/library.tsx) draws them with the shared UI primitives, theme tokens, Hugeicons, and `d3-scale`. [`MessageCode`](Transcript/MessageCode.tsx) lazy-loads the OpenUI renderer for those fences, so other chats do not load it. A program that has no renderable root or throws while rendering shows its source in the normal code block.
+
+Choices and Form send a follow-up through [`GenerativeUiSend`](GenerativeUi/send.ts). An idle chat sends it like the composer. During a run, or when the composer holds a draft, the message is appended to the draft so the user can queue, steer, or edit it. Imported source chats get no sender, so their controls stay disabled.
+
+The components own their spacing, so the Markdown surface's paragraph, list, heading, and table rules skip `[data-generative-ui]`. Groups at the root are 16px apart and items within a card or tab 8px apart. A card uses the settings surface, and surfaces nested in it use the page background, so the step stays visible in both themes. Callouts use the success, attention, and destructive background tokens for their tones.
+
+Settings → General → **Visual replies** chooses how strongly agents are asked to use components; see the [hub README](../../../hub/README.md).
+
+After changing the schemas, run `npm run generate:ui-guide`. It writes [`src/shared/generativeUiGuide.ts`](../../shared/generativeUiGuide.ts), the syntax guide the hub returns from `helios_ui_guide`.
+
 Paste, drop, or choose files with **Attach files**. [ChatAttachments](Attachments/ChatAttachments.tsx) renders removable draft previews and opens sent images and text files. The composer sends up to four UTF-8 text or supported raster files per turn, totaling 8 MiB. Text files are limited to 256 KiB each. Images require an agent that accepts image input. Attachments send with regular messages when the agent is idle.
 
 Linked local Codex chats offer the original account’s models before the first reply. The reply resumes the original native thread and keeps its earlier messages visible. Side chats use the same composer and execution dock in the workbench. Delegated chats display their recorded computer and any recorded branch as read-only.
