@@ -116,7 +116,7 @@ export function SessionSearch({ project, actions = [], open, onOpenChange, selec
   }
 
   const commands = <CommandGroup heading="Commands">
-    {actions.filter(action => action.pinned || query.trim()).map(action => <CommandPrimitive.Item key={action.id} value={"command:" + action.label} keywords={action.keywords}
+    {actions.filter(action => action.pinned || query.trim()).map(action => <CommandPrimitive.Item key={action.id} value={"command:" + action.id} keywords={[action.label, ...action.keywords ?? []]}
       className={spotlightResultClass} disabled={launching} onSelect={() => void perform(action)}>
       <span className={actionIconClass}>{action.icon}</span>
       <span className="min-w-0 flex-1 wrap-anywhere">{action.label}</span>
