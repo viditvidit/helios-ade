@@ -55,6 +55,13 @@ async function executableDirectories() {
   ].filter(isAbsolute)
 }
 
+/** An installed command on PATH, the usual install folders, or the login shell's PATH, for a hub launched from Finder. */
+export async function findCommand(name: string) {
+  return (await executableDirectories()).map(directory => join(directory, name)).find(candidate => {
+    try { accessSync(candidate, constants.X_OK); return statSync(candidate).isFile() } catch { return false }
+  })
+}
+
 /** The user's installed Claude Code CLI, used to read its login without the adapter. */
 export async function claudeCli() {
   const home = homedir()
