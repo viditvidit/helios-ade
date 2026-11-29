@@ -249,6 +249,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const nativeOverlay = isTauri() && mac
   const pendingInput = pendingChatInput(sidebarProjects, pendingApprovals, preferences.archivedChats)
   useDesktopActivity(sidebarProjects, pendingInput, preferences, workingChats, connecting, mac)
+  useEffect(() => {
+    const open = (event: Event) => { const section = (event as CustomEvent<SettingsSection>).detail; setSettingsSection(section); setSettingsOpen(true) }
+    window.addEventListener("helios:open-settings", open)
+    return () => window.removeEventListener("helios:open-settings", open)
+  }, [])
   useUsageAlerts(runner?.usage, () => { setSettingsSection("usage"); setSettingsOpen(true) })
   const scratchpads = useProjectScratchpads(projectId, runner)
   const { chats: chatTerminals, edit: editTerminalTabs, forget: forgetTerminals, reveal: revealTerminal } = useTerminalTabs(activeId, setStorageError)
