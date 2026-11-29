@@ -14,8 +14,14 @@ export function ThemeSheet({ open, onClose }: { open: boolean; onClose: () => vo
   const index = Math.max(0, colorThemes.findIndex(theme => theme.id === preferences.colorTheme))
   const current = colorThemes[index]
 
+  const sheet = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (open) original.current = { colorTheme: preferences.colorTheme }
+    if (!open) return
+    original.current = { colorTheme: preferences.colorTheme }
+    // Take focus so the shortcuts work wherever Spotlight was opened from, and give it back on close.
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    sheet.current?.focus({ preventScroll: true })
+    return () => { if (previous?.isConnected) previous.focus({ preventScroll: true }) }
   }, [open])
 
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
@@ -37,7 +43,7 @@ export function ThemeSheet({ open, onClose }: { open: boolean; onClose: () => vo
 
   if (!open) return null
   const choose = (colorTheme: Preferences["colorTheme"]) => update({ colorTheme })
-  return <div role="dialog" aria-label="Change theme" className="fixed start-1/2 bottom-6 z-[70] grid w-[min(460px,calc(100vw-2rem))] -translate-x-1/2 gap-2.5 rounded-2xl border border-border/30 bg-popover px-4 py-3 text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/.12)] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-3">
+  return <div ref={sheet} tabIndex={-1} role="dialog" aria-label="Change theme" className="outline-none fixed start-1/2 bottom-6 z-[70] grid w-[min(460px,calc(100vw-2rem))] -translate-x-1/2 gap-2.5 rounded-2xl border border-border/30 bg-popover px-4 py-3 text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/.12)] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-3">
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0" role="status">
         <p className="truncate font-medium">{current.name} <span className="font-normal text-muted-foreground tabular-nums">{index + 1} / {colorThemes.length}</span></p>

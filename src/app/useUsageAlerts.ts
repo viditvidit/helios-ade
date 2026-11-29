@@ -29,7 +29,7 @@ export function useUsageAlerts(usage: UsageSource | undefined, openUsage: () => 
     for (const agent of groupUsage(accounts)) for (const account of agent.accounts) {
       let worst: { limit: (typeof account.limits)[number]; level: "warning" | "low" } | undefined
       for (const limit of account.limits) {
-        const key = `${account.accountKey ?? account.id}:${limit.id}:${limit.resetsAt ? Math.round(limit.resetsAt / hour) : ""}`
+        const key = `${account.accountKey ?? account.id}:${limit.id}:${limit.resetsAt ? Math.round(limit.resetsAt / hour) : account.resetDate ?? ""}`
         const level = usageLevel(limit.remaining, { warning: usageWarnAt, low: usageLowAt })
         const previous = seen[key] ?? 0
         if (rank[level] < previous) {
