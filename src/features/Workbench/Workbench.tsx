@@ -388,7 +388,6 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
               else await scratchpads.deletePad(projectId, pad.id)
               close(tab, true)
             } : undefined}
-            onMentionInChat={id => addToChat(`@scratchpad:{${id}}`)}
           />
         })()}
         {tab.kind === "github" && (runner?.readGitHub ? <Suspense fallback={<div role="status" aria-label="Opening from GitHub" className="m-auto grid place-items-center p-6"><HeliosMark cubesOnly size={36} decorative loading monochrome /></div>}>

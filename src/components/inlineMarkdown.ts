@@ -75,6 +75,8 @@ function inlineMarkdown(text: string, lineStart: boolean): DocumentFragment {
     if (heading || quote) {
       const prefix = token.indexOf(" ") + 1
       span.className = heading ? "font-semibold text-[1.1em]" : "border-l-2 border-border pl-2 text-muted-foreground"
+      // Editors that want document-style headings size them by level, e.g. `[&_[data-heading='1']]:text-[1.75em]`.
+      if (heading) span.dataset.heading = String(prefix - 1)
       span.append(marker(token.slice(0, prefix)), inlineMarkdown(token.slice(prefix), false))
     } else if (list) {
       span.className = "inline-block min-w-[1em] text-muted-foreground data-[bullet=true]:after:content-['•']"

@@ -265,7 +265,7 @@ function NoteNode({ id, data, selected }: NodeProps<BoardNode>) {
             onBlur={board.stopEditing}
             onKeyDown={event => { event.stopPropagation(); if (event.key === "Escape") event.currentTarget.blur() }}
             onPasteFiles={files => board.pasteImagesNear(id, files)}
-            className="nodrag block w-full px-3 py-2 text-[length:13px] leading-relaxed whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-muted-foreground data-empty:before:content-[attr(data-placeholder)]" />
+            className="nodrag block w-full px-3 py-2 text-[length:13px] leading-relaxed [&_[data-heading='1']]:text-[1.6em] [&_[data-heading='2']]:text-[1.3em] [&_[data-heading='3']]:text-[1.15em] [&_[data-heading]]:font-semibold whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-muted-foreground data-empty:before:content-[attr(data-placeholder)]" />
         : <MarkdownSurface className="w-full px-3 py-2 text-[length:13px]">
             {element.markdown.trim() ? <Markdown>{element.markdown}</Markdown> : <p className="text-muted-foreground">Double-click to write</p>}
           </MarkdownSurface>}
@@ -862,7 +862,12 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           onNodeDoubleClick={(_event, node) => { if (node.type !== "image") startEditing(node.id) }}
           onEdgeDoubleClick={(_event, edge) => flow.setEdges(current => current.map(entry => ({ ...entry, selected: entry.id === edge.id })))}
           onPaneClick={handlePaneClick}
-          onMoveEnd={(_event, viewport) => writeViewport(viewportKey, viewport)}
+          onMoveEnd={(_event, viewport) => {
+            // WebKit draws text on fractional offsets soft; settle the pan on whole pixels.
+            const settled = { x: Math.round(viewport.x), y: Math.round(viewport.y), zoom: viewport.zoom }
+            if (settled.x !== viewport.x || settled.y !== viewport.y) void flow.setViewport(settled)
+            writeViewport(viewportKey, settled)
+          }}
           defaultViewport={initialViewport}
           connectionMode={ConnectionMode.Loose}
           defaultEdgeOptions={{ markerEnd }}
@@ -873,6 +878,9 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           selectionMode={SelectionMode.Partial}
           panOnScroll
           panOnScrollSpeed={1}
+          // Whole-pixel element positions keep text crisp without the stickiness of a coarse grid.
+          snapToGrid
+          snapGrid={[1, 1]}
           zoomOnDoubleClick={false}
           minZoom={0.2}
           maxZoom={3}
@@ -882,7 +890,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
         >
           <Background gap={16} size={1} />
           <Controls showInteractive={false} position="bottom-left" />
-          <Panel position="top-center" className="mt-2! flex max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-0.5 rounded-lg border border-border/30 bg-card p-0.5 shadow-xs" aria-label="Board tools">
+          <Panel position="top-left" className="m-2! flex max-h-[calc(100%-1rem)] flex-col flex-wrap items-center gap-0.5 rounded-lg border border-border/30 bg-card p-0.5 shadow-xs" role="toolbar" aria-label="Board tools" aria-orientation="vertical">
             {onBack && <IconButton size="icon-xs" label="Back to notes" title="Back to notes" onClick={onBack}><Icon icon={ArrowLeft01Icon} size={14} /></IconButton>}
             {tools.map(entry => <IconButton key={entry.tool} size="icon-xs" variant={tool === entry.tool ? "secondary" : "ghost"}
               aria-pressed={tool === entry.tool} label={entry.label} title={`${entry.label} (${entry.key})`} onClick={() => setTool(entry.tool)}>
@@ -891,7 +899,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
             <IconButton size="icon-xs" label="Add image" title="Add image (I)" disabled={!uploadImages} onClick={() => imagePicker.current?.click()}>
               <Icon icon={Image01Icon} size={14} />
             </IconButton>
-            <span className="mx-0.5 h-4 w-px bg-border/60" aria-hidden="true" />
+            <span className="my-0.5 h-px w-4 bg-border/60" aria-hidden="true" />
             <IconButton size="icon-xs" label="Undo" title="Undo (⌘Z)" disabled={!history.past.length} onClick={undo}><Icon icon={Undo02Icon} size={14} /></IconButton>
             <IconButton size="icon-xs" label="Redo" title="Redo (⇧⌘Z)" disabled={!history.future.length} onClick={redo}><Icon icon={Redo02Icon} size={14} /></IconButton>
             <IconButton size="icon-xs" label="Fit board" title="Fit board" onClick={() => void flow.fitView({ padding: 0.2, maxZoom: 1 })}><Icon icon={ZoomInAreaIcon} size={14} /></IconButton>
