@@ -62,7 +62,7 @@ The hub admits up to three active or uncertain runs. Separate chats in the same 
 
 ## Runtime and data principles
 
-The packaged macOS app and Tauri dev use separate loopback ports and hub data directories so they can run together.
+The packaged macOS app and Tauri dev use separate loopback ports but share the hub data directory `~/.helios/hub`, so both show the same chats, accounts, and settings. Only one hub can own that directory, so quit one before starting the other.
 
 Each harness owns its native sessions and provider execution. The hub owns managed chat state, run admission, durable receipts, and remote coordination. The renderer owns drafts and layout preferences. Tauri owns local native workspace operations.
 

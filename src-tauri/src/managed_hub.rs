@@ -89,7 +89,7 @@ impl ManagedHub {
             .path()
             .home_dir()
             .map_err(|error| error.to_string())?
-            .join(".helios/hub-alpha");
+            .join(".helios/hub");
         let child = Command::new(executable)
             .arg(resources.join("managed-hub/hub/server.js"))
             .arg("--data-dir")
