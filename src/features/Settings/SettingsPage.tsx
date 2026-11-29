@@ -1,6 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core"
 import { AppearanceSettings } from "./components/AppearanceSettings"
 import { DesktopNotifications } from "./components/DesktopNotifications"
+import { UsageAlerts } from "./components/UsageAlerts"
 import { WorkspaceShortcuts } from "./components/WorkspaceShortcuts"
 import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
 import { SettingsHeading } from "./components/SettingsHeading"
@@ -208,7 +209,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
               {id === "general" && <div className="flex justify-end">
                 <Button variant="outline" size="sm" onClick={reset}>Restore defaults</Button>
               </div>}
-              {id === "usage" && <UsagePage usage={runner?.usage} />}
+              {id === "usage" && <><UsagePage usage={runner?.usage} /><UsageAlerts /></>}
             </TabsContent>
           ))}
         </div>

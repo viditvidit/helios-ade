@@ -24,6 +24,7 @@ import { Switch } from "@/components/ui/switch"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
 import { eventShortcut, macMenuShortcut, shortcutKey, shortcutLabel, workspaceShortcutIds, workspaceShortcuts, type WorkspaceShortcut } from "@/shared/workspaceShortcuts"
 import { pendingChatInput, useDesktopActivity } from "./useDesktopActivity"
+import { useUsageAlerts } from "./useUsageAlerts"
 import { cycleWorkspaceFocus, findInWorkspace, openWorkspacePicker, rememberWorkspaceFocus } from "./workspaceFocus"
 import { WorkspaceDivider } from "./WorkspaceDivider"
 import { usePreferences } from "@/shared/PreferencesProvider"
@@ -248,6 +249,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const nativeOverlay = isTauri() && mac
   const pendingInput = pendingChatInput(sidebarProjects, pendingApprovals, preferences.archivedChats)
   useDesktopActivity(sidebarProjects, pendingInput, preferences, workingChats, connecting, mac)
+  useUsageAlerts(runner?.usage, () => { setSettingsSection("usage"); setSettingsOpen(true) })
   const scratchpads = useProjectScratchpads(projectId, runner)
   const { chats: chatTerminals, edit: editTerminalTabs, forget: forgetTerminals, reveal: revealTerminal } = useTerminalTabs(activeId, setStorageError)
   const terminalTabs = activeId ? chatTerminals[activeId] : undefined
