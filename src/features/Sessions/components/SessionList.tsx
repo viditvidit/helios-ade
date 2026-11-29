@@ -12,7 +12,7 @@ const clockTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: 
 const sessionTimeClass = "shrink-0 text-[length:11px] text-muted-foreground tabular-nums data-sidebar:@max-[185px]:hidden data-sidebar:group-hover/chat:hidden data-sidebar:[@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden data-sidebar:group-has-[[data-thread-menu-open]]/chat:hidden"
 const sessionStatusClass = "group/status inline-flex min-w-0 shrink-0 items-center gap-1.5 text-[length:12px] font-medium text-muted-foreground data-[tone=success]:text-(--success) data-[tone=running]:text-(--running) data-[tone=error]:text-destructive"
 const statusDotClass = "size-1.5 shrink-0 rounded-full bg-current group-data-[tone=running]/status:bg-[#eab308] group-data-[tone=neutral]/status:opacity-65"
-const spotlightResultClass = "group/result relative flex min-h-[44px] cursor-default items-center gap-2.5 rounded-xl px-2 py-1.5 text-[length:14px] outline-hidden select-none data-selected:bg-accent data-selected:text-foreground before:absolute before:inset-y-2.5 before:start-0 before:w-0.5 before:rounded-full before:bg-primary before:opacity-0 data-selected:before:opacity-100 motion-safe:before:transition-opacity"
+const spotlightResultClass = "group/result flex min-h-[44px] cursor-default items-center gap-2.5 rounded-xl px-2 py-1.5 text-[length:14px] outline-hidden select-none data-selected:bg-accent data-selected:text-foreground"
 
 export function SessionTime({ timestamp, trailing = false, absolute = false, sidebar = false }: { timestamp?: number; trailing?: boolean; absolute?: boolean; sidebar?: boolean }) {
   if (timestamp == null || !Number.isFinite(timestamp)) return null
@@ -162,7 +162,7 @@ export function SessionSearch({ project, actions = [], open, onOpenChange, selec
   return <CommandDialog open={open} onOpenChange={open => { if (!open) setQuery(""); onOpenChange(open) }}
     title="Command palette"
     description={project ? `Run a command, or search to find a chat in ${projectName(project)}.` : "Open a Settings page or run a command."}
-    className="top-1/2 w-[min(700px,calc(100%-2rem))] max-w-none -translate-1/2 rounded-[20px]! border bg-popover px-2 py-1.5 shadow-[0_14px_40px_rgb(0_0_0/.2)] sm:max-w-none motion-reduce:animate-none"
+    className="top-[22%] right-0 left-0 mx-auto w-[min(700px,calc(100%-2rem))] max-w-none translate-x-0 translate-y-0 rounded-[20px]! border-0 bg-popover ring-0 data-open:zoom-in-100 px-2 py-1.5 shadow-[0_14px_40px_rgb(0_0_0/.2)] sm:max-w-none motion-reduce:animate-none"
     overlayClassName="bg-black/60 supports-backdrop-filter:backdrop-blur-none motion-reduce:animate-none"
     onCloseAutoFocus={(event) => {
       event.preventDefault()
@@ -183,9 +183,6 @@ export function SessionSearch({ project, actions = [], open, onOpenChange, selec
         {commands}
         {!page && query.trim() && chats}
       </CommandList>
-      <div className="flex items-center gap-3 border-t px-2.5 pt-2 pb-1 text-[length:11px] text-muted-foreground" aria-hidden="true">
-        <span>↑↓ navigate</span><span>↵ select</span>{page && <span>⌫ back</span>}<span>esc close</span>
-      </div>
     </Command>
   </CommandDialog>
 }
