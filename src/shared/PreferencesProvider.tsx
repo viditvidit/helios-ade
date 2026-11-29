@@ -34,6 +34,12 @@ export type Preferences = {
   shortcuts: ShortcutOverrides
   notifyForInput: boolean
   notifyForReply: boolean
+  /** Toast when an agent's remaining allowance falls to these percentages. */
+  usageAlerts: boolean
+  usageWarnAt: number
+  usageLowAt: number
+  /** The highest level already announced for each limit window: 1 warning, 2 low. */
+  usageAlertsSeen: Record<string, 1 | 2>
   visualReplies: VisualReplies
   defaultMode: Mode
   defaultModel?: string
@@ -69,6 +75,10 @@ const defaults: Preferences = {
   shortcuts: {},
   notifyForInput: false,
   notifyForReply: false,
+  usageAlerts: true,
+  usageWarnAt: 30,
+  usageLowAt: 15,
+  usageAlertsSeen: {},
   visualReplies: "prefer",
   defaultMode: "plan",
   terminalFont: 12,
