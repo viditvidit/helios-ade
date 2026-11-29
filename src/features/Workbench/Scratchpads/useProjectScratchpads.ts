@@ -58,6 +58,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
   const runnerRef = useRef(runner)
   const timers = useRef(new Map<string, number>())
   const queues = useRef(new Map<string, Promise<void>>())
+  const saveErrors = useRef(new Map<string, string>())
   const pendingIds = useRef(new Map<string, string>())
   // Rendered snapshots wait here and are saved only with the exact board they show.
   const pendingSnapshots = useRef(new Map<string, { board: ScratchpadBoard; snapshots: NonNullable<SaveScratchpadInput["snapshots"]> }>())
@@ -83,6 +84,9 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
     try {
       const entries = await load(targetProjectId)
       setPadsByProject(current => ({ ...current, [targetProjectId]: entries }))
+      // Reloading replaces local edits with the saved versions, so earlier save failures no longer apply.
+      for (const entry of entries) saveErrors.current.delete(entry.id)
+      setSaveStates(current => Object.fromEntries(Object.entries(current).filter(([id, state]) => state.status !== "error" || !entries.some(entry => entry.id === id))))
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -131,12 +135,12 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
           return { ...current, [targetProjectId]: nextList.sort((a, b) => b.updatedAt - a.updatedAt) }
         })
         if (snapshots && pendingSnapshots.current.get(padId) === pending) pendingSnapshots.current.delete(padId)
+        saveErrors.current.delete(padId)
         setSaveStates(current => ({ ...current, [padId]: { status: "saved" } }))
       } catch (error) {
-        setSaveStates(current => ({
-          ...current,
-          [padId]: { status: "error", error: error instanceof Error ? error.message : String(error) },
-        }))
+        const message = error instanceof Error ? error.message : String(error)
+        saveErrors.current.set(padId, message)
+        setSaveStates(current => ({ ...current, [padId]: { status: "error", error: message } }))
         throw error
       }
     })
@@ -257,9 +261,15 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
         window.clearTimeout(timer)
         timers.current.delete(id)
         pendingIds.current.delete(id)
-        await enqueueSave(targetProjectId, id).catch(() => {})
+        await enqueueSave(targetProjectId, id)
       } else {
-        await queues.current.get(id)?.catch(() => {})
+        await queues.current.get(id)
+      }
+      // A failed save leaves unsaved edits that the hub would not supply, so hold the prompt until the user saves or reloads.
+      const failed = saveErrors.current.get(id)
+      if (failed) {
+        const title = padsRef.current[targetProjectId]?.find(pad => pad.id === id)?.title || "A mentioned scratchpad"
+        throw new Error(`${title} has unsaved changes (${failed}). Retry the save in the scratchpad, then send again.`)
       }
     }))
   }, [enqueueSave])
@@ -279,6 +289,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
       ...current,
       [targetProjectId]: (current[targetProjectId] ?? []).filter(pad => pad.id !== padId),
     }))
+    saveErrors.current.delete(padId)
     setSaveStates(current => {
       const next = { ...current }
       delete next[padId]
