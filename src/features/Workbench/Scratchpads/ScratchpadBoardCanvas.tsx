@@ -204,7 +204,7 @@ function useBoard() {
 function SideHandles() {
   return <>
     {scratchpadHandleSides.map(entry => <Handle key={entry} id={entry} type="source" position={handlePositions[entry]}
-      className="size-2! border-background! bg-muted-foreground! opacity-0 transition-opacity group-hover:opacity-100 group-data-selected:opacity-100" />)}
+      className="size-2! border-background! bg-muted-foreground! opacity-0 group-hover:opacity-100 group-data-selected:opacity-100" />)}
   </>
 }
 
@@ -849,7 +849,8 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           void addImagesAt(Array.from(event.currentTarget.files ?? []), viewportCenter(), false)
           event.currentTarget.value = ""
         }} />
-      <div className={`relative min-h-0 flex-1 ${creating ? "[&_.react-flow__pane]:cursor-crosshair" : ""}`}>
+      {/* WebKit gives transitions and animations their own layers, rasterized at 1x and stretched when the board is zoomed, so nothing inside the zoomed viewport animates. */}
+      <div className={`relative min-h-0 flex-1 [&_.react-flow\_\_viewport_*]:transition-none! [&_.react-flow\_\_viewport_*]:animate-none! ${creating ? "[&_.react-flow__pane]:cursor-crosshair" : ""}`}>
         <ReactFlow<BoardNode, BoardEdge>
           nodes={nodes}
           edges={edges}
@@ -890,21 +891,21 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
         >
           <Background gap={16} size={1} />
           <Controls showInteractive={false} position="bottom-left" />
-          <Panel position="top-left" className="m-2! flex max-h-[calc(100%-1rem)] flex-col flex-wrap items-center gap-0.5 rounded-lg border border-border/30 bg-card p-0.5 shadow-xs" role="toolbar" aria-label="Board tools" aria-orientation="vertical">
-            {onBack && <IconButton size="icon-xs" label="Back to notes" title="Back to notes" onClick={onBack}><Icon icon={ArrowLeft01Icon} size={14} /></IconButton>}
-            {tools.map(entry => <IconButton key={entry.tool} size="icon-xs" variant={tool === entry.tool ? "secondary" : "ghost"}
+          <Panel position="center-left" className="ml-2! flex max-h-[calc(100%-1rem)] flex-col flex-wrap items-center gap-0.5 rounded-xl border border-border/30 bg-card p-1 shadow-xs" role="toolbar" aria-label="Board tools" aria-orientation="vertical">
+            {onBack && <IconButton size="icon-sm" label="Back to notes" title="Back to notes" onClick={onBack}><Icon icon={ArrowLeft01Icon} size={17} /></IconButton>}
+            {tools.map(entry => <IconButton key={entry.tool} size="icon-sm" variant={tool === entry.tool ? "secondary" : "ghost"}
               aria-pressed={tool === entry.tool} label={entry.label} title={`${entry.label} (${entry.key})`} onClick={() => setTool(entry.tool)}>
-              <Icon icon={entry.icon} size={14} />
+              <Icon icon={entry.icon} size={17} />
             </IconButton>)}
-            <IconButton size="icon-xs" label="Add image" title="Add image (I)" disabled={!uploadImages} onClick={() => imagePicker.current?.click()}>
-              <Icon icon={Image01Icon} size={14} />
+            <IconButton size="icon-sm" label="Add image" title="Add image (I)" disabled={!uploadImages} onClick={() => imagePicker.current?.click()}>
+              <Icon icon={Image01Icon} size={17} />
             </IconButton>
-            <span className="my-0.5 h-px w-4 bg-border/60" aria-hidden="true" />
-            <IconButton size="icon-xs" label="Undo" title="Undo (⌘Z)" disabled={!history.past.length} onClick={undo}><Icon icon={Undo02Icon} size={14} /></IconButton>
-            <IconButton size="icon-xs" label="Redo" title="Redo (⇧⌘Z)" disabled={!history.future.length} onClick={redo}><Icon icon={Redo02Icon} size={14} /></IconButton>
-            <IconButton size="icon-xs" label="Fit board" title="Fit board" onClick={() => void flow.fitView({ padding: 0.2, maxZoom: 1 })}><Icon icon={ZoomInAreaIcon} size={14} /></IconButton>
-            <IconButton size="icon-xs" variant={showMermaid ? "secondary" : "ghost"} aria-pressed={showMermaid} label="Show what agents read" title="Show what agents read"
-              onClick={() => setShowMermaid(open => !open)}><Icon icon={SourceCodeIcon} size={14} /></IconButton>
+            <span className="my-0.5 h-px w-5 bg-border/60" aria-hidden="true" />
+            <IconButton size="icon-sm" label="Undo" title="Undo (⌘Z)" disabled={!history.past.length} onClick={undo}><Icon icon={Undo02Icon} size={17} /></IconButton>
+            <IconButton size="icon-sm" label="Redo" title="Redo (⇧⌘Z)" disabled={!history.future.length} onClick={redo}><Icon icon={Redo02Icon} size={17} /></IconButton>
+            <IconButton size="icon-sm" label="Fit board" title="Fit board" onClick={() => void flow.fitView({ padding: 0.2, maxZoom: 1 })}><Icon icon={ZoomInAreaIcon} size={17} /></IconButton>
+            <IconButton size="icon-sm" variant={showMermaid ? "secondary" : "ghost"} aria-pressed={showMermaid} label="Show what agents read" title="Show what agents read"
+              onClick={() => setShowMermaid(open => !open)}><Icon icon={SourceCodeIcon} size={17} /></IconButton>
           </Panel>
 
           {(selectedNode || selectedEdge || selectedNodes.length + selectedEdges.length > 1) && (!editingId || editingId === selectedEdge?.id) &&
