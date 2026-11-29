@@ -35,6 +35,8 @@ export type Preferences = {
   notifyForInput: boolean
   notifyForReply: boolean
   /** Toast when an agent's remaining allowance falls to these percentages. */
+  /** Install available runtime and agent updates when the hub connects instead of offering them. */
+  autoUpdate: boolean
   usageAlerts: boolean
   usageWarnAt: number
   usageLowAt: number
@@ -75,6 +77,7 @@ const defaults: Preferences = {
   shortcuts: {},
   notifyForInput: false,
   notifyForReply: false,
+  autoUpdate: false,
   usageAlerts: true,
   usageWarnAt: 30,
   usageLowAt: 15,

@@ -1,7 +1,9 @@
 import { useEffect, useEffectEvent, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
 import { SettingRow } from "@/features/Settings"
+import { usePreferences } from "@/shared/PreferencesProvider"
 import type { SavedTerminalTab } from "@/features/Terminal"
 import { isTerminalUpdateBlocker, type DeviceCatalog } from "@/shared/devices"
 import type { HubClient } from "../client"
@@ -16,6 +18,7 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
   const [error, setError] = useState<{ message: string; hostId?: string }>()
   const [revision, setRevision] = useState(0)
   const { devices, refresh, setDevices } = controls
+  const { preferences, update } = usePreferences()
 
   async function check() {
     await refresh()
@@ -47,6 +50,11 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
 
   const computers = [{ id: "local", name: "This computer" }, ...client.hosts.hosts]
   return <div className="space-y-4">
+    <div className="rounded-lg border bg-(--settings-surface)">
+      <SettingRow id="auto-update" title="Update automatically on start" description="Install device runtime, Codex, Antigravity, and Claude adapter updates when Helios connects. Updates that need running work stopped wait for you. Off, Helios shows a notice instead.">
+        <Switch id="auto-update" checked={preferences.autoUpdate} onCheckedChange={autoUpdate => update({ autoUpdate })} />
+      </SettingRow>
+    </div>
     <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void perform("check")}>{busy === "check" ? "Checking…" : "Check for updates"}</Button>
     {!devices.expectedCatalogVersion && !busy && <p className="text-sm text-muted-foreground">Restart the hub from the current local build to enable device update checks.</p>}
     {error && !error.hostId && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error.message}</p>}
