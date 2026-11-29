@@ -57,6 +57,7 @@
   --folder-mention: #8a6000;
   --device-mention: #08766b;
   --skill-mention: #773cb0;
+  --scratchpad-mention: #9c2d6e;
   /* Categorical chart and tag colors. Each passes 3:1 as a graphic on the page and settings surfaces. */
   --chart-indigo: #5b5bf0;
   --chart-pink: #e0408a;
@@ -102,6 +103,7 @@
   --folder-mention: #e9bd57;
   --device-mention: #6ad5bc;
   --skill-mention: #c8a5ff;
+  --scratchpad-mention: #f48fb1;
   --chart-indigo: #8f8cff;
   --chart-pink: #ff7ab8;
   --chart-cyan: #3ec7e8;

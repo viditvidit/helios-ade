@@ -371,6 +371,12 @@ export class HubClient implements WorkspaceRunner {
     return this.api("/skills", { threadId, modelId, computerId, projectFolder, projectId, native })
   }
   apps: NonNullable<WorkspaceRunner["apps"]> = projectId => this.api(`/apps/mentions?projectId=${encodeURIComponent(projectId)}`)
+  scratchpads: NonNullable<WorkspaceRunner["scratchpads"]> = projectId => this.api(`/scratchpads?projectId=${encodeURIComponent(projectId)}`)
+  scratchpadMentions: NonNullable<WorkspaceRunner["scratchpadMentions"]> = projectId => this.api(`/scratchpads/mentions?projectId=${encodeURIComponent(projectId)}`)
+  saveScratchpad: NonNullable<WorkspaceRunner["saveScratchpad"]> = input => this.api("/scratchpads", input)
+  deleteScratchpad: NonNullable<WorkspaceRunner["deleteScratchpad"]> = async (projectId, id) => {
+    await this.api("/scratchpads/delete", { projectId, id })
+  }
   /** The desktop's Visual replies preference, sent with each new turn. */
   visualReplies?: VisualReplies
   run: WorkspaceRunner["run"] = async (request, options) => {

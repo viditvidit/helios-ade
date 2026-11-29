@@ -16,6 +16,7 @@ import { MentionComputerName, MessageFiles } from "./Transcript/MessageText"
 import { GenerativeUiSend } from "./GenerativeUi/send"
 import { SourceImageContext } from "./Attachments/ChatImage"
 import { PromptMentions } from "./Composer/PromptMentions"
+import { FlushScratchpads } from "./Composer/scratchpadMentionCatalog"
 import { nativeCommandPrompt } from "./Composer/promptTokens"
 import { useComposerCommands } from "./Composer/useComposerCommands"
 import { DelegationCard } from "./Transcript/DelegationControls"
@@ -209,6 +210,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const nativeSkills = Boolean(commandModel?.capabilities?.skills)
   const listApps = runner?.apps
   const loadApps = useCallback(() => listApps!(skillProject!), [listApps, skillProject])
+  const listScratchpads = runner?.scratchpadMentions
+  const loadScratchpads = useCallback(() => listScratchpads!(skillProject!), [listScratchpads, skillProject])
+  const flushScratchpads = useContext(FlushScratchpads)
   const loadSkills = useCallback(() => discoverSkills!(session.id, skillModel!, skillComputer, skillFolder, skillProject, nativeSkills), [discoverSkills, session.id, skillModel, skillComputer, skillFolder, skillProject, nativeSkills])
   const sessionCommands = native && commandModel
     ? runner?.commandsFor?.(directory, session.id, commandModel.id, session.participantId, commandComputer)
@@ -294,6 +298,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     const id = crypto.randomUUID()
     setSendingFollowUp(true)
     try {
+      await flushScratchpads?.(followUp)
       if (action === "steer") await runner!.steer!({ id, runId: lastTurn.id, prompt: followUp })
       else await runner!.queueFollowUp!(id, queueRunId!, followUp, queueSettings)
       edit(current => current.draft === draft ? { draft: "" } : {})
@@ -415,7 +420,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         {dragging && canAttach && <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-[inherit] border border-dashed bg-card/95 text-sm text-muted-foreground">Drop files to attach</div>}
         <PromptMentions chatId={session.id} directory={directory} projectId={commandComputer?.projectId} computers={runner?.computers} currentComputerId={currentComputerId} computerName={delegationComputerName ?? runner?.computerName} aria-label="Prompt"
           recentFiles={() => runner?.recentFileChanges?.(session.id) ?? []}
-          commands={menuCommands} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined}
+          commands={menuCommands} loadSkills={commandModel && discoverSkills && skillModel ? loadSkills : undefined} loadApps={listApps && skillProject ? loadApps : undefined} loadScratchpads={listScratchpads && skillProject ? loadScratchpads : undefined}
           autoFocus={empty}
           placeholder={empty ? sideChat ? "Ask about the parent chat…" : "Describe a change, ask a question, or paste an issue…" :
             running ? (activeSteerRunId && preferences.runningMessageAction === "steer" ? "Steer this response…" : "Queue a follow-up…") : "Send a follow-up…"}

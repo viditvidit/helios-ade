@@ -1,7 +1,7 @@
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { ComponentProps } from "react"
-import { ArrowLeft01Icon, ArrowRight01Icon, BubbleChatIcon, CommandLineIcon, CubeIcon, Folder01Icon } from "@hugeicons/core-free-icons"
+import { ArrowLeft01Icon, ArrowRight01Icon, BubbleChatIcon, CommandLineIcon, CubeIcon, Folder01Icon, Note01Icon } from "@hugeicons/core-free-icons"
 import { AppLogo, rememberAppNames } from "@/components/AppLogo"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
@@ -12,6 +12,7 @@ import { ChatMentionCatalog } from "./chatMentionCatalog"
 import { projectName } from "@/features/Sessions"
 import { projectReferenceToken, type ProjectReference } from "@/shared/projectReference"
 import type { AppMention, Skill, WorkspaceRunner } from "@/shared/runner"
+import type { ScratchpadMention } from "@/shared/scratchpads"
 import type { WorkspaceComputer } from "@/shared/hosts"
 
 type Command = { name: string; description: string; native?: boolean; select?: () => void; selectInline?: (draft: string) => boolean }
@@ -27,13 +28,18 @@ type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown
   commands?: Command[]
   loadSkills?: () => Promise<Skill[]>
   loadApps?: () => Promise<AppMention[]>
+  loadScratchpads?: () => Promise<ScratchpadMention[]>
   recentFiles?: () => ProjectReference[]
 }
 
 type Option = { label: string; path: string; detail: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch } & Pick<Command, "select" | "selectInline">
 const matchLabel = ({ path, root }: MentionMatch) => path.split("/").at(-1) || projectName(root?.directory ?? "")
+const scratchpadAge = (timestamp: number) => {
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000))
+  return minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
+}
 
-export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, loadSkills, loadApps, recentFiles, computerName, onKeyDown, ...props }: Props) {
+export function PromptMentions({ directory, projectId, chatId, computers, currentComputerId, value, change, commands, loadSkills, loadApps, loadScratchpads, recentFiles, computerName, onKeyDown, ...props }: Props) {
   const listChats = useContext(ChatMentionCatalog)
   const field = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -46,20 +52,21 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const [devices, setDevices] = useState<{ projectId: string; entries?: WorkspaceComputer[]; error?: true }>()
   const [skills, setSkills] = useState<{ load: typeof loadSkills; entries?: Skill[]; error?: true }>()
   const [apps, setApps] = useState<{ load: typeof loadApps; entries: AppMention[] }>()
+  const [scratchpads, setScratchpads] = useState<{ load: typeof loadScratchpads; entries: ScratchpadMention[]; error?: true }>()
   const prefix = caret === undefined || dismissed || props.readOnly ? undefined : value.slice(0, caret)
-  const mention = prefix === undefined ? null : /(?:^|\s)@(chat:[^{}\n@"]*)$/.exec(prefix) ?? /(?:^|\s)@((?:(?:file|folder|chat):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
+  const mention = prefix === undefined ? null : /(?:^|\s)@((?:chat|scratchpad):[^{}\n@"]*)$/.exec(prefix) ?? /(?:^|\s)@((?:(?:file|folder|chat|scratchpad):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
   const slash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
   const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
   const skillList = skills?.load === loadSkills ? skills : undefined
   const skillNames = useMemo(() => skillList?.entries?.map(skill => skill.name), [skillList])
   const query = mention?.[1] ?? ""
-  const filter = /^(device|file|folder|chat|app):/.exec(query)?.[1]
+  const filter = /^(device|file|folder|chat|scratchpad|app):/.exec(query)?.[1]
   const wantSkills = Boolean(slash && loadSkills)
   const quoted = query.slice(filter ? filter.length + 1 : 0).startsWith('"')
   const term = query.slice((filter ? filter.length + 1 : 0) + Number(quoted))
   const needle = term.toLowerCase()
-  const browsing = Boolean(mention && filter !== "device" && filter !== "chat" && filter !== "app")
+  const browsing = Boolean(mention && filter !== "device" && filter !== "chat" && filter !== "scratchpad" && filter !== "app")
   const folders = navigation && navigation.anchor === prefix ? navigation.folders : undefined
   const within = folders?.at(-1)
   const { project, result, matches: found } = useMentionMatches({ directory, computerId: currentComputerId, projectId, term, browsing, within, recentFiles })
@@ -75,6 +82,13 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const wantApps = Boolean(mention && !within && loadApps && (!filter || filter === "app"))
   const matchingApps = wantApps && apps && apps.load === loadApps ? apps.entries.filter(app =>
     app.name.toLowerCase().includes(needle) || app.slug.includes(needle)).slice(0, filter === "app" ? 12 : 5) : []
+  const wantScratchpads = Boolean(mention && !within && loadScratchpads && (!filter || filter === "scratchpad"))
+  const scratchpadList = scratchpads?.load === loadScratchpads ? scratchpads : undefined
+  const matchingScratchpads = wantScratchpads && scratchpadList ? scratchpadList.entries
+    .filter(pad => pad.title.toLowerCase().includes(needle))
+    .sort((a, b) => Number(b.title.toLowerCase().startsWith(needle)) - Number(a.title.toLowerCase().startsWith(needle)) ||
+      b.updatedAt - a.updatedAt || a.title.localeCompare(b.title))
+    .slice(0, filter === "scratchpad" ? 12 : 4) : []
   const matches = found
     .filter(entry => within || (filter !== "folder" || entry.directory) && (filter !== "file" || !entry.directory))
     .sort((a, b) => Number(Boolean(b.change)) - Number(Boolean(a.change)) ||
@@ -111,6 +125,11 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       icon: <AppLogo slug={app.slug} name={app.name} className="size-3.5 rounded-none p-0" />,
       token: "@app:" + app.slug,
     })),
+    ...matchingScratchpads.map(pad => ({
+      label: pad.title, path: "", detail: `Scratchpad · ${scratchpadAge(pad.updatedAt)}`, title: pad.title,
+      icon: <Icon icon={Note01Icon} size={14} className="text-(--scratchpad-mention)" />,
+      token: `@scratchpad:{${pad.id}}`,
+    })),
     ...matchingDevices.map(device => ({
       label: device.name, path: "", detail: device.available && device.directory ? "Computer" : "Computer · unavailable",
       icon: <DeviceIcon computerId={device.id} size={14} />, token: "@device:" + device.id,
@@ -123,6 +142,9 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
           path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name }
       }) : []),
     ...fileOptions.filter(option => !option.change),
+    ...(mention && !query && !within && (scratchpadList?.entries.length ?? 0) > 4 ? [{
+      label: "Scratchpads", path: "", detail: "Search project scratchpads", icon: <Icon icon={Note01Icon} size={14} className="text-(--scratchpad-mention)" />, token: "@scratchpad:",
+    }] : []),
     ...(mention && !query && !within && listChats().size ? [{
       label: "Chats", path: "", detail: "Search across projects", icon: <Icon icon={BubbleChatIcon} size={14} />, token: "@chat:",
     }] : []),
@@ -143,6 +165,15 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     }, () => { if (!cancelled) setApps({ load: loadApps, entries: [] }) })
     return () => { cancelled = true }
   }, [wantApps, loadApps])
+
+  useEffect(() => {
+    if (!wantScratchpads || !loadScratchpads) return
+    let cancelled = false
+    void loadScratchpads().then(entries => {
+      if (!cancelled) setScratchpads({ load: loadScratchpads, entries })
+    }, () => { if (!cancelled) setScratchpads({ load: loadScratchpads, entries: [], error: true }) })
+    return () => { cancelled = true }
+  }, [wantScratchpads, loadScratchpads])
 
   useEffect(() => {
     if (!wantSkills || !loadSkills) return
@@ -188,7 +219,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     }
     if (option.select) { option.select(); return }
     const { token } = option
-    if (token === "@chat:") {
+    if (token === "@chat:" || token === "@scratchpad:") {
       nextCaret.current = start + token.length
       change(before + token + suffix)
       setDismissed(false)
@@ -221,7 +252,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
           {within.path || matchLabel(within)}{within.root && ` · ${project?.nameFor(within.root)}`}
         </span>
       </div>}
-      <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, computer, and chat mentions"}>
+      <div id={id} role="listbox" aria-label={slash ? "Commands and skills" : "File, folder, computer, scratchpad, and chat mentions"}>
         {options.map((option, position) => <div
           id={`${id}-${position}`} key={option.token}
           className="flex items-center justify-between gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent [&>svg]:shrink-0 [&>img]:shrink-0 [&>button]:shrink-0"
@@ -247,9 +278,10 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       </div>
       {browsing && Boolean(result?.errors) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">{within ? "Couldn’t open this folder." : "Some folders couldn’t be searched."}</p>}
       {showDevices && listing?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load devices. Close and reopen mentions to retry.</p>}
+      {wantScratchpads && scratchpadList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load scratchpads. Close and reopen mentions to retry.</p>}
       {wantSkills && skillList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load skills. Close and reopen the list to retry.</p>}
-      {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantSkills && skillList?.error) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">
-        {(browsing && (!result || result.pending > 0)) || (showDevices && !listing) || (wantSkills && !skillList) ? "Searching…" : within ? "No visible files or folders" : "No matches"}
+      {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantScratchpads && scratchpadList?.error) && !(wantSkills && skillList?.error) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">
+        {(browsing && (!result || result.pending > 0)) || (showDevices && !listing) || (wantScratchpads && !scratchpadList) || (wantSkills && !skillList) ? "Searching…" : within ? "No visible files or folders" : "No matches"}
       </p>}
     </div>}
     <PromptEditor {...props} skillNames={skillNames} field={field} nextCaret={nextCaret} value={value} change={change} track={track}

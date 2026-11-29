@@ -2,7 +2,7 @@ import { cn } from "@/lib/utils"
 import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 
-export function ScrollEdges({ children, label, className = "", viewportClassName = "", bottom = true, sidebar = false, fill = false, transcriptFade = false, role = "region", viewportSlot, onScroll }: {
+export function ScrollEdges({ children, label, className = "", viewportClassName = "", bottom = true, sidebar = false, fill = false, transcriptFade = false, edgeClassName, role = "region", viewportSlot, onScroll }: {
   children: ReactNode
   label: string
   className?: string
@@ -11,6 +11,8 @@ export function ScrollEdges({ children, label, className = "", viewportClassName
   sidebar?: boolean
   fill?: boolean
   transcriptFade?: boolean
+  /** Edge fade color for surfaces other than the page or sidebar background. */
+  edgeClassName?: string
   role?: "region" | "navigation"
   viewportSlot?: string
   onScroll?: (viewport: HTMLDivElement) => void
@@ -38,7 +40,7 @@ export function ScrollEdges({ children, label, className = "", viewportClassName
   const edgeClass = cn(
     "pointer-events-none absolute inset-x-0 z-1 h-5 opacity-0 motion-safe:transition-opacity motion-safe:duration-[140ms] motion-safe:ease-out",
     transcriptFade ? "transcript-fade h-6" : "[mask-image:linear-gradient(var(--edge-direction),#000_0%,rgb(0_0_0/.92)_30%,rgb(0_0_0/.5)_60%,transparent_100%)]",
-    sidebar ? "bg-sidebar" : "bg-background",
+    edgeClassName ?? (sidebar ? "bg-sidebar" : "bg-background"),
   )
 
   return <div className={cn("relative isolate flex min-h-0 min-w-0 flex-1", className)}>

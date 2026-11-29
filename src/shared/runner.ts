@@ -1,4 +1,5 @@
 import type { ChatAttachment } from "./chatAttachments.js"
+import type { SaveScratchpadInput, Scratchpad, ScratchpadMention } from "./scratchpads.js"
 
 export type Mode = "plan" | "build"
 export const chatPermissions = ["workspace-auto", "ask", "auto-review", "auto", "full"] as const
@@ -68,6 +69,11 @@ export interface WorkspaceRunner {
   skills?: (threadId: string, modelId: string, computerId?: string, projectFolder?: string, projectId?: string, native?: boolean) => Promise<Skill[]>
   /** Connected apps enabled for a project, offered as `@app:` mentions. */
   apps?: (projectId: string) => Promise<AppMention[]>
+  /** Saved per-project scratchpads for workbench listing and `@scratchpad:` mentions. */
+  scratchpads?: (projectId: string) => Promise<Scratchpad[]>
+  scratchpadMentions?: (projectId: string) => Promise<ScratchpadMention[]>
+  saveScratchpad?: (input: SaveScratchpadInput) => Promise<Scratchpad>
+  deleteScratchpad?: (projectId: string, id: string) => Promise<void>
   uploadAttachment?: (file: Blob, name: string, mimeType: ChatAttachment["mimeType"]) => Promise<ChatAttachment>
   readAttachment?: (hash: string) => Promise<Blob>
   readTurnPatch?: (runId: string, hash: string) => Promise<string>
