@@ -62,7 +62,7 @@ function revealTab(trigger: Element) {
   else if (tab.right > right) strip.scrollLeft += tab.right - right
 }
 
-export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
+export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, onCloseSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
   projectId: string
   runner?: WorkspaceRunner
   directory: string
@@ -80,6 +80,8 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   isChatWorking: (chat: Session) => boolean
   renderSideChat: (chat: Session) => ReactNode
   createSideChat?: () => void
+  /** Lets the desktop drop a side chat that was closed before anything was sent. */
+  onCloseSideChat?: (id: string) => void
   scratchpads?: ProjectScratchpadsStore
   onDeleteScratchpad?: (id: string) => Promise<void>
   onDiscardScratchpadDraft?: (draftId: string) => void
@@ -132,6 +134,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     focusTab.current = restoreFocus
     edit(current => closeWorkbenchTab(current, tab.id, sideChats))
     if (tabs.length === 1) onLastTabClose()
+    if (tab.kind === "side-chat") onCloseSideChat?.(tab.chatId)
     if (tab.kind === "browser") {
       setBrowserPages(pages => {
         const remaining = { ...pages }

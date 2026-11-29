@@ -77,7 +77,12 @@ export type ClaudeAuth = { authenticated: boolean; identity?: string; accountKey
 
 /** Reads the login from the installed Claude Code CLI, which answers locally in a fraction of a second. */
 export async function claudeCliLogin(binary: string, env: NodeJS.ProcessEnv): Promise<ClaudeAuth> {
-  const { stdout } = await promisify(execFile)(binary, ["auth", "status", "--json"], { env, timeout: 8000, killSignal: "SIGKILL", maxBuffer: 256_000 })
+  // The CLI exits 1 when nobody is signed in but still prints the status JSON, so read it from the failure too.
+  const stdout = await promisify(execFile)(binary, ["auth", "status", "--json"], { env, timeout: 8000, killSignal: "SIGKILL", maxBuffer: 256_000 })
+    .then(result => result.stdout, (error: { stdout?: string }) => {
+      if (typeof error.stdout === "string" && error.stdout.trim().startsWith("{")) return error.stdout
+      throw error
+    })
   const status = record(JSON.parse(stdout))
   if (status.loggedIn !== true) return { authenticated: false }
   const email = string(status.email), organization = string(status.orgId)
