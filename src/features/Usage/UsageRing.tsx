@@ -4,6 +4,7 @@ import { Popover, Tooltip } from "radix-ui"
 import { AgentIcon } from "@/components/AgentIcon"
 import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
+import { usePreferences } from "@/shared/PreferencesProvider"
 import type { UsageAccount, UsageLimit, UsageSource } from "@/shared/usage"
 import { groupUsage, limitsForModel, resetLabel, usageLevel, usageTone } from "./usageData"
 
@@ -19,9 +20,9 @@ function Ring({ remaining, className }: { remaining: number; className: string }
   </svg>
 }
 
-function LimitRow({ limit, resetDate, small }: { limit: UsageLimit; resetDate?: string; small?: boolean }) {
+function LimitRow({ limit, resetDate, small, thresholds }: { limit: UsageLimit; resetDate?: string; small?: boolean; thresholds: { warning: number; low: number } }) {
   const reset = resetLabel(limit.resetsAt, resetDate)
-  const level = usageLevel(limit.remaining)
+  const level = usageLevel(limit.remaining, thresholds)
   return <div className="grid gap-1.5">
     <div className={`flex items-baseline justify-between gap-3 ${small ? "text-[12px]" : "text-[13px]"}`}>
       <span className="min-w-0 truncate">{limit.label}</span>
@@ -45,12 +46,14 @@ function selectedAccount(accounts: UsageAccount[] | undefined, id: string | unde
 /** A small ring for the selected model's tightest limit. Hover for that model's limits; click for every account. */
 export function UsageRing({ usage, modelId, modelName, openUsageSettings }: { usage?: UsageSource; modelId?: string; modelName?: string; openUsageSettings?: () => void }) {
   const [open, setOpen] = useState(false)
+  const { preferences } = usePreferences()
+  const thresholds = { warning: preferences.usageWarnAt, low: preferences.usageLowAt }
   const snapshot = useSyncExternalStore(usage?.subscribe ?? noSubscribe, usage?.getSnapshot ?? noSnapshot)
   const account = selectedAccount(snapshot?.accounts, modelId?.includes("/") ? modelId.split("/", 1)[0] : undefined)
   if (!usage || !account) return null
   const limits = limitsForModel(account, modelName)
   const tightest = limits.reduce((least, limit) => limit.remaining < least.remaining ? limit : least)
-  const level = usageLevel(tightest.remaining)
+  const level = usageLevel(tightest.remaining, thresholds)
   const groups = groupUsage(snapshot?.accounts ?? []).map(agent => ({ ...agent, accounts: agent.accounts.filter(item => item.limits.length) })).filter(agent => agent.accounts.length)
   return <Popover.Root open={open} onOpenChange={setOpen}>
     <Tooltip.Provider delayDuration={150}>
@@ -65,7 +68,7 @@ export function UsageRing({ usage, modelId, modelName, openUsageSettings }: { us
         </Tooltip.Trigger>
         <Tooltip.Portal>
           <Tooltip.Content side="top" align="end" sideOffset={6} className="z-50 grid w-56 gap-2.5 rounded-lg border bg-popover px-3 py-2.5 text-popover-foreground shadow-md">
-            {limits.slice(0, 3).map(limit => <LimitRow key={limit.id} limit={limit} resetDate={account.resetDate} small />)}
+            {limits.slice(0, 3).map(limit => <LimitRow key={limit.id} limit={limit} resetDate={account.resetDate} small thresholds={thresholds} />)}
           </Tooltip.Content>
         </Tooltip.Portal>
       </Tooltip.Root>
@@ -76,7 +79,7 @@ export function UsageRing({ usage, modelId, modelName, openUsageSettings }: { us
           {groups.map(agent => agent.accounts.map(item => <section key={item.id} className="grid gap-2" aria-label={item.name}>
             <h4 className="flex items-center gap-1.5 text-[12px] font-medium"><AgentIcon agent={agent.id} compact size={14} /><span className="truncate">{item.name}</span>
               {item.id === account.id && <span className="ms-auto text-[11px] font-normal text-muted-foreground">Selected</span>}</h4>
-            {limitsForModel(item, item.id === account.id ? modelName : undefined).map(limit => <LimitRow key={limit.id} limit={limit} resetDate={item.resetDate} small />)}
+            {limitsForModel(item, item.id === account.id ? modelName : undefined).map(limit => <LimitRow key={limit.id} limit={limit} resetDate={item.resetDate} small thresholds={thresholds} />)}
           </section>))}
         </div>
         <div className="mt-3 flex items-center justify-between gap-2 border-t pt-2 text-[11px] text-muted-foreground">
