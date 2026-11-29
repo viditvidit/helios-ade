@@ -67,8 +67,8 @@ export function UsageRing({ usage, modelId, modelName, openUsageSettings }: { us
           </Popover.Trigger>
         </Tooltip.Trigger>
         <Tooltip.Portal>
-          <Tooltip.Content side="top" align="end" sideOffset={6} className="z-50 grid w-56 gap-2.5 rounded-lg border bg-popover px-3 py-2.5 text-popover-foreground shadow-md">
-            {limits.slice(0, 3).map(limit => <LimitRow key={limit.id} limit={limit} resetDate={account.resetDate} small thresholds={thresholds} />)}
+          <Tooltip.Content side="top" align="end" sideOffset={6} className="z-50 grid w-72 gap-2.5 rounded-lg border bg-popover px-3 py-2.5 text-popover-foreground shadow-md">
+            {limits.map(limit => <LimitRow key={limit.id} limit={limit} resetDate={account.resetDate} small thresholds={thresholds} />)}
           </Tooltip.Content>
         </Tooltip.Portal>
       </Tooltip.Root>
