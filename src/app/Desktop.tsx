@@ -6,7 +6,7 @@ import { closeShell, useTerminalTabs, type SavedTerminalTab } from "@/features/T
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { Alert02Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon } from "@hugeicons/core-free-icons"
 import { useDefaultLayout } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
@@ -33,7 +33,7 @@ import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
-import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, useComputerWorkingTrees, useProjectScratchpads, type EditorId } from "@/features/Workbench"
+import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberEditor, usePreferredEditor, useComputerWorkingTrees, useProjectScratchpads, type EditorId } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
 import { ComputerSelector } from "./ComputerSelector"
@@ -1090,6 +1090,16 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   useEffect(() => { if (searchOpen) void installedEditors().then(setDesktopEditors) }, [searchOpen])
   const chordLabel = (chord: string) => shortcutLabel(chord, mac)
   const inChat = Boolean(activeId && !settingsOpen)
+  const preferredEditor = usePreferredEditor()
+  const openableFolders = project ? projectFolders.flatMap(folder => {
+    const access = checkoutAccess(runner, { computerId: folder.hostId, directory: folder.directory }, project.directory, projectId)
+    // Name the folder itself so entries for a multi-folder project stay distinct.
+    return access ? [{ folder, access, folderName: folder.directory.replace(/\/+$/, "").split("/").pop() || projectName(project) }] : []
+  }) : []
+  const editorChoices = editors.filter(editor => desktopEditors.includes(editor.id))
+    .map(editor => ({ editor, targets: openableFolders.filter(target => target.folder.hostId === "local" || canOpenRemotely(editor)) }))
+    .filter(({ targets }) => targets.length)
+    .sort((a, b) => Number(b.editor.id === preferredEditor) - Number(a.editor.id === preferredEditor))
   const spotlightActions: SpotlightAction[] = [
     { id: "chat", label: "New chat", icon: <Icon icon={BubbleChatIcon} />, shortcut: chordLabel("mod+n"), pinned: true, run: () => runSpotlight("chat") },
     ...projectId ? [{ id: "temporary", label: "New temporary chat", icon: <Icon icon={Clock01Icon} />, shortcut: chordLabel("mod+shift+n"), keywords: ["temporary", "expiring"], pinned: true, run: () => runSpotlight("temporary") }] : [],
@@ -1106,20 +1116,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       shortcut: shortcutKey(id, preferences.shortcuts) ? chordLabel(shortcutKey(id, preferences.shortcuts)) : undefined,
       run: () => runSpotlight(id),
     })) : [],
-    // One entry per installed editor and project folder. Device folders open through the editor's SSH remote.
-    ...project ? projectFolders.flatMap(folder => {
-      const access = checkoutAccess(runner, { computerId: folder.hostId, directory: folder.directory }, project.directory, projectId)
-      if (!access) return []
-      const remote = folder.hostId !== "local"
-      // Name the folder itself so entries for a multi-folder project stay distinct.
-      const folderName = folder.directory.replace(/\/+$/, "").split("/").pop() || projectName(project)
-      return editors.filter(editor => desktopEditors.includes(editor.id) && (!remote || canOpenRemotely(editor))).map(editor => ({
-        id: `editor:${editor.id}:${folder.hostId}:${folder.directory}`,
-        label: editor.id === "finder" ? `Reveal ${folderName} in Finder` : `Open ${folderName} in ${editor.label}`,
-        hint: computerName(folder.hostId), icon: <EditorLogo editor={editor} />, keywords: ["editor", "ide", editor.label, projectName(project), folder.directory],
-        launch: () => openInEditor(access, editor, folder.directory, ""),
-      }))
-    }) : [],
+    // One command opens the editor list; a project with several folders then asks which folder. Device folders open through the editor's SSH remote.
+    ...editorChoices.length ? [{
+      id: "editor", label: "Open in editor", icon: <Icon icon={SourceCodeIcon} />, pinned: true,
+      keywords: ["ide", "code", "finder", ...editorChoices.map(({ editor }) => editor.label)],
+      children: editorChoices.map(({ editor, targets }): SpotlightAction => {
+        const base = { id: `editor:${editor.id}`, label: editor.id === "finder" ? "Reveal in Finder" : editor.label, icon: <EditorLogo editor={editor} />, keywords: [editor.label] }
+        const open = (target: (typeof targets)[number]) => { rememberEditor(editor.id); return openInEditor(target.access, editor, target.folder.directory, "") }
+        return targets.length === 1 ? { ...base, hint: targets[0].folderName, launch: () => open(targets[0]) }
+          : { ...base, children: targets.map(target => ({ id: `${base.id}:${target.folder.hostId}:${target.folder.directory}`, label: target.folderName, hint: computerName(target.folder.hostId), icon: base.icon, keywords: [target.folder.directory], launch: () => open(target) })) }
+      }),
+    }] : [],
   ]
 
   const workspaceAlerts = <>
