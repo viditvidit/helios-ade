@@ -660,6 +660,26 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
     addElements([{ id: `note-${uid().slice(0, 8)}`, kind: "note", markdown: text.slice(0, 20_000), x: round(point.x - size.width / 2), y: round(point.y - size.height / 2), ...size }])
   }, [addElements, addImagesAt, pasteBoard, viewportCenter])
 
+  const selectAll = useCallback(() => {
+    flow.setNodes(current => current.map(node => node.selected ? node : { ...node, selected: true }))
+    flow.setEdges(current => current.map(edge => edge.selected ? edge : { ...edge, selected: true }))
+  }, [flow])
+
+  // On macOS the Edit menu's Select All can run without a DOM keydown, but WebKit still fires a
+  // cancelable selectstart on the document root. Keep it on the board while the board has focus.
+  useEffect(() => {
+    const onSelectStart = (event: Event) => {
+      const board = wrapper.current
+      const active = document.activeElement
+      if (!board || !active || !board.contains(active) || editableTarget(active)) return
+      if (event.target instanceof Node && board.contains(event.target)) return
+      event.preventDefault()
+      selectAll()
+    }
+    document.addEventListener("selectstart", onSelectStart, true)
+    return () => document.removeEventListener("selectstart", onSelectStart, true)
+  }, [selectAll])
+
   const handleKeyDown = useCallback((event: ReactKeyboardEvent) => {
     if (editableTarget(event.target)) return
     const mod = event.metaKey || event.ctrlKey
@@ -669,11 +689,9 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
       else undo()
       return
     }
-    // Keep select-all on the board instead of selecting the whole window's text.
     if (mod && event.key.toLowerCase() === "a") {
       event.preventDefault()
-      flow.setNodes(current => current.map(node => node.selected ? node : { ...node, selected: true }))
-      flow.setEdges(current => current.map(edge => edge.selected ? edge : { ...edge, selected: true }))
+      selectAll()
       return
     }
     if (mod && event.key.toLowerCase() === "y") {
@@ -704,7 +722,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
       event.preventDefault()
       setTool(match.tool)
     }
-  }, [flow, redo, startEditing, undo])
+  }, [redo, selectAll, startEditing, undo])
 
   const handleDrop = useCallback((event: ReactDragEvent) => {
     const files = Array.from(event.dataTransfer.files)
