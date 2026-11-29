@@ -1177,7 +1177,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                           }}>{projectName(item)}</DropdownMenu.Item>)}
                         </WorkspaceMenu></DropdownMenu.Portal>
                       </DropdownMenu.Root>}
-                      openAgentSettings={() => { setSettingsSection("agent"); setSettingsOpen(true) }}
+                      openAgentSettings={() => { setSettingsSection("agent"); setSettingsOpen(true) }} openUsageSettings={() => { setSettingsSection("usage"); setSettingsOpen(true) }}
                       continueSource={session.importInfo?.providerKind && session.importInfo.providerKind !== "codex" ? () => {
                         const id = uid()
                         const turns = copyTurns(session.turns)

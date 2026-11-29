@@ -104,6 +104,8 @@ function UsageContent({ usage }: { usage: UsageSource }) {
   </>
 }
 
+export { UsageRing } from "./UsageRing"
+
 export function UsagePage({ usage }: { usage?: UsageSource }) {
   return usage ? <UsageContent usage={usage} /> : <p className="min-w-0 wrap-anywhere p-4 rounded-lg border bg-(--settings-surface)">Connect to the Helios hub in Settings → Connections to view usage.</p>
 }

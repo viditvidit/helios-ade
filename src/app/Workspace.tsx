@@ -42,6 +42,7 @@ type WorkspaceProps = {
   running: boolean
   loading: boolean
   openAgentSettings?: () => void
+  openUsageSettings?: () => void
   continueSource?: () => void
   sourceAccountId?: string
   sourceImage?: (path: string) => Promise<string>
@@ -76,7 +77,7 @@ type WorkspaceProps = {
   showChanges: (review?: TurnReview) => void
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openAgentSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, sideChatAction, isChatWorking, createSideChat, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openAgentSettings, openUsageSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, sideChatAction, isChatWorking, createSideChat, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
@@ -161,7 +162,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
           <ResizablePanel id="chat" minSize={sidePane ? "25%" : 0}>
             <div className="@container flex h-full min-h-0 min-w-0 flex-col">
               <PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
-                openAgentSettings={openAgentSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
+                openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
                 runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} /></PreviewLinks.Provider>
