@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import type { ClipboardEvent, ComponentProps, KeyboardEvent, ReactNode, RefObject } from "react"
 import { isTauri } from "@tauri-apps/api/core"
 import { createPortal } from "react-dom"
-import { composerCaret, composerMarkdown, listContinuation } from "./inlineMarkdown"
+import { backspaceOverDelimiters, composerCaret, composerMarkdown, listContinuation } from "./inlineMarkdown"
 import { codeBodyEnd, codeFences, inCodeFence } from "@/shared/codeFences"
 
 const arrowKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const
@@ -306,6 +306,12 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
         if (/^[\t ]*[-+*] ?$/.test(beforeCaret) && !inCodeFence(value, current.caret)) {
           event.preventDefault()
           replaceSource(lineStart, current.caret, "")
+          return
+        }
+        const skipped = !inCodeFence(value, current.caret) && backspaceOverDelimiters(value, current.caret)
+        if (skipped) {
+          event.preventDefault()
+          replaceSource(skipped.start, skipped.end, "", skipped.caret)
           return
         }
       }

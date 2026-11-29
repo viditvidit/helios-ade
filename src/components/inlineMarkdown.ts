@@ -59,16 +59,69 @@ export function composerMarkdown(text: string, lineStart = true): DocumentFragme
   return fragment
 }
 
-function inlineMarkdown(text: string, lineStart: boolean): DocumentFragment {
-  const fragment = document.createDocumentFragment()
-  const pattern = /(?<code>(?<!`)`[^`\n]+`(?!`))|(?<boldItalic>\*\*\*[^\n]*?\*\*\*|___[^\n]*?___)|(?<bold>\*\*[^\n]*?\*\*|(?<!\w)__[^\n]*?__(?!\w))|(?<italic>\*[^*\n]*\*|(?<!\w)_[^_\n]*_(?!\w))|(?<strike>~~[^\n]*?~~)|(?<highlight>==[^\n]*?==)|(?<link>\[[^\]\n]+\]\([^\s)]+\))|(?<heading>^#{1,6} .+$)|(?<quote>^> .+$)|(?<list>^[\t ]*(?:[-+*]|\d+[.)]) )/gm
-  let cursor = 0
-  for (const match of text.matchAll(pattern)) {
+// Delimiters need content between them: an empty pair such as `**` or `****` stays visible
+// instead of hiding as zero-width formatting that would still be sent.
+const inlinePattern = /(?<code>(?<!`)`[^`\n]+`(?!`))|(?<boldItalic>\*\*\*[^\n]+?\*\*\*|___[^\n]+?___)|(?<bold>\*\*[^\n]+?\*\*|(?<!\w)__[^\n]+?__(?!\w))|(?<italic>\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w))|(?<strike>~~[^\n]+?~~)|(?<highlight>==[^\n]+?==)|(?<link>\[[^\]\n]+\]\([^\s)]+\))|(?<heading>^#{1,6} .+$)|(?<quote>^> .+$)|(?<list>^[\t ]*(?:[-+*]|\d+[.)]) )/gm
+
+function* inlineTokens(text: string, lineStart: boolean) {
+  for (const match of text.matchAll(inlinePattern)) {
     const start = match.index!
-    const { code, boldItalic, bold, italic, strike, highlight, link, heading, quote, list } = match.groups!
+    const { heading, quote, list } = match.groups!
     let slashes = 0
     for (let index = start - 1; text[index] === "\\"; index -= 1) slashes += 1
     if (slashes % 2 || (!lineStart && start === 0 && (heading || quote || list))) continue
+    yield match
+  }
+}
+
+export type HiddenDelimiters = { start: number; end: number; open: number; close: number }
+
+/** Spans whose opening and closing delimiters render hidden, including nested ones. */
+export function hiddenDelimiters(text: string, lineStart = true, offset = 0): HiddenDelimiters[] {
+  const spans: HiddenDelimiters[] = []
+  for (const match of inlineTokens(text, lineStart)) {
+    const token = match[0]
+    const start = offset + match.index!
+    const { code, boldItalic, bold, strike, highlight, link, heading, quote, list } = match.groups!
+    if (list) continue
+    if (heading || quote) {
+      const prefix = token.indexOf(" ") + 1
+      spans.push(...hiddenDelimiters(token.slice(prefix), false, start + prefix))
+      continue
+    }
+    const open = link ? 1 : boldItalic ? 3 : bold || strike || highlight ? 2 : 1
+    const close = link ? token.length - token.indexOf("](") : open
+    spans.push({ start, end: start + token.length, open, close })
+    if (!code) spans.push(...hiddenDelimiters(token.slice(open, -close), false, start + open))
+  }
+  return spans
+}
+
+/**
+ * Backspace from just after a hidden delimiter would delete an invisible marker character and
+ * expose the rest as stray asterisks. Delete the visible character instead, and drop the whole
+ * span once its content is gone.
+ */
+export function backspaceOverDelimiters(text: string, caret: number): { start: number; end: number; caret: number } | undefined {
+  const spans = hiddenDelimiters(text)
+  const closing = spans.find(span => span.end === caret)
+  if (closing) {
+    const contentEnd = closing.end - closing.close
+    if (contentEnd - (closing.start + closing.open) <= 1) return { start: closing.start, end: closing.end, caret: closing.start }
+    return { start: contentEnd - 1, end: contentEnd, caret: caret - 1 }
+  }
+  const opening = spans.find(span => span.start + span.open === caret)
+  if (!opening) return
+  if (opening.start === 0 || text[opening.start - 1] === "\n") return { start: caret, end: caret, caret }
+  return { start: opening.start - 1, end: opening.start, caret: caret - 1 }
+}
+
+function inlineMarkdown(text: string, lineStart: boolean): DocumentFragment {
+  const fragment = document.createDocumentFragment()
+  let cursor = 0
+  for (const match of inlineTokens(text, lineStart)) {
+    const start = match.index!
+    const { code, boldItalic, bold, italic, strike, highlight, link, heading, quote, list } = match.groups!
     fragment.append(document.createTextNode(text.slice(cursor, start)))
     const span = document.createElement("span")
     const token = match[0]
