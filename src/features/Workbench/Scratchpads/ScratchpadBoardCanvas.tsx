@@ -5,12 +5,12 @@ import {
   type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from "react"
 import {
-  Background, ConnectionMode, Controls, Handle, MarkerType, NodeResizeControl, NodeResizer, Panel, ResizeControlVariant, Position, ReactFlow, ReactFlowProvider,
+  Background, ConnectionMode, Handle, MarkerType, NodeResizeControl, NodeResizer, Panel, ResizeControlVariant, Position, ReactFlow, ReactFlowProvider,
   SelectionMode, useReactFlow, ViewportPortal,
   type Connection, type Edge, type EdgeChangeset, type Node, type NodeChangeset, type NodeProps, type Viewport,
 } from "@xyflow/react"
 import {
-  ArrowLeft01Icon, Cursor01Icon, Delete02Icon, Eraser01Icon, FrameIcon, Hold01Icon, Image01Icon, Note01Icon, Pen01Icon, Redo02Icon,
+  ArrowLeft01Icon, Cursor01Icon, Delete02Icon, Eraser01Icon, FrameIcon, Hold01Icon, Image01Icon, MinusSignIcon, Note01Icon, Pen01Icon, PlusSignIcon, Redo02Icon,
   SourceCodeIcon, SquareIcon, StickyNote01Icon, Undo02Icon, ZoomInAreaIcon,
 } from "@hugeicons/core-free-icons"
 import { Markdown } from "@tanstack/markdown/react"
@@ -669,6 +669,13 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
       else undo()
       return
     }
+    // Keep select-all on the board instead of selecting the whole window's text.
+    if (mod && event.key.toLowerCase() === "a") {
+      event.preventDefault()
+      flow.setNodes(current => current.map(node => node.selected ? node : { ...node, selected: true }))
+      flow.setEdges(current => current.map(edge => edge.selected ? edge : { ...edge, selected: true }))
+      return
+    }
     if (mod && event.key.toLowerCase() === "y") {
       event.preventDefault()
       redo()
@@ -697,7 +704,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
       event.preventDefault()
       setTool(match.tool)
     }
-  }, [redo, startEditing, undo])
+  }, [flow, redo, startEditing, undo])
 
   const handleDrop = useCallback((event: ReactDragEvent) => {
     const files = Array.from(event.dataTransfer.files)
@@ -890,7 +897,11 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           proOptions={{ hideAttribution: true }}
         >
           <Background gap={16} size={1} />
-          <Controls showInteractive={false} position="bottom-left" />
+          <Panel position="bottom-left" className="mb-2! ml-2! flex flex-col items-center gap-0.5 rounded-xl border border-border/30 bg-card p-1 shadow-xs" role="toolbar" aria-label="Zoom" aria-orientation="vertical">
+            <IconButton size="icon-sm" label="Zoom in" title="Zoom in" onClick={() => void flow.zoomIn({ duration: 150 })}><Icon icon={PlusSignIcon} size={17} /></IconButton>
+            <IconButton size="icon-sm" label="Zoom out" title="Zoom out" onClick={() => void flow.zoomOut({ duration: 150 })}><Icon icon={MinusSignIcon} size={17} /></IconButton>
+            <IconButton size="icon-sm" label="Fit board" title="Fit board" onClick={() => void flow.fitView({ padding: 0.2, maxZoom: 1, duration: 150 })}><Icon icon={ZoomInAreaIcon} size={17} /></IconButton>
+          </Panel>
           <Panel position="center-left" className="ml-2! flex max-h-[calc(100%-1rem)] flex-col flex-wrap items-center gap-0.5 rounded-xl border border-border/30 bg-card p-1 shadow-xs" role="toolbar" aria-label="Board tools" aria-orientation="vertical">
             {onBack && <IconButton size="icon-sm" label="Back to notes" title="Back to notes" onClick={onBack}><Icon icon={ArrowLeft01Icon} size={17} /></IconButton>}
             {tools.map(entry => <IconButton key={entry.tool} size="icon-sm" variant={tool === entry.tool ? "secondary" : "ghost"}
@@ -903,7 +914,6 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
             <span className="my-0.5 h-px w-5 bg-border/60" aria-hidden="true" />
             <IconButton size="icon-sm" label="Undo" title="Undo (⌘Z)" disabled={!history.past.length} onClick={undo}><Icon icon={Undo02Icon} size={17} /></IconButton>
             <IconButton size="icon-sm" label="Redo" title="Redo (⇧⌘Z)" disabled={!history.future.length} onClick={redo}><Icon icon={Redo02Icon} size={17} /></IconButton>
-            <IconButton size="icon-sm" label="Fit board" title="Fit board" onClick={() => void flow.fitView({ padding: 0.2, maxZoom: 1 })}><Icon icon={ZoomInAreaIcon} size={17} /></IconButton>
             <IconButton size="icon-sm" variant={showMermaid ? "secondary" : "ghost"} aria-pressed={showMermaid} label="Show what agents read" title="Show what agents read"
               onClick={() => setShowMermaid(open => !open)}><Icon icon={SourceCodeIcon} size={17} /></IconButton>
           </Panel>
