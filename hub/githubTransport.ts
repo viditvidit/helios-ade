@@ -2,6 +2,7 @@ import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { promisify } from "node:util"
 import { gitHubRepository } from "../src/shared/github.ts"
+import { findCommand } from "./detection.ts"
 import { git } from "./gitWorktree.ts"
 
 const run = promisify(execFile)
@@ -29,7 +30,9 @@ export async function githubRemotes(directory: string) {
 export async function githubConnection(refresh = false) {
   let token: string
   try {
-    token = (await run("gh", ["auth", "token", "--hostname", "github.com"], {
+    const gh = await findCommand("gh")
+    if (!gh) throw Object.assign(new Error("gh not found"), { code: "ENOENT" })
+    token = (await run(gh, ["auth", "token", "--hostname", "github.com"], {
       env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: 5_000, maxBuffer: 8_192,
     })).stdout.trim()
   } catch (error) {
