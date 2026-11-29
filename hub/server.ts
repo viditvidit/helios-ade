@@ -37,6 +37,8 @@ import { projectWritesAllowed } from "./workspaceApproval.ts"
 import { AppConnections } from "./appConnections.ts"
 import { AppActions } from "./appActions.ts"
 import { PluginSkills } from "./pluginSkills.ts"
+import { ScratchpadsStore } from "./scratchpads.ts"
+import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
 if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--data-dir requires a path")
@@ -67,6 +69,8 @@ const apps = process.env.HELIOS_DEVICE === "1" ? undefined : new AppConnections(
 const appConnections = () => { if (!apps) throw new Error("App connections are managed on the Helios hub"); return apps }
 const skills = process.env.HELIOS_DEVICE === "1" ? undefined : new PluginSkills(store, directory)
 const pluginSkills = () => { if (!skills) throw new Error("Plugins are managed on the Helios hub"); return skills }
+const scratchpads = process.env.HELIOS_DEVICE === "1" ? undefined : new ScratchpadsStore(store)
+const scratchpadStore = () => { if (!scratchpads) throw new Error("Scratchpads are managed on the Helios hub"); return scratchpads }
 const runProject = (run: StoredRun) => String(store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")
 const projectId = (value: unknown) => {
   const id = store.registeredProjectId(value)
@@ -78,6 +82,13 @@ if (skills) {
   runtime.pluginContext = run => {
     const project = runProject(run), prompt = (run.resumeInput ?? run.request).prompt
     return [skills.context(project, prompt, !run.nativeThreadId), apps?.mentionContext(project, prompt)].filter(Boolean).join("\n")
+  }
+}
+if (scratchpads) {
+  runtime.scratchpadContext = (project, prompt, imagesAllowed) => scratchpads.mentionContext(project, prompt, imagesAllowed)
+  runtime.context.readScratchpad = (project, id) => {
+    const pad = scratchpads.get(project, id)
+    return pad ? { id: pad.id, title: pad.title, revision: pad.revision, updatedAt: pad.updatedAt, document: scratchpadAgentDocument(pad) } : undefined
   }
 }
 const chatWorktrees = new ChatWorktrees(store, runtime, directory)
@@ -230,6 +241,8 @@ const server = createServer(async (request, response) => {
       result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id), defaults: appConnections().projectDefaults(id) }
     }
     else if (request.method === "GET" && url.pathname === "/apps/mentions") result = appConnections().mentionable(projectId(url.searchParams.get("projectId")))
+    else if (request.method === "GET" && url.pathname === "/scratchpads") result = scratchpadStore().list(projectId(url.searchParams.get("projectId")))
+    else if (request.method === "GET" && url.pathname === "/scratchpads/mentions") result = scratchpadStore().mentionable(projectId(url.searchParams.get("projectId")))
     else if (request.method === "GET" && url.pathname === "/plugins/sources") result = pluginSkills().sources()
     else if (request.method === "GET" && url.pathname === "/usage/limits") result = url.searchParams.get("accounts") === "1"
       ? runtime.usageAccounts() : await runtime.usage(true, url.searchParams.get("accountId") ?? undefined)
@@ -257,7 +270,7 @@ const server = createServer(async (request, response) => {
     } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -432,6 +445,12 @@ const server = createServer(async (request, response) => {
           case "/plugins/sources":
             result = input.action === "add" ? await pluginSkills().add(input.url) : input.action === "refresh" ? await pluginSkills().refresh(input.id)
               : input.action === "remove" ? pluginSkills().remove(input.id) : (() => { throw new Error("Unknown plugin source action") })()
+            break
+          case "/scratchpads":
+            result = scratchpadStore().save(input)
+            break
+          case "/scratchpads/delete":
+            result = scratchpadStore().delete(projectId(input.projectId), input.id)
             break
         }
       }

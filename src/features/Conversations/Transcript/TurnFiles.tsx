@@ -1,5 +1,6 @@
 import { useMemo } from "react"
 import { Button } from "@/components/ui/button"
+import { ScrollEdges } from "@/components/ScrollEdges"
 import { DiffCounts, TurnDiffTotals, FileTypeIcon, fileName } from "@/features/Workbench"
 import type { TurnReview } from "@/features/Sessions"
 import type { SavedTurn } from "@/shared/hub"
@@ -21,6 +22,7 @@ export function TurnFiles({ turn, reviewChanges }: { turn: SavedTurn; reviewChan
       <span>{files.length} {files.length === 1 ? "File" : "Files"} Changed</span>
       {reviewChanges && <Button size="xs" variant="ghost" onClick={() => open(files[0].path)}>Review</Button>}
     </div>
+    <ScrollEdges label="Changed files" transcriptFade edgeClassName="bg-(--settings-surface)" viewportClassName="max-h-44">
     <ul>{files.map(file => <li key={file.path}>
       <button type="button" disabled={!reviewChanges} title={file.path} aria-label={`Review diff for ${file.path}`} onClick={() => open(file.path)}
         className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-muted focus-visible:outline-ring">
@@ -29,5 +31,6 @@ export function TurnFiles({ turn, reviewChanges }: { turn: SavedTurn; reviewChan
         <DiffCounts additions={file.additions} deletions={file.deletions} compact />
       </button>
     </li>)}</ul>
+    </ScrollEdges>
   </section>
 }
