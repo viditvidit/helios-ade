@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useRef, useState } from "react"
 import {
-  AtIcon, Cancel01Icon, DashboardSquare01Icon, Delete02Icon, Edit03Icon, Image01Icon,
+  Cancel01Icon, DashboardSquare01Icon, Delete02Icon, Edit03Icon,
 } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -54,7 +54,6 @@ export function ScratchpadPane({
   onDiscardDraft,
   onRetrySave,
   onDelete,
-  onMentionInChat,
   onSnapshots,
 }: {
   pad?: Scratchpad
@@ -66,7 +65,6 @@ export function ScratchpadPane({
   onDiscardDraft?: () => void
   onRetrySave?: () => Promise<void>
   onDelete?: () => Promise<void>
-  onMentionInChat?: (id: string) => void
   onSnapshots?: (board: ScratchpadBoard, snapshots: BoardSnapshot[]) => void
 }) {
   const entry = pad ?? draft
@@ -81,7 +79,6 @@ export function ScratchpadPane({
   const [imageError, setImageError] = useState("")
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
-  const imagePicker = useRef<HTMLInputElement>(null)
   // The board canvas calls back after async uploads; read the newest pad and handler, not a render's copy.
   const latest = useRef({ entry, onChange })
   latest.current = { entry, onChange }
@@ -227,58 +224,44 @@ export function ScratchpadPane({
       void addNotesImages(files)
     }}
   >
-    <input ref={imagePicker} type="file" hidden multiple accept=".png,.jpg,.jpeg,.gif,.webp" aria-label="Add scratchpad image"
-      onChange={event => {
-        void addNotesImages(Array.from(event.currentTarget.files ?? []))
-        event.currentTarget.value = ""
-      }} />
 
     {dragging && <div className="pointer-events-none absolute inset-2 z-20 grid place-items-center rounded-xl border border-dashed border-border bg-card/80 text-sm text-muted-foreground">
       {view === "board" ? "Drop images onto the board" : "Drop images to attach to notes"}
     </div>}
 
-    <header className="flex flex-wrap items-center gap-1.5 border-b border-border/30 px-3 py-2">
+    <header className="flex flex-wrap items-center gap-2 border-b border-border/30 px-2.5 py-1.5">
+      <div className="inline-flex shrink-0 rounded-full bg-muted p-0.5" role="tablist" aria-label="Scratchpad view">
+        {views.map(item => <Button key={item.id} type="button" role="tab" aria-selected={view === item.id} size="xs"
+          variant="ghost" className={`rounded-full ${view === item.id ? "bg-background text-foreground shadow-xs hover:bg-background" : "text-muted-foreground"}`}
+          onClick={() => setView(item.id)}>
+          <Icon icon={item.icon} />{item.label}
+        </Button>)}
+      </div>
       <Input
         aria-label="Scratchpad title"
         placeholder="Untitled scratchpad"
         value={entry.title}
         onChange={event => onChange({ title: event.currentTarget.value })}
-        className="h-7 min-w-[120px] flex-1 border-0 bg-transparent px-1 font-medium shadow-none focus-visible:bg-muted/50 focus-visible:ring-0"
+        className="h-7 min-w-[100px] flex-1 border-0 bg-transparent px-1.5 font-medium shadow-none focus-visible:bg-muted/50 focus-visible:ring-0"
       />
       {isDraft ? <>
-        <Button type="button" size="xs" variant="ghost" onClick={() => nonEmpty ? setConfirmDiscard(true) : onDiscardDraft?.()}>
+        <Button type="button" size="xs" variant="ghost" className="rounded-full" onClick={() => nonEmpty ? setConfirmDiscard(true) : onDiscardDraft?.()}>
           Discard
         </Button>
-        <Button type="button" size="xs" disabled={savingDraft || !runner?.saveScratchpad} onClick={() => void handleSaveDraft()}>
+        <Button type="button" size="xs" className="rounded-full" disabled={savingDraft || !runner?.saveScratchpad} onClick={() => void handleSaveDraft()}>
           {savingDraft ? "Saving…" : "Save"}
         </Button>
       </> : <>
         {saveState?.status === "saving" && <span className="text-[length:11px] text-muted-foreground" role="status">Saving…</span>}
         {saveState?.status === "saved" && <span className="text-[length:11px] text-muted-foreground" role="status">Saved</span>}
-        {saveState?.status === "error" && <Button type="button" size="xs" variant="ghost" className="text-destructive"
+        {saveState?.status === "error" && <Button type="button" size="xs" variant="ghost" className="rounded-full text-destructive"
           title={saveState.error} onClick={() => void onRetrySave?.()}>Retry save</Button>}
-        {pad && onMentionInChat && <Button type="button" size="xs" variant="outline" title="Mention this scratchpad in the active chat"
-          onClick={() => onMentionInChat(pad.id)}><Icon icon={AtIcon} />Mention</Button>}
-        <IconButton size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-destructive" label="Delete scratchpad" title="Delete scratchpad"
+        <IconButton size="icon-xs" variant="ghost" className="rounded-full text-muted-foreground hover:text-destructive" label="Delete scratchpad" title="Delete scratchpad"
           onClick={() => setConfirmDelete(true)}><Icon icon={Delete02Icon} size={14} /></IconButton>
       </>}
     </header>
 
     {actionError && <p role="alert" className="border-b border-border/30 px-3 py-1.5 text-xs text-destructive">{actionError}</p>}
-
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-border/30 bg-(--settings-surface) px-2.5 py-1.5">
-      <div className="inline-flex rounded-md bg-muted p-0.5" role="tablist" aria-label="Scratchpad view">
-        {views.map(entry => <Button key={entry.id} type="button" role="tab" aria-selected={view === entry.id} size="xs"
-          variant={view === entry.id ? "secondary" : "ghost"} className={view === entry.id ? "bg-background shadow-xs" : ""}
-          onClick={() => setView(entry.id)}>
-          <Icon icon={entry.icon} />{entry.label}
-        </Button>)}
-      </div>
-      <span className="ms-auto" />
-      {view === "notes" && <Button type="button" size="xs" variant="ghost" disabled={!runner?.uploadAttachment || uploadingImage} onClick={() => imagePicker.current?.click()}>
-        <Icon icon={Image01Icon} />{uploadingImage ? "Adding…" : "Add image"}
-      </Button>}
-    </div>
 
     {imageError && view !== "board" && <p role="alert" className="border-b border-border/30 px-3 py-1.5 text-xs text-destructive">{imageError}</p>}
 
@@ -301,11 +284,11 @@ export function ScratchpadPane({
     {view === "notes" && <div className="flex min-h-0 flex-1 flex-col overflow-auto">
       <MarkdownEditor
         aria-label="Scratchpad markdown"
-        placeholder="Write real-time Markdown notes… Paste or drop images to attach them."
+        placeholder="Write notes in Markdown… Paste or drop images to attach them."
         value={entry.markdown}
         change={markdown => onChange({ markdown })}
         onPasteFiles={files => { void addNotesImages(files, true) }}
-        className="block min-h-[220px] flex-1 overflow-y-auto px-4 py-3 text-[length:14px] leading-relaxed whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-[color-mix(in_srgb,var(--muted-foreground)_82%,var(--card))] data-empty:before:content-[attr(data-placeholder)]"
+        className="block min-h-[220px] flex-1 overflow-y-auto px-4 py-3 text-[length:14px] leading-relaxed [&_[data-heading='1']]:text-[1.75em] [&_[data-heading='1']]:leading-[1.3] [&_[data-heading='2']]:text-[1.4em] [&_[data-heading='2']]:leading-[1.35] [&_[data-heading='3']]:text-[1.2em] [&_[data-heading]]:font-semibold whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-[color-mix(in_srgb,var(--muted-foreground)_82%,var(--card))] data-empty:before:content-[attr(data-placeholder)]"
       />
       {notesImages.length > 0 && <section aria-label="Attached images" className="space-y-2 border-t border-border/30 bg-(--settings-surface) p-3">
         <h3 className="text-xs font-medium text-muted-foreground">Attached images ({notesImages.length})</h3>
