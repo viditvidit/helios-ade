@@ -28,6 +28,7 @@ import { ChatWorktrees } from "./chatWorktrees.ts"
 import { requestGitHub as runGitHub } from "./github.ts"
 import type { GitHubRequest } from "../src/shared/github.ts"
 import { modelRunsOn } from "../src/shared/devices.ts"
+import { adoptLoginPath } from "./detection.ts"
 import { Runtime } from "./runtime.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
 import { ProjectAccess } from "./projectAccess.ts"
@@ -45,6 +46,7 @@ if (directoryFlag >= 0 && !process.argv[directoryFlag + 1]) throw new Error("--d
 const directory = resolve(directoryFlag >= 0 ? process.argv[directoryFlag + 1] : `${homedir()}/.helios/hub`)
 const token = process.env.HELIOS_HUB_TOKEN
 if (!token || token.length < 32) throw new Error("Set HELIOS_HUB_TOKEN to a random value of at least 32 characters")
+if (process.env.HELIOS_DESKTOP_MANAGED === "1") await adoptLoginPath()
 const port = Number(process.env.HELIOS_HUB_PORT ?? 1421)
 if (!Number.isInteger(port) || port < (process.env.HELIOS_DEVICE === "1" ? 0 : 1) || port > 65535) throw new Error("Invalid hub port")
 const hash = (value: string) => createHash("sha256").update(value).digest()

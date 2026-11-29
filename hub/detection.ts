@@ -1,8 +1,8 @@
-import { accessSync, constants, globSync, realpathSync, statSync } from "node:fs"
+import { accessSync, constants, globSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { homedir } from "node:os"
-import { delimiter, isAbsolute, join, resolve } from "node:path"
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import { Codex } from "./codex.ts"
 
 export async function codexBinary() {
@@ -55,14 +55,49 @@ async function executableDirectories() {
   ].filter(isAbsolute)
 }
 
-/** The user's installed Claude Code CLI, used to read its login without the adapter. */
+/**
+ * A hub launched from Finder starts with a minimal PATH, so CLIs that run through `env node` or call other installed tools
+ * fail. Adds the login shell's and the usual install folders to this process's PATH, after the folders it already has.
+ */
+export async function adoptLoginPath() {
+  process.env.PATH = [...new Set(await executableDirectories())].join(delimiter)
+}
+
+/** An installed command on PATH, the usual install folders, or the login shell's PATH, for a hub launched from Finder. */
+export async function findCommand(name: string) {
+  return (await executableDirectories()).map(directory => join(directory, name)).find(candidate => {
+    try { accessSync(candidate, constants.X_OK); return statSync(candidate).isFile() } catch { return false }
+  })
+}
+
+/** The version of a Claude Code install, read from its package or its versioned file name; undefined when neither shows it. */
+function claudeVersion(path: string) {
+  try {
+    const real = realpathSync(path)
+    for (let directory = dirname(real), depth = 0; depth < 4; directory = dirname(directory), depth++) {
+      try {
+        const info = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"))
+        if (info.name === "@anthropic-ai/claude-code" && typeof info.version === "string") return info.version
+      } catch { /* keep looking upward */ }
+    }
+    return /\d+\.\d+\.\d+/.exec(basename(real))?.[0]
+  } catch { return undefined }
+}
+
+/**
+ * The user's newest installed Claude Code CLI, used to read its login without the adapter. Several installs can coexist,
+ * and releases before 2.0 have no `auth status`, so an older one earlier on PATH must not win.
+ */
 export async function claudeCli() {
   const home = homedir()
   const candidates = [...(await executableDirectories()).map(directory => join(directory, "claude")), join(home, ".claude/local/claude")]
   try { candidates.push(...globSync(join(home, ".nvm/versions/node/*/bin/claude")).sort().reverse()) } catch { /* no nvm installation */ }
-  return candidates.find(candidate => {
+  const installed = [...new Set(candidates)].filter(candidate => {
     try { accessSync(candidate, constants.X_OK); return statSync(candidate).isFile() } catch { return false }
-  })
+  }).map(path => ({ path, version: claudeVersion(path) })).filter(({ version }) => !version || Number.parseInt(version, 10) >= 2)
+  const rank = (version?: string) => version ? version.split(".").reduce((total, part) => total * 1000 + (Number.parseInt(part, 10) || 0), 0) : Infinity
+  // An install whose version isn't visible, such as the self-updating native one, keeps its place ahead of known versions.
+  return installed.sort((a, b) => rank(b.version) - rank(a.version))[0]?.path
 }
 
 export function codexHome() {

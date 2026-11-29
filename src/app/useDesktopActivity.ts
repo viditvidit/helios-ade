@@ -1,10 +1,12 @@
 import { isTauri } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
-import { isPermissionGranted, sendNotification } from "@tauri-apps/plugin-notification"
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification"
 import { useEffect, useRef } from "react"
 import { projectKey, unreadReplyAt, type Project } from "@/features/Sessions"
 import type { ApprovalActivity } from "@/features/Hub"
 import type { Preferences } from "@/shared/PreferencesProvider"
+
+const notificationAsked = "helios:notification-permission-asked"
 
 export function pendingChatInput(projects: Project[], approvals: ReadonlyMap<string, ApprovalActivity>, archived: readonly string[]) {
   const owners = new Map(projects.flatMap(project => project.sessions.map(chat => [chat.id, { chat, project }] as const)))
@@ -19,6 +21,12 @@ export function pendingChatInput(projects: Project[], approvals: ReadonlyMap<str
 export function useDesktopActivity(projects: Project[], pending: ReturnType<typeof pendingChatInput>, preferences: Preferences, working: ReadonlySet<string>, connecting: boolean, mac: boolean) {
   const seen = useRef<{ requests: Set<string>; replies: Map<string, number> }>(undefined)
   const count = pending.length
+  // Ask macOS once, on first launch, so the system prompt appears before a notification is wanted.
+  useEffect(() => {
+    if (!isTauri() || !mac) return
+    try { if (localStorage.getItem(notificationAsked)) return; localStorage.setItem(notificationAsked, "1") } catch { return }
+    void isPermissionGranted().then(granted => { if (!granted) return requestPermission() }).catch(console.error)
+  }, [mac])
   useEffect(() => {
     if (isTauri() && mac) void getCurrentWindow().setBadgeCount(count || undefined).catch(console.error)
   }, [count, mac])
