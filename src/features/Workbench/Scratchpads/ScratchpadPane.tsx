@@ -216,8 +216,9 @@ export function ScratchpadPane({
     onDrop={event => {
       dragDepth.current = 0
       setDragging(false)
-      // The board places dropped images where they land.
-      if (event.defaultPrevented) return
+      // The board places dropped images where they land. In Notes, the editor prevents the
+      // browser's own insertion, so defaultPrevented does not mean the files were handled.
+      if (view === "board") return
       const files = Array.from(event.dataTransfer.files)
       if (!files.length) return
       event.preventDefault()
