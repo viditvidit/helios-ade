@@ -747,6 +747,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     setWorkbenchVisible(true)
   }
 
+  /** Like a new main chat, a side chat is kept only once something has been sent or typed in it. */
+  function discardEmptySideChat(id: string) {
+    const chat = relatedChats.find(item => item.id === id)
+    if (!chat || !chatProject || chat.turns.length || chat.draft.trim() || chat.draftAttachments?.length || chat.queued || chat.participantId || chat.importInfo
+      || running.has(id) || runner?.delegations?.views().some(task => task.child.id === id)) return
+    removeChat(projectKey(chatProject), id)
+  }
+
   function findReferencedThread(nativeId: string) {
     const matches = (chat: Session) => chatVisible(chat, showAgentNativeThreads) && chat.importInfo?.nativeId === nativeId &&
       (!session?.importInfo || (chat.importInfo.sourceHost === session.importInfo.sourceHost && chat.importInfo.sourceHome === session.importInfo.sourceHome))
@@ -1183,6 +1191,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       reviewChat={reviewChat} reviewTrees={reviewChat ? paneTrees : undefined}
                       sideChats={relatedChats} sideChatAction={(id, action, trigger) => chatAction(id, action, trigger, chatProject)} isChatWorking={isChatWorking}
                       createSideChat={draft || sideChatParent(project, session) ? undefined : createSideChat}
+                      onCloseSideChat={discardEmptySideChat}
                       scratchpads={scratchpads}
                       onDeleteScratchpad={async id => {
                         await scratchpads.deletePad(projectId, id)
