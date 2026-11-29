@@ -1,11 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { settingsSections, type SettingsSection } from "@/features/Settings"
-import { Analytics01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, CheckmarkCircle02Icon, ArrowLeft01Icon, ArrowRight01Icon, ComputerIcon, Download04Icon, Folder01Icon, GlobalIcon, Link01Icon, Moon02Icon, PaintBoardIcon, Search01Icon, Settings01Icon, Sun01Icon, SunriseIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Analytics01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, CheckmarkCircle02Icon, ArrowLeft01Icon, ArrowRight01Icon, ComputerIcon, Download04Icon, Folder01Icon, GlobalIcon, Link01Icon, PaintBoardIcon, Search01Icon, Settings01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Command as CommandPrimitive, defaultFilter } from "cmdk"
 import { Icon } from "@/components/ui/icon"
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandList } from "@/components/ui/command"
-import { usePreferences } from "@/shared/PreferencesProvider"
-import { colorThemes } from "@/shared/colorThemes"
 import { projectName, recentSessions, sessionStatus } from "../workspaceState"
 import type { Project, Session } from "../workspaceState"
 
@@ -62,7 +60,6 @@ export function SessionStatus({ session, running, dotOnly = false }: { session: 
 
 const settingsIcons = { general: Settings01Icon, appearance: PaintBoardIcon, agent: ArtificialIntelligence04Icon, devices: ComputerIcon,
   connections: Link01Icon, imports: Download04Icon, browser: GlobalIcon, project: Folder01Icon, usage: Analytics01Icon, updates: Download04Icon }
-const themeIcons = { light: Sun01Icon, dark: Moon02Icon, system: ComputerIcon, auto: SunriseIcon }
 
 // cmdk ranks groups by their best match, so reserve the upper half for commands.
 function spotlightFilter(value: string, search: string, keywords?: string[]) {
@@ -102,7 +99,6 @@ export function SessionSearch({ project, actions = [], open, onOpenChange, selec
   restoreFocus: () => void
   openSettings: (section: SettingsSection) => void
 }) {
-  const { update } = usePreferences()
   const [query, setQuery] = useState("")
   const [failure, setFailure] = useState<string>()
   const [launching, setLaunching] = useState(false)
@@ -151,12 +147,6 @@ export function SessionSearch({ project, actions = [], open, onOpenChange, selec
         <span className="min-w-0 flex-1 wrap-anywhere">{section.id === "general" ? "Open Settings" : "Open " + section.title}</span>
         <span className="max-w-[30%] text-end text-[length:12px] wrap-anywhere text-muted-foreground">{section.id === "general" ? "General" : "Settings"}</span>
       </CommandPrimitive.Item>)}
-    {query.trim() && (["light", "dark", "system", "auto"] as const).map(theme =>
-      <CommandPrimitive.Item key={theme} value={`command:Switch to ${theme} mode`} keywords={["theme", "appearance"]} className={spotlightResultClass}
-        onSelect={() => { update({ theme }); close() }}><span className={actionIconClass}><Icon icon={themeIcons[theme]} /></span>Switch to {theme} mode</CommandPrimitive.Item>)}
-    {query.trim() && colorThemes.map(theme =>
-      <CommandPrimitive.Item key={theme.id} value={`command:Use ${theme.name} theme`} keywords={["theme", "appearance", "color", theme.description]} className={spotlightResultClass}
-        onSelect={() => { update({ colorTheme: theme.id }); close() }}><span className={actionIconClass}><Icon icon={PaintBoardIcon} /></span>Use {theme.name} theme</CommandPrimitive.Item>)}
   </CommandGroup>
   const chats = <CommandGroup heading="Chats" className="p-0 **:[[cmdk-group-heading]]:px-3 **:[[cmdk-group-heading]]:pt-1 **:[[cmdk-group-heading]]:pb-2 **:[[cmdk-group-heading]]:font-normal">
     {recentSessions(project?.sessions ?? []).map((session) => <CommandPrimitive.Item key={session.id}

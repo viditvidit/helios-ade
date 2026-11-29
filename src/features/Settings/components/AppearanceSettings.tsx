@@ -8,7 +8,7 @@ import { colorThemes, type ColorTheme } from "@/shared/colorThemes"
 import { usePreferences, type Preferences } from "@/shared/PreferencesProvider"
 import { SettingRow } from "./SettingRow"
 
-const modes = [
+export const modes = [
   { value: "system", label: "System", icon: ComputerIcon },
   { value: "light", label: "Light", icon: Sun01Icon },
   { value: "dark", label: "Dark", icon: Moon02Icon },
