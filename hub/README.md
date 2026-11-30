@@ -21,6 +21,8 @@ npm run hub
 
 The desktop connects only to the hub it starts, and shows a **Retry** screen if that hub does not start. The default listener of a standalone hub is `127.0.0.1:1421`. Use `npm run hub -- --data-dir /absolute/path` to select a data directory.
 
+Runtime updates use authenticated WebSockets from the desktop to the hub and from the hub to active devices through SSH. Each reconnect reads a fresh runtime snapshot; commands are not replayed. A heartbeat detects a lost connection, and device identity is checked before accepting its updates. Update connected device runtimes in Settings → Updates to use this transport.
+
 ## Storage
 
 Editing or retrying a sent message records a replacement turn under the same managed chat ID. A retry can reuse the original attachments, including a message sent with attachments alone. The visible transcript and shared context keep the prefix before the replaced message. The hub opens a fresh native session for that revision and retains earlier run receipts for recovery.

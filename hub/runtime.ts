@@ -90,6 +90,15 @@ function providerPrompt(run: StoredRun) {
 }
 
 type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
+/** A Map that reports each change, so a new or cleared approval reaches connected clients. */
+class ObservedMap<K, V> extends Map<K, V> {
+  private changed: () => void
+  constructor(changed: () => void) { super(); this.changed = changed }
+  override set(key: K, value: V) { super.set(key, value); this.changed(); return this }
+  override delete(key: K) { const removed = super.delete(key); if (removed) this.changed(); return removed }
+  override clear() { if (this.size) { super.clear(); this.changed() } }
+}
+
 export class Runtime {
   private turnDiffs = new WeakMap<StoredRun, { turnId: string; diff: string }>()
   projectContext: (run: StoredRun) => string = () => ""
@@ -109,6 +118,9 @@ export class Runtime {
   delegationTasks: (threadId: string) => DelegationView[] = () => []
   delegationBarrier: (threadId: string, afterRunId?: string) => "waiting" | "held" | undefined = () => undefined
   processDelegations: () => void = () => {}
+  /** Announces that something clients can see changed. The server pushes it to subscribers. */
+  onChange: () => void = () => {}
+  touch() { this.onChange() }
   recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
   /** Live run records without building the public view; callers must not mutate them. */
   recordedRuns(): StoredRun[] { return [...this.runs.values()] }
@@ -155,7 +167,7 @@ export class Runtime {
   private stoppingAcp = new Set<string>()
   private cursorUsageAuth: CursorUsageAuth
   readonly agentSetup: AgentSetup
-  private approvals = new Map<string, PendingApproval>()
+  private approvals = new ObservedMap<string, PendingApproval>(() => this.touch())
   private runs = new Map<string, StoredRun>()
   catalogModels: Catalog["models"] = []
   private directory: string
@@ -178,6 +190,7 @@ export class Runtime {
     this.cursorUsageAuth = new CursorUsageAuth(store.hubId)
     this.agentSetup = new AgentSetup(store, directory)
     this.followUps = new QueuedRuns(store, threadId => responseTurnRoots(this.recordedTurns(threadId), this.delegationTasks(threadId)))
+    this.followUps.onChange = () => this.touch()
     this.store = store; this.directory = directory; this.devices = devices; this.executionHosts = hosts
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
@@ -292,6 +305,7 @@ export class Runtime {
       if (!this.recovering && !activeRun(run.state)) this.context.record(run.threadId, run.turn, run.participantId)
       this.store.db.exec("COMMIT")
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
+    this.touch()
   }
   previewProcesses() {
     const recent = Date.now() - 15_000

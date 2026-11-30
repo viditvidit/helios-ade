@@ -229,7 +229,10 @@ export class HubClient implements WorkspaceRunner {
   }
   readonly checkedImportSources = new Set<string>()
   private listeners = new Set<(runs: RunView[]) => void>()
-  private poll?: ReturnType<typeof setInterval>
+  private socket?: WebSocket
+  private reconnect?: ReturnType<typeof setTimeout>
+  private socketDelay = 500
+  private socketUpdates = 0
   private polling = false
   private runtimeCursor = 0
   private queueRemovalRevision = 0
@@ -306,7 +309,9 @@ export class HubClient implements WorkspaceRunner {
     this.runsChanged = false
     try {
       const queueRemovalRevision = this.queueRemovalRevision
+      const socketUpdates = this.socketUpdates
       const update = await this.api<RuntimeView>(`/runtime?after=${this.runtimeCursor}${this.runtime.delegationsVersion ? `&delegations=${encodeURIComponent(this.runtime.delegationsVersion)}` : ""}`)
+      if (socketUpdates !== this.socketUpdates) return
       if (queueRemovalRevision !== this.queueRemovalRevision) delete update.queued
       for (const [id, state] of this.approvalResponses) {
         if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
@@ -346,6 +351,44 @@ export class HubClient implements WorkspaceRunner {
     this.notifyNext = false
     for (const listener of this.listeners) listener(this.runtime.runs)
   }
+  private connectRuntime() {
+    if (!this.listeners.size || this.socket) return
+    const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`)
+    this.socket = socket
+    let watchdog: ReturnType<typeof setTimeout>
+    const resetWatchdog = () => { clearTimeout(watchdog); watchdog = setTimeout(() => socket.close(), 65_000) }
+    resetWatchdog()
+    socket.onopen = () => socket.send(JSON.stringify({ type: "auth", token: this.token }))
+    socket.onmessage = event => {
+      resetWatchdog()
+      try {
+        const message = JSON.parse(String(event.data))
+        if (message.type === "hello") {
+          this.socketDelay = 500
+          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", after: 0 }))
+        } else if (message.type === "runtime") {
+          this.socketUpdates++
+          const update = message.view as RuntimeView
+          for (const [id, state] of this.approvalResponses) if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
+          this.runsChanged = false
+          this.applyRuntime(update, true)
+          this.connectionError = ""
+          this.notifyRuntimeListeners()
+        }
+      } catch { socket.close() }
+    }
+    socket.onerror = () => socket.close()
+    socket.onclose = () => {
+      clearTimeout(watchdog)
+      if (this.socket !== socket) return
+      this.socket = undefined
+      if (!this.listeners.size) return
+      this.connectionError = "Connection interrupted. Work may still be running."
+      this.notifyRuntimeListeners()
+      this.reconnect = setTimeout(() => { this.reconnect = undefined; this.connectRuntime() }, this.socketDelay)
+      this.socketDelay = Math.min(30_000, this.socketDelay * 2)
+    }
+  }
   private approvalResponses = new Map<string, "sending" | "sent">()
   approvalResponse(id: string) { return this.approvalResponses.get(id) }
   async answerApproval(input: ApprovalAnswer) {
@@ -363,8 +406,9 @@ export class HubClient implements WorkspaceRunner {
   subscribe = (listener: (runs: RunView[]) => void) => {
     this.listeners.add(listener)
     this.notifyNext = true
-    if (!this.poll) { void this.refreshRuntime(); this.poll = setInterval(() => void this.refreshRuntime(), 1000) }
-    return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearInterval(this.poll); this.poll = undefined } }
+    if (this.socket) listener(this.runtime.runs)
+    else this.connectRuntime()
+    return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearTimeout(this.reconnect); this.reconnect = undefined; this.socket?.close(); this.socket = undefined } }
   }
   queueFollowUp: NonNullable<WorkspaceRunner["queueFollowUp"]> = async (id, runId, prompt, settings) => {
     await this.api("/runs/queue", { id, runId, prompt, settings })
