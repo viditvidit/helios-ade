@@ -12,14 +12,14 @@ Desktop → Hub → Codex app-server
 
 Use Node.js 24 or newer for a standalone hub. Codex CLI **0.160.0** and later are eligible for managed turns. The installed app-server determines which optional features are available. The hub searches the shell path, common Node installation paths, and macOS Codex and ChatGPT app bundles. Set `HELIOS_CODEX_BIN` to choose a specific executable.
 
-The packaged macOS app starts its hub on port 1422 and Tauri development mode uses port 1421; both keep state in `~/.helios/hub`. A runtime-owner lock lets only one hub own that directory, so quit one app before starting the other. Both connect automatically. To run a standalone hub from the repository root:
+The packaged macOS app starts its hub on port 1422 with state in `~/.helios/hub`. Tauri development mode uses port 1421 with its own state in `~/.helios/hub-dev`, so both can run at once. [The first dev start](../scripts/seedDevHub.ts) takes a SQLite backup of the packaged app's database and clones its artifacts, plugins, and logos (copy-on-write on APFS); the two then diverge. `accounts` and `runtimes` in `hub-dev` link to the packaged directory so each sign-in has one set of credentials. Delete `~/.helios/hub-dev` to seed it again. Both connect automatically. To run a standalone hub from the repository root:
 
 ```sh
 export HELIOS_HUB_TOKEN="$(openssl rand -hex 32)"
 npm run hub
 ```
 
-For a standalone hub, paste the token into **Settings → Connections** if the app could not start its own hub. The token stays in the client's memory. The default listener is `127.0.0.1:1421`. Use `npm run hub -- --data-dir /absolute/path` to select a data directory.
+The desktop connects only to the hub it starts, and shows a **Retry** screen if that hub does not start. The default listener of a standalone hub is `127.0.0.1:1421`. Use `npm run hub -- --data-dir /absolute/path` to select a data directory.
 
 ## Storage
 
