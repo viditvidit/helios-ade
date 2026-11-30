@@ -105,6 +105,8 @@ export class HubClient implements WorkspaceRunner {
     if (run && directory) return { computerId: run.runtimeHostId ?? run.hostId ?? "local", directory }
   }
 
+  chatHasRuns = (id: string) => this.runtime.runs.some(run => run.threadId === id)
+
   lastChatRun = (id: string) => {
     const runs = this.runtime.runs
     let index = runs.length - 1
@@ -299,9 +301,12 @@ export class HubClient implements WorkspaceRunner {
   private async refreshRuntime() {
     if (this.polling) return
     this.polling = true
+    const previous = this.runtime
+    const previousError = this.connectionError
+    this.runsChanged = false
     try {
       const queueRemovalRevision = this.queueRemovalRevision
-      const update = await this.api<RuntimeView>(`/runtime?after=${this.runtimeCursor}`)
+      const update = await this.api<RuntimeView>(`/runtime?after=${this.runtimeCursor}${this.runtime.delegationsVersion ? `&delegations=${encodeURIComponent(this.runtime.delegationsVersion)}` : ""}`)
       if (queueRemovalRevision !== this.queueRemovalRevision) delete update.queued
       for (const [id, state] of this.approvalResponses) {
         if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
@@ -309,8 +314,16 @@ export class HubClient implements WorkspaceRunner {
       this.applyRuntime(update, true)
       this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
-    finally { this.polling = false; this.notifyRuntimeListeners() }
+    finally {
+      this.polling = false
+      // Listeners re-render the desktop, so stay quiet unless the poll changed what they read (a new subscriber still gets one initial call).
+      const changed = this.runsChanged || this.connectionError !== previousError || this.notifyNext ||
+        (["approvals", "queued", "delegations", "worktrees"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
+      if (changed) this.notifyRuntimeListeners()
+    }
   }
+  private runsChanged = false
+  private notifyNext = false
   private applyRuntime(update: Pick<RuntimeView, "runs"> & Partial<RuntimeView>, snapshot = false) {
     const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
     const completedAccounts = new Set<string>()
@@ -321,6 +334,7 @@ export class HubClient implements WorkspaceRunner {
       else if (!previous || (run.state !== "starting" && run.state !== "running")) continue
       if (previous && previous.sequence >= run.sequence) continue
       runs.set(run.id, run)
+      this.runsChanged = true
       if (run.state === "completed" && previous?.state !== "completed" && run.turn.providerKind !== "cursor") {
         completedAccounts.add(run.accountId)
       }
@@ -329,6 +343,7 @@ export class HubClient implements WorkspaceRunner {
     if (completedAccounts.size) this.usage.afterResponses(completedAccounts)
   }
   private notifyRuntimeListeners() {
+    this.notifyNext = false
     for (const listener of this.listeners) listener(this.runtime.runs)
   }
   private approvalResponses = new Map<string, "sending" | "sent">()
@@ -347,6 +362,7 @@ export class HubClient implements WorkspaceRunner {
   }
   subscribe = (listener: (runs: RunView[]) => void) => {
     this.listeners.add(listener)
+    this.notifyNext = true
     if (!this.poll) { void this.refreshRuntime(); this.poll = setInterval(() => void this.refreshRuntime(), 1000) }
     return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearInterval(this.poll); this.poll = undefined } }
   }
@@ -476,13 +492,14 @@ export class HubClient implements WorkspaceRunner {
     return result
   }
   private projectData(state: DesktopState): SavedProject[] {
+    const runIds = new Set(this.runtime.runs.map(run => run.id))
     return state.projects.map(p => {
       const hostId = p.hostId ?? "local"
       const identity = p.id ? this.identities.get(p.id) : [...this.identities.values()].find(project => sameProjectFolder(project, { hostId, directory: p.directory }))
       const id = p.id ?? identity?.id ?? crypto.randomUUID()
       const workspaceId = p.workspaceId ?? identity?.workspaceId ?? crypto.randomUUID()
       return { id, workspaceId, hostId, directory: p.directory, registration: p.registration, name: p.name, folders: p.folders, agentDefaults: p.agentDefaults, defaultMode: p.defaultMode, defaultWorktree: p.defaultWorktree, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
+        id: t.id, title: t.title, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !runIds.has(turn.id)), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
   }
