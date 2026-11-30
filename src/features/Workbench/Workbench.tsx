@@ -156,7 +156,9 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   const closeFromShortcut = useEffectEvent((event: Event) => {
     const previewFocused = (event as CustomEvent<boolean>).detail
     if (event.defaultPrevented || (!previewFocused && document.activeElement?.closest('[data-slot="session-bottom-pane"]'))) return
-    if (!activeTab || !(inWorkbench.current || previewFocused && activeTab.kind === "browser")) return
+    // Full view covers the chat, so Command+W closes the sidebar's tab wherever focus is, including the floating composer.
+    const fullView = Boolean(document.querySelector('[data-composer-slot]'))
+    if (!activeTab || !(inWorkbench.current || fullView || previewFocused && activeTab.kind === "browser")) return
     event.preventDefault()
     close(activeTab, true)
   })
