@@ -150,11 +150,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const parentExecuting = nativeRunning && (lastTurn?.pendingAdmission || lastTurn?.runState === "starting" || lastTurn?.runState === "running")
   const parked = Boolean(pendingTask && !parentExecuting)
   const running = nativeRunning || Boolean(pendingTask)
+  const covered = Boolean(slot && !isSideChat && !session.parentThreadId)
   const unreadCompletion = !running && unreadReplyAt(session.id, lastTurn, preferences)
   useEffect(() => {
     if (!unreadCompletion || !atLatest || loading) return
     const markViewed = () => {
-      if (document.hidden || !document.hasFocus() || !scroller.current?.getClientRects().length) return
+      // A full-view workbench covers the main chat, which stays mounted beneath it.
+      if (covered || document.hidden || !document.hasFocus() || !scroller.current?.getClientRects().length) return
       updatePreferences(current => (current.readReplies[session.id] ?? current.reviewStartedAt) >= unreadCompletion
         ? current : { readReplies: { ...current.readReplies, [session.id]: unreadCompletion } })
     }
@@ -165,7 +167,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       window.removeEventListener("focus", markViewed)
       document.removeEventListener("visibilitychange", markViewed)
     }
-  }, [atLatest, loading, unreadCompletion, session.id, scroller, updatePreferences])
+  }, [atLatest, loading, unreadCompletion, session.id, scroller, updatePreferences, covered])
   function changeSettings(settings: Partial<Session>) {
     edit(settings)
     if (running) setComposerNotice({ text: "These settings apply to your next turn. Steer uses the current turn’s settings." })

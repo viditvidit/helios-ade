@@ -46,7 +46,8 @@ export function quoted(entry: GitHubActivity) {
 
 export function chatReference(item: { kind: "issue" | "pull"; repo: string; number: number; url: string }, commentUrl?: string) {
   const label = `${item.repo} ${item.kind === "pull" ? "PR" : "Issue"}#${item.number}`
-  return commentUrl ? `[${label} comment](${commentUrl})\n\n` : `[${label}](${item.url})`
+  // A pill in the draft: the label shows, and the prompt carries the label and link.
+  return `@github:${JSON.stringify(`${label}${commentUrl ? " comment" : ""}\n${commentUrl ?? item.url}`)} `
 }
 
 // Drafts outlive the pane, which unmounts while another workbench tab is open. They last for this desktop window.
