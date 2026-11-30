@@ -122,7 +122,7 @@ async function requestGitHub({ projectId, threadId, hostId, directory: folder, r
   if (process.env.HELIOS_DEVICE === "1") throw new Error("Open GitHub items from the coordinating desktop.")
   if (typeof threadId !== "string" || typeof hostId !== "string" || typeof folder !== "string" || !folder.startsWith("/") || folder.includes("\0")) throw new Error("Choose a checkout for this GitHub item.")
   const worker = [runtime.delegatedWorkspace(threadId), runtime.chatWorktree(threadId)].some(row => row?.computerId === hostId && row.directory === folder)
-  const recorded = runtime.view().runs.some(run => run.threadId === threadId && (run.runtimeHostId ?? run.hostId ?? "local") === hostId && run.executionDirectory === folder)
+  const recorded = runtime.recordedRuns().some(run => run.threadId === threadId && (run.runtimeHostId ?? run.hostId ?? "local") === hostId && run.executionDirectory === folder)
   if (!worker && !recorded) {
     const chat = store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(threadId)
     if (chat) store.threadFolder(threadId, hostId, folder)
@@ -140,7 +140,7 @@ function deviceUpdateBlockers() {
   const protectedWork = deviceService.busy() || projectCommandRunner.busy()
   if (protectedWork) blockers.push("Finish or reconcile pending workspace operations.")
   if (runtime.signingIn) blockers.push("Finish agent sign-in or installation.")
-  const runs = runtime.view().runs.filter(run => activeRun(run.state))
+  const runs = runtime.recordedRuns().filter(run => activeRun(run.state))
   if (runs.length) blockers.push("Finish or reconcile active agent runs.")
   return { blockers, openTerminals, canStopForUpdate: !protectedWork && !runtime.signingIn && !runs.some(run => run.state === "uncertain") }
 }
@@ -164,7 +164,8 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
   if (input.tool === "helios_delegation_status") {
     if (input.args?.waitForTaskId !== undefined) {
       if (typeof input.args.waitForTaskId !== "string") throw new Error("Choose a delegated task to wait for")
-      return delegations.observe(input.args.waitForTaskId, caller.id)
+      // Device runs relay through the serial device sync, which a long hold would stall, so only hub-local runs wait here.
+      return caller.runtimeHostId ? delegations.observe(input.args.waitForTaskId, caller.id) : delegations.wait(input.args.waitForTaskId, caller.id)
     }
     const project = store.db.prepare("SELECT p.id,p.agent_defaults FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(caller.threadId)
     const projectId = String(project?.id ?? "")
@@ -195,7 +196,7 @@ const readImport = (id: string) => {
   const source = store.db.prepare("SELECT host,provider FROM imports WHERE thread_id=?").get(id)
   return source && source.provider !== "codex" ? history.read(id) : source && source.host !== "local" ? remoteImports.read(id) : imports.read(id)
 }
-store.runtimeTurns = () => runtime.view().runs
+store.runtimeTurns = () => runtime.recordedRuns()
 await imports.reconcileManagedLinks()
 runtime.context.readSource = id => readImport(id)
 let deviceRequests = 0
@@ -230,7 +231,9 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname === "/runtime") {
       const after = Number(url.searchParams.get("after") ?? 0)
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
-      result = { ...runtime.view(after), delegations: delegations.list() }
+      // The delegation list is large and rarely changes, so send it only when its version differs from the client's.
+      const version = delegations.version()
+      result = { ...runtime.view(after), ...(url.searchParams.get("delegations") === version ? {} : { delegations: delegations.list() }), delegationsVersion: version }
     }
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")
@@ -266,11 +269,7 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
-    else if (request.method === "GET" && url.pathname === "/events") {
-      const after = Number(url.searchParams.get("after") ?? 0)
-      if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
-      result = store.events(after)
-    } else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
+    else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
     } else if (request.method === "POST" && ["/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/project/folder", "/project/clone", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {

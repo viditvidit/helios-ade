@@ -25,6 +25,8 @@ function canSteerInto(row: Queued, run?: StoredRun) {
 }
 
 export class AdmissionBusyError extends Error {}
+/** Other work on the checkout has an unverified outcome. User turns report it; queued delegations wait for its reconciliation. */
+export class UncertainWorkError extends Error {}
 
 function needsHold(run: StoredRun | undefined) {
   return !run || run.stopRequested || run.state === "uncertain" || (!activeRun(run.state) && run.state !== "completed")
