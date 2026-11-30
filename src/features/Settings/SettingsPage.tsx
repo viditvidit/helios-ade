@@ -28,7 +28,7 @@ import type { WorkspaceRunner } from "@/shared/runner"
 import { SettingRow } from "./components/SettingRow"
 import { UsagePage } from "@/features/Usage"
 
-export type SettingsPanels = Partial<Record<"agent" | "devices" | "connections" | "imports" | "project" | "updates", ReactNode>>
+export type SettingsPanels = Partial<Record<"agent" | "devices" | "imports" | "project" | "updates", ReactNode>>
 
 function PreferenceSelect<T extends string>({ id, value, options, onChange }: {
   id: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange: (value: T) => void
@@ -142,7 +142,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
         <div className="mx-auto flex max-w-[730px] flex-col gap-8 text-[length:14px] @max-[440px]:gap-6">
           {storageError && <p role="alert" className="text-sm text-destructive">Preferences could not be saved.</p>}
           {settingsSections.map(({ id, title, description }) => (
-            <TabsContent key={id} value={id} data-slot="settings-section" className="flex flex-col gap-[18px] data-[state=inactive]:hidden" forceMount={id === "devices" || id === "connections" || id === "imports" ? true : undefined}>
+            <TabsContent key={id} value={id} data-slot="settings-section" className="flex flex-col gap-[18px] data-[state=inactive]:hidden" forceMount={id === "devices" || id === "imports" ? true : undefined}>
               {(id !== "project" || !panels?.project) && <header className="flex flex-col gap-1">
                 <SettingsHeading data-focus-default id={"settings-" + id}>{title}</SettingsHeading>
                 <p className="text-muted-foreground">{description}</p>
@@ -168,7 +168,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 </SettingRow>
               </FieldGroup>}
               {id === "appearance" && <AppearanceSettings />}
-              {(id === "agent" || id === "devices" || id === "connections" || id === "imports" || id === "project" || id === "updates") && panels?.[id]}
+              {(id === "agent" || id === "devices" || id === "imports" || id === "project" || id === "updates") && panels?.[id]}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-terminal">
                 <h3 id="settings-terminal" className="font-medium">Terminal</h3>
                 <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
