@@ -101,7 +101,7 @@ function ProjectBranch({ directory, folder = "", level = 0, openFile, expanded }
       {data.entries.map((entry) => {
         const path = folder ? `${folder}/${entry.name}` : entry.name
         return <TreeNode key={path} nodeId={path} level={level}>
-          <TreeNodeTrigger className="rounded-md data-[hidden]:[&:not(:hover,:focus-visible)]:text-[color-mix(in_srgb,var(--muted-foreground)_84%,var(--sidebar))] data-[hidden]:[&:not(:hover,:focus-visible)>span]:text-inherit" data-hidden={entry.ignored || (entry.directory && entry.name.startsWith(".")) || undefined} hasChildren={entry.directory}
+          <TreeNodeTrigger className="rounded-md data-[hidden]:[&:not(:hover,:focus-visible)]:text-[color-mix(in_srgb,var(--muted-foreground)_84%,var(--background))] data-[hidden]:[&:not(:hover,:focus-visible)>span]:text-inherit" data-hidden={entry.ignored || (entry.directory && entry.name.startsWith(".")) || undefined} hasChildren={entry.directory}
             onClick={entry.directory ? undefined : () => openFile(path)}>
             <TreeExpander hasChildren={entry.directory} className="text-muted-foreground" />
             <TreeIcon hasChildren={entry.directory} className="text-muted-foreground" icon={entry.directory ? undefined : <FileTypeIcon path={path} />} />
@@ -156,7 +156,7 @@ export function ProjectFiles({ chatId, directory, roots, activeRoot, revealedFol
     <div className="shrink-0 pb-[7px] pt-2">
       <ProjectSearchInput target="project files" query={query} setQuery={setQuery} />
     </div>
-    <ScrollEdges sidebar fill label={searching ? "File search results" : "Project file tree"}>
+    <ScrollEdges fill label={searching ? "File search results" : "Project file tree"}>
       {(roots.length ? roots : [undefined]).map(root => {
         const key = root ? fileRootKey(root) : directory
         const access = root ? accessFor(root) : inherited

@@ -10,9 +10,12 @@ import { isSupervisedMode, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { PendingApprovals } from "@/features/Hub"
 import { MentionComputerName, MessageFiles } from "./Transcript/MessageText"
+import { AddToChat } from "./Selection/SelectionToChat"
+import { ComposerSlot } from "./composerSlot"
 import { GenerativeUiSend } from "./GenerativeUi/send"
 import { SourceImageContext } from "./Attachments/ChatImage"
 import { PromptMentions } from "./Composer/PromptMentions"
@@ -39,7 +42,7 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { modelTurnSettings, type ChatPermission, type Mode, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
-import { pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
+import { appendToChatDraft, pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
 import { ChatAttachments } from "./Attachments/ChatAttachments"
 import { UsageRing } from "@/features/Usage"
@@ -115,6 +118,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const replyIndex = lastTurn?.parts.reduce((last, part, index) =>
     part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? index : last, -1) ?? -1
   const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
+  const slot = useContext(ComposerSlot)
   const { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events } = useChatScroll(session.id, empty, reply)
   const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
@@ -325,7 +329,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     } finally { setSendingFollowUp(false) }
   }
 
-  const composerPosition = empty ? "mx-auto w-full shrink-0" : [
+  // Over a full-screen workbench the main chat's composer is a thin prompt without its selectors.
+  const compact = Boolean(slot && !sideChat)
+  const composerPosition = empty ? "mx-auto w-full shrink-0" : compact ? "w-full shrink-0 *:pointer-events-auto" : [
     "mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] shrink-0 px-[max(8px,calc(var(--thread-gutter)-12px))] pt-1.5 pb-5 *:pointer-events-auto",
     "has-[>[data-floating-agent-requests]]:flex has-[>[data-floating-agent-requests]]:min-h-0 has-[>[data-floating-agent-requests]]:flex-[0_1_auto] has-[>[data-floating-agent-requests]]:flex-col",
     "[&:has(>[data-floating-agent-requests])>:not([data-floating-agent-requests])]:shrink-0",
@@ -352,7 +358,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     {runtimeRequests?.requests(inlinePlan?.id)}
     {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
     <div className="mx-2.5 -mb-2 flex min-w-0 flex-col gap-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] shadow-[0_2px_8px_rgb(0_0_0/.08)] empty:hidden">
-      {routeControls && <div className="flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} onKeyDownCapture={event => { if (event.key === "Enter" || event.key === " ") setSelector(undefined) }} role="group" aria-label="Execution computer and branch">{routeControls}
+      {routeControls && !compact && <div className="flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} onKeyDownCapture={event => { if (event.key === "Enter" || event.key === " ") setSelector(undefined) }} role="group" aria-label="Execution computer and branch">{routeControls}
         <span className="ms-auto flex shrink-0"><UsageRing usage={runner?.usage} modelId={memberModel} modelName={selectedModel?.name} openUsageSettings={openUsageSettings} /></span></div>}
       {visibleTask && <button type="button" className="flex min-w-0 items-center gap-1.5 rounded px-1 py-1 text-start hover:enabled:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         disabled={!openDelegation} onClick={() => openDelegation?.(visibleTask.child.id)} title={delegationStatus}>
@@ -450,6 +456,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         <InputGroupAddon align="block-end" className="flex min-w-0 items-center gap-1.5 px-[7px] pt-0.5 pb-1.5" role="group" aria-label="Prompt controls">
           <InputGroupButton type="button" className="shrink-0 rounded-full text-muted-foreground" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
             aria-label="Attach files" onClick={() => picker.current?.click()}><Icon icon={PlusSignIcon} /></InputGroupButton>
+          {compact ? <span className="ms-auto" aria-hidden="true" /> : <>
           {native ? nativeModes.length > 0 && <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={agentMode}
             onValueChange={value => changeSettings({ mode: "build", agentMode: value,
               ...(isSupervisedMode(value) && { permission: "ask" }),
@@ -482,6 +489,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           <ModelPicker computerName={computer?.id !== "local" ? computer?.name : undefined} expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }} />
+          </>}
           {showPause ? <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" type="button"
             disabled={changingDelegation || Boolean(pauseUnavailable)} aria-label={pauseTask ? "Pause delegated work" : "Pause response"}
             title={pauseUnavailable ?? (pauseTask ? "Pause delegated work" : "Interrupt the current turn")}
@@ -518,12 +526,14 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     edit(current => ({ draft: current.draft.trim() ? `${current.draft}\n\n${message}` : message }))
     requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true }))
   }
+  // Selections from replies join this chat's draft, except in chats that cannot take a new message.
+  const addToChat = historyOnlyAcp || session.importInfo || !runner ? undefined : (text: string, separator?: string) => appendToChatDraft(edit, session.id, text, separator)
   return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
     <div className="relative flex min-h-0 flex-1 data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade" data-fade-top={!atTop || undefined}>
     <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} />
     <div data-workspace-focus data-focus-default className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-none scroll-pt-6 scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
       <div className="mx-auto w-[min(100%,calc(max(70%,var(--thread-width))+var(--thread-gutter)*2))] px-(--thread-gutter) pt-6 pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]" ref={transcript}>
-        <MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
+        <AddToChat.Provider value={addToChat}><MessageFiles.Provider value={remoteSource ? undefined : messageFiles}><SourceImageContext.Provider value={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}>
         <ChatGitHubLinks.Provider value={openGitHub && runner?.readGitHub ? openGitHubLink : undefined}><ChatPreviewLinks.Provider value={openPreview ? openPreviewLink : undefined}><MentionComputerName.Provider value={delegationComputerName ?? runner?.computerName}><GenerativeUiSend.Provider value={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
           reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />}
@@ -531,7 +541,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></GenerativeUiSend.Provider></MentionComputerName.Provider></ChatPreviewLinks.Provider></ChatGitHubLinks.Provider>
-        </SourceImageContext.Provider></MessageFiles.Provider>
+        </SourceImageContext.Provider></MessageFiles.Provider></AddToChat.Provider>
         {sourceLoading && !session.turns.length && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />
           <span>Loading linked conversation…</span>
@@ -571,7 +581,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         {running && !atLatest && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark cubesOnly size={30} decorative loading monochrome={sideChat} />)}
       </Button>
     </div>
-    {composer}
+    {compact ? null : composer}
     </div>
+    {compact && createPortal(composer, slot!)}
   </div>
 }

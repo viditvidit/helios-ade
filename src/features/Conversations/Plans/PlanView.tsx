@@ -6,6 +6,7 @@ import { Icon } from "@/components/ui/icon"
 import { Textarea } from "@/components/ui/textarea"
 import { OpenPlan, OpenedPlans } from "./planContext"
 import { MessageText } from "../Transcript/MessageText"
+import { SelectableText } from "../Selection/SelectionToChat"
 import { proposedPlanTag } from "@/shared/runtime"
 
 export const planTitle = (markdown: string) => markdown.match(/^#\s+(.+)$/m)?.[1] || "Plan"
@@ -79,5 +80,5 @@ export function PlanDecision({ disabled, implement, revise, cancel }: {
 }
 
 export function PlanPane({ markdown }: { markdown: string }) {
-  return <div className="p-5"><MessageText text={markdown} /></div>
+  return <SelectableText className="p-5"><MessageText text={markdown} /></SelectableText>
 }

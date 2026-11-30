@@ -38,7 +38,9 @@ Settings → General → **Visual replies** chooses how strongly agents are aske
 
 After changing the schemas, run `npm run generate:ui-guide`. It writes [`src/shared/generativeUiGuide.ts`](../../shared/generativeUiGuide.ts), the syntax guide the hub returns from `helios_ui_guide`.
 
-Paste, drop, or choose files with **Attach files**. [ChatAttachments](Attachments/ChatAttachments.tsx) renders removable draft previews and opens sent images and text files. The composer sends up to four UTF-8 text or supported raster files per turn, totaling 8 MiB. Text files are limited to 256 KiB each. Images require an agent that accepts image input. Attachments send with regular messages when the agent is idle.
+Drag-select text in an agent reply or plan to show [Add to chat and Ask](Selection/SelectionToChat.tsx). Add to chat appends the text to the draft as an `@quote:"…"` token that [PromptTokenLabel](Composer/PromptTokenLabel.tsx) shows as a pill in the composer and transcript; Ask also adds the question typed beside it. `@element:"…"` tokens from the browser picker use the same pill. Repeat for several selections. The owner of the surrounding content supplies the `AddToChat` context, so a side chat's selections reach its own draft. When the workbench is in full view, the main chat's composer renders into a `ComposerSlot` that the workspace provides, without its selectors; side chats keep their own.
+
+Paste, drop, or choose files with **Attach files**. [ChatAttachments](Attachments/ChatAttachments.tsx) renders removable draft previews and opens sent images and text files. The composer sends up to 20 UTF-8 text or supported raster files per turn, totaling 32 MiB. Text files are limited to 256 KiB each. Images require an agent that accepts image input. Attachments send with regular messages when the agent is idle.
 
 Linked local Codex chats offer the original account’s models before the first reply. The reply resumes the original native thread and keeps its earlier messages visible. Side chats use the same composer and execution dock in the workbench. Delegated chats display their recorded computer and any recorded branch as read-only.
 

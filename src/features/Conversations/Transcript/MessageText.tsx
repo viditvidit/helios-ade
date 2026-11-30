@@ -10,7 +10,7 @@ import { isRasterImageData } from "@/shared/chatImages"
 import { ChatImage, isImagePath } from "../Attachments/ChatImage"
 import { MessageCode } from "./MessageCode"
 import { PromptTokenLabel } from "../Composer/PromptTokenLabel"
-import { promptTokens, type PromptToken } from "../Composer/promptTokens"
+import { promptTokens, quoteLinks, type PromptToken } from "../Composer/promptTokens"
 import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
 import type { Root } from "mdast"
 import { gitHubRefFromUrl } from "@/shared/github"
@@ -198,7 +198,8 @@ const transformUrl = (url: string, key: string) =>
 export const MessageText = memo(function MessageText({ text, inBubble, skillNames }: { text: string; inBubble?: boolean; skillNames?: readonly string[] }) {
   // Contextual GitHub shorthand belongs to agent prose, not the user's own prompt.
   const plugins = useMemo(() => [remarkGfm, () => mentionLinks(skillNames), ...(inBubble ? [] : [githubMentions])], [skillNames, inBubble])
+  const source = useMemo(() => quoteLinks(text), [text])
   return <MarkdownSurface className={inBubble ? "[&>:first-child]:mt-0! [&>:last-child]:mb-0!" : undefined}>
-    <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={markdownComponents}>{text}</Markdown>
+    <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={markdownComponents}>{source}</Markdown>
   </MarkdownSurface>
 })
