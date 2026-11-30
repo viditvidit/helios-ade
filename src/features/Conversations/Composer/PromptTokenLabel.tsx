@@ -3,7 +3,7 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { useContext } from "react"
 import { ChatMentionCatalog } from "./chatMentionCatalog"
 import { ScratchpadMentionCatalog } from "./scratchpadMentionCatalog"
-import { BubbleChatIcon, CubeIcon, Folder01Icon, Note01Icon } from "@hugeicons/core-free-icons"
+import { BubbleChatIcon, CubeIcon, Folder01Icon, Note01Icon, QuoteDownIcon, Cursor01Icon, GithubIcon, GitPullRequestIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { FileTypeIcon } from "@/features/Workbench"
 import type { PromptToken } from "./promptTokens"
@@ -32,11 +32,22 @@ function ScratchpadLabel({ id, interactive }: { id: string; interactive?: boolea
     : <span className="text-(--scratchpad-mention)" title={pad?.title ?? id}>{label}</span>
 }
 
+/** Text selected from a reply or plan: a pill with the start of the quote, the whole quote on hover. */
+function QuoteLabel({ text, kind }: { text: string; kind: "quote" | "element" | "github" }) {
+  const element = kind === "element"
+  // An element's first line summarizes it, for example: <button> "Save".
+  const summary = kind === "quote" ? text : text.split("\n", 1)[0]
+  return <span className="mx-0.5 inline-flex max-w-[min(100%,34ch)] min-w-0 items-center gap-1 rounded-full bg-foreground/10 px-2 py-px align-baseline text-[0.92em] leading-snug text-foreground" data-mention-kind={kind} title={(kind === "quote" ? text : text.split("\n").slice(0, 3).join("\n")).slice(0, 600)}>
+    <Icon icon={element ? Cursor01Icon : kind === "github" ? (/\bPR#/.test(text) ? GitPullRequestIcon : GithubIcon) : QuoteDownIcon} size={12} className="shrink-0 text-muted-foreground" /><span className="truncate">{summary.replace(/\s+/g, " ").trim()}</span>
+  </span>
+}
+
 export function PromptTokenLabel({ mention, computerName, interactive }: { mention: PromptToken; computerName?: (id: string) => string | undefined; interactive?: boolean }) {
   const { kind, name } = mention
   if (kind === "chat") return <ChatLabel id={name} interactive={interactive} />
   if (kind === "scratchpad") return <ScratchpadLabel id={name} interactive={interactive} />
   if (kind === "app") return <AppLabel slug={name} />
+  if (kind === "quote" || kind === "element" || kind === "github") return <QuoteLabel text={name} kind={kind} />
   const label = kind === "skill" ? name.split(":").at(-1) : kind === "device" ? computerName?.(name) ?? name : name.split("/").at(-1)
   const icon = kind === "skill" ? CubeIcon : Folder01Icon
   const location = mention.root && (mention.root.hostId === "local" ? "This computer" : computerName?.(mention.root.hostId) ?? mention.root.hostId)

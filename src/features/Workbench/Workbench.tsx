@@ -1,6 +1,6 @@
 import type { PreviewRoute } from "@/shared/previewPorts"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { Add01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, ArrowExpand01Icon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
@@ -8,6 +8,7 @@ import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BrowserPane, discardBrowser, type BrowserPage } from "./Browser/BrowserPane"
+import { elementToken } from "./Browser/previewElement"
 import { ChangesReview } from "./Git/ChangesReview"
 import type { FileRevision } from "./Files/FileDiff"
 import { sameFileRoot } from "./projectRoots"
@@ -16,13 +17,13 @@ import { FileTypeIcon, fileName } from "./Files/FileTypeIcon"
 import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { ProjectFile, ProjectFiles } from "./Files/ProjectFiles"
-import { activeWorkbenchTab, projectName, SessionTime, ThreadMenu, uid, workbenchTabs } from "@/features/Sessions"
+import { activeWorkbenchTab, appendToChatDraft, projectName, SessionTime, ThreadMenu, uid, workbenchTabs } from "@/features/Sessions"
 import type { Session, SessionEdit, WorkbenchTab } from "@/features/Sessions"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import type { WorkspaceAccess } from "@/shared/hosts"
 import type { FileRoot } from "@/features/Sessions"
 import { closeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions"
-import { PlanPane, planTitle } from "@/features/Conversations"
+import { AddToChat, AskInSideChat, PlanPane, planTitle } from "@/features/Conversations"
 import { gitHubRefLabel, type GitHubItemStatus, type GitHubRef } from "@/shared/github"
 import { prColor, prIcons } from "./Git/pullRequestStatus"
 import { ScratchpadPane } from "./Scratchpads/ScratchpadPane"
@@ -62,7 +63,7 @@ function revealTab(trigger: Element) {
   else if (tab.right > right) strip.scrollLeft += tab.right - right
 }
 
-export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, onCloseSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError }: {
+export function Workbench({ projectId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, onCloseSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError, fullscreen, toggleFullscreen }: {
   projectId: string
   runner?: WorkspaceRunner
   directory: string
@@ -79,7 +80,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   sideChatAction: (id: string, action: "rename" | "delete", trigger: HTMLElement) => void
   isChatWorking: (chat: Session) => boolean
   renderSideChat: (chat: Session) => ReactNode
-  createSideChat?: () => void
+  createSideChat?: (modelId?: string, prompt?: string) => void
   /** Lets the desktop drop a side chat that was closed before anything was sent. */
   onCloseSideChat?: (id: string) => void
   scratchpads?: ProjectScratchpadsStore
@@ -89,6 +90,8 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   toggleTerminal: () => void
   onLastTabClose: () => void
   onBrowserCloseError: () => void
+  fullscreen?: boolean
+  toggleFullscreen?: () => void
 }) {
   const inherited = useWorkspaceAccess()
   const { preferences } = usePreferences()
@@ -153,7 +156,9 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   const closeFromShortcut = useEffectEvent((event: Event) => {
     const previewFocused = (event as CustomEvent<boolean>).detail
     if (event.defaultPrevented || (!previewFocused && document.activeElement?.closest('[data-slot="session-bottom-pane"]'))) return
-    if (!activeTab || !(inWorkbench.current || previewFocused && activeTab.kind === "browser")) return
+    // Full view covers the chat, so Command+W closes the sidebar's tab wherever focus is, including the floating composer.
+    const fullView = Boolean(document.querySelector('[data-composer-slot]'))
+    if (!activeTab || !(inWorkbench.current || fullView || previewFocused && activeTab.kind === "browser")) return
     event.preventDefault()
     close(activeTab, true)
   })
@@ -186,23 +191,10 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     })
   }
 
-  // GitHub links join the chat draft the way generative UI actions do during a run.
-  function addToChat(text: string) {
-    edit(current => ({ draft: current.draft.trim() ? `${current.draft.trimEnd()}\n\n${text}` : text }))
-    // The composer shows the new draft a frame later. Focus it then and put the caret after the added text.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const field = document.querySelector<HTMLElement>(`[data-chat-id="${CSS.escape(session.id)}"] [role="textbox"]`)
-      if (!field) return
-      field.focus({ preventScroll: true })
-      const range = document.createRange()
-      range.selectNodeContents(field)
-      range.collapse(false)
-      const selection = window.getSelection()
-      selection?.removeAllRanges()
-      selection?.addRange(range)
-      field.scrollTop = field.scrollHeight
-    }))
-  }
+  // GitHub links and plan selections join the chat draft the way generative UI actions do during a run.
+  const addToChat = (text: string, separator?: string) => appendToChatDraft(edit, session.id, text, separator)
+  const askModels = runner?.models ?? []
+  const askContext = createSideChat && askModels.length ? { models: askModels, defaultModelId: session.modelId, ask: createSideChat } : undefined
 
   // A reference inside a GitHub item reads through the same checkout. Choosing a repository replaces the shorthand tab.
   function openGitHub(from: Extract<WorkbenchTab, { kind: "github" }>, ref: GitHubRef) {
@@ -276,12 +268,14 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     </section>}
   </>
 
-  return <Tabs data-workspace-focus tabIndex={-1} value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0 data-side-chat:bg-background data-browser:bg-background" data-slot="workbench"
+  return <Tabs data-workspace-focus tabIndex={-1} value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0" data-slot="workbench"
     onFocusCapture={markWorkbenchFocus} onPointerDownCapture={markWorkbenchFocus}
     data-side-chat={activeTab?.kind === "side-chat" || undefined} data-browser={activeTab?.kind === "browser" || undefined}>
     <header ref={heading} data-slot="workbench-header" className="relative flex min-h-(--header-height) shrink-0 items-center">
       {tabs.length > 0 && <TabsList aria-label="Workspace tabs" onFocusCapture={event => revealTab(event.target)}
-        className="min-h-(--header-height) min-w-0 flex-1 gap-1 overflow-x-auto overscroll-x-contain scroll-ps-2 scroll-pe-11 py-[3px] ps-2 pe-11 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_0.5rem,black_calc(100%-2.75rem),transparent_calc(100%-1.5rem))]">
+        className={`min-h-(--header-height) min-w-0 flex-1 gap-1 overflow-x-auto overscroll-x-contain scroll-ps-2 py-[3px] ps-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${toggleFullscreen
+          ? "scroll-pe-19 pe-19 [mask-image:linear-gradient(to_right,transparent,black_0.5rem,black_calc(100%-4.75rem),transparent_calc(100%-3.5rem))]"
+          : "scroll-pe-11 pe-11 [mask-image:linear-gradient(to_right,transparent,black_0.5rem,black_calc(100%-2.75rem),transparent_calc(100%-1.5rem))]"}`}>
         {tabs.map((tab) => {
           const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
           const working = chat && isChatWorking(chat)
@@ -319,7 +313,11 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
           </div>
         })}
       </TabsList>}
-      <IconButton className="absolute end-1 z-1" label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
+      <div className="absolute end-1 z-1 flex items-center">
+        <IconButton label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
+        {toggleFullscreen && <IconButton label={fullscreen ? "Exit full view" : "Full view"} title={fullscreen ? "Exit full view" : "Full view"} aria-pressed={fullscreen} onClick={toggleFullscreen}>
+          <Icon icon={fullscreen ? ArrowShrink01Icon : ArrowExpand01Icon} size={16} /></IconButton>}
+      </div>
     </header>
     <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-hidden data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view">
       {changesTab && <ChangesReview key={changesTab.chatId ?? session.id} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
@@ -350,9 +348,10 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
       const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
       return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
         {tab.kind === "browser" && <BrowserPane directory={directory} tabId={tab.id} url={tab.url} launcher={launcher}
+          pickElement={description => addToChat(`${elementToken(description)} `, "\n")}
           root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
           onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
-        {tab.kind === "plan" && <PlanPane markdown={tab.markdown} />}
+        {tab.kind === "plan" && <AddToChat.Provider value={addToChat}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
         {tab.kind === "scratchpad" && (() => {
           const pad = tab.scratchpadId ? scratchpads?.pads.find(entry => entry.id === tab.scratchpadId) : undefined
           const draft = tab.draftId ? scratchpads?.drafts.find(entry => entry.draftId === tab.draftId) : undefined

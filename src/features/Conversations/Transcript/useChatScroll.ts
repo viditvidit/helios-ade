@@ -70,10 +70,14 @@ export function useChatScroll(id: string, empty: boolean, reply?: string) {
       setAtTop(scroll.scrollTop <= 1)
     },
     onWheel: (event: React.WheelEvent) => { if (event.deltaY < 0) following.current = false },
-    onTouchStart: () => { following.current = false },
-    onPointerDown: () => { following.current = false },
-    onKeyDown: (event: React.KeyboardEvent) => {
-      if (["ArrowUp", "PageUp", "Home", "ArrowDown", "PageDown", "End", " "].includes(event.key)) following.current = false
+    // Only real scroll gestures stop the follow. Clicks on transcript controls, and keys pressed on them, must not.
+    onTouchMove: () => { following.current = false },
+    onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
+      const scroll = event.currentTarget
+      if (event.target === scroll && event.clientX > scroll.getBoundingClientRect().left + scroll.clientWidth) following.current = false
+    },
+    onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.target === event.currentTarget && ["ArrowUp", "PageUp", "Home", "ArrowDown", "PageDown", "End", " "].includes(event.key)) following.current = false
     },
   } }
 }
