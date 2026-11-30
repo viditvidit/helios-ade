@@ -77,10 +77,13 @@ type WorkspaceProps = {
   showChanges: (review?: TurnReview) => void
 }
 
-/** Holds the main chat's composer under a full-screen workbench, in the layout so it never covers the page. A side chat in view has its own composer, so this steps aside. */
-function FloatingComposer({ chatId, hidden, slot }: { chatId: string; hidden: boolean; slot: (element: HTMLElement | null) => void }) {
-  return <div hidden={hidden} className="flex shrink-0 justify-end px-3 pt-1 pb-3">
-    <div ref={slot} data-chat-id={chatId} data-composer-slot className="w-[min(380px,100%)] min-w-0" />
+/**
+ * Holds the main chat's composer over a full-screen workbench. It floats above the content, except over a native browser page,
+ * which paints above web content, so the page ends above it instead. A side chat in view has its own composer, so this steps aside.
+ */
+function FloatingComposer({ chatId, hidden, native, slot }: { chatId: string; hidden: boolean; native: boolean; slot: (element: HTMLElement | null) => void }) {
+  return <div hidden={hidden} className={native ? "flex shrink-0 justify-end px-3 pt-1 pb-3" : "pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-end px-4 pb-4"}>
+    <div ref={slot} data-chat-id={chatId} data-composer-slot className="pointer-events-auto w-[min(380px,100%)] min-w-0" />
   </div>
 }
 
@@ -154,6 +157,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const fullView = fullscreen && sidePane
   useEffect(() => { setFullscreen(false) }, [session.id, sidePane])
   const tabs = workbenchTabs(session, sideChats)
+  const browserActive = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind === "browser"
   const sideChatActive = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind === "side-chat"
   const terminalLayout = useDefaultLayout({ id: "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
 
@@ -191,7 +195,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
             <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : undefined} panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize="75%" groupResizeBehavior="preserve-pixel-size">
               <aside className="relative flex h-full min-h-0 min-w-0 flex-col bg-background" aria-label="Right sidebar">
                 <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={() => setFullscreen(open => !open)} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
-                {fullView && <FloatingComposer chatId={session.id} hidden={sideChatActive} slot={setComposerSlot} />}
+                {fullView && <FloatingComposer chatId={session.id} hidden={sideChatActive} native={browserActive} slot={setComposerSlot} />}
               </aside>
             </ResizablePanel>
           </>}
