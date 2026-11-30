@@ -149,6 +149,7 @@ export class Delegations {
       task.continuationError = undefined
     }
     this.store.db.prepare("UPDATE delegations SET data=? WHERE id=?").run(JSON.stringify(task), task.id)
+    this.runtime.touch()
     this.saves++
   }
 
@@ -309,6 +310,7 @@ export class Delegations {
       this.saves++
       this.store.db.exec("COMMIT")
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+    this.runtime.touch()
     return this.view(task)
   }
 

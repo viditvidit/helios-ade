@@ -16,6 +16,7 @@ export class DeviceService {
   private runtime: Runtime
   private directory: string
   private locks = new Set<string>()
+  private answers = new Map<string, (response: { result?: unknown; error?: string }) => void>()
   constructor(store: Store, runtime: Runtime, directory: string) {
     this.store = store; this.runtime = runtime; this.directory = directory
     store.db.exec(`CREATE TABLE IF NOT EXISTS device_rejected(id TEXT PRIMARY KEY);
@@ -120,24 +121,28 @@ export class DeviceService {
   async context(runId: string, path: 'read' | 'team', input: unknown) {
     const id = randomUUID(), expires = Date.now() + 25_000
     this.store.db.prepare('INSERT INTO device_context VALUES (?,?,?,?,?,NULL)').run(id, runId, path, JSON.stringify(input), expires)
+    // The coordinating hub is told at once and answers through reply(), which settles this wait.
+    const answered = new Promise<{ result?: unknown; error?: string } | undefined>(resolve => {
+      const timer = setTimeout(() => { this.answers.delete(id); resolve(undefined) }, Math.max(0, expires - Date.now()))
+      this.answers.set(id, response => { clearTimeout(timer); this.answers.delete(id); resolve(response) })
+    })
+    this.runtime.touch()
     try {
-      while (Date.now() < expires) {
-        const row = this.store.db.prepare('SELECT response FROM device_context WHERE id=?').get(id)
-        if (row?.response) {
-          const response = JSON.parse(String(row.response))
-          if (response.error) throw new Error(response.error)
-          return response.result
-        }
-        await new Promise(resolve => setTimeout(resolve, 200))
+      const response = await answered
+      if (!response) {
+        // Expired commands are not picked up later.
+        throw new Error('Shared hub unavailable. This device can continue its current task; shared context and delegation need reconnection.')
       }
-      // Expired commands are not picked up later.
-      throw new Error('Shared hub unavailable. This device can continue its current task; shared context and delegation need reconnection.')
+      if (response.error) throw new Error(response.error)
+      return response.result
     } finally {
       this.store.db.prepare('DELETE FROM device_context WHERE id=?').run(id)
+      this.runtime.touch()
     }
   }
   reply(input: { id: string; result?: unknown; error?: string }) {
-    this.store.db.prepare('UPDATE device_context SET response=? WHERE id=? AND response IS NULL').run(JSON.stringify(input), input.id)
+    const stored = this.store.db.prepare('UPDATE device_context SET response=? WHERE id=? AND response IS NULL').run(JSON.stringify(input), input.id)
+    if (stored.changes) this.answers.get(input.id)?.({ result: input.result, error: input.error })
     return {}
   }
   async control(input: { id: string; action: string; steer?: SteerRequest; steerContext?: string; approval?: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> } }) {

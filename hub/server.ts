@@ -5,6 +5,8 @@ import { DeviceWorkbench } from "./deviceWorkbench.ts"
 import { DeviceService } from "./deviceService.ts"
 import { WorktreePreparationRejected } from "./gitWorktree.ts"
 import { DeviceRuns } from "./deviceRuns.ts"
+import { Push } from "./push.ts"
+import { acceptWebSocket } from "./webSocket.ts"
 import { Devices } from "./devices.ts"
 import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
 import { activeRun, CATALOG_VERSION } from "../src/shared/runtime.ts"
@@ -117,6 +119,9 @@ async function stopHostRuns(hostId: string) {
 }
 
 const delegations = new Delegations(store, runtime, directory)
+const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
+runtime.onChange = () => push.notify()
+store.onSaved = () => runtime.touch()
 // GitHub reads and writes use a checkout this chat may already reach: a registered project folder, its worktree, or a recorded run directory.
 async function requestGitHub({ projectId, threadId, hostId, directory: folder, read, write, refresh }: GitHubRequest) {
   if (process.env.HELIOS_DEVICE === "1") throw new Error("Open GitHub items from the coordinating desktop.")
@@ -479,6 +484,13 @@ if (desktopManaged) {
     else process.exit(1)
   })
 }
+// Clients receive runtime changes on this socket instead of asking for them.
+server.on("upgrade", (request, socket, head) => {
+  const origin = request.headers.origin
+  if (new URL(request.url ?? "/", "http://localhost").pathname !== "/ws" || (origin && !origins.has(origin))) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return }
+  const peer = acceptWebSocket(request, socket)
+  if (peer) { push.attach(peer); if (head.length) socket.unshift(head) }
+})
 server.listen(port, "127.0.0.1", () => {
   const actualPort = (server.address() as { port: number }).port
   process.env.HELIOS_HUB_PORT = String(actualPort)
@@ -491,6 +503,7 @@ server.listen(port, "127.0.0.1", () => {
   if (process.connected) process.send?.("ready")
   if (desktopManaged) process.stdout.write("HELIOS_HUB_READY\n")
   for (const host of hosts.hosts()) if (host.status === "connected") devices.discover(host.id)
+  deviceRuns.reconcile()
 })
 let closing = false
 async function shutdown() {
@@ -499,6 +512,7 @@ async function shutdown() {
   const stopped = new Promise<void>(resolve => server.close(() => resolve()))
   server.closeIdleConnections()
   deviceRuns.close()
+  push.close()
   await projectOperations.close()
   await projectCommandRunner.close()
   deviceTerminals.close()
