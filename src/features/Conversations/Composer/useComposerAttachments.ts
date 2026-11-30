@@ -32,8 +32,8 @@ export function useComposerAttachments(files: ChatAttachment[], upload: Workspac
     setBusy(true)
     setError("")
     try {
-      if (files.length + incoming.length > attachmentLimit) throw new Error("Attach up to four files per message.")
-      if ([...files, ...incoming].reduce((total, file) => total + file.size, 0) > attachmentBytes) throw new Error("Attachments can total up to 8 MiB per message.")
+      if (files.length + incoming.length > attachmentLimit) throw new Error(`Attach up to ${attachmentLimit} files per message.`)
+      if ([...files, ...incoming].reduce((total, file) => total + file.size, 0) > attachmentBytes) throw new Error(`Attachments can total up to ${attachmentBytes / 1024 / 1024} MiB per message.`)
       const prepared = incoming.map(file => {
         const mimeType = fileType(file)
         if (mimeType !== "text/plain" && !imagesAllowed) throw new Error("The selected agent does not accept image attachments.")
