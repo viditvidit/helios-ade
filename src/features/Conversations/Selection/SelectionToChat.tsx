@@ -1,11 +1,11 @@
 import { ArrowUp02Icon, BubbleChatAddIcon, BubbleChatQuestionIcon } from "@hugeicons/core-free-icons"
+import { cn } from "cn"
 import { createContext, useContext, useEffect, useRef, useState } from "react"
 import type { KeyboardEvent, PointerEvent, ReactNode, SyntheticEvent } from "react"
 import { createPortal } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
-import { AgentIcon } from "@/components/AgentIcon"
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ModelPicker } from "@/components/Models/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import type { Model } from "@/shared/runner"
 
@@ -14,8 +14,6 @@ export const AddToChat = createContext<((text: string, separator?: string) => vo
 
 /** Where Ask opens its side chat: the models it can use, the chat's own model, and the side-chat creator. */
 export const AskInSideChat = createContext<{ models: readonly Model[]; defaultModelId?: string; ask: (modelId: string | undefined, prompt: string) => void } | undefined>(undefined)
-
-const agentOf = (model?: Model) => (model?.providerKind ?? "codex") as "codex" | "claude" | "cursor" | "antigravity"
 
 const quoteLimit = 6000
 // The composer shows this token as a pill and the prompt carries the quoted text.
@@ -33,7 +31,7 @@ export function SelectableText({ children, className }: { children: ReactNode; c
   const asking = useContext(AskInSideChat)
   const root = useRef<HTMLDivElement>(null)
   const [pick, setPick] = useState<Pick>()
-  if (!add) return <div className={className}>{children}</div>
+  if (!add) return <div className={cn("select-text", className)}>{children}</div>
 
   function read() {
     const selection = window.getSelection()
@@ -55,7 +53,8 @@ export function SelectableText({ children, className }: { children: ReactNode; c
   }
 
   // The actions render in a portal, but React still bubbles their events here.
-  const fromActions = (event: SyntheticEvent) => event.target instanceof Element && Boolean(event.target.closest("[data-selection-actions]"))
+  // The model list is portaled, but React still bubbles its events here; clicks there must not reread the selection.
+  const fromActions = (event: SyntheticEvent) => event.target instanceof Element && Boolean(event.target.closest("[data-selection-actions],[data-radix-popper-content-wrapper]"))
 
   // A drag can end outside the text, so wait for the pointer release anywhere before reading the selection.
   function begin(event: PointerEvent) {
@@ -63,7 +62,7 @@ export function SelectableText({ children, className }: { children: ReactNode; c
     document.addEventListener("pointerup", () => window.setTimeout(read, 0), { once: true })
   }
 
-  return <div ref={root} className={className} onPointerDown={begin} onKeyUp={event => { if (!fromActions(event) && (event.shiftKey || event.key.startsWith("Arrow"))) read() }}>
+  return <div ref={root} className={cn("select-text", className)} onPointerDown={begin} onKeyUp={event => { if (!fromActions(event) && (event.shiftKey || event.key.startsWith("Arrow"))) read() }}>
     {children}
     {pick && <SelectionActions pick={pick} close={() => setPick(undefined)} ask={asking} add={(question, modelId) => {
       const text = `${quoteToken(pick.text)} ${question ?? ""}`
@@ -130,19 +129,12 @@ function SelectionActions({ pick, add, close, ask }: { pick: Pick; add: (questio
     <div role="toolbar" aria-label="Selection actions" data-selection-actions onKeyDown={key}
       // Keep the text selected while a button is pressed.
       onPointerDown={event => { if (!asking) event.preventDefault() }}
-      className="fixed z-[80] flex items-center gap-1 rounded-xl border border-border/30 bg-popover p-1 text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/.12)] motion-safe:animate-in motion-safe:fade-in-0"
+      className="fixed z-[80] flex items-center gap-1 rounded-full border border-border/30 bg-popover p-1 text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/.12)] motion-safe:animate-in motion-safe:fade-in-0"
       style={{ left, top, width: asking ? width : undefined, transform: above ? "translateY(-100%)" : undefined }}>
       {asking ? <form className="flex min-w-0 flex-1 items-center gap-1" onSubmit={event => { event.preventDefault(); add(question.trim() || undefined, modelId) }}>
         <input ref={input} value={question} onChange={event => setQuestion(event.target.value)} aria-label="Question about the selection" placeholder={ask ? "Ask in a side chat…" : "Ask about this selection…"}
           className="h-7 min-w-0 flex-1 bg-transparent px-2 text-[13px] outline-none placeholder:text-muted-foreground" />
-        {ask && model && <Select value={modelId} onValueChange={setChosen}>
-          <SelectTrigger aria-label="Model for this question" className="h-7 max-w-[140px] shrink-0 gap-1 rounded-md border-0 bg-muted px-2 text-[12px] shadow-none">
-            <AgentIcon agent={agentOf(model)} size={14} /><SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper" className="z-[90] max-h-64"><SelectGroup>
-            {choices.map(item => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
-          </SelectGroup></SelectContent>
-        </Select>}
+        {ask && model && <ModelPicker iconOnly inline models={choices} model={modelId} choose={setChosen} label="Model for this question" />}
         <Button type="submit" size="icon-xs" aria-label="Add selection with question" title="Add with question"><Icon icon={ArrowUp02Icon} /></Button>
       </form> : <>
         <Button type="button" size="xs" variant="ghost" onClick={() => add()}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>

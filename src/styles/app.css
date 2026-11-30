@@ -90,7 +90,8 @@ body,
   overscroll-behavior: none;
 }
 
-:is(nav, button, [role="toolbar"], [role="tablist"], [data-tauri-drag-region]) {
+/* Interface text is not selectable by default. Replies, plans, code, and inputs opt back in. */
+body {
   -webkit-user-select: none;
   user-select: none;
 }
