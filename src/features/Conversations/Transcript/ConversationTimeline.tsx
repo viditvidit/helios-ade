@@ -11,6 +11,7 @@ import { AlertCircleIcon, ArrowRight01Icon, Edit03Icon, HelpCircleIcon, ReloadIc
 import type { ComponentProps, ReactNode } from "react"
 import { latestProposedPlan, PlanMessage } from "../Plans/PlanView"
 import { MessageFiles, MessageText, messageAttachments } from "./MessageText"
+import { SelectableText } from "../Selection/SelectionToChat"
 import { GenerativeUiReply, withoutGenerativeUi } from "../GenerativeUi/send"
 import { SourcePrompt } from "./SourcePrompt"
 import { ChatImage } from "../Attachments/ChatImage"
@@ -84,7 +85,7 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
     else if (part.phase === "reasoning") {
       if (!expanded) continue
       content = <div className="border-s ps-3 text-xs text-muted-foreground"><MessageText text={part.text} /></div>
-    } else content = <GenerativeUiReply.Provider value><PlanMessage text={part.text} decision={part === decisionPart ? planDecision : undefined} /></GenerativeUiReply.Provider>
+    } else content = <SelectableText className="flex min-w-0 flex-col gap-2.5"><GenerativeUiReply.Provider value><PlanMessage text={part.text} decision={part === decisionPart ? planDecision : undefined} /></GenerativeUiReply.Provider></SelectableText>
     rows.push(<PreviewLinkRun.Provider key={part.type === "steer" ? part.steer.id : `text-${index}`} value={part.runId}>{content}</PreviewLinkRun.Provider>)
   }
   flushTools()
@@ -96,7 +97,7 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
         trailing={<Icon icon={ArrowRight01Icon} className={expanded ? "rotate-90" : undefined} />} />
     </div> : elapsed && <span className="text-xs text-muted-foreground">{timeLabel}</span>}
     {status && <span role="status" className="text-xs text-muted-foreground">{status}</span>}
-    <div id={detailsId} className="flex min-w-0 flex-col gap-2.5 empty:hidden [&>:first-child>p:first-child]:mt-0!">{rows}</div>
+    <div id={detailsId} className="flex min-w-0 flex-col gap-2.5 empty:hidden [&>:first-child>p:first-child]:mt-0! [&>:first-child>:first-child>p:first-child]:mt-0!">{rows}</div>
   </div>
 }
 

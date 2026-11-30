@@ -6,7 +6,7 @@ import { closeShell, useTerminalTabs, type SavedTerminalTab } from "@/features/T
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { Alert02Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon, Sun01Icon, Moon02Icon, SunriseIcon } from "@hugeicons/core-free-icons"
 import { useDefaultLayout } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
@@ -73,6 +73,13 @@ function chatVisible(chat: Session, showAgentNativeThreads: boolean) {
 type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promise<void>
 
 const workspaceIcons = { files: File01Icon, contents: Search01Icon, model: ArtificialIntelligence04Icon, computer: ComputerIcon, permissions: Shield01Icon, attention: Alert02Icon }
+
+const appearanceModes = [
+  { value: "light", label: "Light mode", icon: Sun01Icon, keywords: ["bright", "day"] },
+  { value: "dark", label: "Dark mode", icon: Moon02Icon, keywords: ["night"] },
+  { value: "auto", label: "Auto mode (by time of day)", icon: SunriseIcon, keywords: ["schedule", "automatic"] },
+  { value: "system", label: "System mode", icon: ComputerIcon, keywords: ["os", "automatic"] },
+] as const
 
 export function Desktop({ runner, initialState, persistence, projectFolderClient, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
   runner?: WorkspaceRunner
@@ -560,8 +567,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       selectSession(next.chat.id, next.project)
       requestAnimationFrame(() => {
         const scope = next.chat.parentThreadId ? document.querySelector('[data-slot="workbench"]') : mainRef.current
-        const chat = scope?.querySelector(`[data-chat-id="${CSS.escape(next.chat.id)}"]`)
-        const request = chat?.querySelector<HTMLElement>(`[data-approval-id="${CSS.escape(next.request.id)}"]`)
+        // A full-screen workbench holds the main chat's composer in a second element with the same chat ID.
+        const chats = [...scope?.querySelectorAll(`[data-chat-id="${CSS.escape(next.chat.id)}"]`) ?? []]
+        const requestSelector = `[data-approval-id="${CSS.escape(next.request.id)}"]`
+        const chat = chats.find(element => element.querySelector(requestSelector)) ?? chats[0]
+        const request = chat?.querySelector<HTMLElement>(requestSelector)
         const field = request?.querySelector<HTMLElement>('input:not([type="hidden"]), textarea')
         const focus = field ?? request ?? chat?.querySelector<HTMLElement>('[data-composer-position]')
         focus?.focus()
@@ -1111,6 +1121,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       { id: "workbench", label: "Toggle right sidebar", icon: <Icon icon={LayoutRightIcon} />, shortcut: chordLabel("mod+alt+b"), keywords: ["workbench", "panel"], run: () => runSpotlight("workbench") },
     ] : [],
     ...!settingsOpen ? [{ id: "sidebar", label: "Toggle project sidebar", icon: <Icon icon={SidebarLeftIcon} />, shortcut: chordLabel("mod+b"), keywords: ["projects"], run: () => runSpotlight("sidebar") }] : [],
+    ...appearanceModes.map(({ value, label, icon, keywords }) => ({
+      id: `mode:${value}`, label, icon: <Icon icon={icon} />, hint: preferences.theme === value ? "Current" : undefined,
+      keywords: ["appearance", "theme", "mode", ...keywords], run: () => updatePreferences({ theme: value }),
+    })),
     { id: "theme", label: "Change theme…", icon: <Icon icon={PaintBoardIcon} />, keywords: ["appearance", "color", "dark", "light", "mode", "auto"], run: () => setThemeSheet(true) },
     { id: "project", label: "Open project", icon: <Icon icon={Folder01Icon} />, shortcut: chordLabel("mod+shift+o"), keywords: ["folder", "add"], run: () => runSpotlight("project") },
     ...inChat ? (["files", "contents", "model", "computer", "permissions", "attention"] as const).map(id => ({
