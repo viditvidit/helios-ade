@@ -96,8 +96,9 @@ export class Runtime {
   projectWorkspaceLock: (directory: string, hostId: string) => "busy" | "uncertain" | undefined = () => undefined
   projectRunEnded: (runId: string) => void = () => {}
   answerProjectCommand: (id: string, decision: "accept" | "decline" | "cancel") => void = () => {}
-  /** Tells the agent which enabled app accounts the prompt's `@app:` mentions mean. */
-  appContext: (run: StoredRun) => string = () => ""
+  /** Plugin skills shared by every agent, supplied by the coordinating hub. */
+  projectSkills: (projectId: string) => import("../src/shared/runner.ts").Skill[] = () => []
+  pluginContext: (run: StoredRun) => string = () => ""
   scratchpadContext: (projectId: string, prompt: string, imagesAllowed: boolean) => { text: string; images: ScratchpadImage[]; revisions: Record<string, number> } = () => ({ text: "", images: [], revisions: {} })
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
@@ -887,9 +888,11 @@ export class Runtime {
     const thread = this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(input.threadId)
     const projectId = thread ? String(thread.project_id) : this.store.registeredProjectId(input.projectId, input.projectDirectory)
     if (!projectId) throw new Error("Open a registered project before loading skills")
-    // Only Codex lists native skills.
-    if (input.native === false) return []
-    return this.nativeSkills(input, projectId)
+    const plugins = this.projectSkills(projectId)
+    // Only Codex lists native skills. Plugin skills reach every agent through the context bridge.
+    if (input.native === false) return plugins
+    try { return [...await this.nativeSkills(input, projectId), ...plugins] }
+    catch (error) { if (plugins.length) return plugins; throw error }
   }
   private async nativeSkills(input: { threadId: string; modelId: string; computerId?: string; projectFolder?: string }, projectId: string) {
     const projectFolder = (hostId: string) => this.store.projectFolder(projectId, hostId, input.projectFolder)
@@ -1115,8 +1118,8 @@ export class Runtime {
     if (run.chatReferences?.length) {
       run.context.text += `\nExplicit chat references for this request: ${JSON.stringify(run.chatReferences)}. Use helios_context_read with the chat ID as sourceThreadId to read quoted history.`
     }
-    const apps = this.appContext(run)
-    if (apps) run.context.text += `\n${apps}`
+    const plugins = this.pluginContext(run)
+    if (plugins) run.context.text += `\n${plugins}`
     if (run.injectedContext === undefined && !run.request.operation) {
       const projectId = run.projectScope?.[1] ?? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")
       const targetAccount = [...this.accounts(), ...(this.devices?.accounts() ?? [])].find(account => account.id === run.accountId)
@@ -1170,7 +1173,7 @@ export class Runtime {
     const token = [...this.contextTokens].find(([, id]) => id === member.id)?.[0] ?? randomUUID() + randomUUID()
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
-      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" }, helios_apps_search: { approval_mode: "approve" }, helios_apps_execute: { approval_mode: "approve" } } }
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" }, helios_apps_search: { approval_mode: "approve" }, helios_apps_execute: { approval_mode: "approve" }, helios_skill_read: { approval_mode: "approve" } } }
     const operation = run.request.operation
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"
