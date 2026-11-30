@@ -305,7 +305,6 @@ pub async fn terminal_attach(
     owner: u64,
     size: Size,
     output: Channel<TerminalEvent>,
-    resume_only: Option<bool>,
 ) -> Result<(), String> {
     session_key(&session_id)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -322,7 +321,6 @@ pub async fn terminal_attach(
                 owner,
                 size,
                 output,
-                resume_only.unwrap_or(false),
             )
         }
         #[cfg(not(unix))]
@@ -332,9 +330,6 @@ pub async fn terminal_attach(
             let terminal = match terminals.sessions.entry(session_id) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
-                    if resume_only == Some(true) {
-                        return Err("Shell ended. Choose Restart to open a new shell.".into());
-                    }
                     entry.insert(Arc::new(Terminal::start(Path::new(&directory), size)?))
                 }
             };

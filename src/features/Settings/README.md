@@ -2,7 +2,7 @@
 
 Project-specific views live in [Projects](Projects), with shared settings rows and headings in [components](components).
 
-[SettingsPage](SettingsPage.tsx) displays app preferences and the panels provided by the [Hub feature](../Hub/README.md). It shares the workspace title bar color, and the project sidebar retains its width when you return to the workspace. Devices, Connections, and Imports mount when Settings opens and keep their results while the user changes tabs.
+[SettingsPage](SettingsPage.tsx) displays app preferences and the panels provided by the [Hub feature](../Hub/README.md). It shares the workspace title bar color, and the project sidebar retains its width when you return to the workspace. Devices and Imports mount when Settings opens and keep their results while the user changes tabs.
 
 **General → Sidebar view** selects Project (the default project tree) or Activity (status groups across projects). The preference is stored on this device. In **Devices**, select an icon for **This computer** or expand an SSH device to choose its icon. Computer, laptop, and server icons are saved locally by device ID. Select **Default** to restore the standard icon.
 

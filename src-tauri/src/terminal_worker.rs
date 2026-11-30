@@ -124,17 +124,13 @@ pub(super) fn attach(
     owner: u64,
     size: Size,
     output: Channel<TerminalEvent>,
-    resume: bool,
 ) -> Result<(), String> {
     let path = socket(id).map_err(|e| e.to_string())?;
     let stream = match UnixStream::connect(&path) {
         Ok(stream) => stream,
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !resume => {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
             start(&path).map_err(|e| e.to_string())?;
             UnixStream::connect(path).map_err(|e| e.to_string())?
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Err("This shell ended when Helios quit. Choose Restart to open a new shell.".into())
         }
         Err(e) => {
             return Err(format!(
