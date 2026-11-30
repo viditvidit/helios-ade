@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { repositoryName, validRepositoryAddress } from "@/shared/projectClone"
 import { compareProjectFolders, projectFolderSetKey, projectVisible, sameProjectFolder, type ProjectFolder } from "@/shared/hub"
 import { projectKey, projectName, registeredProjectFolders, type Project } from "@/features/Sessions"
 import type { WorkspaceComputer } from "@/shared/hosts"
@@ -15,7 +16,7 @@ import type { DeviceWorkspace } from "@/shared/devices"
 import { RemoteFolderPicker } from "../Devices/RemoteFolderPicker"
 import type { HubClient } from "../client"
 
-export type ProjectFolderClient = Pick<HubClient, "computers" | "folderCatalog" | "verifyProjectFolder" | "listProjectFolders" | "addProjectToDevice">
+export type ProjectFolderClient = Pick<HubClient, "computers" | "folderCatalog" | "verifyProjectFolder" | "listProjectFolders" | "addProjectToDevice" | "cloneProjectRepository">
 
 export function projectFolderGroups(project: Project, computers: WorkspaceComputer[]) {
   const groups = new Map<string, string[]>()
@@ -74,6 +75,9 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   const [checkout, setCheckout] = useState(false)
   const [sourceDirectory, setSourceDirectory] = useState<string>()
   const [destination, setDestination] = useState("")
+  const [cloning, setCloning] = useState(false)
+  const [repository, setRepository] = useState("")
+  const [cloneParent, setCloneParent] = useState("")
 
   useEffect(() => {
     if (!client) return
@@ -93,7 +97,8 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
   const showSelectedFolders = selectedFolders.some(folder => folder.hostId !== selectedFolders[0]?.hostId)
   const existing = selectedFolders.length && !project ? findProjectByFolders(projects, selectedFolders, catalog?.workspaces ?? []) : undefined
   const suggestedFolder = [...selectedFolders].sort(compareProjectFolders)[0]
-  const suggested = suggestedFolder ? projectName(suggestedFolder.directory).trim().slice(0, 120) : ""
+  const cloneActive = cloning && !project && !editing && hostId === "local" && Boolean(client)
+  const suggested = cloneActive ? repositoryName(repository) : suggestedFolder ? projectName(suggestedFolder.directory).trim().slice(0, 120) : ""
   const projectLabel = existing ? projectName(existing) : name ?? suggested
   const localFolders = [...groups?.get("local") ?? []].sort()
   const source = localFolders.find(path => path === sourceDirectory) ?? localFolders[0]
@@ -145,8 +150,16 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
     if (selection) await stage(typeof selection === "string" ? [selection] : selection)
   }
 
+  async function pickCloneParent() {
+    const selection = await open({ directory: true, title: "Choose where to clone", defaultPath: cloneParent || undefined })
+    if (typeof selection === "string") setCloneParent(selection)
+  }
+
   async function save() {
-    if (checkout && canClone && client) {
+    if (cloneActive && client) {
+      const directory = await client.cloneProjectRepository(repository.trim(), cloneParent)
+      await submit([{ hostId: "local", directory }], projectLabel.trim())
+    } else if (checkout && canClone && client) {
       await client.addProjectToDevice(id, hostId, destination.trim(), source)
       if (onCheckoutAdded) void client.computers(id).then(onCheckoutAdded).catch(() => {})
     } else {
@@ -161,9 +174,10 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
 
   const title = !project ? "Open or create project"
     : `${editing ? "Edit folder in" : "Add folders to"} ${projectName(project)}`
-  const action = checkout ? "Set up checkout" : editing ? "Save folder" : project ? "Add folders"
+  const action = cloneActive ? "Clone and create project" : checkout ? "Set up checkout" : editing ? "Save folder" : project ? "Add folders"
     : existing ? "Open project" : "Create project"
   const canSave = !busy && Boolean(project || !client || catalog || catalogError) && (checkout ? canClone && (!destination.trim() || destination.trim().startsWith("/"))
+    : cloneActive ? validRepositoryAddress(repository) && Boolean(cloneParent && projectLabel.trim())
     : selectedFolders.length > 0 && selectedFolders.length <= (project ? 64 : 65) && Boolean(project || projectLabel.trim()))
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) close() }}>
@@ -189,8 +203,21 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
               </SelectItem>)}
             </SelectContent>
           </Select>
-          {hostId === "local" && <div className="flex justify-end">
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void perform(pickLocal)}>Choose folder</Button>
+          {hostId === "local" && <div className="flex justify-end gap-2">
+            {!project && !editing && client && <Button type="button" size="sm" variant={cloning ? "secondary" : "outline"} disabled={busy} aria-pressed={cloning}
+              onClick={() => setCloning(value => !value)}>Clone repository</Button>}
+            {!cloneActive && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void perform(pickLocal)}>Choose folder</Button>}
+          </div>}
+          {cloneActive && <div className="space-y-2">
+            <Label htmlFor="clone-repository">Repository</Label>
+            <Input id="clone-repository" className="border-border/50" value={repository} disabled={busy} autoFocus placeholder="https://github.com/owner/repo or owner/repo"
+              onChange={event => setRepository(event.target.value)} />
+            <Label htmlFor="clone-parent">Clone into</Label>
+            <div className="flex items-center gap-2">
+              <Input id="clone-parent" className="border-border/50" value={cloneParent} readOnly placeholder="Choose a folder" />
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void perform(pickCloneParent)}>Choose folder</Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Uses this computer's Git sign-in. The repository is cloned into a new folder named after it.</p>
           </div>}
           {canClone && <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={checkout} disabled={busy} onChange={event => setCheckout(event.target.checked)} /> Set up a checkout from a local folder
