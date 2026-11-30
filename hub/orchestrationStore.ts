@@ -29,9 +29,15 @@ export function isProviderChild(item: NativeItem) {
 
 const json = <T>(value: unknown): T => JSON.parse(String(value)) as T
 
+/** What a run's transcript parts looked like when last persisted; the event that recorded them proves the write was not rolled back. */
+type PersistedParts = { eventId?: string; parts: { json: string; type: string; text?: string; phase?: string }[] }
+const PERSISTED_PARTS_LIMIT = 64
+
 export class OrchestrationStore {
   private db: DatabaseSync
   private artifact: (bytes: Buffer) => string
+  private persistedParts = new Map<string, PersistedParts>()
+  private lastEventId = ""
   constructor(db: DatabaseSync, artifact: (bytes: Buffer) => string) {
     this.db = db
     this.artifact = artifact
@@ -100,8 +106,9 @@ export class OrchestrationStore {
   append(threadId: string, runId: string | null, type: string, payload: unknown) {
     const encoded = JSON.stringify(payload)
     const data = Buffer.byteLength(encoded) > 65536 ? JSON.stringify({ artifact: this.artifact(Buffer.from(encoded)) }) : encoded
+    this.lastEventId = randomUUID()
     const row = this.db.prepare("INSERT INTO orchestration_events(event_id,thread_id,run_id,event_type,created_at,payload) VALUES (?,?,?,?,?,?)")
-      .run(randomUUID(), threadId, runId, type, Date.now(), data)
+      .run(this.lastEventId, threadId, runId, type, Date.now(), data)
     return Number(row.lastInsertRowid)
   }
 
@@ -128,6 +135,8 @@ export class OrchestrationStore {
     const state = { status: run.state, stopRequested: run.stopRequested, dispatched: run.dispatched === true, nativeId: run.nativeThreadId, nativeTurnId: run.nativeTurnId,
       participantId: run.participantId, provider, computerId: run.hostId ?? "local", directory: run.executionDirectory ?? run.request.directory }
     run.sequence = this.append(run.threadId, run.id, "run.projected", { state, changes, cause: this.eventKind(event) })
+    const persisted = this.persistedParts.get(turn.id)
+    if (persisted) persisted.eventId = this.lastEventId
     this.db.prepare(`INSERT INTO runs(id,thread_id,data,ordinal,provider,status,provider_thread_id,parent_run_id) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET data=excluded.data,ordinal=excluded.ordinal,provider=excluded.provider,status=excluded.status,
       provider_thread_id=excluded.provider_thread_id,parent_run_id=excluded.parent_run_id`)
@@ -174,6 +183,7 @@ export class OrchestrationStore {
     const removed: string[] = []
     for (const row of this.db.prepare("SELECT turn_id FROM orchestration_turns WHERE thread_id=? AND run_id IS NULL").all(thread.id)) {
       if (!ids.has(String(row.turn_id))) {
+        this.persistedParts.delete(String(row.turn_id))
         this.db.prepare("DELETE FROM orchestration_turns WHERE turn_id=?").run(row.turn_id)
         removed.push(String(row.turn_id))
       }
@@ -188,6 +198,7 @@ export class OrchestrationStore {
   }
 
   removeThread(threadId: string) {
+    for (const row of this.db.prepare("SELECT turn_id FROM orchestration_turns WHERE thread_id=?").all(threadId)) this.persistedParts.delete(String(row.turn_id))
     this.db.prepare("DELETE FROM orchestration_turns WHERE thread_id=? AND run_id IS NULL").run(threadId)
     if (this.db.prepare("DELETE FROM threads WHERE id=?").run(threadId).changes) this.append(threadId, null, "thread.removed", {})
   }
@@ -214,6 +225,14 @@ export class OrchestrationStore {
     })
   }
 
+  /** Parts as last persisted for a run's turn: remembered from the previous write when the event that recorded them is still in the database, else read back. */
+  private previousParts(turnId: string, remembered: boolean): PersistedParts["parts"] {
+    const cached = remembered ? this.persistedParts.get(turnId) : undefined
+    if (cached?.eventId && this.db.prepare("SELECT 1 FROM orchestration_events WHERE event_id=?").get(cached.eventId)) return cached.parts
+    this.persistedParts.delete(turnId)
+    return this.parts(turnId).map(part => ({ json: JSON.stringify(part), type: part.type, ...(part.type === "text" && { text: part.text, phase: part.phase }) }))
+  }
+
   private writeTurn(threadId: string, turn: SavedTurn, ordinal: number, runId: string | null) {
     const { prompt, parts, ...metadata } = turn
     const encoded = JSON.stringify(metadata)
@@ -223,7 +242,7 @@ export class OrchestrationStore {
       this.db.prepare("UPDATE threads SET data=json_set(data,'$.agentMode','agent','$.mode','build') WHERE id=? AND selected_model_id=? AND coalesce(json_extract(data,'$.agentMode'),'plan')='plan'")
         .run(threadId, turn.modelId ?? null)
     }
-    const oldParts = old ? this.parts(turn.id) : []
+    const oldParts = old ? this.previousParts(turn.id, runId !== null) : []
     const oldPrompt = this.db.prepare("SELECT body FROM orchestration_messages WHERE turn_id=? AND position=-1").get(turn.id)?.body
     if (!old || old.data !== encoded || old.ordinal !== ordinal) this.db.prepare(`INSERT INTO orchestration_turns VALUES (?,?,?,?,?)
       ON CONFLICT(turn_id) DO UPDATE SET ordinal=excluded.ordinal,data=excluded.data`).run(turn.id, threadId, runId, ordinal, encoded)
@@ -232,7 +251,8 @@ export class OrchestrationStore {
     const changes = []
     for (let index = 0; index < Math.max(parts.length, oldParts.length); index++) {
       const part = parts[index], previous = oldParts[index]
-      if (JSON.stringify(part) === JSON.stringify(previous)) continue
+      const encodedPart = part === undefined ? undefined : JSON.stringify(part)
+      if (encodedPart === previous?.json) continue
       if (previous?.type === "text" && part?.type !== "text") this.db.prepare("DELETE FROM orchestration_messages WHERE turn_id=? AND position=?").run(turn.id, index)
       if (previous?.type === "tool" && part?.type !== "tool") this.db.prepare("DELETE FROM orchestration_activity WHERE turn_id=? AND position=?").run(turn.id, index)
       if (part?.type === "text") this.db.prepare(`INSERT INTO orchestration_messages VALUES (?,?,'assistant',?,?)
@@ -240,9 +260,14 @@ export class OrchestrationStore {
       if (part?.type === "tool") this.db.prepare(`INSERT INTO orchestration_activity VALUES (?,?,?,?,?)
         ON CONFLICT(turn_id,position) DO UPDATE SET kind=excluded.kind,status=excluded.status,data=excluded.data`)
         .run(turn.id, index, part.activity ?? part.name, part.status, JSON.stringify(part))
-      const suffix = part?.type === "text" && previous?.type === "text" && part.phase === previous.phase && part.text.startsWith(previous.text)
-        ? part.text.slice(previous.text.length) : undefined
+      const suffix = part?.type === "text" && previous?.type === "text" && part.phase === previous.phase && part.text.startsWith(previous.text ?? "")
+        ? part.text.slice((previous.text ?? "").length) : undefined
       changes.push(suffix !== undefined ? { position: index, append: suffix } : { position: index, part: part ?? null })
+    }
+    if (runId) {
+      this.persistedParts.delete(turn.id)
+      this.persistedParts.set(turn.id, { parts: parts.map(part => ({ json: JSON.stringify(part), type: part.type, ...(part.type === "text" && { text: part.text, phase: part.phase }) })) })
+      if (this.persistedParts.size > PERSISTED_PARTS_LIMIT) this.persistedParts.delete(this.persistedParts.keys().next().value!)
     }
     if (!old || changes.length || old.data !== encoded || old.ordinal !== ordinal || oldPrompt !== prompt) return {
       turnId: turn.id, ordinal, metadata: old?.data === encoded ? undefined : metadata, prompt: oldPrompt === prompt ? undefined : prompt, parts: changes,

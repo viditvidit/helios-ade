@@ -81,7 +81,7 @@ export class RemoteImports {
       }
       const snapshot=this.store.snapshot();validateProjects(snapshot.projects)
       if(Buffer.byteLength(JSON.stringify(snapshot))>24*1024*1024)throw new Error("Workspace is too large; link fewer chats")
-      db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(),"codex.linked",JSON.stringify(snapshot.projects),Date.now())
+      db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(),"codex.linked",this.store.projectIdsPayload(),Date.now())
       db.exec("COMMIT");return this.store.snapshot()
     }catch(error){db.exec("ROLLBACK");throw error}
   }
