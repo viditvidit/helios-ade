@@ -567,7 +567,8 @@ export class HubClient implements WorkspaceRunner {
       if (!localStorage.getItem("helios.workspace.pre-hub")) {
         localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(desktopForStorage(local)))
       }
-      snapshot = await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
+      await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
+      snapshot = await this.request("/snapshot")
       this.revision = snapshot.revision
     }
     await this.refreshHosts()
