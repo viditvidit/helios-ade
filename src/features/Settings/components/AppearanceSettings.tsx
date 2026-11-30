@@ -28,7 +28,7 @@ function HourSelect({ id, label, value, onChange }: { id: string; label: string;
   )
 }
 
-function Choice<K extends "uiFont" | "density">({ id, setting, options }: { id: string; setting: K; options: ReadonlyArray<readonly [Preferences[K], string]> }) {
+function Choice<K extends "uiFont" | "density" | "chatWidth">({ id, setting, options }: { id: string; setting: K; options: ReadonlyArray<readonly [Preferences[K], string]> }) {
   const { preferences, update } = usePreferences()
   return (
     <Select value={preferences[setting]} onValueChange={(value) => update({ [setting]: value } as Partial<Preferences>)}>
@@ -120,6 +120,13 @@ export function AppearanceSettings() {
         </SettingRow>
         <SettingRow id="appearance-density" title="Density" description="Compact tightens the title bar, sidebar rows, and transcript spacing.">
           <Choice id="appearance-density" setting="density" options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} />
+        </SettingRow>
+      </FieldGroup>
+    </Section>
+    <Section id="settings-chat-view" title="Chat view">
+      <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
+        <SettingRow id="appearance-chat-width" title="Conversation width" description="Normal keeps lines short to read. Wide fills most of the pane.">
+          <Choice id="appearance-chat-width" setting="chatWidth" options={[["normal", "Normal"], ["wide", "Wide"]]} />
         </SettingRow>
       </FieldGroup>
     </Section>

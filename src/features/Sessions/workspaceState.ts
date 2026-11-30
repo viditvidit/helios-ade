@@ -62,6 +62,8 @@ export type Session = {
   title: string
   dismissedPlanTurnId?: string
   draft: string
+  /** Send the draft as soon as the chat can run. A side chat opened by Ask sets this. */
+  autoSend?: boolean
   draftAttachments?: ChatAttachment[]
   mode: Mode
   permission?: ChatPermission

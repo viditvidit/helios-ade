@@ -17,7 +17,8 @@
 :root {
   --titlebar-height: 44px;
   --header-height: 38px;
-  --thread-width: 590px;
+  --thread-width: 680px;
+  --thread-fill: 0%;
   --start-width: 680px;
   --thread-gutter: clamp(12px, 5cqw, 32px);
 }
@@ -97,6 +98,11 @@ body,
 :is(input, textarea, [contenteditable="true"]) {
   -webkit-user-select: text;
   user-select: text;
+}
+
+[data-chat-width="wide"] {
+  --thread-width: 590px;
+  --thread-fill: 70%;
 }
 
 [data-density="compact"] {

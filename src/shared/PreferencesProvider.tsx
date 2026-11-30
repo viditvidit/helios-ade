@@ -14,6 +14,7 @@ export type Preferences = {
   colorTheme: ColorThemeId
   uiFont: UiFont
   density: "comfortable" | "compact"
+  chatWidth: "normal" | "wide"
   sidebarView: "project" | "activity"
   deviceIcons: Record<string, DeviceKind>
   reviewStartedAt: number
@@ -45,6 +46,8 @@ export type Preferences = {
   visualReplies: VisualReplies
   defaultMode: Mode
   defaultModel?: string
+  /** The model Ask uses for its side chat; unset follows the current chat. */
+  askModelId?: string
   terminalFont: number
   terminalScrollback: number
   terminalCursor: "block" | "bar" | "underline"
@@ -61,6 +64,7 @@ const defaults: Preferences = {
   colorTheme: "helios",
   uiFont: "geist",
   density: "comfortable",
+  chatWidth: "normal",
   sidebarView: "project",
   deviceIcons: {},
   reviewStartedAt: Date.now(),
@@ -150,8 +154,9 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
     const root = document.documentElement
     root.classList.toggle("dark", dark)
     root.dataset.density = preferences.density
+    root.dataset.chatWidth = preferences.chatWidth
     applyAppearance(root, { themeId: preferences.colorTheme, dark, font: preferences.uiFont })
-  }, [dark, preferences.density, preferences.colorTheme, preferences.uiFont])
+  }, [dark, preferences.density, preferences.chatWidth, preferences.colorTheme, preferences.uiFont])
 
   useEffect(() => {
     if (preferences.theme !== "auto") return

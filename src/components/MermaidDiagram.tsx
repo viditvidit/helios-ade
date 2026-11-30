@@ -1,4 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react"
+import { ArrowExpand01Icon, ArrowShrink01Icon } from "@hugeicons/core-free-icons"
+import { Icon } from "@/components/ui/icon"
+import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
 
 // Mermaid's site configuration is shared across diagrams.
@@ -28,6 +31,7 @@ export function MermaidDiagram({ source, fallback }: { source: string; fallback:
 
 function Diagram({ cacheKey, source, dark, fallback }: { cacheKey: string; source: string; dark: boolean; fallback: ReactNode }) {
   const [diagram, setDiagram] = useState<Rendered | undefined>(() => rendered.get(cacheKey))
+  const [fit, setFit] = useState(false)
 
   useEffect(() => {
     if (rendered.has(cacheKey)) return
@@ -87,7 +91,11 @@ function Diagram({ cacheKey, source, dark, fallback }: { cacheKey: string; sourc
   }, [cacheKey, source, dark])
 
   if (!diagram) return fallback
-  return <div className="min-w-0 overflow-x-auto rounded-sm bg-muted p-2" tabIndex={0} role="region" aria-label="Diagram preview">
-    <img className="mx-auto block h-auto max-w-none" src={diagram.url} width={diagram.width} height={diagram.height} alt={diagram.alt} />
+  return <div className="group/diagram relative min-w-0">
+    <IconButton size="icon-xs" className="absolute end-1.5 top-1.5 z-1 bg-muted/80 opacity-0 group-hover/diagram:opacity-100 focus-visible:opacity-100 aria-pressed:opacity-100" label="Fit diagram to content"
+      title={fit ? "Show actual size" : "Fit to content"} aria-pressed={fit} onClick={() => setFit(value => !value)}><Icon icon={fit ? ArrowExpand01Icon : ArrowShrink01Icon} /></IconButton>
+    <div className="min-w-0 overflow-x-auto rounded-sm bg-muted p-2" tabIndex={0} role="region" aria-label="Diagram preview">
+      <img className={fit ? "mx-auto block h-auto max-w-full" : "mx-auto block h-auto max-w-none"} src={diagram.url} width={fit ? undefined : diagram.width} height={fit ? undefined : diagram.height} alt={diagram.alt} />
+    </div>
   </div>
 }
