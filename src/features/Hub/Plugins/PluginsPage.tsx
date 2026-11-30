@@ -1,5 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
-import { Alert02Icon, Cancel01Icon, CubeIcon, PlusSignIcon, Search01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, Cancel01Icon, PlusSignIcon, Search01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
@@ -9,12 +9,11 @@ import { IconButton } from "@/components/IconButton"
 import { Input } from "@/components/ui/input"
 import { ScrollEdges } from "@/components/ScrollEdges"
 import { WebLink } from "@/components/WebLink"
-import type { AppCatalog, AppCatalogEntry, AppConnectionView, AppKeyStatus, PluginSourceView } from "@/shared/apps"
+import type { AppCatalog, AppCatalogEntry, AppConnectionView, AppKeyStatus } from "@/shared/apps"
 import type { HubClient } from "../client"
 import { AppLogo, rememberAppNames } from "@/components/AppLogo"
 
-type Section = "browse" | "connected" | "skills"
-type Plugin = PluginSourceView["plugins"][number] & { source: PluginSourceView }
+type Section = "browse" | "connected"
 
 const SHOWN = 72
 const FEATURED = ["gmail", "googledrive", "googlecalendar", "outlook", "github", "slack", "notion", "linear", "figma", "supabase", "vercel", "discord", "jira", "todoist", "spotify"]
@@ -186,52 +185,23 @@ function AppDetails({ client, app, accounts, configured, changed, close }: {
   </aside>
 }
 
-function PluginDetails({ plugin, close, busy, update, remove }: { plugin: Plugin; close: () => void; busy: boolean; update: () => void; remove: () => void }) {
-  return <aside aria-label={`${plugin.name} details`} className="flex h-full min-h-0 w-[min(420px,44vw)] shrink-0 flex-col border-s border-border/30 bg-sidebar max-sm:absolute max-sm:inset-y-0 max-sm:end-0 max-sm:z-10 max-sm:w-[min(420px,92vw)]">
-    <div className="flex justify-end p-2"><IconButton label="Close details" onClick={close}><Icon icon={Cancel01Icon} /></IconButton></div>
-    <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
-      <span aria-hidden className="grid size-14 place-items-center rounded-xl bg-background text-muted-foreground ring-1 ring-border/30"><Icon icon={CubeIcon} className="size-6" /></span>
-      <h2 className="mt-4 text-lg font-semibold tracking-tight">{plugin.name}</h2>
-      {plugin.description && <p className="mt-1 text-sm text-muted-foreground">{plugin.description}</p>}
-      <p className="mt-3 text-xs text-muted-foreground wrap-anywhere">From {plugin.source.name} · {plugin.source.url}</p>
-      <div className="mt-6 flex gap-2">
-        <Button size="sm" variant="outline" className="rounded-full" disabled={busy || plugin.source.updating} onClick={update}>{busy ? "Updating…" : "Update marketplace"}</Button>
-        <Button size="sm" variant="ghost" className="rounded-full" disabled={busy} onClick={remove}>Remove marketplace</Button>
-      </div>
-      <section className="mt-8">
-        <h3 className="mb-2 text-sm font-medium">Skills</h3>
-        <ul className="divide-y divide-border/30 rounded-xl border border-border/30 bg-background">
-          {plugin.skills.map(skill => <li key={skill.name} className="px-4 py-3">
-            <p className="font-mono text-[length:13px]">/{skill.name}</p>
-            {skill.description && <p className="mt-0.5 text-xs text-muted-foreground">{skill.description}</p>}
-          </li>)}
-        </ul>
-        <p className="mt-3 text-xs text-muted-foreground">Turn this plugin on for a project in its settings under Apps. Its skills then appear under / for every agent.</p>
-      </section>
-    </div>
-  </aside>
-}
-
 export function PluginsPage({ client }: { client: HubClient }) {
   const [section, setSection] = useState<Section>("browse")
   const [search, setSearch] = useState("")
   const [key, setKey] = useState<AppKeyStatus>()
   const [connections, setConnections] = useState<AppConnectionView[]>([])
   const [catalog, setCatalog] = useState<AppCatalog>()
-  const [sources, setSources] = useState<PluginSourceView[]>()
   const [selected, setSelected] = useState<string>()
   const [error, setError] = useState("")
   const [showAll, setShowAll] = useState(false)
-  const [sourceUrl, setSourceUrl] = useState("")
   const [busy, setBusy] = useState("")
-  const [removing, setRemoving] = useState<"key" | PluginSourceView>()
+  const [removing, setRemoving] = useState<"key">()
 
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     void Promise.all([client.api<AppKeyStatus>("/apps/key", undefined, signal), client.api<AppConnectionView[]>("/apps/connections", undefined, signal)])
       .then(([key, rows]) => { setKey(key); setConnections(rows) }, cause => { if (!signal.aborted) setError(message(cause)) })
-    void client.api<PluginSourceView[]>("/plugins/sources", undefined, signal).then(setSources, cause => { if (!signal.aborted) setError(message(cause)) })
     return () => controller.abort()
   }, [client])
   const loadCatalog = useCallback((refresh = false, signal?: AbortSignal) =>
@@ -275,33 +245,24 @@ export function PluginsPage({ client }: { client: HubClient }) {
       ({ title: titleCase(category), entries: shown.filter(item => categoryOf(item) === category) }))]
   }, [items, query, showAll])
   const connectedApps = [...accounts].filter(([slug, rows]) => !query || matches(`${slug} ${rows.map(row => `${row.name} ${accountLabel(row) ?? ""}`).join(" ")}`, query))
-  const plugins: Plugin[] = (sources ?? []).flatMap(source => source.plugins.filter(plugin => plugin.skills.length && !plugin.unavailableReason).map(plugin => ({ ...plugin, source })))
-    .filter(plugin => !query || matches(`${plugin.name} ${plugin.description} ${plugin.skills.map(skill => skill.name).join(" ")}`, query))
-  const selectedPlugin = section === "skills" ? plugins.find(plugin => plugin.key === selected) : undefined
-  const selectedApp = section !== "skills" && selected ? catalog?.items.find(item => item.slug === selected)
+  const selectedApp = selected ? catalog?.items.find(item => item.slug === selected)
     ?? (accounts.get(selected) && { slug: selected, name: accounts.get(selected)![0].name }) : undefined
 
-  async function sourceAction(id: string, body: object) {
-    setBusy(id); setError("")
-    try { setSources(await client.api<PluginSourceView[]>("/plugins/sources", body, AbortSignal.timeout(180_000))); return true }
-    catch (cause) { setError(message(cause)); return false } finally { setBusy("") }
-  }
-
   return <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
-    <ScrollEdges label="Apps and skills" viewportClassName="px-6 pb-12 sm:px-10" bottom={false}>
+    <ScrollEdges label="Apps" viewportClassName="px-6 pb-12 sm:px-10" bottom={false}>
       <div className="mx-auto max-w-6xl">
         <header className="pt-10">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0"><h1 className="text-2xl font-semibold tracking-tight">Apps</h1>
-              <p className="mt-1 text-sm text-muted-foreground">Connect apps and add skills that every agent can use.</p></div>
+              <p className="mt-1 text-sm text-muted-foreground">Connect apps that every agent can use.</p></div>
             <label className="relative w-full sm:w-64">
               <Icon icon={Search01Icon} className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input aria-label={section === "skills" ? "Search skills" : "Search apps"} placeholder={section === "skills" ? "Search skills" : "Search apps"} value={search}
+              <Input aria-label="Search apps" placeholder="Search apps" value={search}
                 onChange={event => setSearch(event.target.value)} className="h-10 rounded-full border-border/60 ps-9 shadow-none" />
             </label>
           </div>
           <div className="mt-5 flex gap-1" role="group" aria-label="Show">
-            {([["browse", "Browse"], ["connected", "Connected"], ["skills", "Skills"]] as const).map(([value, label]) =>
+            {([["browse", "Browse"], ["connected", "Connected"]] as const).map(([value, label]) =>
               <button key={value} type="button" aria-pressed={section === value} onClick={() => { setSection(value); setSelected(undefined) }}
                 className={cn("rounded-full px-4 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                   section === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground")}>{label}</button>)}
@@ -335,51 +296,12 @@ export function PluginsPage({ client }: { client: HubClient }) {
           </p>}
         </>}
 
-        {section === "skills" && <>
-          <form className="mt-8 flex max-w-xl gap-2" onSubmit={event => { event.preventDefault(); void sourceAction("add", { action: "add", url: sourceUrl }).then(added => { if (added) setSourceUrl("") }) }}>
-            <Input aria-label="Marketplace repository" spellCheck={false} autoCapitalize="none" placeholder="Add a marketplace: owner/repo or https://…" value={sourceUrl}
-              disabled={busy === "add"} className="h-10 rounded-full" onChange={event => { setSourceUrl(event.target.value); setError("") }} />
-            <Button type="submit" className="h-10 rounded-full px-5" disabled={busy === "add" || !sourceUrl.trim()}>{busy === "add" ? "Adding…" : "Add"}</Button>
-          </form>
-          <p className="mt-2 text-xs text-muted-foreground">Public Git repositories in the Claude Code plugin format. Skills are read as text, and Helios never runs their files.</p>
-          {sources && !sources.length && <p className="py-20 text-center text-sm text-muted-foreground">No marketplaces yet. Add one to browse its skills.</p>}
-          {sources && sources.length > 0 && query && !plugins.length && <p className="py-20 text-center text-sm text-muted-foreground">No skills match.</p>}
-          {(sources ?? []).map(source => {
-            const entries = plugins.filter(plugin => plugin.source.id === source.id)
-            if (query && !entries.length && !source.error) return null
-            // Every marketplace keeps its own Update and Remove, so a failed download can be retried or removed.
-            return <section key={source.id} className="mt-9">
-              <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <h2 className="text-sm font-medium">{source.name}</h2>
-                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={source.url}>{source.url}</span>
-                <Button size="sm" variant="ghost" className="rounded-full" disabled={busy === source.id || source.updating}
-                  onClick={() => void sourceAction(source.id, { action: "refresh", id: source.id })}>{busy === source.id || source.updating ? "Updating…" : source.error ? "Retry" : "Update"}</Button>
-                <Button size="sm" variant="ghost" className="rounded-full" disabled={busy === source.id} onClick={() => setRemoving(source)}>Remove</Button>
-              </div>
-              {source.error && <p className="mb-3 text-sm text-destructive wrap-anywhere">{source.error}</p>}
-              {!entries.length && !source.error && <p className="text-sm text-muted-foreground">No skills found in this marketplace.</p>}
-              {entries.length > 0 && <ul className="grid gap-x-8 gap-y-1 lg:grid-cols-2">{entries.map(plugin => <li key={plugin.key} className={rowItemClass}>
-              <button type="button" aria-pressed={selected === plugin.key} className={rowClass} onClick={() => setSelected(plugin.key)}>
-                <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground"><Icon icon={CubeIcon} className="size-5" /></span>
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{plugin.name}</span>
-                  <span className="mt-0.5 block truncate text-sm text-muted-foreground">{plugin.description || plugin.skills.map(skill => `/${skill.name}`).join(" ")}</span></span>
-                <span className="shrink-0 text-xs text-muted-foreground">{plugin.skills.length} skill{plugin.skills.length === 1 ? "" : "s"}</span>
-              </button>
-            </li>)}</ul>}
-            </section>
-          })}
-        </>}
       </div>
     </ScrollEdges>
     {selectedApp && <AppDetails key={selectedApp.slug} client={client} app={selectedApp} accounts={accounts.get(selectedApp.slug) ?? []} configured={Boolean(key?.configured)}
       changed={setConnections} close={() => setSelected(undefined)} />}
-    {selectedPlugin && <PluginDetails key={selectedPlugin.key} plugin={selectedPlugin} close={() => setSelected(undefined)} busy={busy === selectedPlugin.source.id}
-      update={() => void sourceAction(selectedPlugin.source.id, { action: "refresh", id: selectedPlugin.source.id })} remove={() => setRemoving(selectedPlugin.source)} />}
     {removing === "key" && <ConfirmRemove title="Remove the Composio key?" action="Remove key" close={() => setRemoving(undefined)}
       description="Agents lose access to connected apps until you add a key again. Accounts stay in Composio."
       run={async () => setKey(await client.api<AppKeyStatus>("/apps/key", { remove: true }))} />}
-    {removing && removing !== "key" && <ConfirmRemove title={`Remove ${removing.name}?`} action="Remove marketplace" close={() => setRemoving(undefined)}
-      description="Its plugins are turned off in every project and the downloaded copy is deleted."
-      run={async () => { setSources(await client.api<PluginSourceView[]>("/plugins/sources", { action: "remove", id: removing.id })); setSelected(undefined) }} />}
   </div>
 }

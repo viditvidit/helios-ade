@@ -42,25 +42,5 @@ export type AppConnectionView = {
   authorizationUrl?: string
 }
 
-export type SkillView = { name: string; description: string; /** Folder relative to the source checkout. */ path: string }
-
-export type PluginView = {
-  name: string
-  description: string
-  skills: SkillView[]
-  unavailableReason?: string
-}
-
-export type PluginSourceView = {
-  id: string
-  url: string
-  name: string
-  fetchedAt?: number
-  error?: string
-  updating: boolean
-  /** `key` is `<sourceId>:<plugin name>`, used for project enablement. */
-  plugins: (PluginView & { key: string })[]
-}
-
 /** `defaults` maps an app slug to the project's default connection for it. Hubs started before defaults existed omit it. */
-export type ProjectPlugins = { connectionIds: string[]; pluginKeys: string[]; defaults?: Record<string, string> }
+export type ProjectPlugins = { connectionIds: string[]; defaults?: Record<string, string> }
