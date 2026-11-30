@@ -32,7 +32,7 @@ Tauri development mode starts and connects to the local hub on port 1421. Stop a
 
 Set `VITE_SHOW_DEVELOPMENT=true` in `.env` to show **DEVELOPMENT** in the Tauri development title bar. Otherwise, it shows **ALPHA**. Restart Tauri dev after changing the file.
 
-Build the renderer with `npm run build`. On an Apple Silicon Mac, use an arm64 Node.js 24 distribution with its `LICENSE` and run `npm run tauri build -- --bundles app`. The app includes that Node executable and its license with the hub. Open **Helios.app** to start the hub and connect automatically on port 1422 using the same state as Tauri dev in `~/.helios/hub`. Tauri dev uses port 1421. Only one hub can own that state, so quit one before starting the other.
+Build the renderer with `npm run build`. On an Apple Silicon Mac, use an arm64 Node.js 24 distribution with its `LICENSE` and run `npm run tauri build -- --bundles app`. The app includes that Node executable and its license with the hub. Open **Helios.app** to start the hub and connect automatically on port 1422 using state in `~/.helios/hub`. Tauri dev uses port 1421 and its own copy of that state in `~/.helios/hub-dev`, made on its first start, so you can run both at once.
 
 Local builds use ad hoc signing. To share outside the build Mac, install your Developer ID Application certificate in the build Mac’s keychain, set `APPLE_SIGNING_IDENTITY` to that identity, and configure Tauri notarization credentials. Build on the recipient’s target architecture or cross-build using an architecture-matched Node runtime. Each recipient selects their own provider accounts in Settings. [Tauri macOS signing and notarization](https://v2.tauri.app/distribute/sign/macos/)
 
