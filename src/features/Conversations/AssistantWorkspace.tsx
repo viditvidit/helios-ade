@@ -131,11 +131,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const participantReady = !historyOnlyAcp && (originalSelected ? originalAvailable : !runner?.models || Boolean(memberModel))
   function chooseModel(modelId: string) {
     const target = accountOf(modelId)
-    // A different provider offers different modes, so it starts from its Workspace auto equivalent.
-    const kind = models.find(model => model.id === modelId)?.providerKind
     changeSettings({ modelId, ...(target !== account ?
-      { participantId: undefined, agentMode: undefined, reasoningEffort: undefined, fast: undefined } : {}),
-      ...(kind !== selectedModel?.providerKind && { mode: "build", permission: "workspace-auto" }) })
+      { participantId: undefined, agentMode: undefined, reasoningEffort: undefined, fast: undefined } : {}) })
   }
   const providerKind = selectedModel?.providerKind
   const native = isAcpKind(providerKind)
