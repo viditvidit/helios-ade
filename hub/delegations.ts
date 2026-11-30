@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { join } from "node:path"
 import { accountDevice, modelRunsOn } from "../src/shared/devices.ts"
 import { activeRun, delegationHoldsChat, steerPosition, type RunRequest } from "../src/shared/runtime.ts"
 import { delegationContinuationId, delegationWait, parentPauseReason, responseTurnRoots, type DelegationAction, type DelegationInput, type DelegationView } from "../src/shared/delegation.ts"
 import { ensureDelegationSchema } from "./delegationSchema.ts"
-import { AdmissionBusyError } from "./queuedRuns.ts"
+import { AdmissionBusyError, UncertainWorkError } from "./queuedRuns.ts"
 import { prepareWorkspace, WorktreePreparationRejected } from "./gitWorktree.ts"
 import type { Runtime } from "./runtime.ts"
 import type { Store } from "./store.ts"
@@ -24,10 +24,29 @@ type Delegation = DelegationView & {
 const continuationPrompt = "Continue the original request, including the user's steering, using the delegated result. Carry out the remaining work within that scope before giving the final answer. For a request to compare checkouts, report what matches and what differs without changing them."
 const stoppedParentReason = "The originating turn did not complete"
 
+const maxResult = 12_000
+
+/** The child's final answer is the text after its last tool call; without one, all non-reasoning text. A compact summary follows. */
+function delegatedResult(task: Delegation, run: NonNullable<ReturnType<Runtime["recordedRun"]>>) {
+  const parts = run.turn.parts
+  const lastTool = parts.findLastIndex(part => part.type === "tool")
+  const text = (from: number) => parts.slice(from).flatMap(part => part.type === "text" && part.phase !== "reasoning" ? [part.text] : []).join("\n").trim()
+  const answer = (lastTool >= 0 && text(lastTool + 1)) || text(0)
+  const files = run.turn.fileChanges ?? []
+  const summary = [
+    files.length ? `Changed files: ${files.slice(0, 40).map(file => `${file.path}${file.additions || file.deletions ? ` (+${file.additions ?? 0}/-${file.deletions ?? 0})` : ""}`).join(", ")}${files.length > 40 ? `, and ${files.length - 40} more` : ""}` : "",
+    task.worktree ? `Worktree: ${task.directory}${task.base ? ` (base ${task.base})` : ""}` : "",
+  ].filter(Boolean).join("\n")
+  // The summary and error are small, so the answer keeps the rest of the bound.
+  return [run.turn.error, answer.slice(-Math.max(1000, maxResult - summary.length - (run.turn.error?.length ?? 0) - 10)), summary].filter(Boolean).join("\n")
+}
+
 const resultReceipt = (task: Delegation) => createHash("sha256").update(JSON.stringify([task.parentRunId, task.id, task.result])).digest("hex")
 
 export class Delegations {
   private ticking = false
+  private saves = 0
+  private readonly boot = randomUUID().slice(0, 8)
   private desktopStartedAt = 0
   private store: Store
   private runtime: Runtime
@@ -39,33 +58,37 @@ export class Delegations {
     this.directory = directory
     ensureDelegationSchema(store.db)
     const priorBusy = store.threadBusy
-    store.threadBusy = id => priorBusy(id) || this.rows(id).some(delegationHoldsChat)
+    store.threadBusy = id => priorBusy(id) || this.rows(id, true).some(delegationHoldsChat)
     store.retainChild = id => Boolean(store.db.prepare("SELECT 1 FROM delegations WHERE child_id=?").get(id))
     runtime.delegatedWorkspace = id => {
       const task = this.child(id)
       return task ? { computerId: task.computerId, directory: task.directory, firstRunId: task.target.id } : undefined
     }
     runtime.delegationPreparation = (directory, computerId) => {
-      const task = this.rows().find(task => task.checkout === directory && task.computerId === computerId &&
+      const task = this.rows(undefined, true).find(task => task.checkout === directory && task.computerId === computerId &&
         task.worktree && (task.state === "preparing" || (task.state === "uncertain" && !this.runtime.recordedRun(task.target.id))))
       return task?.state === "preparing" || task?.state === "uncertain" ? task.state : undefined
     }
     runtime.context.delegatedParent = id => this.child(id)?.parentThreadId
     runtime.delegationTasks = threadId => this.rows(threadId)
-    runtime.delegationEvidence = id => this.rows().find(task => task.parent.id === id)?.result
+    runtime.delegationEvidence = id => {
+      const tasks = this.store.db.prepare("SELECT data FROM delegations WHERE json_extract(data,'$.parent.id')=? ORDER BY rowid").all(id)
+        .map(row => JSON.parse(String(row.data)) as Delegation)
+      return tasks.length > 1 ? tasks.map(task => `Task ${task.id} (${task.state}):\n${task.result ?? ""}`).join("\n\n") : tasks[0]?.result
+    }
     runtime.delegationBarrier = (threadId, afterRunId) => {
-      const tasks = this.rows(threadId)
+      const tasks = this.rows(threadId, true)
       if (tasks.some(task => delegationWait(task) === "waiting")) return "waiting"
       if (tasks.some(task => task.state === "uncertain")) return "held"
       const held = tasks.filter(task => task.continuation === "held" || task.continuation === "stopped")
       if (afterRunId && held.length) {
-        const roots = responseTurnRoots(runtime.recordedTurns(threadId), tasks)
+        const roots = responseTurnRoots(runtime.recordedTurns(threadId), this.rows(threadId))
         const root = roots.get(afterRunId) ?? afterRunId
         if (held.some(task => (roots.get(task.parentRunId) ?? task.parentRunId) === root)) return "held"
       }
     }
     runtime.processDelegations = () => void this.tick()
-    for (const task of this.rows()) {
+    for (const task of this.rows(undefined, true)) {
       if (task.state === "preparing") {
         task.state = "uncertain"
         task.error = "Inspect the retained worktree and reconcile before continuing. Preparation was not repeated."
@@ -81,8 +104,10 @@ export class Delegations {
     }
   }
 
-  private rows(threadId?: string): Delegation[] {
-    return this.store.db.prepare("SELECT data FROM delegations" + (threadId ? " WHERE parent_thread_id=?" : "") + " ORDER BY rowid")
+  /** `open` leaves out settled tasks in SQL: result recorded and the parent follow-up sent or discarded. A stopped follow-up stays open because it still holds queued messages. */
+  private rows(threadId?: string, open = false): Delegation[] {
+    const where = [threadId ? "parent_thread_id=?" : "", open ? "open=1" : ""].filter(Boolean).join(" AND ")
+    return this.store.db.prepare("SELECT data FROM delegations" + (where ? " WHERE " + where : "") + " ORDER BY rowid")
       .all(...(threadId ? [threadId] : [])).map(row => JSON.parse(String(row.data)) as Delegation)
   }
 
@@ -100,7 +125,7 @@ export class Delegations {
     if (!Number.isSafeInteger(startedAt) || startedAt <= 0 || startedAt > Date.now()) throw new Error("Invalid desktop start time")
     if (startedAt <= this.desktopStartedAt) return
     this.desktopStartedAt = startedAt
-    for (const task of this.rows()) {
+    for (const task of this.rows(undefined, true)) {
       if (this.previousDesktopHold(task)) this.save(task)
     }
   }
@@ -124,6 +149,15 @@ export class Delegations {
       task.continuationError = undefined
     }
     this.store.db.prepare("UPDATE delegations SET data=? WHERE id=?").run(JSON.stringify(task), task.id)
+    this.saves++
+  }
+
+  /** Changes when a delegation is saved or a chat is added or removed, so a client can skip an unchanged list. */
+  version() {
+    const revision = Number(this.store.db.prepare("SELECT COALESCE(MAX(sequence),0) AS revision FROM events").get()!.revision)
+    // Deleting a chat hides its delegations without saving them, so the visible count is part of the version.
+    const visible = Number(this.store.db.prepare("SELECT COUNT(*) AS n FROM delegations d JOIN threads t ON t.id=d.parent_thread_id").get()!.n)
+    return `${this.boot}.${this.saves}.${revision}.${visible}`
   }
 
   private view(task: Delegation): DelegationView {
@@ -149,7 +183,9 @@ export class Delegations {
   }
 
   list(threadId?: string, observingRunId?: string) {
-    return this.rows(threadId).filter(task => this.store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(task.parentThreadId))
+    return this.store.db.prepare("SELECT d.data FROM delegations d JOIN threads t ON t.id=d.parent_thread_id" +
+      (threadId ? " WHERE d.parent_thread_id=?" : "") + " ORDER BY d.rowid").all(...(threadId ? [threadId] : []))
+      .map(row => JSON.parse(String(row.data)) as Delegation)
       .map(task => task.parentRunId === observingRunId && task.result !== undefined ? this.resultForCaller(task) : this.view(task))
   }
 
@@ -166,6 +202,24 @@ export class Delegations {
     const canWait = child ? child.state !== "uncertain" : task.state !== "uncertain" && this.runtime.hasRunCapacity &&
       !this.runtime.workspaceActive(task.directory, false, task.computerId === "local" ? undefined : task.computerId, undefined, task.parentRunId)
     return { ...this.view(task), waitForResult: canWait }
+  }
+
+  /** Holds a wait request in-process until the task settles or `ms` pass, so the caller needs no polling. */
+  async wait(id: string, callerId: string, ms = 25_000) {
+    let view = this.observe(id, callerId)
+    if ((view as { waitForResult?: boolean }).waitForResult !== true) return view
+    // A parent blocked here does no work, so it does not take a run slot from its children.
+    this.runtime.setDelegationWait(callerId, true)
+    try {
+      for (const deadline = Date.now() + ms; Date.now() < deadline;) {
+        await new Promise(resolve => setTimeout(resolve, 250))
+        const caller = this.runtime.recordedRun(callerId)
+        if (!caller || caller.state !== "running" || caller.stopRequested) break
+        view = this.observe(id, callerId)
+        if ((view as { waitForResult?: boolean }).waitForResult !== true) break
+      }
+    } finally { this.runtime.setDelegationWait(callerId, false) }
+    return view
   }
 
   private continuedTask(input: DelegationInput, parentRunId?: string) {
@@ -251,7 +305,8 @@ export class Delegations {
     this.store.db.exec("BEGIN IMMEDIATE")
     try {
       if (!previous) this.store.writeThread(child, String(thread.id))
-      this.store.db.prepare("INSERT INTO delegations VALUES (?,?,?,?)").run(task.id, child.id, input.threadId, JSON.stringify(task))
+      this.store.db.prepare("INSERT INTO delegations(id,child_id,parent_thread_id,data) VALUES (?,?,?,?)").run(task.id, child.id, input.threadId, JSON.stringify(task))
+      this.saves++
       this.store.db.exec("COMMIT")
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
     return this.view(task)
@@ -286,7 +341,7 @@ export class Delegations {
         const host = task.computerId === "local" ? undefined : task.computerId
         this.runtime.requireProjectWorkspaceIdle(task.checkout, task.computerId)
         const lock = host ? undefined : this.runtime.workspaceLockState(task.checkout)
-        if (lock === "uncertain") throw new Error("This workspace has uncertain work; reconcile it first")
+        if (lock === "uncertain") throw new UncertainWorkError("This workspace has uncertain work; reconcile it first")
         if (lock === "busy") throw new AdmissionBusyError("A workspace operation is running; wait for it to finish")
         if (this.runtime.workspaceActive(task.checkout, false, host, undefined, task.parentRunId)) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
         task.waitReason = undefined
@@ -304,7 +359,8 @@ export class Delegations {
       this.runtime.start(task.target, { parentRunId: task.parentRunId })
       if (task.waitReason) { task.waitReason = undefined; this.save(task) }
     } catch (error) {
-      if (error instanceof AdmissionBusyError) {
+      // Busy or unverified sibling work clears on its own or by reconciliation, so the queued task waits instead of failing.
+      if (error instanceof AdmissionBusyError || error instanceof UncertainWorkError) {
         if (task.waitReason !== error.message) { task.waitReason = error.message; this.save(task) }
         return
       }
@@ -328,23 +384,32 @@ export class Delegations {
       this.save(task)
       return
     }
-    const view = this.runtime.view()
-    if (view.runs.some(run => run.threadId === task.parentThreadId && ["starting", "running"].includes(run.state))) return
+    if (this.runtime.recordedRuns().some(run => run.threadId === task.parentThreadId && ["starting", "running"].includes(run.state))) return
+    // Results of the same originating turn that are ready now share this one continuation.
+    const group = [task, ...this.rows(task.parentThreadId, true).filter(other => other.id !== task.id && other.parentRunId === task.parentRunId &&
+      other.continuation === "ready" && other.result !== undefined && Boolean(other.resumeApproved) === Boolean(task.resumeApproved) &&
+      !this.runtime.recordedRun(other.parent.id) && !this.confirmInlineResult(other))]
     try {
       if (parent?.state === "uncertain") throw new Error("Reconcile the originating turn first")
       if ((!parent || parent.stopRequested || parent.state !== "completed") && !task.resumeApproved) throw new Error(stoppedParentReason)
       const { computerId } = task.parent
       if (this.checkout(task.parentThreadId, computerId!, task.parent.projectFolder) !== task.parentDirectory) throw new Error("The parent checkout changed")
-      const prompt = `${continuationPrompt}\nDelegated task ${task.id} ended with status ${task.state}.`
+      const prompt = `${continuationPrompt}\n${group.map(item => `Delegated task ${item.id} ended with status ${item.state}.`).join("\n")}`
       this.runtime.start({ ...task.parent, prompt, resumeOf: undefined, attachments: undefined }, { continuationOf: task.parentRunId })
-      task.continuation = "sent"
-      task.continuationError = undefined
-      this.save(task)
+      for (const item of group) {
+        // Every task in the group is answered by the one continuation run.
+        item.parent.id = task.parent.id
+        item.continuation = "sent"
+        item.continuationError = undefined
+        this.save(item)
+      }
     } catch (error) {
       if (error instanceof AdmissionBusyError) return
-      task.continuation = "held"
-      task.continuationError = error instanceof Error ? error.message : String(error)
-      this.save(task)
+      for (const item of group) {
+        item.continuation = "held"
+        item.continuationError = error instanceof Error ? error.message : String(error)
+        this.save(item)
+      }
     }
   }
 
@@ -353,9 +418,8 @@ export class Delegations {
     this.ticking = true
     try {
       // A worktree preparation can yield while a different result is delivered or discarded.
-      for (const row of this.store.db.prepare("SELECT id FROM delegations ORDER BY rowid").all()) {
+      for (const row of this.store.db.prepare("SELECT d.id FROM delegations d JOIN threads t ON t.id=d.parent_thread_id WHERE d.open=1 ORDER BY d.rowid").all()) {
         const task = this.receipt(String(row.id))!
-        if (!this.store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(task.parentThreadId)) continue
         if (this.previousDesktopHold(task)) this.save(task)
         if (this.runtime.recordedRun(task.parent.id)) {
           if (task.continuation === "ready") {
@@ -379,8 +443,7 @@ export class Delegations {
           continue
         }
         task.state = run.state
-        const answer = run.turn.parts.flatMap(part => part.type === "text" && (!part.phase || part.phase === "commentary") ? [part.text] : []).join("\n").slice(-12_000)
-        this.finish(task, [run.turn.error, answer].filter(Boolean).join("\n") || `The delegated turn ended with status ${run.state}.`)
+        this.finish(task, delegatedResult(task, run) || `The delegated turn ended with status ${run.state}.`)
       }
     } catch (error) { process.stderr.write(`Helios could not process delegated chats: ${String(error)}\n`) }
     finally { this.ticking = false }
