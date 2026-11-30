@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { settingsSections, type SettingsSection } from "@/features/Settings"
-import { Analytics01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, CheckmarkCircle02Icon, ArrowLeft01Icon, ArrowRight01Icon, ComputerIcon, Download04Icon, Folder01Icon, GlobalIcon, Link01Icon, PaintBoardIcon, Search01Icon, Settings01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Analytics01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, CheckmarkCircle02Icon, ArrowLeft01Icon, ArrowRight01Icon, ComputerIcon, Download04Icon, Folder01Icon, GlobalIcon, PaintBoardIcon, Search01Icon, Settings01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Command as CommandPrimitive, defaultFilter } from "cmdk"
 import { Icon } from "@/components/ui/icon"
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandList } from "@/components/ui/command"
@@ -59,7 +59,7 @@ export function SessionStatus({ session, running, dotOnly = false }: { session: 
 }
 
 const settingsIcons = { general: Settings01Icon, appearance: PaintBoardIcon, agent: ArtificialIntelligence04Icon, devices: ComputerIcon,
-  connections: Link01Icon, imports: Download04Icon, browser: GlobalIcon, project: Folder01Icon, usage: Analytics01Icon, updates: Download04Icon }
+  imports: Download04Icon, browser: GlobalIcon, project: Folder01Icon, usage: Analytics01Icon, updates: Download04Icon }
 
 // cmdk ranks groups by their best match, so reserve the upper half for commands.
 function spotlightFilter(value: string, search: string, keywords?: string[]) {

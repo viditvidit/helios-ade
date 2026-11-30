@@ -1,10 +1,7 @@
 import { useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Desktop } from "@/app/Desktop"
-import { HubConnectionStatus } from "./HubConnectionStatus"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { editProject, loadDesktop, projectKey } from "@/features/Sessions"
 import type { DesktopState } from "@/features/Sessions"
@@ -42,7 +39,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [client, setClient] = useState<HubClient>()
   const [initialState, setInitialState] = useState<DesktopState>()
   const [starting, setStarting] = useState(automaticHub)
-  const [token, setToken] = useState("")
+  const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [, hostChanged] = useState(0)
@@ -62,23 +59,24 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     let cancelled = false
     void invoke<string>(hubTokenCommand).then(token => connectHub(token, loadDesktop(), devHub ? undefined : managedHubPort)).then(({ client, state }) => {
       if (cancelled) return
-      setInitialState(state); setClient(client); setToken("")
+      setInitialState(state); setClient(client)
     }).catch(error => {
       if (!cancelled) setError(error instanceof Error ? error.message : String(error))
     }).finally(() => { if (!cancelled) setStarting(false) })
     return () => { cancelled = true }
-  }, [automaticHub, devHub, hubTokenCommand])
+  }, [automaticHub, devHub, hubTokenCommand, attempt])
 
-  async function connect(state: DesktopState, restore: (state: DesktopState) => void, automatic = false) {
-    setBusy(true); setError("")
-    try {
-      const next = await connectHub(automatic ? await invoke<string>(hubTokenCommand) : token, state, automatic && !devHub ? managedHubPort : undefined)
-      restore(next.state); setClient(next.client); setToken("")
-    } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
-    finally { setBusy(false) }
+  function retry() {
+    setError(""); setStarting(true); setAttempt(value => value + 1)
   }
 
   if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
+
+  if (automaticHub && !client && error) return <div role="alert" className="flex h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+    <p className="text-sm font-medium">The Helios hub did not start</p>
+    <p className="max-w-md text-sm text-muted-foreground wrap-anywhere">{error}</p>
+    <Button type="button" variant="outline" onClick={retry}>Retry</Button>
+  </div>
 
   const desktop = <Desktop pluginsPage={client && <PluginsPage client={client} />} queuedRuns={controls.view.queued} initialState={initialState} runner={runner ?? client} persistence={client} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? (thread, hiddenDelegations) => ({
@@ -110,33 +108,16 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
             if (changes.folders) await saveFolders(projectKey(project), changes.folders)
             else restore(current => editProject(current, projectKey(project), target => ({ ...target, ...changes })))
           }} />} />,
-      connections: <>
-      <div className="min-w-0 rounded-lg border bg-(--settings-surface)">
-        <SettingRow title="Helios hub" description={client ? "Projects and conversations are saved in the hub on this computer." : "Connect to detect coding agents and save conversations in your hub. Your local conversations will be imported."}>
-          <HubConnectionStatus client={client} />
-        </SettingRow>
-        {!client && <form className="flex flex-col gap-3 px-4 pb-4" onSubmit={event => { event.preventDefault(); void connect(state, restore) }}>
-          {automaticHub && <Button className="self-start" type="button" variant="outline" disabled={busy} onClick={() => void connect(state, restore, true)}>Retry local hub</Button>}
-          <Label htmlFor="hub-token">Standalone hub access token</Label>
-          <div className="flex flex-wrap gap-2">
-            <Input className="min-w-0 flex-1 basis-48" id="hub-token" type="password" autoComplete="off" required minLength={32} disabled={busy} value={token} onChange={event => setToken(event.target.value)} />
-            <Button type="submit" size="sm" disabled={busy}>{busy ? "Connecting…" : "Connect"}</Button>
-          </div>
-          <p className="text-xs text-muted-foreground">Use a standalone hub on port 1421 to connect with a token. You can keep drafting while the hub is unavailable.</p>
-          {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p>}
-        </form>}
-      </div>
-      </>,
-      agent: client ? <RuntimeSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage coding agents.</p>,
-      updates: client ? <UpdateSettings client={client} controls={controls} terminals={terminals} /> : <p className="text-sm text-muted-foreground">Connect the hub in Connections to check for updates.</p>,
+      agent: client ? <RuntimeSettings client={client} controls={controls} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
+      updates: client ? <UpdateSettings client={client} controls={controls} terminals={terminals} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
       devices: <>
         <div className="rounded-lg border bg-(--settings-surface)"><SettingRow title="This computer" description="Choose the icon for this device."><DeviceIconPicker computerId="local" name="This computer" /></SettingRow></div>
-        {client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to manage remote devices.</p>}
+        {client ? <HostSettings client={client} devices={controls.devices} onDevicesChange={controls.setDevices} changed={() => { hostChanged(v=>v+1); void controls.refresh().catch(() => {}) }} /> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>}
       </>,
       imports: client ? <>
         <ImportSettings client={client} accounts={controls.catalog.accounts.filter(account => account.identity && !account.error)} state={state} restore={restore} lock={setBusy} />
         <RemoteImportSettings client={client} state={state} restore={restore} lock={setBusy} />
-      </> : <p className="text-sm text-muted-foreground">Connect your hub in Connections to import conversations.</p>,
+      </> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
     })} />
   return client ? <WorkspaceAccessContext.Provider value={client.workspace}>
     <PendingApprovals.Provider value={controls.pendingApprovals}>{desktop}</PendingApprovals.Provider>

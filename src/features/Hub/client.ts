@@ -66,6 +66,8 @@ export class HubClient implements WorkspaceRunner {
   async verifyProjectFolder(hostId: string, directory: string) {
     return (await this.api<{ directory: string }>("/project/folder", { hostId, directory }, AbortSignal.timeout(65_000))).directory
   }
+  cloneProjectRepository = (url: string, parent: string) =>
+    this.api<{ directory: string }>("/project/clone", { url, parent }, AbortSignal.timeout(620_000)).then(result => result.directory)
   listProjectFolders = (hostId: string, directory: string) =>
     this.api<ProjectFolderListing>("/project/folder", { hostId, directory, list: true }, AbortSignal.timeout(65_000))
   async addProjectToDevice(projectId: string, hostId: string, destination: string, sourceDirectory?: string) {
