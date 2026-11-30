@@ -25,6 +25,7 @@ import { Switch } from "@/components/ui/switch"
 import { resolveBrowserAddress } from "@/features/Workbench"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import type { WorkspaceRunner } from "@/shared/runner"
+import { ModelPicker } from "@/components/Models/ModelPicker"
 import { SettingRow } from "./components/SettingRow"
 import { UsagePage } from "@/features/Usage"
 
@@ -164,9 +165,8 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                   <PreferenceSelect id="visual-replies" value={prefs.visualReplies} options={[["prefer", "Prefer visuals"], ["auto", "When asked"], ["off", "Off"]]} onChange={visualReplies => update({ visualReplies })} />
                 </SettingRow>
                 {runner?.models?.length ? <SettingRow id="ask-model" title="Ask model" description="The agent and model that answer a selection you Ask about in a side chat.">
-                  <PreferenceSelect id="ask-model" value={prefs.askModelId && runner.models.some(model => model.id === prefs.askModelId) ? prefs.askModelId : "chat"}
-                    options={[["chat", "Same as the chat"], ...runner.models.map(model => [model.id, `${{ codex: "Codex", claude: "Claude Code", cursor: "Cursor", antigravity: "Antigravity" }[model.providerKind ?? "codex"]} · ${model.name}`] as const)]}
-                    onChange={askModelId => update({ askModelId: askModelId === "chat" ? undefined : askModelId })} />
+                  <ModelPicker models={runner.models} model={runner.models.some(model => model.id === prefs.askModelId) ? prefs.askModelId : undefined}
+                    usage={runner.usage} label="Same as the chat" choose={askModelId => update({ askModelId })} />
                 </SettingRow> : null}
                 <SettingRow id="preference-native-threads" title="Show agent-native threads" description="Include linked Codex, Cursor, and Antigravity history in chat lists.">
                   <Switch id="preference-native-threads" checked={prefs.showAgentNativeThreads} onCheckedChange={(showAgentNativeThreads) => update({ showAgentNativeThreads })} />
