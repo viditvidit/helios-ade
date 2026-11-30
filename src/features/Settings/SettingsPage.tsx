@@ -36,7 +36,7 @@ function PreferenceSelect<T extends string>({ id, value, options, onChange }: {
   return (
     <Select value={value} onValueChange={(next) => onChange(next as T)}>
       <SelectTrigger id={id}><SelectValue /></SelectTrigger>
-      <SelectContent position="popper">
+      <SelectContent position="popper" className="max-h-64">
         <SelectGroup>{options.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup>
       </SelectContent>
     </Select>
