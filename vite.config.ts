@@ -4,6 +4,7 @@ import { rename, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { seedDevHub } from "./scripts/seedDevHub.ts"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
@@ -15,7 +16,10 @@ function tauriDevHub(): Plugin {
   return {
     name: "helios-dev-hub",
     async configureServer() {
-      const child = fork(fileURLToPath(new URL("./hub/server.ts", import.meta.url)), [], {
+      // Separate from the packaged app's ~/.helios/hub so both can run at once.
+      const directory = join(homedir(), ".helios", "hub-dev")
+      await seedDevHub(join(homedir(), ".helios", "hub"), directory)
+      const child = fork(fileURLToPath(new URL("./hub/server.ts", import.meta.url)), ["--data-dir", directory], {
         env: { ...process.env, HELIOS_HUB_TOKEN: token, HELIOS_HUB_PORT: "1421" },
         stdio: ["ignore", "inherit", "inherit", "ipc"],
       })
@@ -30,7 +34,7 @@ function tauriDevHub(): Plugin {
         child.once("exit", () => reject(new Error("Helios hub failed to start. Check the hub output above and stop any manually running hub before retrying.")))
       })
       // Vite blocks .env.* files. The desktop receives this token through native IPC.
-      const tokenFile = join(homedir(), ".helios", "hub", ".env.helios-dev")
+      const tokenFile = join(directory, ".env.helios-dev")
       const temporary = `${tokenFile}.${child.pid}`
       try {
         await writeFile(temporary, token, { mode: 0o600, flag: "wx" })

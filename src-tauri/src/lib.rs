@@ -13,7 +13,7 @@ fn dev_hub_token(app: tauri::AppHandle) -> Result<String, String> {
         return Err("Automatic hub connection requires Tauri dev.".into());
     }
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
-    std::fs::read_to_string(home.join(".helios/hub/.env.helios-dev"))
+    std::fs::read_to_string(home.join(".helios/hub-dev/.env.helios-dev"))
         .map_err(|_| "Could not read the local hub token. Restart Tauri dev.".into())
 }
 
