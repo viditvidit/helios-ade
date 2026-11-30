@@ -21,7 +21,7 @@ function HourSelect({ id, label, value, onChange }: { id: string; label: string;
   return (
     <Select value={String(value)} onValueChange={(hour) => onChange(Number(hour))}>
       <SelectTrigger id={id} aria-label={label} className="min-w-[92px]"><SelectValue /></SelectTrigger>
-      <SelectContent position="popper">
+      <SelectContent position="popper" className="max-h-64">
         <SelectGroup>{hours.map(([value, text]) => <SelectItem key={value} value={value}>{text}</SelectItem>)}</SelectGroup>
       </SelectContent>
     </Select>
@@ -117,9 +117,6 @@ export function AppearanceSettings() {
         </SettingRow>}
         <SettingRow id="appearance-font" title="Interface font" description="Code and the terminal keep Geist Mono.">
           <Choice id="appearance-font" setting="uiFont" options={[["geist", "Geist"], ["system", "System"]]} />
-        </SettingRow>
-        <SettingRow id="appearance-density" title="Density" description="Compact tightens the title bar, sidebar rows, and transcript spacing.">
-          <Choice id="appearance-density" setting="density" options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} />
         </SettingRow>
       </FieldGroup>
     </Section>

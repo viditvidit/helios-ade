@@ -99,7 +99,18 @@ function SelectionActions({ pick, add, close, ask }: { pick: Pick; add: (questio
 
   // Typing a question moves focus out of the text, which is expected; otherwise a new selection or click dismisses the actions.
   useEffect(() => {
-    if (asking) { input.current?.focus(); return }
+    if (asking) {
+      input.current?.focus()
+      // Clicking elsewhere, or opening Spotlight, closes the question. The model list renders outside the popover, so it counts as inside.
+      const outside = (event: Event) => {
+        if (event.target instanceof Element && event.target.closest("[data-selection-actions],[role=listbox],[data-radix-popper-content-wrapper]")) return
+        close()
+      }
+      const spotlight = (event: globalThis.KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") close() }
+      document.addEventListener("pointerdown", outside, true)
+      document.addEventListener("keydown", spotlight, true)
+      return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", spotlight, true) }
+    }
     const dismiss = () => { const selection = window.getSelection(); if (!selection || selection.isCollapsed) close() }
     document.addEventListener("selectionchange", dismiss)
     return () => document.removeEventListener("selectionchange", dismiss)
@@ -125,7 +136,7 @@ function SelectionActions({ pick, add, close, ask }: { pick: Pick; add: (questio
         <input ref={input} value={question} onChange={event => setQuestion(event.target.value)} aria-label="Question about the selection" placeholder={ask ? "Ask in a side chat…" : "Ask about this selection…"}
           className="h-7 min-w-0 flex-1 bg-transparent px-2 text-[13px] outline-none placeholder:text-muted-foreground" />
         {ask && model && <Select value={modelId} onValueChange={setChosen}>
-          <SelectTrigger aria-label="Model for this question" className="h-7 max-w-[140px] shrink-0 gap-1 rounded-full border-0 bg-muted px-2 text-[12px] shadow-none">
+          <SelectTrigger aria-label="Model for this question" className="h-7 max-w-[140px] shrink-0 gap-1 rounded-md border-0 bg-muted px-2 text-[12px] shadow-none">
             <AgentIcon agent={agentOf(model)} size={14} /><SelectValue />
           </SelectTrigger>
           <SelectContent position="popper" className="z-[90] max-h-64"><SelectGroup>
