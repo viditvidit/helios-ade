@@ -54,7 +54,7 @@ type WorkspaceProps = {
   sideChats: Session[]
   sideChatAction: (id: string, action: "rename" | "delete", trigger: HTMLElement) => void
   isChatWorking: (chat: Session) => boolean
-  createSideChat?: (modelId?: string) => void
+  createSideChat?: (modelId?: string, prompt?: string) => void
   onCloseSideChat?: (id: string) => void
   renderSideChat: (chat: Session) => ReactNode
   scratchpads?: ProjectScratchpadsStore

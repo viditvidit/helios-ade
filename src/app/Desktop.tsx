@@ -750,13 +750,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     })
   }
 
-  function createSideChat(modelId?: string) {
+  function createSideChat(modelId?: string, prompt?: string) {
     if (!projectId || !session) return
     const id = uid()
     if (mainComputer) selectSideComputer(id, mainComputer.id)
     const parentThreadId = session.id
     const sideChat: Session = { id, parentThreadId, title: "Side chat", mode: session.mode, modelId, reasoningEffort: session.reasoningEffort, fast: session.fast,
-      draft: "", turns: [], files: [], updatedAt: Date.now() }
+      draft: prompt ?? "", autoSend: prompt ? true : undefined, turns: [], files: [], updatedAt: Date.now() }
     setDesktop(state => editProject(state, projectId, project => {
       if (!project.sessions.some(chat => chat.id === parentThreadId)) return project
       const withSideChat = { ...project, sessions: [sideChat, ...project.sessions] }

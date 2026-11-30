@@ -4,14 +4,24 @@ import type { KeyboardEvent, PointerEvent, ReactNode, SyntheticEvent } from "rea
 import { createPortal } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
+import { AgentIcon } from "@/components/AgentIcon"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { usePreferences } from "@/shared/PreferencesProvider"
+import type { Model } from "@/shared/runner"
 
 /** Adds text to the draft of the chat that owns the surrounding content. */
 export const AddToChat = createContext<((text: string, separator?: string) => void) | undefined>(undefined)
+
+/** Where Ask opens its side chat: the models it can use, the chat's own model, and the side-chat creator. */
+export const AskInSideChat = createContext<{ models: readonly Model[]; defaultModelId?: string; ask: (modelId: string | undefined, prompt: string) => void } | undefined>(undefined)
+
+const agentOf = (model?: Model) => (model?.providerKind ?? "codex") as "codex" | "claude" | "cursor" | "antigravity"
 
 const quoteLimit = 6000
 // The composer shows this token as a pill and the prompt carries the quoted text.
 const quoteToken = (text: string) => `@quote:${JSON.stringify(text)}`
 
+type ContextValue = NonNullable<React.ContextType<typeof AskInSideChat>>
 type Pick = { text: string; range: Range }
 
 /**
@@ -20,6 +30,7 @@ type Pick = { text: string; range: Range }
  */
 export function SelectableText({ children, className }: { children: ReactNode; className?: string }) {
   const add = useContext(AddToChat)
+  const asking = useContext(AskInSideChat)
   const root = useRef<HTMLDivElement>(null)
   const [pick, setPick] = useState<Pick>()
   if (!add) return <div className={className}>{children}</div>
@@ -54,19 +65,28 @@ export function SelectableText({ children, className }: { children: ReactNode; c
 
   return <div ref={root} className={className} onPointerDown={begin} onKeyUp={event => { if (!fromActions(event) && (event.shiftKey || event.key.startsWith("Arrow"))) read() }}>
     {children}
-    {pick && <SelectionActions pick={pick} close={() => setPick(undefined)} add={(question) => {
-      add(`${quoteToken(pick.text)} ${question ?? ""}`, "\n")
+    {pick && <SelectionActions pick={pick} close={() => setPick(undefined)} ask={asking} add={(question, modelId) => {
+      const text = `${quoteToken(pick.text)} ${question ?? ""}`
+      // A question opens a side chat when one can start; a plain selection joins the draft.
+      if (question && asking) asking.ask(modelId, text.trim())
+      else add(text, "\n")
       window.getSelection()?.removeAllRanges()
       setPick(undefined)
     }} />}
   </div>
 }
 
-function SelectionActions({ pick, add, close }: { pick: Pick; add: (question?: string) => void; close: () => void }) {
+function SelectionActions({ pick, add, close, ask }: { pick: Pick; add: (question?: string, modelId?: string) => void; close: () => void; ask?: ContextValue }) {
   const [asking, setAsking] = useState(false)
   const [question, setQuestion] = useState("")
   const [anchor, setAnchor] = useState<DOMRect>()
   const input = useRef<HTMLInputElement>(null)
+  const { preferences } = usePreferences()
+  const choices = ask?.models ?? []
+  const preferred = [preferences.askModelId, ask?.defaultModelId].find(id => id && choices.some(model => model.id === id))
+  const [chosen, setChosen] = useState<string>()
+  const modelId = chosen ?? preferred ?? choices[0]?.id
+  const model = choices.find(item => item.id === modelId)
 
   useEffect(() => {
     const place = () => setAnchor(pick.range.getBoundingClientRect())
@@ -86,7 +106,7 @@ function SelectionActions({ pick, add, close }: { pick: Pick; add: (question?: s
   }, [asking, close])
 
   if (!anchor || (!anchor.width && !anchor.height)) return null
-  const width = asking ? 320 : 220
+  const width = asking ? (ask ? 420 : 320) : 220
   const left = Math.max(8, Math.min(window.innerWidth - width - 8, anchor.left + anchor.width / 2 - width / 2))
   const above = anchor.top > 56
   const top = above ? anchor.top - 8 : anchor.bottom + 8
@@ -98,12 +118,20 @@ function SelectionActions({ pick, add, close }: { pick: Pick; add: (question?: s
   return createPortal(
     <div role="toolbar" aria-label="Selection actions" data-selection-actions onKeyDown={key}
       // Keep the text selected while a button is pressed.
-      onPointerDown={event => { if (!(event.target instanceof HTMLInputElement)) event.preventDefault() }}
+      onPointerDown={event => { if (!asking) event.preventDefault() }}
       className="fixed z-[80] flex items-center gap-1 rounded-xl border border-border/30 bg-popover p-1 text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/.12)] motion-safe:animate-in motion-safe:fade-in-0"
       style={{ left, top, width: asking ? width : undefined, transform: above ? "translateY(-100%)" : undefined }}>
-      {asking ? <form className="flex min-w-0 flex-1 items-center gap-1" onSubmit={event => { event.preventDefault(); add(question.trim() || undefined) }}>
-        <input ref={input} value={question} onChange={event => setQuestion(event.target.value)} aria-label="Question about the selection" placeholder="Ask about this selection…"
+      {asking ? <form className="flex min-w-0 flex-1 items-center gap-1" onSubmit={event => { event.preventDefault(); add(question.trim() || undefined, modelId) }}>
+        <input ref={input} value={question} onChange={event => setQuestion(event.target.value)} aria-label="Question about the selection" placeholder={ask ? "Ask in a side chat…" : "Ask about this selection…"}
           className="h-7 min-w-0 flex-1 bg-transparent px-2 text-[13px] outline-none placeholder:text-muted-foreground" />
+        {ask && model && <Select value={modelId} onValueChange={setChosen}>
+          <SelectTrigger aria-label="Model for this question" className="h-7 max-w-[140px] shrink-0 gap-1 rounded-full border-0 bg-muted px-2 text-[12px] shadow-none">
+            <AgentIcon agent={agentOf(model)} size={14} /><SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" className="z-[90] max-h-64"><SelectGroup>
+            {choices.map(item => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
+          </SelectGroup></SelectContent>
+        </Select>}
         <Button type="submit" size="icon-xs" aria-label="Add selection with question" title="Add with question"><Icon icon={ArrowUp02Icon} /></Button>
       </form> : <>
         <Button type="button" size="xs" variant="ghost" onClick={() => add()}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>

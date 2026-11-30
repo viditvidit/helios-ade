@@ -23,7 +23,7 @@ import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import type { WorkspaceAccess } from "@/shared/hosts"
 import type { FileRoot } from "@/features/Sessions"
 import { closeWorkbenchTab, openWorkbenchTab, selectWorkbenchTab } from "@/features/Sessions"
-import { AddToChat, PlanPane, planTitle } from "@/features/Conversations"
+import { AddToChat, AskInSideChat, PlanPane, planTitle } from "@/features/Conversations"
 import { gitHubRefLabel, type GitHubItemStatus, type GitHubRef } from "@/shared/github"
 import { prColor, prIcons } from "./Git/pullRequestStatus"
 import { ScratchpadPane } from "./Scratchpads/ScratchpadPane"
@@ -80,7 +80,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   sideChatAction: (id: string, action: "rename" | "delete", trigger: HTMLElement) => void
   isChatWorking: (chat: Session) => boolean
   renderSideChat: (chat: Session) => ReactNode
-  createSideChat?: () => void
+  createSideChat?: (modelId?: string, prompt?: string) => void
   /** Lets the desktop drop a side chat that was closed before anything was sent. */
   onCloseSideChat?: (id: string) => void
   scratchpads?: ProjectScratchpadsStore
@@ -191,6 +191,8 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
 
   // GitHub links and plan selections join the chat draft the way generative UI actions do during a run.
   const addToChat = (text: string, separator?: string) => appendToChatDraft(edit, session.id, text, separator)
+  const askModels = runner?.models ?? []
+  const askContext = createSideChat && askModels.length ? { models: askModels, defaultModelId: session.modelId, ask: createSideChat } : undefined
 
   // A reference inside a GitHub item reads through the same checkout. Choosing a repository replaces the shorthand tab.
   function openGitHub(from: Extract<WorkbenchTab, { kind: "github" }>, ref: GitHubRef) {
@@ -347,7 +349,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
           pickElement={description => addToChat(`${elementToken(description)} `, "\n")}
           root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
           onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
-        {tab.kind === "plan" && <AddToChat.Provider value={addToChat}><PlanPane markdown={tab.markdown} /></AddToChat.Provider>}
+        {tab.kind === "plan" && <AddToChat.Provider value={addToChat}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
         {tab.kind === "scratchpad" && (() => {
           const pad = tab.scratchpadId ? scratchpads?.pads.find(entry => entry.id === tab.scratchpadId) : undefined
           const draft = tab.draftId ? scratchpads?.drafts.find(entry => entry.draftId === tab.draftId) : undefined
