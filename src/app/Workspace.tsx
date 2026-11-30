@@ -16,10 +16,10 @@ import { uid } from "@/features/Sessions"
 import type { Session, SessionEdit, TurnReview } from "@/features/Sessions"
 import type { FileRoot } from "@/features/Sessions"
 import type { ProjectFolder } from "@/shared/hub"
-import { openWorkbenchTab, workbenchTabs } from "@/features/Sessions"
+import { activeWorkbenchTab, openWorkbenchTab, workbenchTabs } from "@/features/Sessions"
 import { fileRootKey, ProjectRoots, sameFileRoot } from "@/features/Workbench"
 import { OpenPlan, OpenedPlans } from "@/features/Conversations"
-import { MessageFiles } from "@/features/Conversations"
+import { ComposerSlot, MessageFiles } from "@/features/Conversations"
 
 import type { TerminalTabs } from "@/features/Terminal"
 
@@ -54,7 +54,7 @@ type WorkspaceProps = {
   sideChats: Session[]
   sideChatAction: (id: string, action: "rename" | "delete", trigger: HTMLElement) => void
   isChatWorking: (chat: Session) => boolean
-  createSideChat?: (modelId?: string) => void
+  createSideChat?: (modelId?: string, prompt?: string) => void
   onCloseSideChat?: (id: string) => void
   renderSideChat: (chat: Session) => ReactNode
   scratchpads?: ProjectScratchpadsStore
@@ -75,6 +75,16 @@ type WorkspaceProps = {
   stop: () => void
   closeTerminal: () => void
   showChanges: (review?: TurnReview) => void
+}
+
+/**
+ * Holds the main chat's composer over a full-screen workbench. It floats above the content, except over a native browser page,
+ * which paints above web content, so the page ends above it instead. A side chat in view has its own composer, so this steps aside.
+ */
+function FloatingComposer({ chatId, hidden, native, slot }: { chatId: string; hidden: boolean; native: boolean; slot: (element: HTMLElement | null) => void }) {
+  return <div hidden={hidden} className={native ? "flex shrink-0 justify-end px-3 pt-1 pb-3" : "pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-end px-4 pb-4"}>
+    <div ref={slot} data-chat-id={chatId} data-composer-slot className="pointer-events-auto w-[min(380px,100%)] min-w-0" />
+  </div>
 }
 
 export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openAgentSettings, openUsageSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, sideChatAction, isChatWorking, createSideChat, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
@@ -141,6 +151,14 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     })
     return () => cancelAnimationFrame(frame)
   }, [sidePane, contextPanel, width])
+  // Full view lets the right sidebar cover the chat, which stays mounted beneath it.
+  const [fullscreen, setFullscreen] = useState(false)
+  const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
+  const fullView = fullscreen && sidePane
+  useEffect(() => { setFullscreen(false) }, [session.id, sidePane])
+  const tabs = workbenchTabs(session, sideChats)
+  const browserActive = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind === "browser"
+  const sideChatActive = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind === "side-chat"
   const terminalLayout = useDefaultLayout({ id: "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
 
   return <ProjectRoots.Provider value={{ roots, workingTrees: trees, accessFor, nameFor, open: (root, path) => openFile(path, undefined, root), offline: root => projectComputers?.find(target => target.id === root.computerId)?.available === false, reveal(root, path) {
@@ -150,7 +168,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   } }}><MessageFiles.Provider value={{ directory: computer?.directory || commandComputer?.directory || directory, open: openFile }}><GitHubLinks.Provider value={openGitHub}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={terminalLayout.onLayoutChanged}>
       <ResizablePanel id="workspace" minSize={terminal ? "38%" : 0}>
-        <ResizableGroup orientation="horizontal" onLayoutChanged={(layout, { isUserInteraction }) => {
+        <ResizableGroup className="relative" orientation="horizontal" onLayoutChanged={(layout, { isUserInteraction }) => {
           const panel = contextPanel.current
           if (!isUserInteraction || !panel) return
           if (Math.abs(layout.context - 50) < 2.5) panel.resize("50%")
@@ -161,22 +179,23 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         }}>
           <ResizablePanel id="chat" minSize={sidePane ? "25%" : 0}>
             <div className="@container flex h-full min-h-0 min-w-0 flex-col">
-              <PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
+              <ComposerSlot.Provider value={fullView ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
                 openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
-                runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} /></PreviewLinks.Provider>
+                runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} /></PreviewLinks.Provider></ComposerSlot.Provider>
             </div>
           </ResizablePanel>
           {sidePane && <>
-            <WorkspaceDivider aria-label="Resize right sidebar" onDoubleClick={() => {
+            <WorkspaceDivider aria-label="Resize right sidebar" hidden={fullView} onDoubleClick={() => {
               contextPanel.current?.resize(DEFAULT_WORKBENCH_WIDTH)
               setWidth(undefined)
               try { localStorage.removeItem(widthKey) } catch { /* Keep the default in this view. */ }
             }} />
-            <ResizablePanel id="context" panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize="75%" groupResizeBehavior="preserve-pixel-size">
-              <aside className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar" aria-label="Right sidebar">
-                <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
+            <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : undefined} panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize="75%" groupResizeBehavior="preserve-pixel-size">
+              <aside className="relative flex h-full min-h-0 min-w-0 flex-col bg-background" aria-label="Right sidebar">
+                <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={() => setFullscreen(open => !open)} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
+                {fullView && <FloatingComposer chatId={session.id} hidden={sideChatActive} native={browserActive} slot={setComposerSlot} />}
               </aside>
             </ResizablePanel>
           </>}

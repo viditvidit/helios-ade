@@ -17,7 +17,8 @@
 :root {
   --titlebar-height: 44px;
   --header-height: 38px;
-  --thread-width: 590px;
+  --thread-width: 680px;
+  --thread-fill: 0%;
   --start-width: 680px;
   --thread-gutter: clamp(12px, 5cqw, 32px);
 }
@@ -89,7 +90,8 @@ body,
   overscroll-behavior: none;
 }
 
-:is(nav, button, [role="toolbar"], [role="tablist"], [data-tauri-drag-region]) {
+/* Interface text is not selectable by default. Replies, plans, code, and inputs opt back in. */
+body {
   -webkit-user-select: none;
   user-select: none;
 }
@@ -97,6 +99,11 @@ body,
 :is(input, textarea, [contenteditable="true"]) {
   -webkit-user-select: text;
   user-select: text;
+}
+
+[data-chat-width="wide"] {
+  --thread-width: 590px;
+  --thread-fill: 70%;
 }
 
 [data-density="compact"] {

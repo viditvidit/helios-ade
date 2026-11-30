@@ -4,9 +4,10 @@ import type { FileRoot } from "@/features/Sessions"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { resolveBrowserAddress } from "./browserAddress"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import { describePreviewElement } from "./previewElement"
 import { listen } from "@tauri-apps/api/event"
-import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Globe02Icon, LinkSquare01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Cursor01Icon, Globe02Icon, LinkSquare01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { useEffect, useRef, useState } from "react"
@@ -69,6 +70,8 @@ export type BrowserPage = { url: string; title: string; favicon: string | null }
 type BrowserProps = {
   tabId: string; url?: string; directory: string; root?: FileRoot; preview?: PreviewRoute
   resolvePreview?: (route: PreviewRoute) => Promise<string>
+  /** Receives the description of an element the person clicked in a localhost preview. */
+  pickElement?: (description: string) => void
   onUrl: (url: string, preview?: PreviewRoute) => void; onPage: (page: BrowserPage) => void; launcher?: ReactNode
 }
 
@@ -106,7 +109,7 @@ export function BrowserPane(props: BrowserProps) {
   return <BrowserView key={tabId} {...props} tabId={tabId} />
 }
 
-function BrowserView({ tabId, url, root, preview, resolvePreview, onUrl, onPage, launcher }: BrowserProps) {
+function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, onUrl, onPage, launcher }: BrowserProps) {
   const { preferences } = usePreferences()
   const { enabled: externalLocal } = useExternalPreviewPreference()
   const proxy = useRef<{ actual: string; route: PreviewRoute }>(undefined)
@@ -122,6 +125,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, onUrl, onPage,
   const [connectionError, setConnectionError] = useState("")
   const [ready, setReady] = useState(false)
   const [pageUrl, setPageUrl] = useState("")
+  const [picking, setPicking] = useState(false)
+  const mounted = useRef(true)
   const [requested, setRequested] = useState(Boolean(initial.current))
   const openUrl = useRef<(url: string, replace?: boolean) => void>(undefined)
   const pendingRoute = useRef<PreviewRoute>(undefined)
@@ -352,6 +357,35 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, onUrl, onPage,
 
   const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={navigate} onHistory={ready ? navigateHistory : undefined} />
   const isLocal = URL.canParse(pageUrl) && previewLoopback(new URL(pageUrl))
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      void invoke("browser_pick", { sessionId: tabId, cancel: true }).catch(() => undefined)
+    }
+  }, [tabId])
+
+  async function pick() {
+    if (!pickElement) return
+    if (picking) {
+      await invoke("browser_pick", { sessionId: tabId, cancel: true }).catch(() => undefined)
+      return
+    }
+    setError("")
+    setPicking(true)
+    try {
+      const description = describePreviewElement(await invoke("browser_pick", { sessionId: tabId, cancel: false }))
+      if (description && mounted.current) pickElement(description)
+    } catch (error) {
+      if (mounted.current) setError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (mounted.current) setPicking(false)
+    }
+  }
+
+  const picker = ready && isLocal && pickElement && isTauri() && <IconButton size="icon-xs" label={picking ? "Cancel picking" : "Pick element"} title={picking ? "Cancel picking" : "Pick an element to add to the chat"}
+    aria-pressed={picking} onClick={() => void pick()}><Icon icon={Cursor01Icon} /></IconButton>
   const external = ready && pageUrl && (!isLocal || externalLocal) && <IconButton size="icon-xs" title="Open in external browser"
     label="Open in external browser" onClick={() => void browser(tabId, { kind: "openExternal" }).catch(error => setError(String(error)))}>
     <Icon icon={LinkSquare01Icon} />
@@ -360,7 +394,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, onUrl, onPage,
 
   return (
     <div className="flex min-h-full min-w-0 flex-[1_0_auto] flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)]" data-slot="browser-pane" data-start={!requested || undefined}>
-      {requested ? <><div className="flex items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{external}</div>
+      {requested ? <><div className="flex items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{picker}{external}</div>
+        {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
         {browserError}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
         {browserError}

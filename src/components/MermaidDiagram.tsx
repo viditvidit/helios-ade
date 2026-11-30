@@ -1,22 +1,41 @@
 import { useEffect, useState, type ReactNode } from "react"
+import { ArrowExpand01Icon, ArrowShrink01Icon } from "@hugeicons/core-free-icons"
+import { Icon } from "@/components/ui/icon"
+import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
 
 // Mermaid's site configuration is shared across diagrams.
 let renderQueue = Promise.resolve()
 
-export function MermaidDiagram({ source, fallback }: { source: string; fallback: ReactNode }) {
-  const { dark, preferences } = usePreferences()
-  return <Diagram key={`${dark}:${preferences.colorTheme}:${source}`} source={source} dark={dark} fallback={fallback} />
+type Rendered = { url: string; width?: number; height?: number; alt: string }
+
+// Tabs unmount their content, so keep finished diagrams to show them again without the source flashing first.
+const rendered = new Map<string, Rendered>()
+const renderedLimit = 200
+
+function remember(key: string, diagram: Rendered) {
+  rendered.delete(key)
+  rendered.set(key, diagram)
+  for (const [oldest, old] of rendered) {
+    if (rendered.size <= renderedLimit) break
+    rendered.delete(oldest)
+    URL.revokeObjectURL(old.url)
+  }
 }
 
-function Diagram({ source, dark, fallback }: { source: string; dark: boolean; fallback: ReactNode }) {
-  const [diagram, setDiagram] = useState<{
-    url: string; width?: number; height?: number; alt: string
-  }>()
+export function MermaidDiagram({ source, fallback }: { source: string; fallback: ReactNode }) {
+  const { dark, preferences } = usePreferences()
+  const key = `${dark}:${preferences.colorTheme}:${source}`
+  return <Diagram key={key} cacheKey={key} source={source} dark={dark} fallback={fallback} />
+}
+
+function Diagram({ cacheKey, source, dark, fallback }: { cacheKey: string; source: string; dark: boolean; fallback: ReactNode }) {
+  const [diagram, setDiagram] = useState<Rendered | undefined>(() => rendered.get(cacheKey))
+  const [fit, setFit] = useState(false)
 
   useEffect(() => {
+    if (rendered.has(cacheKey)) return
     let active = true
-    let url: string | undefined
     const debounce = window.setTimeout(() => {
       renderQueue = renderQueue.then(async () => {
         if (!active) return
@@ -53,8 +72,10 @@ function Diagram({ source, dark, fallback }: { source: string; dark: boolean; fa
           if (!element) return
           const [, , width, height] = element.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number) ?? []
           const alt = element.querySelector("title")?.textContent || "Mermaid diagram"
-          url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(element)], { type: "image/svg+xml" }))
-          setDiagram({ url, width, height, alt })
+          const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(element)], { type: "image/svg+xml" }))
+          const next = { url, width, height, alt }
+          remember(cacheKey, next)
+          setDiagram(next)
         } finally {
           container.remove()
         }
@@ -66,12 +87,15 @@ function Diagram({ source, dark, fallback }: { source: string; dark: boolean; fa
     return () => {
       active = false
       window.clearTimeout(debounce)
-      if (url) URL.revokeObjectURL(url)
     }
-  }, [source, dark])
+  }, [cacheKey, source, dark])
 
   if (!diagram) return fallback
-  return <div className="min-w-0 overflow-x-auto rounded-sm bg-muted p-2" tabIndex={0} role="region" aria-label="Diagram preview">
-    <img className="mx-auto block h-auto max-w-none" src={diagram.url} width={diagram.width} height={diagram.height} alt={diagram.alt} />
+  return <div className="group/diagram relative min-w-0">
+    <IconButton size="icon-xs" className="absolute end-1.5 top-1.5 z-1 bg-muted/80 opacity-0 group-hover/diagram:opacity-100 focus-visible:opacity-100 aria-pressed:opacity-100" label="Fit diagram to content"
+      title={fit ? "Show actual size" : "Fit to content"} aria-pressed={fit} onClick={() => setFit(value => !value)}><Icon icon={fit ? ArrowExpand01Icon : ArrowShrink01Icon} /></IconButton>
+    <div className="min-w-0 overflow-x-auto rounded-sm bg-muted p-2" tabIndex={0} role="region" aria-label="Diagram preview">
+      <img className={fit ? "mx-auto block h-auto max-w-full" : "mx-auto block h-auto max-w-none"} src={diagram.url} width={fit ? undefined : diagram.width} height={fit ? undefined : diagram.height} alt={diagram.alt} />
+    </div>
   </div>
 }
