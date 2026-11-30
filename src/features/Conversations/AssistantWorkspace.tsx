@@ -220,7 +220,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const skillComputer = commandComputer?.id
   const skillFolder = commandComputer?.projectFolder
   const skillProject = commandComputer?.projectId
-  // Only Codex lists native skills.
+  // Codex lists native skills; every agent can use the project's Helios plugin skills.
   const nativeSkills = Boolean(commandModel?.capabilities?.skills)
   const listApps = runner?.apps
   const loadApps = useCallback(() => listApps!(skillProject!), [listApps, skillProject])
