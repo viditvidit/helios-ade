@@ -172,7 +172,8 @@ export class Store {
       if (previous) {
         if (previous.digest !== digest) throw new Conflict("Command identity was reused with different content")
         this.db.exec("COMMIT")
-        return JSON.parse(String(previous.response))
+        // A retry gets the current state. Older receipts kept the whole snapshot, which grew the database by tens of megabytes per save.
+        return String(previous.response) ? JSON.parse(String(previous.response)) : this.snapshot()
       }
       const current = this.snapshot()
       if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
@@ -222,7 +223,7 @@ export class Store {
       }
       this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(projects), Date.now())
       const result = this.snapshot()
-      this.db.prepare("INSERT INTO receipts VALUES (?,?,?)").run(command.id, digest, JSON.stringify(result))
+      this.db.prepare("INSERT INTO receipts VALUES (?,?,?)").run(command.id, digest, "")
       this.db.exec("COMMIT")
       return result
     } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error }
