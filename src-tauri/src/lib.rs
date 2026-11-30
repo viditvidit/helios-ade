@@ -1,5 +1,6 @@
 mod browser;
 mod managed_hub;
+mod preview_pick;
 mod project;
 mod terminal;
 #[cfg(target_os = "macos")]
@@ -52,6 +53,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             workspace_menu::set_workspace_shortcuts,
             browser::browser_control,
+            preview_pick::browser_pick,
             browser::open_codex_thread,
             browser::open_external_url,
             browser::browser_external_preference,
