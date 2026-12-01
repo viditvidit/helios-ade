@@ -188,7 +188,7 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
       return {
         id, name: projectAccess.name(id), available: online && !reason, reason, folders: store.projectFolders(projectId, id),
         defaultModelId: defaults[id], models: catalog.models.filter(model => modelRunsOn(model.id, id))
-          .map(model => ({ id: model.id, name: model.name, reasoningEfforts: model.reasoningEfforts, defaultReasoningEffort: model.defaultReasoningEffort, account: model.provider, provider: model.providerKind ?? "codex", readOnly: model.capabilities?.readOnlyPlan === true })),
+          .map(model => ({ id: model.id, name: model.name, reasoningEfforts: model.reasoningEfforts, defaultReasoningEffort: model.defaultReasoningEffort, account: model.provider, provider: model.providerKind ?? "codex", supportsReadOnlyPlan: model.capabilities?.readOnlyPlan === true })),
       }
     }) }
   }

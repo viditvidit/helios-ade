@@ -297,7 +297,10 @@ export class Delegations {
     const mode = input.mode ?? previous?.target.mode ?? "build"
     const sourcePermission = previous ? previous.target.permission : parent.request.permission
     const permission = mode === "build" && sourcePermission === "workspace-auto" ? "workspace-auto" : undefined
-    if (mode === "plan" && account.providerKind && account.providerKind !== "codex") throw new Error("Choose an account that supports read-only review")
+    if (mode === "plan" && account.providerKind && account.providerKind !== "codex") {
+      const capable = this.runtime.catalogModels.filter(entry => entry.capabilities?.readOnlyPlan && modelRunsOn(entry.id, computerId)).map(entry => entry.id)
+      throw new Error(`This agent cannot enforce Helios read-only review. Use mode build with a prompt that says not to change files (not enforced), or delegate the review to a model that supports plan${capable.length ? `: ${capable.slice(0, 8).join(", ")}` : ""}.`)
+    }
     const projectDirectory = String(thread.directory)
     const savedFolder = previous && (previous.projectFolder ?? this.store.projectFolders(String(thread.id), computerId).find(folder => folder === previous.checkout))
     const projectFolder = this.store.projectFolder(String(thread.id), computerId, savedFolder ?? input.projectFolder)
