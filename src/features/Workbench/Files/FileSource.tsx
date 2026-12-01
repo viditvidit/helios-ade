@@ -5,11 +5,11 @@ import { useFileScroll } from "../useWorkbenchViewState"
 import { highlightCode, type CodeNode } from "@/shared/highlightCode"
 import { Markdown } from "@tanstack/markdown/react"
 import { isValidElement, useLayoutEffect, useMemo, useRef } from "react"
-import type { ComponentPropsWithoutRef, ReactNode } from "react"
+import type { ComponentPropsWithoutRef, ReactNode, RefObject } from "react"
 import { CodeLines, markMatch } from "./CodeLines"
 import type { CodeLine, SourceMatch } from "./CodeLines"
 
-function renderToken(node: CodeNode, index: number, renderText: (value: string) => ReactNode) {
+export function renderToken(node: CodeNode, index: number, renderText: (value: string) => ReactNode) {
   if (node.type === "text") return renderText(node.value)
   if (node.type !== "element") return null
   const classes = node.properties.className
@@ -136,17 +136,9 @@ function scrollToHeading(preview: HTMLElement | null, fragment: string) {
   }
 }
 
-export function FileMarkdown({ text, path, fragment, openFile }: {
-  text: string; path: string; fragment?: string; openFile: (path: string, fragment?: string) => void
-}) {
-  const preview = useRef<HTMLElement>(null)
-  useFileScroll(preview, "markdown")
-  const navigate = useRef(openFile)
-  useLayoutEffect(() => { navigate.current = openFile }, [openFile])
-  useLayoutEffect(() => {
-    if (fragment !== undefined) scrollToHeading(preview.current, fragment)
-  }, [text, fragment])
-  const components = useMemo(() => ({
+/** Relative links open files from the same root, and heading fragments scroll within the preview. */
+export function linkedMarkdownComponents(path: string, navigate: RefObject<(path: string, fragment?: string) => void>, preview: RefObject<HTMLElement | null>) {
+  return {
     ...markdownComponents,
     a({ href, ...props }: ComponentPropsWithoutRef<"a">) {
       const destination = href && markdownDestination(href, path)
@@ -158,7 +150,20 @@ export function FileMarkdown({ text, path, fragment, openFile }: {
           else if (destination.path) navigate.current(destination.path, destination.fragment)
         } : undefined} />
     },
-  }), [path])
+  }
+}
+
+export function FileMarkdown({ text, path, fragment, openFile }: {
+  text: string; path: string; fragment?: string; openFile: (path: string, fragment?: string) => void
+}) {
+  const preview = useRef<HTMLElement>(null)
+  useFileScroll(preview, "markdown")
+  const navigate = useRef(openFile)
+  useLayoutEffect(() => { navigate.current = openFile }, [openFile])
+  useLayoutEffect(() => {
+    if (fragment !== undefined) scrollToHeading(preview.current, fragment)
+  }, [text, fragment])
+  const components = useMemo(() => linkedMarkdownComponents(path, navigate, preview), [path])
   return <MarkdownSurface as="article" ref={preview} className={`min-h-0 flex-auto overflow-auto overscroll-contain bg-background p-[18px] ${syntax.syntax}`} tabIndex={0} aria-label="Markdown preview">
     <Markdown components={components}>{text}</Markdown>
   </MarkdownSurface>

@@ -15,6 +15,8 @@ pub mod history;
 
 const LIST_LIMIT: usize = 500;
 const PREVIEW_LIMIT: u64 = 128 * 1024;
+// Notebooks embed their outputs, so a notebook preview reads the whole file up to this size.
+const NOTEBOOK_LIMIT: u64 = 16 * 1024 * 1024;
 
 fn project_root(directory: &str) -> Result<PathBuf, String> {
     let path = Path::new(directory);
@@ -125,20 +127,20 @@ pub struct TextPreview {
     truncated: bool,
 }
 
-fn read_preview(path: &Path) -> Result<TextPreview, String> {
+fn read_preview(path: &Path, limit: u64) -> Result<TextPreview, String> {
     if !path.is_file() {
         return Err("Choose a regular file to preview.".into());
     }
     let mut bytes = Vec::new();
     File::open(path)
-        .and_then(|file| file.take(PREVIEW_LIMIT + 1).read_to_end(&mut bytes))
+        .and_then(|file| file.take(limit + 1).read_to_end(&mut bytes))
         .map_err(|error| error.to_string())?;
-    Ok(text_preview(bytes))
+    Ok(text_preview(bytes, limit))
 }
 
-fn text_preview(mut bytes: Vec<u8>) -> TextPreview {
-    let truncated = bytes.len() as u64 > PREVIEW_LIMIT;
-    bytes.truncate(PREVIEW_LIMIT as usize);
+fn text_preview(mut bytes: Vec<u8>, limit: u64) -> TextPreview {
+    let truncated = bytes.len() as u64 > limit;
+    bytes.truncate(limit as usize);
     let text = if bytes.contains(&0) {
         None
     } else {
@@ -255,11 +257,13 @@ pub async fn project_file(
     directory: String,
     path: String,
     staged: Option<bool>,
+    notebook: Option<bool>,
 ) -> Result<TextPreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
         if staged != Some(true) {
-            return read_preview(&within_project(&root, &path)?);
+            let limit = if notebook == Some(true) { NOTEBOOK_LIMIT } else { PREVIEW_LIMIT };
+            return read_preview(&within_project(&root, &path)?, limit);
         }
         let mut object = OsString::from(":./");
         object.push(relative_path(&path)?);
@@ -289,7 +293,7 @@ pub async fn project_file(
         if !status.success() && !truncated {
             return Err("Git could not read the staged file.".into());
         }
-        Ok(text_preview(bytes))
+        Ok(text_preview(bytes, PREVIEW_LIMIT))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -490,7 +494,7 @@ pub async fn project_search(
         for path in paths {
             let mut directory = None;
             let (line, excerpt) = if contents {
-                let Ok(preview) = within_project(&root, &path).and_then(|path| read_preview(&path))
+                let Ok(preview) = within_project(&root, &path).and_then(|path| read_preview(&path, PREVIEW_LIMIT))
                 else {
                     continue;
                 };
@@ -666,7 +670,7 @@ fn untracked_line_counts(root: &Path, path: &str) -> Option<LineTotals> {
     if !metadata.is_file() || metadata.len() > PREVIEW_LIMIT {
         return None;
     }
-    let preview = read_preview(&path).ok()?;
+    let preview = read_preview(&path, PREVIEW_LIMIT).ok()?;
     let text = preview.text?;
     (!preview.truncated).then(|| LineTotals {
         additions: text.lines().count() as u64,
@@ -829,7 +833,7 @@ pub async fn project_diff(
         if untracked && revision.is_none() {
             return Ok(GitDiff {
                 patch: String::new(),
-                preview: Some(read_preview(&within_project(&root, &path)?)?),
+                preview: Some(read_preview(&within_project(&root, &path)?, PREVIEW_LIMIT)?),
                 truncated: false,
             });
         }

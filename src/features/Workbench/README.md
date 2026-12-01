@@ -12,6 +12,8 @@ A relative link in a Markdown preview opens a file from the original root in a W
 
 Markdown previews render `mermaid` fences as diagrams and show the source if rendering fails.
 
+Jupyter notebooks always open in the [notebook view](Files/FileNotebook.tsx), with no Preview toggle: each cell is a collapsible section under a muted heading with its Markdown title (or **Code cell**), position, and run count; long lines scroll rather than wrap, and code sits in a block with its language and a copy control, like message code blocks. **Show diff** still shows the JSON diff. [`notebook.ts`](Files/notebook.ts) reads nbformat 4 into cells and the richest output the preview can show safely. Nothing runs: images render from their embedded data; script-driven HTML (Plotly, widgets) falls back to its image or text and otherwise says it isn't shown. Static HTML such as pandas tables renders in a sandboxed frame without scripts. The frame's own content policy blocks every request, and it mounts only near the viewport. Markdown cells follow Markdown preview links and show only embedded or attached images. Cells appear 20 at a time. Notebook reads take up to 16 MB of the working tree (staged reads keep the 128 KB limit), and previews over 1 MB skip the in-memory read cache. A file that isn't a valid notebook shows its JSON source with a note.
+
 Command+P opens Files in name search and Command+Shift+F opens content search. Press Enter from the search field to open the first result in its original checkout. Command+F searches the focused file or Changes view.
 
 The workbench tabs scroll horizontally beneath the fixed **+** button. The strip fades at both edges, hides its scrollbar, and scrolls focused tabs into view.

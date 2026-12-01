@@ -27,9 +27,11 @@ import { projectName } from "@/features/Sessions"
 import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./ProjectSearch"
 import { ChatImage, isImagePath } from "@/features/Conversations"
 import { fileRootKey, ProjectRoots, sameFileRoot } from "../projectRoots"
+import { isNotebookPath } from "./notebook"
 
 const FileSource = lazy(() => import("./FileSource").then(({ FileSource }) => ({ default: FileSource })))
 const FileMarkdown = lazy(() => import("./FileSource").then(({ FileMarkdown }) => ({ default: FileMarkdown })))
+const FileNotebook = lazy(() => import("./FileNotebook").then(({ FileNotebook }) => ({ default: FileNotebook })))
 
 type FileList = { entries: { name: string; directory: boolean; ignored?: boolean }[]; truncated: boolean }
 const folderContentClass = "invisible grid grid-rows-[0fr] opacity-0 data-expanded:visible data-expanded:grid-rows-[1fr] data-expanded:opacity-100 motion-safe:[transition:grid-template-rows_180ms_cubic-bezier(.2,0,0,1),opacity_140ms_ease-out,visibility_0s_180ms] motion-safe:data-expanded:delay-0"
@@ -42,7 +44,8 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
   const revision = tree?.repository ? (staged ? workingTreeFileRevision(tree, path, "staged") : undefined) ?? workingTreeFileRevision(tree, path, "unstaged")
     : report ? { stage: "unstaged" as const, reportedPatch: report.patch } : undefined
   const image = isImagePath(path) && !staged
-  const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image ? undefined : directory, path, { staged: staged && revision?.stage === "staged" }, refreshKey)
+  const notebook = isNotebookPath(path)
+  const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image ? undefined : directory, path, { staged: staged && revision?.stage === "staged", notebook: notebook || undefined }, refreshKey)
   const [diff, setDiff] = useWorkbenchViewState(tabId + ":diff", false)
   const showDiff = diff && revision !== undefined
   const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data, refreshKey)
@@ -51,6 +54,8 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
   const [match, setMatch] = useState<SourceMatch>()
   const type = fileType(path)
   const markdown = type.grammar === "markdown"
+  // Notebooks always open as cells; Markdown can switch between the preview and its source.
+  const showNotebook = notebook && !showDiff
   const showPreview = markdown && preview && !showDiff
   const searchText = showDiff ? diffSource.view?.text ?? "" : data?.text ?? ""
   const loading = <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening file…</p>
@@ -61,11 +66,13 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
       {revision && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>}
       {markdown && !showDiff && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>}
       <OpenInEditor directory={directory} path={path} />
-      <IconButton label="Wrap lines" title="Wrap lines" size="icon-xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={!showPreview && wrap} disabled={!searchText} onClick={() => {
-        if (showPreview) setPreview(false)
-        setWrap(showPreview || !wrap)
-      }}><Icon icon={TextWrapIcon} /></IconButton>
-      <FileFind text={searchText} showSource={() => { if (showPreview) setPreview(false) }} onMatch={setMatch} />
+      {!showNotebook && <>
+        <IconButton label="Wrap lines" title="Wrap lines" size="icon-xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={!showPreview && wrap} disabled={!searchText} onClick={() => {
+          if (showPreview) setPreview(false)
+          setWrap(showPreview || !wrap)
+        }}><Icon icon={TextWrapIcon} /></IconButton>
+        <FileFind text={searchText} showSource={() => { if (showPreview) setPreview(false) }} onMatch={setMatch} />
+      </>}
       <IconButton label="Refresh file" title="Refresh file" size="icon-xs" onClick={() => {
         refresh()
         if (showDiff) diffSource.refresh()
@@ -78,11 +85,12 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
         : !data ? loading
         : data.text === null ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Text preview is unavailable for this file.</p>
         : !data.text ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Empty file.</p>
-        : <Suspense fallback={loading}>{showPreview
-            ? <FileMarkdown text={data.text} path={path} fragment={fragment} openFile={openFile} />
+        : <Suspense fallback={loading}>{showNotebook
+            ? <FileNotebook text={data.text} path={path} viewKey={tabId} openFile={openFile} />
+            : showPreview ? <FileMarkdown text={data.text} path={path} fragment={fragment} openFile={openFile} />
             : <FileSource text={data.text} grammar={type.grammar} wrap={wrap} match={match} />}
           </Suspense>}
-      {!showDiff && data?.truncated && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Showing the first 128 KB.</p>}
+      {!showDiff && data?.truncated && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Showing the first {notebook && !staged ? "16 MB" : "128 KB"}.</p>}
     </div></FileViewKey.Provider>
   </>
 }
