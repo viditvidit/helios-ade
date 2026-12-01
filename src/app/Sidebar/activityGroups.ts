@@ -1,4 +1,5 @@
 import { pausedThisSession, unreadReplyAt, type ReplyReadState, recentSessions, workbenchParent, type Project, type Session, type Turn } from "@/features/Sessions"
+import { proseParagraph } from "./previewText"
 import { cursorPlanRequest, type Approval, type QueuedRun } from "@/shared/runtime"
 import { delegationWait, parentPauseReason, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 
@@ -16,11 +17,12 @@ export type ActivityRow = {
 
 function messagePreview(turn: Turn | undefined) {
   if (!turn) return ""
+  // Newest reply text first; fall back to the prompt when no reply has readable prose.
   for (let index = turn.parts.length - 1; index >= 0; index--) {
     const part = turn.parts[index]
-    if (part.type === "text" && part.phase !== "reasoning" && part.text.trim()) {
-      return part.text
-    }
+    if (part.type !== "text" || part.phase === "reasoning" || !part.text.trim()) continue
+    const paragraph = proseParagraph(part.text)
+    if (paragraph) return paragraph
   }
   return turn.prompt
 }
