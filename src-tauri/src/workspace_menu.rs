@@ -18,6 +18,8 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("focusNext", "Focus Next Workspace Area"),
     ("find", "Find in Focused Pane"),
     ("permissions", "Select Chat Permissions"),
+    ("fullView", "Toggle Sidebar Full View"),
+    ("theme", "Change Theme"),
 ];
 
 pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
