@@ -179,7 +179,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         }}>
           <ResizablePanel id="chat" minSize={sidePane ? "25%" : 0}>
             <div className="@container flex h-full min-h-0 min-w-0 flex-col">
-              <ComposerSlot.Provider value={fullView ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} branch={workingTree.data?.branch ?? undefined} session={session} runner={runner}
+              <ComposerSlot.Provider value={fullView ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} session={session} runner={runner}
                 openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} continueSource={continueSource} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}

@@ -9,7 +9,7 @@ export type Model = { id: string; name: string; provider?: string; providerKind?
 export type Skill = { name: string; description: string }
 export type AppMention = { slug: string; name: string; accounts: string[]; defaultAccount?: string }
 export type ChatOperation = { kind: "compact" | "goal" } | { kind: "review"; baseBranch?: string }
-export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation, keepDraft?: boolean, attachments?: ChatAttachment[], resumeOf?: string) => Promise<void>
+export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation, keepDraft?: boolean, attachments?: ChatAttachment[], resumeOf?: string, temporary?: boolean) => Promise<void>
 
 export function resolveReasoningEffort(model?: Model, preferred?: string) {
   return preferred && model?.reasoningEfforts?.includes(preferred) ? preferred : model?.defaultReasoningEffort
