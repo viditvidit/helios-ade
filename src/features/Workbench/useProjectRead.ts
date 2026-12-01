@@ -4,10 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 export type TextPreview = { text: string | null; truncated: boolean }
 type ReadResult<T> = { key: string; revision?: number } & ({ data: T } | { error: string })
-type ReadOptions = { branch?: string; commit?: string; staged?: boolean; untracked?: boolean; previousPath?: string; fullContext?: boolean }
+type ReadOptions = { branch?: string; commit?: string; staged?: boolean; untracked?: boolean; previousPath?: string; fullContext?: boolean; notebook?: boolean }
 
 // File previews and branch lists survive tab and chat unmounts, so reopening shows the last result while the read refreshes.
-// The native file read caps each preview at 128 KB.
+// The native file read caps each preview at 128 KB, or 16 MiB for notebooks.
+// Larger previews stay out of the cache so a few notebooks can't hold hundreds of megabytes.
+const keptTextLimit = 1024 * 1024
 const kept = new Set(["project_file", "project_branches", "project_branch_prs"])
 const previews = new Map<string, { invoke: WorkspaceAccess["invoke"]; data?: unknown }>()
 
@@ -37,7 +39,11 @@ export function useProjectRead<T>(command: string, directory: string | undefined
       previews.delete(keptKey)
       if (previews.size >= 64) previews.delete(previews.keys().next().value!)
       previews.set(keptKey, entry)
-      void read.then(data => { entry.data = data }, () => {
+      void read.then(data => {
+        const text = (data as Partial<TextPreview> | undefined)?.text
+        if (typeof text === "string" && text.length > keptTextLimit) previews.delete(keptKey)
+        else entry.data = data
+      }, () => {
         if (previews.get(keptKey) === entry) previews.delete(keptKey)
       })
     }

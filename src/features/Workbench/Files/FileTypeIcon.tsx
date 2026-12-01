@@ -28,6 +28,7 @@ const byExtension: Record<string, FileType> = {
   md: markdown, mdx: markdown, markdown,
   json, jsonc: { ...json, name: "JSONC" },
   py: { name: "Python", grammar: "python", icon: Python },
+  ipynb: { name: "Jupyter notebook", grammar: "json", icon: Python },
   r,
   rs: { name: "Rust", grammar: "rust", icon: RustLight, darkIcon: RustDark },
   css: { name: "CSS", grammar: "css", icon: CSS },
