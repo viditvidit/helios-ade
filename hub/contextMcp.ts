@@ -21,7 +21,11 @@ createInterface({ input: process.stdin }).on("line", line => {
       const { name, arguments: args } = request.params ?? {}
       if (request.method !== "tools/call" || !tools.some(tool => tool.name === name)) { send({ error: { code: -32601, message: "Tool unavailable in this chat" } }); return }
       // The guide is static text, so it needs no hub request.
-      if (name === uiGuideTool.name) { send({ result: { content: [{ type: "text", text: uiGuideResult }] } }); return }
+      if (name === uiGuideTool.name) {
+        try { send({ result: { content: [{ type: "text", text: uiGuideResult(args) }] } }) }
+        catch (error) { send({ result: { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }] } }) }
+        return
+      }
       const reader = name === contextTool.name
       const waitingForTask = name === delegationStatusTool.name && typeof (args as { waitForTaskId?: unknown } | undefined)?.waitForTaskId === "string"
       const call = () => fetch(reader ? endpoint : endpoint.replace("/context/read", "/context/team"), { method: "POST",

@@ -50,7 +50,7 @@ export const FindReferencedThread = createContext<((nativeId: string) => (() => 
 
 const withoutLine = (path: string) => path.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "")
 
-function fileTarget(path: string, directory: string) {
+export function fileTarget(path: string, directory: string) {
   const root = directory.replaceAll("\\", "/").replace(/\/$/, "")
   const file = withoutLine(path).replaceAll("\\", "/")
   const absolute = /^(?:[a-z]:\/|\/)/i.test(file)
