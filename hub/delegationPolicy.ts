@@ -10,5 +10,6 @@ export function delegationGuidance(policy: DelegationPolicy | undefined) {
   }[policy.mode]
   const defaults = [policy.computerId && `computer ${policy.computerId}`, policy.modelId && `model ${policy.modelId}`, policy.reasoningEffort && `reasoning effort ${policy.reasoningEffort}`,
     policy.worktree === false ? "build tasks share the checkout" : "build tasks run in a Git worktree"].filter(Boolean).join(", ")
-  return `Helios delegation policy for this project: ${rule} Omitted target fields default to: ${defaults}. Delegate only what is useful; never delegate from a delegated chat.`
+  const routes = policy.routes?.length ? ` Computers by purpose, so pick the one that fits the task: ${policy.routes.map(route => `${route.computerId} (${route.note})`).join("; ")}.` : ""
+  return `Helios delegation policy for this project: ${rule} Omitted target fields default to: ${defaults}.${routes} Delegate only what is useful; never delegate from a delegated chat.`
 }
