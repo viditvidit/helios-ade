@@ -1111,8 +1111,11 @@ export class Runtime {
     const previous = member.nativeId && (!run.turn.providerKind || run.turn.providerKind === "codex")
       ? [...this.runs.values()].findLast(prior => prior !== run && prior.participantId === member.id &&
           prior.nativeThreadId === member.nativeId && prior.context?.delivery === "acknowledged") : undefined
+    // The session's last reported occupancy counts, but a model change drops its window.
+    const occupied = member.nativeId ? [...this.runs.values()].findLast(prior => prior !== run && prior.participantId === member.id && prior.nativeThreadId === member.nativeId && prior.contextUsage) : undefined
+    const usage = occupied?.contextUsage && { usedTokens: occupied.contextUsage.usedTokens, ...(occupied.request.modelId === run.request.modelId && occupied.contextUsage.maxTokens ? { maxTokens: occupied.contextUsage.maxTokens } : {}) }
     run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.executionDirectory ?? run.request.directory,
-      remoteContext, previous?.context, run.injectedContext === undefined ? this.projectContext(run) : "", handoffBudget(run.request.modelId))
+      remoteContext, previous?.context, run.injectedContext === undefined ? this.projectContext(run) : "", handoffBudget({ userText: run.request.prompt, attachments: run.request.attachments, usage }))
     if (run.injectedContext !== undefined) run.context.text = run.injectedContext
     else if (run.sideChat) run.context.text = `Answer the request in this side chat. Use the parent transcript as reference. Change files, Git state, or other workspace state only when explicitly asked in the side chat. Keep those changes scoped to the request and avoid disrupting work in the parent chat.\n\n${run.context.text}`
     const evidence = this.delegationEvidence(run.id)
@@ -1385,6 +1388,7 @@ export class Runtime {
       if (this.recordNativeTitle(run, update.title)) this.persist(run)
       return
     }
+    if (update.sessionUpdate === "usage_update" && typeof update.used === "number") run.contextUsage = { usedTokens: update.used, ...(typeof update.size === "number" && update.size > 0 ? { maxTokens: update.size } : {}) }
     const kind = isAcpKind(run.turn.providerKind) ? run.turn.providerKind : "cursor"
     const cursor = kind === "cursor"
     if (message.id !== undefined) {
@@ -1468,6 +1472,11 @@ export class Runtime {
     const p = frame.params ?? {}
     const run = [...this.runs.values()].find(r => r.accountId === accountId && r.nativeThreadId === p.threadId && activeRun(r.state))
     if (!run) { if (frame.method && frame.id !== undefined) void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+    if (frame.method === "thread/tokenUsage/updated") {
+      const { last, modelContextWindow } = record(p.tokenUsage), used = record(last).totalTokens
+      if (typeof used === "number") run.contextUsage = { usedTokens: used, ...(typeof modelContextWindow === "number" && modelContextWindow > 0 ? { maxTokens: modelContextWindow } : {}) }
+      return
+    }
     if (frame.method === "thread/name/updated") {
       if (this.recordNativeTitle(run, p.threadName)) this.persist(run)
       return

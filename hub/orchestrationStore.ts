@@ -18,6 +18,8 @@ export type StoredRun = RunView & {
   request: RunRequest; items: NativeItem[]; injectedContext?: string; deviceSequence?: number
   resumeInput?: Pick<RunRequest, "prompt" | "attachments">
   acpOutcome?: "completed" | "interrupted" | "failed"
+  /** Native session occupancy reported by the provider, kept for sizing the next handoff. */
+  contextUsage?: import("./context.ts").ContextUsage
   context?: ContextPacket; runtimePid?: number; dispatched?: boolean; goalStatus?: string; goalTurnActive?: boolean
   parentRunId?: string; sideChatRootId?: string; stopRequested?: boolean; projectHostId?: string
   projectScope?: readonly [coordinatorId: string, projectId: string]
