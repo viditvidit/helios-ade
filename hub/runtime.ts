@@ -1687,6 +1687,8 @@ export class Runtime {
     const agent = this.acpRuns.get(run.id)
     if (consumeQueued && run.runtimeHostId && this.devices!.connection(run.runtimeHostId).status !== "connected") throw new Error("The queued message’s computer is unavailable.")
     if (!run.runtimeHostId && !providerSteer && (!agent?.capabilities.steer || this.stoppingAcp.has(run.id))) throw new Error("This turn is not accepting live follow-ups")
+    // An older device runtime would accept the steer and silently drop its attachments.
+    if (run.runtimeHostId && input.attachments?.length) this.devices!.requireCurrentCatalog(run.runtimeHostId)
     // Resolve attachments before recording the steer, so an unsupported image is rejected rather than left uncertain.
     const media = run.runtimeHostId ? [] : attachmentInputs(this.store, input.attachments, providerSteer ? "codex" : "acp", providerSteer ? true : agent?.capabilities.images === true)
     const steer: RunSteer = { id: input.id, prompt: input.prompt, attachments: input.attachments?.length ? input.attachments : undefined, state: "sending", position: steerPosition(run.turn.parts) }
