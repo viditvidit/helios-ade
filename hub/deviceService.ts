@@ -145,7 +145,7 @@ export class DeviceService {
     if (stored.changes) this.answers.get(input.id)?.({ result: input.result, error: input.error })
     return {}
   }
-  async control(input: { id: string; action: string; steer?: SteerRequest; steerContext?: string; approval?: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> } }) {
+  async control(input: { id: string; action: string; steer?: SteerRequest; steerContext?: string; steerData?: string[]; approval?: { id: string; decision?: string; answers?: Record<string, { answers: string[] }> } }) {
     if (!/^[\w-]{1,120}$/.test(input.id) || !['stop', 'reconcile', 'answer', 'steer'].includes(input.action)) throw new Error('Invalid device action')
     if (!this.owns(input.id)) {
       if (input.action === 'answer' || input.action === 'steer') throw new Error('Unknown delegated run')
@@ -156,7 +156,10 @@ export class DeviceService {
     if (!run) return { missing: true, runtime: this.runtime.view() }
     if (input.action === 'stop') return this.runtime.stop(run.threadId, run.id)
     if (input.action === 'reconcile') return run.state === 'uncertain' ? this.runtime.reconcile(run.id) : this.runtime.view()
-    if (input.action === 'steer' && input.steer?.runId === run.id) return this.runtime.steer(input.steer, undefined, input.steerContext)
+    if (input.action === 'steer' && input.steer?.runId === run.id) {
+      importChatAttachments(this.store, input.steer.attachments, input.steerData)
+      return this.runtime.steer(input.steer, undefined, input.steerContext)
+    }
     if (input.action === 'answer' && input.approval && this.runtime.view().approvals.some(a => a.id === input.approval!.id && a.runId === run.id)) return this.runtime.answer(input.approval)
     throw new Error('Invalid device action')
   }
