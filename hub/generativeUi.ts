@@ -1,16 +1,22 @@
 // Generative UI replies: agents write openui-lang fences that the renderer draws with Helios components.
 // The guide is generated from the renderer's schemas, so the hub and device packages need no OpenUI runtime.
-import { generativeUiGuide } from "../src/shared/generativeUiGuide.ts"
+import { generativeUiGuide, generativeUiSections } from "../src/shared/generativeUiGuide.ts"
 import type { VisualReplies } from "../src/shared/runtime.ts"
 
 export const uiGuideTool = {
   name: "helios_ui_guide",
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  description: "Return the component language for rich Helios replies: tables, stats, charts, checklists, and clickable choices rendered natively in the chat.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  description: "Return the component language for rich Helios replies: tables, stats, charts, checklists, clickable choices, and GitHub and file links rendered natively in the chat. Pass section \"interactive\" for filters and switches that update without a message to you.",
+  inputSchema: { type: "object", properties: { section: { type: "string", enum: Object.keys(generativeUiSections) } }, additionalProperties: false },
 }
 
-export const uiGuideResult = generativeUiGuide
+/** The core guide, or one on-demand section. An unknown section is an error so the agent does not read the wrong text. */
+export function uiGuideResult(args: unknown) {
+  const section = args && typeof args === "object" ? (args as { section?: unknown }).section : undefined
+  if (section === undefined) return generativeUiGuide
+  if (typeof section === "string" && Object.hasOwn(generativeUiSections, section)) return generativeUiSections[section]
+  throw new Error(`Unknown guide section. Choose one of: ${Object.keys(generativeUiSections).join(", ")}`)
+}
 
 const preferNote = "The user prefers visual replies without having to ask. When a reply explains how something works, an architecture or flow, compares options, reports status or metrics, or ends with next steps, lead with an openui-lang fence (or a mermaid fence for a branching diagram) and keep the surrounding prose to a few sentences. Use plain Markdown for code, short answers, and anything that is not structured."
 
