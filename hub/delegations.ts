@@ -22,6 +22,7 @@ type Delegation = DelegationView & {
 }
 
 const continuationPrompt = "Continue the original request, including the user's steering, using the delegated result. Carry out the remaining work within that scope before giving the final answer. For a request to compare checkouts, report what matches and what differs without changing them."
+const takeoverNote = " The user took this task back. Finish its remaining work in this chat yourself using any partial result, and do not delegate it again."
 const stoppedParentReason = "The originating turn did not complete"
 
 const maxResult = 12_000
@@ -271,19 +272,28 @@ export class Delegations {
     if (!parent || (callerId && parent.state !== "running") || parent.threadId !== input.threadId || parent.assignmentId || !parent.participantId ||
       (parent.hostId && !parent.runtimeHostId)) throw new Error("Send a turn in the parent chat on a supported route before delegating")
     const previous = this.continuedTask(input, callerId)
-    const computerId = input.computerId ?? previous?.computerId ?? parent.runtimeHostId ?? "local"
-    const modelId = input.modelId ?? previous?.target.modelId ?? parent.request.modelId
-    if (!modelRunsOn(modelId, computerId) || !modelId.split("/")[1]) throw new Error("Select an account and model on the target computer")
+    // The project's delegation policy fills in what the agent left out. A continuation keeps its recorded route.
+    const policy = previous ? undefined : this.store.delegationPolicy(String(thread.id))
+    const defaults = policy && policy.mode !== "off" ? policy : undefined
+    const computerId = input.computerId ?? previous?.computerId ?? defaults?.computerId ?? parent.runtimeHostId ?? "local"
+    const modelId = input.modelId ?? previous?.target.modelId ?? defaults?.modelId ?? parent.request.modelId
+    if (!modelRunsOn(modelId, computerId) || !modelId.split("/")[1]) throw new Error(defaults?.modelId && modelId === defaults.modelId && !input.modelId
+      ? "The project's delegation model is not available on the target computer. Change it in project settings."
+      : "Select an account and model on the target computer")
     const accountId = modelId.split("/")[0]
     const account = [...this.runtime.accounts(), ...(this.runtime.devices?.accounts() ?? [])].find(account => account.id === accountId)
     if (!account) {
       throw new Error("The selected account is unavailable")
     }
     const model = this.runtime.catalogModels.find(entry => entry.id === modelId)
-    if (input.reasoningEffort && model && !model.reasoningEfforts?.includes(input.reasoningEffort) && input.reasoningEffort !== model.defaultReasoningEffort) {
-      throw new Error("Choose a supported reasoning effort for the delegated model")
+    // The policy's effort belongs to the policy's model, so it applies only when that model is the one delegated to.
+    const policyEffort = !input.modelId && modelId === defaults?.modelId ? defaults.reasoningEffort : undefined
+    const requestedEffort = input.reasoningEffort ?? policyEffort
+    if (requestedEffort && model && !model.reasoningEfforts?.includes(requestedEffort) && requestedEffort !== model.defaultReasoningEffort) {
+      throw new Error(input.reasoningEffort ? "Choose a supported reasoning effort for the delegated model"
+        : "The project's delegation reasoning effort is not supported by its model. Change it in project settings.")
     }
-    const reasoningEffort = input.reasoningEffort ?? previous?.target.reasoningEffort ?? (modelId === parent.request.modelId ? parent.turn.reasoningEffort : undefined) ?? model?.defaultReasoningEffort
+    const reasoningEffort = requestedEffort ?? previous?.target.reasoningEffort ?? (modelId === parent.request.modelId ? parent.turn.reasoningEffort : undefined) ?? model?.defaultReasoningEffort
     const mode = input.mode ?? previous?.target.mode ?? "build"
     const sourcePermission = previous ? previous.target.permission : parent.request.permission
     const permission = mode === "build" && sourcePermission === "workspace-auto" ? "workspace-auto" : undefined
@@ -294,13 +304,16 @@ export class Delegations {
     const checkout = this.checkout(input.threadId, computerId, projectFolder)
     const participantId = previous && this.runtime.recordedRun(previous.target.id)?.participantId
     if (previous && (!participantId || previous.checkout !== checkout)) throw new Error("The delegated session or checkout is unavailable")
+    const applied = defaults ? [!input.computerId && defaults.computerId && "computer", !input.modelId && defaults.modelId && "model",
+      policyEffort && !input.reasoningEffort && "reasoning effort", input.worktree === undefined && mode === "build" && defaults.worktree !== undefined && "worktree"].filter((name): name is string => !!name) : []
     const child: Delegation["child"] = { id: previous?.child.id ?? id, title: previous?.child.title ?? input.prompt.trim().replace(/\s+/g, " ").slice(0, 80), modelId, mode, permission, reasoningEffort, turns: [], files: [], updatedAt: Date.now() }
     const task: Delegation = {
       id, digest, parentThreadId: input.threadId, parentRunId: parent.id,
       parentPosition: { ...steerPosition(parent.turn.parts), steerCount: parent.turn.steers?.length ?? 0 },
       parent: { ...parent.request, replacesTurnId: undefined, resumeOf: undefined, id: delegationContinuationId(id), participantId: parent.participantId, computerId: parent.runtimeHostId ?? "local", operation: undefined },
       parentDirectory: parent.executionDirectory ?? realpathSync(parent.request.directory),
-      child, projectDirectory, computerId, checkout, projectFolder, directory: previous?.directory ?? checkout, worktree: previous?.worktree ?? (input.worktree ?? mode === "build"), base: previous?.base, state: "queued",
+      child, projectDirectory, computerId, checkout, projectFolder, directory: previous?.directory ?? checkout, worktree: previous?.worktree ?? (input.worktree ?? (mode === "build" && (defaults?.worktree ?? true))), base: previous?.base, state: "queued",
+      ...(defaults && defaults.mode !== "off" && { policy: { mode: defaults.mode, applied } }),
       target: { id, threadId: child.id, participantId, computerId, projectFolder, directory: projectDirectory, modelId, reasoningEffort, prompt: input.prompt.trim(), mode, permission, visualReplies: parent.request.visualReplies },
     }
     this.store.db.exec("BEGIN IMMEDIATE")
@@ -396,7 +409,7 @@ export class Delegations {
       if ((!parent || parent.stopRequested || parent.state !== "completed") && !task.resumeApproved) throw new Error(stoppedParentReason)
       const { computerId } = task.parent
       if (this.checkout(task.parentThreadId, computerId!, task.parent.projectFolder) !== task.parentDirectory) throw new Error("The parent checkout changed")
-      const prompt = `${continuationPrompt}\n${group.map(item => `Delegated task ${item.id} ended with status ${item.state}.`).join("\n")}`
+      const prompt = `${continuationPrompt}\n${group.map(item => `Delegated task ${item.id} ended with status ${item.state}.${item.takenOver ? takeoverNote : ""}`).join("\n")}`
       this.runtime.start({ ...task.parent, prompt, resumeOf: undefined, attachments: undefined }, { continuationOf: task.parentRunId })
       for (const item of group) {
         // Every task in the group is answered by the one continuation run.
@@ -454,7 +467,13 @@ export class Delegations {
   async action(id: string, action: DelegationAction) {
     const task = this.receipt(id)
     if (!task) throw new Error("Delegation unavailable")
-    if (action === "stop" || action === "pause") {
+    if (action === "stop" || action === "pause" || action === "takeover") {
+      if (action === "takeover") {
+        if (task.result !== undefined || !["queued", "starting", "running"].includes(task.state)) throw new Error("Only a running task can be taken over")
+        // The stop ends the task and the parent's continuation carries the note, so the parent finishes the work itself.
+        task.takenOver = true
+        this.save(task)
+      }
       const run = this.runtime.recordedRun(task.target.id)
       if (action === "pause") {
         if (task.continuation === "sent" || task.continuation === "discarded" || task.continuation === "stopped" || task.inlineResult) throw new Error("The parent follow-up has already ended.")

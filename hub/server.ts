@@ -40,7 +40,9 @@ import { ProjectOperations } from "./projectOperations.ts"
 import { projectWritesAllowed } from "./workspaceApproval.ts"
 import { AppConnections } from "./appConnections.ts"
 import { AppActions } from "./appActions.ts"
+import { DelegationApprovals } from "./delegationApproval.ts"
 import { PluginSkills } from "./pluginSkills.ts"
+import { delegationGuidance } from "./delegationPolicy.ts"
 import { ScratchpadsStore } from "./scratchpads.ts"
 import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 
@@ -82,6 +84,7 @@ const projectId = (value: unknown) => {
   if (!id) throw new Error("Choose a registered project.")
   return id
 }
+runtime.delegationContext = run => runtime.context.delegatedParent(run.threadId) ? "" : delegationGuidance(store.delegationPolicy(runProject(run)))
 if (skills) {
   runtime.projectSkills = id => skills.skills(id).map(({ name, description }) => ({ name, description }))
   runtime.pluginContext = run => {
@@ -119,6 +122,7 @@ async function stopHostRuns(hostId: string) {
 }
 
 const delegations = new Delegations(store, runtime, directory)
+const delegationApprovals = new DelegationApprovals(runtime)
 const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
 runtime.onChange = () => push.notify()
 store.onSaved = () => runtime.touch()
@@ -164,7 +168,8 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
   if (input.tool === "helios_skill_read") return pluginSkills().read(runProject(caller), input.args ?? {})
   if (input.tool === "helios_delegate_task") {
     if (!projectWritesAllowed(caller) && (input.args?.mode !== "plan" || input.args.worktree)) throw new Error("This mode can only delegate a read-only task")
-    return delegations.tool({ ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.tool>[0], caller.id)
+    const delegation = { ...input.args, threadId: caller.threadId } as Parameters<typeof delegations.tool>[0]
+    return delegationApprovals.gate(caller, store.delegationPolicy(runProject(caller)), delegation) ?? delegations.tool(delegation, caller.id)
   }
   if (input.tool === "helios_delegation_status") {
     if (input.args?.waitForTaskId !== undefined) {
@@ -177,7 +182,7 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
     const defaults = JSON.parse(String(project?.agent_defaults ?? "{}")) as Record<string, string>
     const catalog = await runtime.catalog()
     const hosts = [...new Set(store.projectRoots(projectId).map(folder => folder.hostId))]
-    return { delegations: delegations.list(caller.threadId, caller.id), targets: hosts.map(id => {
+    return { delegations: delegations.list(caller.threadId, caller.id), policy: store.delegationPolicy(projectId) ?? { mode: "off" }, targets: hosts.map(id => {
       const online = projectAccess.available(id)
       const reason = online && id !== "local" ? devices.compatibilityIssue(id) : undefined
       return {

@@ -9,7 +9,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { activeRun } from "../src/shared/runtime.ts"
 import type { RunView } from "../src/shared/runtime.ts"
 import { projectFolderSetKey, projectVisible, validateProjects } from "../src/shared/hub.ts"
-import type { HubCommand, HubSnapshot, ProjectFolder, SavedProject } from "../src/shared/hub.ts"
+import type { DelegationPolicy, HubCommand, HubSnapshot, ProjectFolder, SavedProject } from "../src/shared/hub.ts"
 
 export class Conflict extends Error {}
 export class ChatDeletionBusy extends Conflict {}
@@ -76,6 +76,7 @@ export class Store {
     }
     if (!fields.some(row => row.name === "default_mode")) db.exec("ALTER TABLE projects ADD COLUMN default_mode TEXT")
     if (!fields.some(row => row.name === "default_worktree")) db.exec("ALTER TABLE projects ADD COLUMN default_worktree INTEGER")
+    if (!fields.some(row => row.name === "delegation")) db.exec("ALTER TABLE projects ADD COLUMN delegation TEXT")
     db.exec("CREATE INDEX IF NOT EXISTS projects_opening_folder ON projects(host_id,directory)")
     this.db.prepare("INSERT OR IGNORE INTO metadata VALUES ('hub_id',?)").run(randomUUID())
     this.hubId = String(this.db.prepare("SELECT value FROM metadata WHERE key='hub_id'").get()!.value)
@@ -98,6 +99,7 @@ export class Store {
       folders: row.folders ? JSON.parse(String(row.folders)) : undefined,
       defaultMode: row.default_mode === "plan" ? "plan" as const : row.default_mode === "build" ? "build" as const : undefined,
       defaultWorktree: row.default_worktree === 1 ? true : undefined,
+      delegation: row.delegation ? JSON.parse(String(row.delegation)) : undefined,
       agentDefaults: row.agent_defaults ? JSON.parse(String(row.agent_defaults)) : undefined,
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
@@ -155,6 +157,11 @@ export class Store {
     if (others.some(other => next === projectFolderSetKey(this.projectRoots(String(other.id))))) throw new DuplicateProjectFolders()
   }
 
+  /** The project's delegation policy; absent means delegation only happens on an explicit request. */
+  delegationPolicy(projectId: string): DelegationPolicy | undefined {
+    const row = this.db.prepare("SELECT delegation FROM projects WHERE id=?").get(projectId)
+    return row?.delegation ? JSON.parse(String(row.delegation)) : undefined
+  }
   projectFolders(projectId: string, hostId: string): string[] {
     return this.projectRoots(projectId).filter(folder => folder.hostId === hostId).map(folder => folder.directory)
   }
@@ -221,13 +228,13 @@ export class Store {
       for (const row of this.db.prepare("SELECT id FROM threads").all()) if (!keep.has(String(row.id))) { this.savedChats.delete(String(row.id)); this.orchestration.removeThread(String(row.id)) }
       const nextProjects = new Set(projects.map(project => project.id))
       for (const row of this.db.prepare("SELECT id FROM projects").all()) if (!nextProjects.has(String(row.id))) this.db.prepare("DELETE FROM projects WHERE id=?").run(row.id)
-      const project = this.db.prepare(`INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults,name,folders,default_mode,default_worktree) VALUES (?,?,?,?,?,?,?,?,?,?)
+      const project = this.db.prepare(`INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults,name,folders,default_mode,default_worktree,delegation) VALUES (?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id,host_id=excluded.host_id,directory=excluded.directory,
-        registration=excluded.registration,agent_defaults=excluded.agent_defaults,name=excluded.name,folders=excluded.folders,default_mode=COALESCE(excluded.default_mode,projects.default_mode),default_worktree=COALESCE(excluded.default_worktree,projects.default_worktree)`)
+        registration=excluded.registration,agent_defaults=excluded.agent_defaults,name=excluded.name,folders=excluded.folders,default_mode=COALESCE(excluded.default_mode,projects.default_mode),default_worktree=COALESCE(excluded.default_worktree,projects.default_worktree),delegation=COALESCE(excluded.delegation,projects.delegation)`)
       const runIds = new Set(this.runtimeTurns().map(run => run.id))
       const written = new Map<string, string>()
       for (const p of projects) {
-        project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? current.projects.find(old => old.id === p.id)?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null, p.name ?? null, p.folders?.length ? JSON.stringify(p.folders) : null, p.defaultMode ?? null, p.defaultWorktree === undefined ? null : Number(p.defaultWorktree))
+        project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? current.projects.find(old => old.id === p.id)?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null, p.name ?? null, p.folders?.length ? JSON.stringify(p.folders) : null, p.defaultMode ?? null, p.defaultWorktree === undefined ? null : Number(p.defaultWorktree), p.delegation ? JSON.stringify(p.delegation) : null)
         for (const t of p.sessions) {
           const thread = { ...t, turns: t.turns.filter(turn => !runIds.has(turn.id)) }
           const signature = createHash("sha1").update(JSON.stringify([p.id, thread])).digest("hex")
