@@ -1,6 +1,5 @@
 import { DiffCounts } from "./DiffCounts"
 import { Add01Icon, ArrowRight01Icon, ArrowUpRight01Icon, MinusSignIcon, ReloadIcon } from "@hugeicons/core-free-icons"
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react"
 import { useWorkbenchViewState } from "../useWorkbenchViewState"
 import { useEffect, useId, useMemo, useRef } from "react"
 import { Icon } from "@/components/ui/icon"
@@ -68,16 +67,10 @@ function moveIndexEntry(entries: ChangedFile[], { kind, path }: IndexAction): Ch
 function ExpandedDiff({ wrap, group, order, id, directory, entry, refreshKey }: {
   group: number; order: number; wrap: boolean; id: string; directory: string; entry: ChangedFile; refreshKey: number
 }) {
-  const reduceMotion = useReducedMotion()
-  const present = useIsPresent()
-  const transition = { duration: reduceMotion ? 0 : .2, ease: [.2, 0, 0, 1] as const }
-  return <motion.div id={id} data-diff-reveal className="flex max-h-[min(340px,48dvh)] flex-col overflow-hidden rounded-b-[calc(var(--radius-lg)-1px)]" inert={!present} aria-hidden={!present || undefined}
-    initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }}
-    exit={{ height: 0, opacity: 0 }} transition={transition}>
-    <div className="min-h-0 overflow-auto overscroll-contain border-t border-border/30 pb-1" role="region" aria-label={"Diff for " + entry.path}>
-      <ReviewDiff group={group} order={order} wrap={wrap} key={refreshKey} directory={directory} path={entry.path} revision={entry.revision} />
-    </div>
-  </motion.div>
+  // The whole diff shows in place, like the Last turn review; the list itself scrolls.
+  return <div id={id} className="border-t border-border/30 bg-background" role="region" aria-label={"Diff for " + entry.path}>
+    <ReviewDiff group={group} order={order} wrap={wrap} key={refreshKey} directory={directory} path={entry.path} revision={entry.revision} />
+  </div>
 }
 
 function ChangeRow({ wrap, group, order, directory, entry, expanded, refreshKey, toggle, openFile, stageFile, busy, updatingIndex }: {
@@ -90,27 +83,28 @@ function ChangeRow({ wrap, group, order, directory, entry, expanded, refreshKey,
   const folder = entry.path.slice(0, entry.path.length - name.length)
   const pathHint = entry.revision.previousPath ? entry.revision.previousPath + " → " + entry.path : entry.path
   const staged = entry.revision.stage === "staged"
-  return <li className="group/change-card my-0.5 rounded-lg border border-transparent data-expanded:mb-1.5 data-expanded:border-border/30 data-expanded:bg-card has-[[data-diff-reveal]]:mb-1.5 has-[[data-diff-reveal]]:border-border/30 has-[[data-diff-reveal]]:bg-card" data-expanded={expanded || undefined}>
-    <div className="group/change-row relative isolate flex min-h-7 items-center gap-[3px] rounded-[calc(var(--radius-lg)-1px)] px-2.5 group-data-expanded/change-card:rounded-b-none has-[[data-change-action]:hover]:bg-accent">
-      <button type="button" data-change-action className="absolute inset-0 cursor-pointer rounded-[inherit]" aria-labelledby={id + "-name"} aria-description={pathHint}
+  const reveal = "opacity-0 group-hover/change-row:opacity-100 group-focus-within/change-row:opacity-100"
+  return <li className="border-b border-border/30" data-expanded={expanded || undefined}>
+    <div className="group/change-row sticky top-0 z-10 isolate flex min-h-8 items-center gap-1.5 bg-(--settings-surface) px-2 py-1 has-[[data-change-action]:hover]:bg-accent">
+      <button type="button" data-change-action className="absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" aria-labelledby={id + "-name"} aria-description={pathHint}
         aria-expanded={expanded} aria-controls={expanded ? id : undefined} onClick={toggle} />
-      <span className="pointer-events-none relative flex min-w-0 items-center gap-1.5 select-none text-[length:13px]/[18px]">
+      <span className="pointer-events-none relative flex min-w-0 items-center gap-1.5 select-none text-xs">
+        <Icon icon={ArrowRight01Icon} size={12} className={`shrink-0 text-muted-foreground ${expanded ? "rotate-90" : ""}`} />
         <FileTypeIcon path={entry.path} />
-        <span className="flex min-w-0 items-baseline">
-          {expanded && folder && <span className="min-w-0 overflow-hidden text-ellipsis text-muted-foreground" aria-hidden="true">{folder}</span>}
-          <span id={id + "-name"} className={`min-w-0 truncate ${expanded && folder ? "max-w-[65%] shrink-0" : ""}`}>{name}</span>
-        </span>
+        <bdi dir="ltr" id={id + "-name"} className="min-w-0 wrap-anywhere">
+          {folder && <span className="text-muted-foreground">{folder}</span>}{name}
+        </bdi>
       </span>
-      <span className="relative opacity-0 group-hover/change-row:opacity-100 group-focus-within/change-row:opacity-100"><CopyButton content="file path" text={entry.path} /></span>
+      <span className={`relative ${reveal}`}><CopyButton content="file path" text={entry.path} /></span>
       {entry.canOpen && <IconButton data-change-action className="relative z-1 [&:not(:hover,:focus-visible)]:text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover,:focus-within)]/change-row:pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover,:focus-within)]/change-row:opacity-0" label={"Open " + name} size="icon-xs" disabled={updatingIndex} onClick={() => openFile(entry.path, entry.revision)}>
         <Icon icon={ArrowUpRight01Icon} size={14} />
       </IconButton>}
-      {entry.canOpen && <span className="relative flex items-center opacity-0 group-hover/change-row:opacity-100 group-focus-within/change-row:opacity-100 has-[[role=alert]]:opacity-100">
+      {entry.canOpen && <span className={`relative flex items-center has-[[role=alert]]:opacity-100 ${reveal}`}>
         <OpenInEditor compact directory={directory} path={entry.path} />
       </span>}
-      <span className="pointer-events-none relative ms-auto flex shrink-0 items-center gap-[7px]">
-        {entry.deleted ? <span className="text-[length:11px] text-muted-foreground data-[kind=deleted]:text-(--diff-deletions)" data-kind="deleted">Deleted</span> : <>
-          {entry.moved && <span className="text-[length:11px] text-muted-foreground data-[kind=deleted]:text-(--diff-deletions)">Moved</span>}
+      <span className="pointer-events-none relative ms-auto flex shrink-0 items-center gap-[7px] ps-2">
+        {entry.deleted ? <span className="text-[length:11px] text-(--diff-deletions)">Deleted</span> : <>
+          {entry.moved && <span className="text-[length:11px] text-muted-foreground">Moved</span>}
           {entry.counts && <DiffCounts {...entry.counts} compact />}
         </>}
       </span>
@@ -119,10 +113,8 @@ function ChangeRow({ wrap, group, order, directory, entry, expanded, refreshKey,
         <Icon icon={staged ? MinusSignIcon : Add01Icon} size={14} />
       </IconButton>}
     </div>
-    <AnimatePresence initial={false}>
-      {expanded && (updatingIndex ? <p id={id} role="status" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Updating Git index…</p>
+      {expanded && (updatingIndex ? <p id={id} role="status" className="border-t border-border/30 px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground">Updating Git index…</p>
         : <ExpandedDiff group={group} order={order} wrap={wrap} id={id} directory={directory} entry={entry} refreshKey={refreshKey} />)}
-    </AnimatePresence>
   </li>
 }
 
@@ -204,7 +196,7 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stag
         const groupOpen = finding || !collapsed.has(stage)
         const group = groupId + "-" + stage
         return <section key={stage}>
-          <div className="mx-2 flex min-h-[30px] items-center rounded-md">
+          <div className="flex min-h-[30px] items-center border-b border-border/30 px-1">
             <button type="button" className="flex flex-1 items-center gap-1.5 self-stretch rounded-[inherit] px-[7px] text-start text-[12px] font-medium text-muted-foreground hover:text-foreground aria-expanded:[&>svg]:rotate-90" aria-controls={group} aria-expanded={groupOpen}
               onClick={() => setCollapsed((current) => {
                 const next = new Set(current)
@@ -215,7 +207,7 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stag
               <Icon icon={ArrowRight01Icon} size={14} />{useReported ? "Reported changes" : label}<span className="tabular-nums opacity-70">{files.length}</span>
             </button>
           </div>
-          <ul id={group} className="px-2 pt-0.5 pb-2" hidden={!groupOpen}>
+          <ul id={group} hidden={!groupOpen}>
             {files.map((entry, order) => {
               const key = entryKey(entry)
               return <ChangeRow group={checkoutIndex * 2 + Number(stage === "unstaged")} order={order} wrap={wrap} key={key} directory={directory} entry={entry} refreshKey={revision} expanded={finding || expanded.has(key)}

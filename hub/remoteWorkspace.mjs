@@ -95,7 +95,7 @@ async function main() {
     if(rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel))throw Error('Path is outside the selected workspace')
     return canonical
   }
-  const text=async path=>{const file=await safe(path);const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{if(!(await handle.stat()).isFile())throw Error('Choose a regular file');const buffer=Buffer.alloc(131073),{bytesRead}=await handle.read(buffer,0,buffer.length,0),b=buffer.subarray(0,bytesRead);return {text:b.includes(0)?null:b.subarray(0,131072).toString('utf8'),truncated:bytesRead>131072}}finally{await handle.close()}}
+  const text=async(path,limit=131072)=>{const file=await safe(path);const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{if(!(await handle.stat()).isFile())throw Error('Choose a regular file');const buffer=Buffer.alloc(limit+1),{bytesRead}=await handle.read(buffer,0,buffer.length,0),b=buffer.subarray(0,bytesRead);return {text:b.includes(0)?null:b.subarray(0,limit).toString('utf8'),truncated:bytesRead>limit}}finally{await handle.close()}}
   if(input.command==='verify')return {directory:root}
   if (input.command === 'context' || input.command === 'project_changes') {
     const repository = await git(['rev-parse', '--is-inside-work-tree']).catch(error => {
@@ -119,7 +119,8 @@ async function main() {
   if(input.command==='project_file') {
     await safe(input.path,true)
     if(input.staged){const t=await git(['show',':./'+input.path]);return {text:t.includes('\0')?null:t.slice(0,131072),truncated:t.length>131072}}
-    return text(input.path)
+    // Notebooks embed their outputs, so a notebook preview reads the whole file up to 16 MiB.
+    return text(input.path,input.notebook===true?16*1024*1024:131072)
   }
   if(input.command==='chat_image'){const path=await safe(input.path),info=await stat(path);if(!info.isFile()||info.size>8*1024*1024)throw Error('Image is unavailable or exceeds 8 MB');const b=await readFile(path);if(b.length>8*1024*1024)throw Error('Image exceeds 8 MB');return [...b]}
   if (input.command === 'project_history' || input.command === 'project_diff' && input.commit != null) {
