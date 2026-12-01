@@ -35,6 +35,7 @@ import { TranscriptFind } from "./Transcript/TranscriptFind"
 import { ComposerSelectTrigger } from "./Composer/ComposerSelectTrigger"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePublishNotices } from "@/shared/ChatNotices"
 import { modelTurnSettings, type ChatPermission, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
@@ -138,6 +139,11 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const delegationViews = runner?.delegations?.views() ?? []
   const childTask = delegationViews.find(task => task.child.id === session.id)
   const childTasks = delegationViews.filter(task => task.parentThreadId === session.id)
+  // These notices are listed from the title bar instead of above the composer.
+  usePublishNotices(`composer:${session.id}`, [
+    ...composerNotice ? [{ id: `composer:${session.id}`, tone: composerNotice.error ? "error" as const : "info" as const, text: composerNotice.text, dismiss: () => setComposerNotice(undefined) }] : [],
+    ...childTask && !session.turns.length ? [{ id: `delegated:${session.id}`, tone: childTask.error ? "error" as const : "info" as const, text: childTask.error ?? `Delegated task is ${childTask.state}.` }] : [],
+  ])
   const pendingTask = childTasks.find(task => task.state === "running" || task.state === "starting") ??
     childTasks.find(task => delegationWait(task) === "waiting") ?? childTasks.find(task => task.state === "uncertain")
   const parentExecuting = nativeRunning && (lastTurn?.pendingAdmission || lastTurn?.runState === "starting" || lastTurn?.runState === "running")
@@ -338,7 +344,6 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
   </div> : <div className={composerPosition} data-composer-position data-workspace-focus tabIndex={-1}>
     {runtimeRequests?.requests(inlinePlan?.id)}
-    {childTask && !session.turns.length && <p role="status" className="mb-2 text-xs text-muted-foreground">{childTask.error ?? `Delegated task is ${childTask.state}.`}</p>}
     <div className="mx-2.5 -mb-2 flex min-w-0 flex-col gap-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] shadow-[0_2px_8px_rgb(0_0_0/.08)] empty:hidden">
       {routeControls && !compact && <div className="flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} onKeyDownCapture={event => { if (event.key === "Enter" || event.key === " ") setSelector(undefined) }} role="group" aria-label="Execution computer and branch">{routeControls}
         <span className="ms-auto flex shrink-0"><UsageRing usage={runner?.usage} modelId={memberModel} modelName={selectedModel?.name} openUsageSettings={openUsageSettings} /></span></div>}
@@ -387,8 +392,6 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         }} />
         <ChatAttachments files={files} read={runner?.readAttachment} remove={attachments.remove} />
         {attachments.error && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{attachments.error}</p>}
-        {composerNotice && <p role={composerNotice.error ? "alert" : "status"} className={composerNotice.error
-          ? "px-3 pt-2 text-xs text-destructive" : "px-3 pt-2 text-xs text-muted-foreground"}>{composerNotice.text}</p>}
         {(attachments.busy || attachmentBlock) && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">
           {attachments.busy ? "Preparing attachments…" : attachmentBlock}
         </p>}

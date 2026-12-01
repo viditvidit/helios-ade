@@ -41,3 +41,5 @@ The model catalog loads independently of saved chats. The composer checks model 
 [UpdateSettings](Updates/UpdateSettings.tsx) offers **Recover runtime** for paired devices with an unavailable service. Recovery uses the regular runtime installer, which checks the device over SSH before replacing a release.
 
 [HubUsage](usage.ts) prefetches quota data after the first catalog request and keeps it in memory for the connection. Catalog updates reconcile connected accounts while preserving unchanged quotas and checking newly available accounts. The runtime client queues a check for the responding account when a run completes. Results update the cache in the background, and Settings reads the same snapshot across tab switches.
+
+[RuntimeRequests](Approvals/RuntimeRequests.tsx) keeps approvals and questions in the floating card above the composer. Hub connection errors and runs that need reconciling are published through [ChatNotices](../../shared/ChatNotices.tsx) and listed from the title bar's alert icon.

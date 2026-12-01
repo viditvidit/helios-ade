@@ -1,6 +1,5 @@
 import { useRef, useState } from "react"
-import { cn } from "cn"
-import { Button } from "@/components/ui/button"
+import { usePublishNotices, type ChatNotice } from "@/shared/ChatNotices"
 import type { Session } from "@/features/Sessions"
 import type { DelegationView } from "@/shared/delegation"
 import type { ApprovalAnswer, RuntimeView } from "@/shared/runtime"
@@ -37,8 +36,20 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
     thread: (delegation?.child.title ?? thread.title).trim() || approval.threadId,
     delegated: Boolean(delegation),
   } : undefined
-  const hasFloatingRequest = Boolean(approval)
-  const singleFloatingRequest = hasFloatingRequest && !uncertain.length && !client.connectionError
+  // Connection problems and runs that need reconciling are listed from the title bar, not above the composer.
+  usePublishNotices(`requests:${threadId}`, [
+    ...client.connectionError ? [{ id: "hub-connection", tone: "error", text: client.connectionError } satisfies ChatNotice] : [],
+    ...uncertain.flatMap((run): ChatNotice[] => [{
+      id: `uncertain:${run.id}`, tone: "error", text: `${run.participantName ?? "Codex"}: ${run.turn.error}`,
+      action: { label: "Reconcile", disabled: busy, run: async () => {
+        setBusy(true)
+        setReconcileError(undefined)
+        try { await client.api("/reconcile", { id: run.id }) }
+        catch (error) { setReconcileError({ id: run.id, text: error instanceof Error ? error.message : String(error) }) }
+        finally { setBusy(false) }
+      } },
+    }, ...reconcileError?.id === run.id ? [{ id: `reconcile:${run.id}`, tone: "error" as const, text: reconcileError.text }] : []]),
+  ])
 
   function answer(body: ApprovalAnswer) {
     focusOnApproval.current = document.activeElement?.matches(":focus-visible") ? nextApproval?.id : undefined
@@ -46,23 +57,8 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
   }
 
   return <>
-    {(approval || uncertain.length > 0 || client.connectionError) && <aside aria-label="Agent requests"
-      data-floating-agent-requests={hasFloatingRequest || undefined} className={cn("mb-3 flex min-h-0 min-w-0 flex-col gap-2",
-        !singleFloatingRequest && "overflow-auto overscroll-contain [&>*]:shrink-0",
-        !singleFloatingRequest && (hasFloatingRequest ? "-mx-3 -mt-5 -mb-2 max-h-[min(60dvh,30rem)] px-3 py-5" : "max-h-[min(42dvh,420px)]"))}>
-      {client.connectionError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{client.connectionError}</p>}
-      {uncertain.map(run => <div key={run.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-        <span className="min-w-0 flex-1 wrap-anywhere">{run.participantName ?? "Codex"}: {run.turn.error}</span>
-        <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
-          setBusy(true)
-          setReconcileError(undefined)
-          try { await client.api("/reconcile", { id: run.id }) }
-          catch (error) { setReconcileError({ id: run.id, text: error instanceof Error ? error.message : String(error) }) }
-          finally { setBusy(false) }
-        }}>Reconcile</Button>
-        {reconcileError?.id === run.id && <p role="alert" className="basis-full wrap-anywhere text-xs text-destructive">{reconcileError.text}</p>}
-      </div>)}
-      {approval && <div key={approval.id} data-approval-id={approval.id} aria-describedby={origin ? `${approval.id}-origin` : undefined} tabIndex={-1} className="flex min-h-0 flex-col"
+    {approval && <aside aria-label="Agent requests" data-floating-agent-requests className="mb-3 flex min-h-0 min-w-0 flex-col gap-2">
+      <div key={approval.id} data-approval-id={approval.id} aria-describedby={origin ? `${approval.id}-origin` : undefined} tabIndex={-1} className="flex min-h-0 flex-col"
         ref={node => {
           if (node && approval.id === focusOnApproval.current) {
             focusOnApproval.current = undefined
@@ -71,7 +67,7 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
         }}>
         <ApprovalCard approval={approval} answer={answer} draft={approvalDrafts.drafts.get(approval.id)} origin={origin}
           updateDraft={changes => approvalDrafts.update(approval.id, changes)} />
-      </div>}
+      </div>
     </aside>}
   </>
 }
