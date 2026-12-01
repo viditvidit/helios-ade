@@ -8,6 +8,8 @@ type LastChatRun = WorkspaceRunner["lastChatRun"]
 // Saved turns are replaced rather than edited, so a chat's scan can be reused until its turns change.
 const scans = new WeakMap<Session["turns"], { branch: { branch?: string; branchTurn?: string }; pullRequests: Set<string> }>()
 
+const workedOn = /\bgh\s+pr\s+(?:create|edit|ready|merge|close|reopen|comment|review)\b/
+
 function scan(turns: Session["turns"]) {
   let result = scans.get(turns)
   if (result) return result
@@ -22,15 +24,12 @@ function scan(turns: Session["turns"]) {
       }
     }
   }
+  // Only pull requests the chat worked on count: ones its own `gh pr` commands created or changed. Reading or mentioning one does not.
   const pullRequests = new Set<string>()
   for (const turn of visibleConversationTurns(turns.filter(turn => !turn.replacesTurnId || !turn.pendingAdmission))) {
-    const messages = [
-      turn.prompt,
-      ...(turn.steers ?? []).map(steer => steer.prompt),
-      ...turn.parts.flatMap(part => part.type === "text" && part.phase !== "reasoning" ? [part.text] : []),
-    ]
-    for (const text of messages) {
-      for (const match of text.matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/gi)) {
+    for (const part of turn.parts) {
+      if (part.type !== "tool" || part.status === "failed" || !workedOn.test([part.name, ...(part.action?.targets ?? [])].join(" "))) continue
+      for (const match of part.output.matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/gi)) {
         pullRequests.delete(match[0])
         pullRequests.add(match[0])
       }
@@ -51,7 +50,7 @@ export function chatGitQueries(project: Project, chat: Session, lastChatRun?: La
   const queries = new Map<string, GitQuery>()
   let branchQuery: GitQuery | undefined
   if (branch && !["main", "master", "HEAD"].includes(branch)) {
-    branchQuery = { path: branch, directory, access }
+    branchQuery = { path: branch, directory, access, computerId: host }
     queries.set(JSON.stringify([receipt?.device ?? host, directory, branch]), branchQuery)
   }
   let pullRequestQuery: GitQuery | undefined
