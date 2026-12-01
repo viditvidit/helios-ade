@@ -39,19 +39,20 @@ export class ProviderHistory {
     catch (error) { await agent.close(); throw error }
   }
 
-  async discover(accountId: unknown, directory?: string): Promise<{ home: string; chats: ImportCandidate[] }> {
+  async discover(accountId: unknown, directory?: string): Promise<{ home: string; chats: ImportCandidate[]; truncated?: boolean }> {
     const account = this.account(accountId)
     const owned = new Set(this.store.db.prepare("SELECT native_id FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=?").all(account.id).map(row => row.native_id))
     if (!isAcp(account)) {
       const home = await realpath(account.home)
       const { conversations } = await this.codex.discover(home)
-      return { home, chats: conversations.filter(chat => !owned.has(chat.nativeId) && (!directory || chat.directory === directory)).slice(0, 500) }
+      const matching = conversations.filter(chat => !owned.has(chat.nativeId) && (!directory || chat.directory === directory))
+      return { home, chats: matching.slice(0, 500), truncated: matching.length > 500 }
     }
     const agent = await this.agent(account)
     try {
       const chats: ImportCandidate[] = []
       const cursors = new Set<string>()
-      let cursor: string | undefined
+      let cursor: string | undefined, truncated = false
       for (let index = 0; index < 5; index++) {
         const page = await agent.historyPage(directory, cursor)
         for (const entry of records(page.sessions).slice(0, 200)) {
@@ -64,8 +65,9 @@ export class ProviderHistory {
         cursor = string(page.nextCursor)
         if (!cursor || cursors.has(cursor)) break
         cursors.add(cursor)
+        truncated = index === 4
       }
-      return { home: account.home, chats }
+      return { home: account.home, chats, truncated }
     } finally { await agent.close() }
   }
 
@@ -73,6 +75,13 @@ export class ProviderHistory {
     if (typeof cwd !== "string" || !isAbsolute(cwd) || typeof nativeId !== "string" || !nativeId || nativeId.length > 4096) throw new Error("Invalid ACP source")
     const account = this.account(accountId)
     if (this.store.db.prepare("SELECT 1 FROM orchestration_provider_threads WHERE account_id=? AND native_id=?").get(account.id, nativeId)) throw new Error("Open the managed Helios chat for this session")
+    if (!isAcp(account)) {
+      const home = await realpath(account.home)
+      const found = (await this.codex.discover(home)).conversations.find(chat => chat.nativeId === nativeId)
+      if (!found) throw new Error("This chat is no longer available in Codex")
+      const { turns, gaps } = await this.codex.read(home, found.key)
+      return { turns, gaps }
+    }
     const agent = await this.agent(account)
     const turns: SavedTurn[] = []
     let size = 0
@@ -149,6 +158,98 @@ export class ProviderHistory {
     return { candidates, warnings }
   }
 
+  /** Records one source chat as a linked, history-only thread; false when Helios already has it. */
+  private insert(source: { id: string; host: string; provider: string; home: string; chat: ImportCandidate; target: string }) {
+    const db = this.store.db
+    const { id: accountId, host, provider, home, chat, target } = source
+    if (db.prepare("SELECT 1 FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=? AND p.native_id=?").get(accountId, chat.nativeId) ||
+      db.prepare("SELECT 1 FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, home, chat.nativeId)) return false
+    const id = `${provider}-${provider === "codex" ? identity(host, home, chat.nativeId) : identity(host, accountId, chat.nativeId)}`
+    this.store.writeThread({ id, title: chat.title, mode: "plan", turns: [], files: [], updatedAt: chat.updatedAt }, target)
+    db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id,source_directory) VALUES (?,?,?,?,?,'',?,?,?)")
+      .run(id, provider, host, home, chat.nativeId, JSON.stringify(chat.gaps), chat.parentNativeId ?? null, chat.directory)
+    return true
+  }
+
+  private async source(id: string) {
+    const remote = accountDevice(id)
+    const account = remote ? this.runtime.devices?.accounts().find(row => row.id === id) : this.runtime.accounts().find(row => row.id === id)
+    if (!account) throw new Error("The source account is unavailable")
+    return { remote, account, host: remote?.hostId ?? "local", provider: account.providerKind ?? "codex" }
+  }
+
+  private async nativeChats(id: string) {
+    const { remote, host } = await this.source(id)
+    return remote ? await this.runtime.devices!.call<Awaited<ReturnType<ProviderHistory["discover"]>>>(host, "/device/imports/discover", { accountId: remote.accountId }) : await this.discover(id)
+  }
+
+  /** Every native chat each account reports, whether or not Helios has a project for it, for review before importing. */
+  async list(input: { accountIds: string[] }) {
+    if (!Array.isArray(input.accountIds) || input.accountIds.length > 32 || input.accountIds.some(id => typeof id !== "string")) throw new Error("Invalid history request")
+    const db = this.store.db
+    const projects = db.prepare("SELECT id,host_id FROM projects WHERE registration IS NULL OR registration='added'").all().map(project => String(project.id))
+    const warnings: string[] = []
+    const chats = (await Promise.all([...new Set(input.accountIds)].map(async id => {
+      try {
+        const { account, host, provider } = await this.source(id)
+        const found = await this.nativeChats(id)
+        if (found.truncated) warnings.push(`${account.name}: only the most recent chats are listed.`)
+        const folders = new Map<string, string>()
+        for (const project of projects) for (const path of this.store.projectFolders(project, host)) if (!folders.has(path)) folders.set(path, project)
+        return await Promise.all(found.chats.map(async chat => {
+          const directory = host === "local" ? await realpath(chat.directory).catch(() => chat.directory) : chat.directory
+          return { accountId: id, accountName: account.name, provider, host, nativeId: chat.nativeId, title: chat.title, directory, updatedAt: chat.updatedAt,
+            imported: !!db.prepare("SELECT 1 FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, found.home, chat.nativeId),
+            projectId: folders.get(directory) }
+        }))
+      } catch (error) { warnings.push(String(error instanceof Error ? error.message : error)); return [] }
+    }))).flat().sort((a, b) => b.updatedAt - a.updatedAt)
+    return { chats, warnings }
+  }
+
+  /** Reads a native chat's transcript for display; nothing is stored. */
+  async view(input: { accountId: string; nativeId: string; directory: string }) {
+    const { remote, host } = await this.source(input.accountId)
+    return remote ? await this.runtime.devices!.call<SourceChat>(host, "/device/imports/read", { accountId: remote.accountId, cwd: input.directory, nativeId: input.nativeId })
+      : await this.replay(input.accountId, input.directory, input.nativeId)
+  }
+
+  /** Imports the chosen native chats. Chats outside a registered project folder go to the project chosen for them. */
+  async link(input: { selections: { accountId: string; nativeId: string; projectId?: string }[]; expectedRevision: number }) {
+    const { selections } = input
+    if (!Number.isSafeInteger(input.expectedRevision) || !Array.isArray(selections) || !selections.length || selections.length > 500 ||
+      selections.some(item => typeof item?.accountId !== "string" || typeof item.nativeId !== "string" || (item.projectId !== undefined && typeof item.projectId !== "string"))) throw new Error("Select up to 500 chats")
+    const db = this.store.db
+    const warnings: string[] = []
+    const sources = []
+    for (const accountId of new Set(selections.map(item => item.accountId))) {
+      try {
+        const { host, provider } = await this.source(accountId)
+        const found = await this.nativeChats(accountId)
+        const folders = new Map<string, string>()
+        for (const project of db.prepare("SELECT id FROM projects WHERE registration IS NULL OR registration='added'").all()) for (const path of this.store.projectFolders(String(project.id), host)) if (!folders.has(path)) folders.set(path, String(project.id))
+        for (const item of selections.filter(item => item.accountId === accountId)) {
+          const chat = found.chats.find(chat => chat.nativeId === item.nativeId)
+          if (!chat) { warnings.push("A selected chat is no longer available in its source."); continue }
+          const directory = host === "local" ? await realpath(chat.directory).catch(() => chat.directory) : chat.directory
+          const target = folders.get(directory) ?? item.projectId
+          if (!target || !db.prepare("SELECT 1 FROM projects WHERE id=? AND (registration IS NULL OR registration='added')").get(target)) { warnings.push(`“${chat.title}” needs a project.`); continue }
+          sources.push({ id: accountId, host, provider, home: found.home, chat: { ...chat, directory }, target })
+        }
+      } catch (error) { warnings.push(String(error instanceof Error ? error.message : error)) }
+    }
+    db.exec("BEGIN IMMEDIATE")
+    try {
+      if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during import. Refresh before importing again.")
+      let changed = false
+      for (const source of sources) changed = this.insert(source) || changed
+      if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "history.synced", JSON.stringify(this.store.snapshot().projects), Date.now())
+      const snapshot = this.store.snapshot()
+      db.exec("COMMIT")
+      return { ...snapshot, warnings }
+    } catch (error) { db.exec("ROLLBACK"); throw error }
+  }
+
   async preview(input: { accountIds: string[]; directory?: string }) {
     const { candidates, warnings } = await this.scan(input)
     return { count: candidates.length, warnings }
@@ -162,16 +263,7 @@ export class ProviderHistory {
     try {
       if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during history refresh")
       let changed = false
-      for (const source of candidates.slice(0, 1000)) {
-        const { id: accountId, host, provider, home, chat, target } = source
-        if (db.prepare("SELECT 1 FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=? AND p.native_id=?").get(accountId, chat.nativeId) ||
-          db.prepare("SELECT 1 FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, home, chat.nativeId)) continue
-        const id = `${provider}-${provider === "codex" ? identity(host, home, chat.nativeId) : identity(host, accountId, chat.nativeId)}`
-        this.store.writeThread({ id, title: chat.title, mode: "plan", turns: [], files: [], updatedAt: chat.updatedAt }, target)
-        db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id,source_directory) VALUES (?,?,?,?,?,'',?,?,?)")
-          .run(id, provider, host, home, chat.nativeId, JSON.stringify(chat.gaps), chat.parentNativeId ?? null, chat.directory)
-        changed = true
-      }
+      for (const source of candidates.slice(0, 1000)) changed = this.insert(source) || changed
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
         .run(randomUUID(), "history.synced", JSON.stringify(this.store.snapshot().projects), Date.now())
       const snapshot = this.store.snapshot()

@@ -421,11 +421,20 @@ export class HubClient implements WorkspaceRunner {
   private historyAdds: { epoch: number; project: SavedProject }[] = []
 
   refreshHistory(state: DesktopState, accountIds: string[], directory?: string) {
+    return this.syncHistory(state, "/imports/sync", { accountIds, directory })
+  }
+
+  /** Imports the chosen native chats, each with the project it is filed under. */
+  importChats(state: DesktopState, selections: { accountId: string; nativeId: string; projectId?: string }[]) {
+    return this.syncHistory(state, "/imports/link", { selections })
+  }
+
+  private syncHistory(state: DesktopState, path: string, body: Record<string, unknown>) {
     const known = this.projectData(state)
     const knownThreads = new Set(known.flatMap(project => project.sessions.map(thread => thread.id)))
     const saved = this.save(state)
     const refresh = saved.then(async () => {
-      const snapshot = await this.api<HubSnapshot & { warnings: string[] }>("/imports/sync", { accountIds, directory, expectedRevision: this.revision })
+      const snapshot = await this.api<HubSnapshot & { warnings: string[] }>(path, { ...body, expectedRevision: this.revision })
       validateProjects(snapshot.projects)
       const changed = snapshot.projects.flatMap(project => {
         const sessions = project.sessions.filter(thread => thread.importInfo && !knownThreads.has(thread.id))
