@@ -52,9 +52,10 @@ function CodexApprovalCard({ approval, answer, error, sourceDetails }: { approva
   const computer = typeof fields.computer === "string" ? fields.computer : undefined
   // Hub app actions share this card with project commands.
   const app = approval.method === "helios/projectCommand" && typeof fields.app === "string" ? fields.app : undefined
+  const delegation = approval.method === "helios/projectCommand" && fields.delegation === true
   const scoped = approval.method === codexPermissionRequest
   const access = scoped ? fields.permissions : fields.additionalPermissions
-  const title = scoped ? "Grant access for this turn?" : app ? `Allow this ${app} action?` : computer ? `Run this command on ${computer}?` : approval.method === "item/commandExecution/requestApproval" ? "Run this command?" : approval.method === "item/fileChange/requestApproval" ? "Allow file changes?" : "Allow this action?"
+  const title = scoped ? "Grant access for this turn?" : delegation ? "Delegate this task?" : app ? `Allow this ${app} action?` : computer ? `Run this command on ${computer}?` : approval.method === "item/commandExecution/requestApproval" ? "Run this command?" : approval.method === "item/fileChange/requestApproval" ? "Allow file changes?" : "Allow this action?"
   return <section aria-labelledby={`approval-${approval.id}`} className="shadow-[0_8px_24px_rgb(0_0_0/.15)] flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-border/30 bg-card p-4 text-sm [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-ring">
     <header className="flex shrink-0 flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -70,9 +71,9 @@ function CodexApprovalCard({ approval, answer, error, sourceDetails }: { approva
       {reason && <p className="max-h-24 overflow-auto whitespace-pre-wrap wrap-anywhere text-xs text-muted-foreground">{reason}</p>}
     </div>
     {command && <CommandPreview command={command} />}
-    {app && <div className="space-y-1">
-      <p className="text-xs font-medium">Arguments</p>
-      <pre tabIndex={0} aria-label="Action arguments" className="max-h-40 overflow-auto overscroll-contain rounded-md bg-muted p-3 text-xs whitespace-pre-wrap wrap-anywhere select-text">{JSON.stringify(fields.arguments ?? {}, null, 2)}</pre>
+    {(app || delegation) && <div className="space-y-1">
+      <p className="text-xs font-medium">{delegation ? "Task" : "Arguments"}</p>
+      <pre tabIndex={0} aria-label={delegation ? "Delegated task" : "Action arguments"} className="max-h-40 overflow-auto overscroll-contain rounded-md bg-muted p-3 text-xs whitespace-pre-wrap wrap-anywhere select-text">{JSON.stringify(fields.arguments ?? {}, null, 2)}</pre>
     </div>}
     {!!access && <div className="space-y-1">
       <p className="text-xs font-medium">Requested access</p>

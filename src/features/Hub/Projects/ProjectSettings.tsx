@@ -10,6 +10,7 @@ import type { WorkspaceComputer } from "@/shared/hosts"
 import { projectKey, type Project } from "@/features/Sessions"
 import { PreviewTunnels } from "./PreviewTunnels"
 import { ProjectAgentDefaults } from "./ProjectAgentDefaults"
+import { ProjectDelegation } from "./ProjectDelegation"
 import { ProjectPlugins } from "../Plugins/ProjectPlugins"
 import { ProjectFoldersDialog, projectFolderGroups } from "./ProjectFoldersDialog"
 import type { HubClient } from "../client"
@@ -90,10 +91,12 @@ export function ProjectSettings({ client, project, hostId, update }: {
       {client && <PreviewTunnels client={client} projectId={id} devices={computers.filter(row => row.kind !== "local" && row.directory)} />}
     </TabsContent>
     <TabsContent value="agents" forceMount className="data-[state=inactive]:hidden">
-      {client ? <ProjectAgentDefaults computers={computers.filter(row => row.directory)} hostId={hostId}
+      {client ? <div className="space-y-4"><ProjectAgentDefaults computers={computers.filter(row => row.directory)} hostId={hostId}
         mode={project.defaultMode} saveMode={defaultMode => perform(() => update({ defaultMode }))}
         worktree={project.defaultWorktree} saveWorktree={defaultWorktree => perform(() => update({ defaultWorktree }))}
         models={client.models} defaults={project.agentDefaults} busy={busy} save={agentDefaults => perform(() => update({ agentDefaults }))} />
+        <ProjectDelegation computers={computers.filter(row => row.directory)} models={client.models} policy={project.delegation} busy={busy}
+          save={delegation => perform(() => update({ delegation }))} /></div>
         : <p className="rounded-lg border bg-(--settings-surface) p-4 text-muted-foreground">Connect your hub to set project agent defaults.</p>}
     </TabsContent>
     {client && project.id && <TabsContent value="plugins"><ProjectPlugins client={client} projectId={project.id} /></TabsContent>}

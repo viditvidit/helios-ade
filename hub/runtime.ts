@@ -108,6 +108,8 @@ export class Runtime {
   /** Plugin skills shared by every agent, supplied by the coordinating hub. */
   projectSkills: (projectId: string) => import("../src/shared/runner.ts").Skill[] = () => []
   pluginContext: (run: StoredRun) => string = () => ""
+  /** The project's delegation policy for the selected agent; empty when delegation is off or the run is itself delegated. */
+  delegationContext: (run: StoredRun) => string = () => ""
   scratchpadContext: (projectId: string, prompt: string, imagesAllowed: boolean) => { text: string; images: ScratchpadImage[]; revisions: Record<string, number> } = () => ({ text: "", images: [], revisions: {} })
   delegatedWorkspace: (threadId: string) => { computerId: string; directory: string; firstRunId: string } | undefined = () => undefined
   delegationPreparation: (directory: string, computerId: string) => "preparing" | "uncertain" | undefined = () => undefined
@@ -1126,7 +1128,9 @@ export class Runtime {
       turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(!input.replacesTurnId && previousMember && (previousMember.accountId !== accountId || previousMember.hostId !== execution?.hostId || !codex && previousMember.participantId !== member.id) ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
-    void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run) })
+    void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run)
+      // The result was delivered, so verify once that the agent exited. The run stays flagged for Reconcile only if that check fails.
+      if (run.acpOutcome && !run.runtimeHostId) void this.reconcile(run.id).catch(() => undefined) })
     return this.view()
   }
   private async launch(run: StoredRun, importedNativeId?: string, sourceHome?: string) {
@@ -1158,7 +1162,7 @@ export class Runtime {
     if (run.chatReferences?.length) {
       run.context.text += `\nExplicit chat references for this request: ${JSON.stringify(run.chatReferences)}. Use helios_context_read with the chat ID as sourceThreadId to read quoted history.`
     }
-    const plugins = this.pluginContext(run)
+    const plugins = [this.pluginContext(run), this.delegationContext(run)].filter(Boolean).join("\n")
     if (plugins) run.context.text += `\n${plugins}`
     if (run.injectedContext === undefined && !run.request.operation) {
       const projectId = run.projectScope?.[1] ?? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)?.project_id ?? "")
