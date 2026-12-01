@@ -20,7 +20,7 @@ import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
 import type { Hosts } from "./hosts.ts"
 import { Participants } from "./participants.ts"
-import { SharedContext } from "./context.ts"
+import { SharedContext, handoffBudget } from "./context.ts"
 import { uiContext } from "./generativeUi.ts"
 import type { Participant } from "../src/shared/participants.ts"
 import { randomUUID } from "node:crypto"
@@ -1112,7 +1112,7 @@ export class Runtime {
       ? [...this.runs.values()].findLast(prior => prior !== run && prior.participantId === member.id &&
           prior.nativeThreadId === member.nativeId && prior.context?.delivery === "acknowledged") : undefined
     run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.executionDirectory ?? run.request.directory,
-      remoteContext, previous?.context, run.injectedContext === undefined ? this.projectContext(run) : "")
+      remoteContext, previous?.context, run.injectedContext === undefined ? this.projectContext(run) : "", handoffBudget(run.request.modelId))
     if (run.injectedContext !== undefined) run.context.text = run.injectedContext
     else if (run.sideChat) run.context.text = `Answer the request in this side chat. Use the parent transcript as reference. Change files, Git state, or other workspace state only when explicitly asked in the side chat. Keep those changes scoped to the request and avoid disrupting work in the parent chat.\n\n${run.context.text}`
     const evidence = this.delegationEvidence(run.id)
