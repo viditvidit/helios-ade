@@ -7,11 +7,23 @@ import type { SavedTurn } from "../src/shared/hub.ts"
 import type { ContextPacket, Participant } from "../src/shared/participants.ts"
 import { mentionedScratchpadIds } from "../src/shared/scratchpadMentions.ts"
 
+import type { ChatAttachment } from "../src/shared/chatAttachments.ts"
+
 const execute = promisify(execFile)
-const BUDGET = 24_000
-// Estimated prompt window by model family; unknown models keep the fixed budget. The handoff may use an eighth of the window, bounded.
-const windowTokens = (modelId = "") => /1m|gemini/i.test(modelId) ? 1_000_000 : /claude|opus|sonnet|haiku/i.test(modelId) ? 200_000 : /gpt|codex|\bo\d/i.test(modelId) ? 272_000 : 0
-export const handoffBudget = (modelId?: string) => { const window = windowTokens(modelId); return window ? Math.min(64_000, Math.max(12_000, Math.floor(window / 8) * 4)) : BUDGET }
+const TOKEN_CAP = 16_000
+const DEFAULT_WINDOW = 128_000
+export type ContextUsage = { usedTokens: number; maxTokens?: number }
+/**
+ * Bytes of handoff history that fit the target session: its window minus what it already holds, the request being sent and
+ * a reserve for the agent's own work, capped at 16,000 tokens at four bytes each. One byte per token keeps it pessimistic.
+ * The window is the one the provider reported, or 128,000 tokens until it reports one.
+ */
+export function handoffBudget(input: { userText: string; attachments?: readonly ChatAttachment[]; usage?: ContextUsage }) {
+  const window = input.usage?.maxTokens ?? DEFAULT_WINDOW
+  const current = Buffer.byteLength(JSON.stringify(input.userText)) + (input.attachments ?? []).reduce((sum, file) => sum + (file.mimeType.startsWith("image/") ? 8_192 : 4_096), 0)
+  const reserve = Math.min(Math.max(16_000, Math.ceil(window / 4)), Math.ceil(window / 2))
+  return Math.max(0, Math.min(TOKEN_CAP * 4, window - (input.usage?.usedTokens ?? 0) - current - reserve))
+}
 export const contextTool = {
   name: "helios_context_read",
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -74,7 +86,7 @@ export class SharedContext {
     const turns = new Map([...this.store.orchestration.history(id), ...(source?.turns ?? []), ...this.items(id).map(item => item.turn), ...runs].map(turn => [turn.id, turn]))
     return { turns: visibleConversationTurns([...turns.values()].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))), gaps: source?.gaps ?? (linked && !source ? ["The original provider transcript is unavailable."] : []) }
   }
-  async prepare(threadId: string, participant: Participant, cursor: number, directory: string, remoteSnapshot?: { branch?: string }, previous?: ContextPacket, project = "", budget = BUDGET): Promise<ContextPacket> {
+  async prepare(threadId: string, participant: Participant, cursor: number, directory: string, remoteSnapshot?: { branch?: string }, previous?: ContextPacket, project = "", budget = TOKEN_CAP * 4): Promise<ContextPacket> {
     const items = this.items(threadId)
     const through = items.at(-1)?.sequence ?? 0
     const unseen = items.filter(item => item.sequence > cursor && (!participant.nativeId || item.participantId !== participant.id))
