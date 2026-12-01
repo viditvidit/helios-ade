@@ -32,16 +32,25 @@ function frontmatter(text: string) {
   return fields
 }
 
+/** Folders holding a SKILL.md at or below `directory`, to a depth that covers `skills/<group>/<skill>`. */
+function skillFolders(root: string, directory: string, depth = 3): string[] {
+  if (inside(root, join(relative(root, directory), "SKILL.md"))) return [directory]
+  if (depth === 0) return []
+  return readdirSync(directory, { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "node_modules")
+    .flatMap(entry => { const child = inside(root, relative(root, join(directory, entry.name))); return child ? skillFolders(root, child, depth - 1) : [] })
+}
+
+/** Skill paths from a marketplace entry, else the plugin's own plugin.json, else every folder with a SKILL.md under skills/. */
 function readSkills(root: string, pluginRoot: string, paths?: unknown[]): SkillView[] {
-  const directories = paths
-    ? paths.filter((path): path is string => typeof path === "string").map(path => inside(root, join(relative(root, pluginRoot), path)))
-    : (() => {
-      const skills = inside(root, join(relative(root, pluginRoot), "skills"))
-      return skills && statSync(skills).isDirectory() ? readdirSync(skills, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => inside(root, relative(root, join(skills, entry.name)))) : []
-    })()
-  return directories.flatMap(directory => {
-    const file = directory && inside(root, relative(root, join(directory, "SKILL.md")))
-    if (!directory || !file || statSync(file).size > FILE_LIMIT) return []
+  const manifest = inside(root, join(relative(root, pluginRoot), ".claude-plugin/plugin.json"))
+  const listed = paths ?? (manifest && Array.isArray(record(JSON.parse(readFileSync(manifest, "utf8"))).skills) ? record(JSON.parse(readFileSync(manifest, "utf8"))).skills as unknown[] : undefined)
+  const base = relative(root, pluginRoot)
+  const directories = (listed
+    ? listed.filter((path): path is string => typeof path === "string").map(path => inside(root, join(base, path)))
+    : [inside(root, join(base, "skills"))]).flatMap(directory => directory && statSync(directory).isDirectory() ? skillFolders(root, directory) : [])
+  return [...new Set(directories)].flatMap(directory => {
+    const file = inside(root, relative(root, join(directory, "SKILL.md")))
+    if (!file || statSync(file).size > FILE_LIMIT) return []
     const fields = frontmatter(readFileSync(file, "utf8"))
     const name = fields.name || basename(directory)
     if (!skillName.test(name)) return []
@@ -125,9 +134,11 @@ export class PluginSkills {
       await run("git", ["clone", "--depth", "1", "--no-tags", "--single-branch", "--", source.url, next], {
         timeout: 120_000, maxBuffer: 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "" } })
       const plugins = readPlugins(realpathSync(next), source.name)
+      const empty = plugins.every(plugin => !plugin.skills.length) && !plugins.some(plugin => plugin.unavailableReason)
       rmSync(this.root(source.id), { recursive: true, force: true })
       renameSync(next, this.root(source.id))
-      this.save({ ...source, plugins, fetchedAt: Date.now(), error: undefined })
+      this.save({ ...source, plugins, fetchedAt: Date.now(),
+        error: empty ? "No skills were found. Helios reads SKILL.md folders under skills/ and the skills paths in .claude-plugin/plugin.json." : undefined })
     } catch (error) {
       rmSync(next, { recursive: true, force: true })
       const message = error instanceof SyntaxError ? "The marketplace file is not valid JSON."
