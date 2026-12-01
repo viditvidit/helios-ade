@@ -49,6 +49,7 @@
   --diff-deletions: #c21b37;
   --terminal-surface: #ededed;
   --terminal-selection: #d3d3d3;
+  --selection: rgb(8 84 181 / 0.22);
   --syntax-keyword: #862599;
   --syntax-string: #00703c;
   --syntax-literal: #9c4200;
@@ -95,6 +96,7 @@
   --diff-deletions: #ff757d;
   --terminal-surface: #070707;
   --terminal-selection: var(--accent);
+  --selection: rgb(119 187 255 / 0.32);
   --syntax-keyword: #e6a4ff;
   --syntax-string: #65e19a;
   --syntax-literal: #ffad57;
@@ -112,6 +114,6 @@
 }
 
 ::selection {
-  background: var(--chat-tint);
+  background: var(--selection);
   color: var(--foreground);
 }

@@ -24,7 +24,7 @@ const composerClass =
 
 export function PromptEditor({ skillNames, computerName, value, ...props }: Props) {
   const tokens = promptTokens(value, skillNames)
-  return <MarkdownEditor {...props} value={value} className={composerClass}
+  return <MarkdownEditor {...props} value={value} className={composerClass} plainInput
     tokens={tokens} tokenDeps={skillNames}
     skipToken={(mention, caret) =>
       mention.token.startsWith("/") && !mention.token.startsWith("/$") &&

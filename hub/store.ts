@@ -19,6 +19,10 @@ export class DuplicateProjectFolders extends Conflict {
 
 export class Store {
   runtimeTurns: () => RunView[] = () => []
+  /** Called after a workspace save, which can add or remove the chats that delegations belong to. */
+  onSaved: () => void = () => {}
+  /** Signature of each chat's saved transcript as last written, so an unchanged chat costs no database reads on save. */
+  private savedChats = new Map<string, string>()
   retainChild: (id: string) => boolean = () => false
   threadBusy: (id: string) => boolean = () => false
   private owner: DatabaseSync
@@ -78,9 +82,13 @@ export class Store {
   }
   close() { try { this.db.close() } finally { this.owner.close() } }
 
-  writeThread(thread: SavedThread, projectId: string) { this.orchestration.writeThread(thread, projectId) }
+  writeThread(thread: SavedThread, projectId: string) { this.savedChats.delete(thread.id); this.orchestration.writeThread(thread, projectId) }
 
-  snapshot(): HubSnapshot {
+  /** Event payload: the migration only needs project identities, so the saved workspace is not copied into every event. */
+  projectIdsPayload() { return JSON.stringify(this.db.prepare("SELECT id FROM projects ORDER BY rowid").all().map(row => ({ id: String(row.id) }))) }
+
+  /** Without history, sessions carry no turns; saves use this to avoid rebuilding every transcript. */
+  snapshot(history = true): HubSnapshot {
     this.classifyProjects()
     const revision = Number((this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS revision FROM events").get()!).revision)
     const projects = this.db.prepare("SELECT * FROM projects ORDER BY rowid").all().map(row => ({
@@ -100,7 +108,7 @@ export class Store {
         if (imported.host !== "local") { const host = this.db.prepare("SELECT data FROM hosts WHERE id=?").get(imported.host); thread.importInfo.sourceName = host ? JSON.parse(String(host.data)).name : "Unavailable source" }
         thread.turns = []
       }
-      thread.turns = [...(imported ? [] : this.orchestration.history(thread.id)), ...this.orchestration.history(thread.id, true)]
+      thread.turns = !history ? [] : [...(imported ? [] : this.orchestration.history(thread.id)), ...this.orchestration.history(thread.id, true)]
     }
     return { hubId: this.hubId, revision, projects }
   }
@@ -173,9 +181,9 @@ export class Store {
         if (previous.digest !== digest) throw new Conflict("Command identity was reused with different content")
         this.db.exec("COMMIT")
         // A retry gets the current state. Older receipts kept the whole snapshot, which grew the database by tens of megabytes per save.
-        return String(previous.response) ? JSON.parse(String(previous.response)) : this.snapshot()
+        return String(previous.response) ? JSON.parse(String(previous.response)) : this.snapshot(false)
       }
-      const current = this.snapshot()
+      const current = this.snapshot(false)
       if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
       const key = (project: SavedProject) => projectFolderSetKey([project, ...project.folders ?? [], ...this.mappedProjectFolders(project.id)])
       const previousKeys = new Map(current.projects.filter(projectVisible).map(project => [project.id, key(project)]))
@@ -210,26 +218,35 @@ export class Store {
         }
       }
       const keep = new Set(projects.flatMap(project => project.sessions.map(thread => thread.id)))
-      for (const row of this.db.prepare("SELECT id FROM threads").all()) if (!keep.has(String(row.id))) this.orchestration.removeThread(String(row.id))
+      for (const row of this.db.prepare("SELECT id FROM threads").all()) if (!keep.has(String(row.id))) { this.savedChats.delete(String(row.id)); this.orchestration.removeThread(String(row.id)) }
       const nextProjects = new Set(projects.map(project => project.id))
       for (const row of this.db.prepare("SELECT id FROM projects").all()) if (!nextProjects.has(String(row.id))) this.db.prepare("DELETE FROM projects WHERE id=?").run(row.id)
       const project = this.db.prepare(`INSERT INTO projects(id,workspace_id,host_id,directory,registration,agent_defaults,name,folders,default_mode,default_worktree) VALUES (?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id,host_id=excluded.host_id,directory=excluded.directory,
         registration=excluded.registration,agent_defaults=excluded.agent_defaults,name=excluded.name,folders=excluded.folders,default_mode=COALESCE(excluded.default_mode,projects.default_mode),default_worktree=COALESCE(excluded.default_worktree,projects.default_worktree)`)
       const runIds = new Set(this.runtimeTurns().map(run => run.id))
+      const written = new Map<string, string>()
       for (const p of projects) {
         project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? current.projects.find(old => old.id === p.id)?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null, p.name ?? null, p.folders?.length ? JSON.stringify(p.folders) : null, p.defaultMode ?? null, p.defaultWorktree === undefined ? null : Number(p.defaultWorktree))
-        for (const t of p.sessions) this.writeThread({ ...t, turns: t.turns.filter(turn => !runIds.has(turn.id)) }, p.id)
+        for (const t of p.sessions) {
+          const thread = { ...t, turns: t.turns.filter(turn => !runIds.has(turn.id)) }
+          const signature = createHash("sha1").update(JSON.stringify([p.id, thread])).digest("hex")
+          const { turns: _turns, ...shell } = thread
+          const stored = this.db.prepare("SELECT project_id,data FROM threads WHERE id=?").get(thread.id)
+          if (this.savedChats.get(thread.id) !== signature || stored?.project_id !== p.id || stored.data !== JSON.stringify(shell)) {
+            this.orchestration.writeThread(thread, p.id)
+          }
+          written.set(thread.id, signature)
+        }
       }
-      this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", JSON.stringify(projects), Date.now())
-      const result = this.snapshot()
+      this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", this.projectIdsPayload(), Date.now())
+      const result = this.snapshot(false)
       this.db.prepare("INSERT INTO receipts VALUES (?,?,?)").run(command.id, digest, "")
       this.db.exec("COMMIT")
+      for (const [id, signature] of written) this.savedChats.set(id, signature)
+      this.onSaved()
       return result
     } catch (error) { if (this.db.isTransaction) this.db.exec("ROLLBACK"); throw error }
-  }
-  events(after: number) {
-    return this.db.prepare("SELECT sequence,kind,payload,created_at AS createdAt FROM events WHERE sequence>? ORDER BY sequence LIMIT 100").all(after).map(e => ({ ...e, payload: JSON.parse(String(e.payload)) as SavedProject[] }))
   }
   putArtifact(bytes: Uint8Array) {
     const hash = createHash("sha256").update(bytes).digest("hex")

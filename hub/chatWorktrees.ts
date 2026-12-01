@@ -38,8 +38,9 @@ export class ChatWorktrees {
   }
   private save(worktree: ChatWorktree) {
     this.store.db.prepare("INSERT INTO chat_worktrees VALUES (?,?) ON CONFLICT(thread_id) DO UPDATE SET data=excluded.data").run(worktree.threadId, JSON.stringify(worktree))
+    this.runtime.touch()
   }
-  private forget(threadId: string) { this.store.db.prepare("DELETE FROM chat_worktrees WHERE thread_id=?").run(threadId) }
+  private forget(threadId: string) { this.store.db.prepare("DELETE FROM chat_worktrees WHERE thread_id=?").run(threadId); this.runtime.touch() }
 
   /** Removes a chat's worktree before the chat is deleted. Git keeps the branch and refuses uncommitted or untracked files. */
   async remove(threadId: string) {

@@ -105,6 +105,8 @@ export class HubClient implements WorkspaceRunner {
     if (run && directory) return { computerId: run.runtimeHostId ?? run.hostId ?? "local", directory }
   }
 
+  chatHasRuns = (id: string) => this.runtime.runs.some(run => run.threadId === id)
+
   lastChatRun = (id: string) => {
     const runs = this.runtime.runs
     let index = runs.length - 1
@@ -227,7 +229,10 @@ export class HubClient implements WorkspaceRunner {
   }
   readonly checkedImportSources = new Set<string>()
   private listeners = new Set<(runs: RunView[]) => void>()
-  private poll?: ReturnType<typeof setInterval>
+  private socket?: WebSocket
+  private reconnect?: ReturnType<typeof setTimeout>
+  private socketDelay = 500
+  private socketUpdates = 0
   private polling = false
   private runtimeCursor = 0
   private queueRemovalRevision = 0
@@ -299,9 +304,14 @@ export class HubClient implements WorkspaceRunner {
   private async refreshRuntime() {
     if (this.polling) return
     this.polling = true
+    const previous = this.runtime
+    const previousError = this.connectionError
+    this.runsChanged = false
     try {
       const queueRemovalRevision = this.queueRemovalRevision
-      const update = await this.api<RuntimeView>(`/runtime?after=${this.runtimeCursor}`)
+      const socketUpdates = this.socketUpdates
+      const update = await this.api<RuntimeView>(`/runtime?after=${this.runtimeCursor}${this.runtime.delegationsVersion ? `&delegations=${encodeURIComponent(this.runtime.delegationsVersion)}` : ""}`)
+      if (socketUpdates !== this.socketUpdates) return
       if (queueRemovalRevision !== this.queueRemovalRevision) delete update.queued
       for (const [id, state] of this.approvalResponses) {
         if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
@@ -309,8 +319,16 @@ export class HubClient implements WorkspaceRunner {
       this.applyRuntime(update, true)
       this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
-    finally { this.polling = false; this.notifyRuntimeListeners() }
+    finally {
+      this.polling = false
+      // Listeners re-render the desktop, so stay quiet unless the poll changed what they read (a new subscriber still gets one initial call).
+      const changed = this.runsChanged || this.connectionError !== previousError || this.notifyNext ||
+        (["approvals", "queued", "delegations", "worktrees"] as const).some(key => this.runtime[key] !== previous[key] && JSON.stringify(this.runtime[key]) !== JSON.stringify(previous[key]))
+      if (changed) this.notifyRuntimeListeners()
+    }
   }
+  private runsChanged = false
+  private notifyNext = false
   private applyRuntime(update: Pick<RuntimeView, "runs"> & Partial<RuntimeView>, snapshot = false) {
     const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
     const completedAccounts = new Set<string>()
@@ -321,6 +339,7 @@ export class HubClient implements WorkspaceRunner {
       else if (!previous || (run.state !== "starting" && run.state !== "running")) continue
       if (previous && previous.sequence >= run.sequence) continue
       runs.set(run.id, run)
+      this.runsChanged = true
       if (run.state === "completed" && previous?.state !== "completed" && run.turn.providerKind !== "cursor") {
         completedAccounts.add(run.accountId)
       }
@@ -329,7 +348,46 @@ export class HubClient implements WorkspaceRunner {
     if (completedAccounts.size) this.usage.afterResponses(completedAccounts)
   }
   private notifyRuntimeListeners() {
+    this.notifyNext = false
     for (const listener of this.listeners) listener(this.runtime.runs)
+  }
+  private connectRuntime() {
+    if (!this.listeners.size || this.socket) return
+    const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`)
+    this.socket = socket
+    let watchdog: ReturnType<typeof setTimeout>
+    const resetWatchdog = () => { clearTimeout(watchdog); watchdog = setTimeout(() => socket.close(), 65_000) }
+    resetWatchdog()
+    socket.onopen = () => socket.send(JSON.stringify({ type: "auth", token: this.token }))
+    socket.onmessage = event => {
+      resetWatchdog()
+      try {
+        const message = JSON.parse(String(event.data))
+        if (message.type === "hello") {
+          this.socketDelay = 500
+          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", after: 0 }))
+        } else if (message.type === "runtime") {
+          this.socketUpdates++
+          const update = message.view as RuntimeView
+          for (const [id, state] of this.approvalResponses) if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
+          this.runsChanged = false
+          this.applyRuntime(update, true)
+          this.connectionError = ""
+          this.notifyRuntimeListeners()
+        }
+      } catch { socket.close() }
+    }
+    socket.onerror = () => socket.close()
+    socket.onclose = () => {
+      clearTimeout(watchdog)
+      if (this.socket !== socket) return
+      this.socket = undefined
+      if (!this.listeners.size) return
+      this.connectionError = "Connection interrupted. Work may still be running."
+      this.notifyRuntimeListeners()
+      this.reconnect = setTimeout(() => { this.reconnect = undefined; this.connectRuntime() }, this.socketDelay)
+      this.socketDelay = Math.min(30_000, this.socketDelay * 2)
+    }
   }
   private approvalResponses = new Map<string, "sending" | "sent">()
   approvalResponse(id: string) { return this.approvalResponses.get(id) }
@@ -347,8 +405,10 @@ export class HubClient implements WorkspaceRunner {
   }
   subscribe = (listener: (runs: RunView[]) => void) => {
     this.listeners.add(listener)
-    if (!this.poll) { void this.refreshRuntime(); this.poll = setInterval(() => void this.refreshRuntime(), 1000) }
-    return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearInterval(this.poll); this.poll = undefined } }
+    this.notifyNext = true
+    if (this.socket) listener(this.runtime.runs)
+    else this.connectRuntime()
+    return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearTimeout(this.reconnect); this.reconnect = undefined; this.socket?.close(); this.socket = undefined } }
   }
   queueFollowUp: NonNullable<WorkspaceRunner["queueFollowUp"]> = async (id, runId, prompt, settings) => {
     await this.api("/runs/queue", { id, runId, prompt, settings })
@@ -485,13 +545,14 @@ export class HubClient implements WorkspaceRunner {
     return result
   }
   private projectData(state: DesktopState): SavedProject[] {
+    const runIds = new Set(this.runtime.runs.map(run => run.id))
     return state.projects.map(p => {
       const hostId = p.hostId ?? "local"
       const identity = p.id ? this.identities.get(p.id) : [...this.identities.values()].find(project => sameProjectFolder(project, { hostId, directory: p.directory }))
       const id = p.id ?? identity?.id ?? crypto.randomUUID()
       const workspaceId = p.workspaceId ?? identity?.workspaceId ?? crypto.randomUUID()
       return { id, workspaceId, hostId, directory: p.directory, registration: p.registration, name: p.name, folders: p.folders, agentDefaults: p.agentDefaults, defaultMode: p.defaultMode, defaultWorktree: p.defaultWorktree, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !this.runtime.runs.some(run => run.id === turn.id)), files: t.files, updatedAt: t.updatedAt,
+        id: t.id, title: t.title, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !runIds.has(turn.id)), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
   }
@@ -515,7 +576,8 @@ export class HubClient implements WorkspaceRunner {
       if (!localStorage.getItem("helios.workspace.pre-hub")) {
         localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(desktopForStorage(local)))
       }
-      snapshot = await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
+      await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
+      snapshot = await this.request("/snapshot")
       this.revision = snapshot.revision
     }
     await this.refreshHosts()
