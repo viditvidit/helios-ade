@@ -45,8 +45,10 @@ export function ChangesReview({ session, review, runner, trees, openFile, active
   const repository = repositories.find(tree => fileRootKey(tree.root) === repositoryKey)
     ?? repositories.find(tree => activeRoot && fileRootKey(tree.root) === fileRootKey(activeRoot)) ?? repositories[0]
   const candidate = choice?.review === review ? choice?.source : undefined
+  // A question or investigation records no files, so the default view shows the checkout's live changes when there are any.
+  const defaultSource = !review && !turnFiles.length && repositories.some(tree => tree.data?.entries.some(entry => changedFiles(entry).length)) ? "uncommitted" : "turn"
   const source = typeof candidate === "object" && (candidate.rootKey !== (repository && fileRootKey(repository.root)) || candidate.branch !== repository?.data?.branch)
-    ? "turn" : candidate ?? "turn"
+    ? defaultSource : candidate ?? defaultSource
   const commit = typeof source === "object" ? source : undefined
   const owner = commit && repository
   const history = useCommitFiles(commit, owner)
