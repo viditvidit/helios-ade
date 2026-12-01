@@ -1182,7 +1182,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         event.dataTransfer.dropEffect = "none"
       }
     }}>
-      {!settingsOpen && <Titlebar newSession={newSession} project={project} session={showingPlugins ? undefined : session} sidebar={sidebar} sidePane={!showingPlugins && sidePane}
+      {!settingsOpen && <Titlebar newSession={newSession} project={project} session={showingPlugins ? undefined : session} temporary={!showingPlugins && Boolean(session?.temporary || (session && preferences.expiresAt[session.id]))} sidebar={sidebar} sidePane={!showingPlugins && sidePane}
         sideChats={showingPlugins ? [] : relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} visibleSideChatId={visibleSideChatId} openSideChat={id => selectSession(id)}
         trees={trees}
         processing={project?.sessions.some(isChatWorking) ?? false}

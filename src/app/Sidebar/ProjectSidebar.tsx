@@ -124,7 +124,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
     }
   }
 
-  const activityRows = sidebarView === "activity" ? activityGroups(projects, archived, running, pendingApprovals, delegations, queue, preferences) : undefined
+  const activityRows = sidebarView === "activity" ? activityGroups(projects, archived, running, pendingApprovals, delegations, queue, preferences, chat => isTemporary(chat) ? "Temporary" : pins.has(chat.id) ? "Pinned" : undefined) : undefined
   const olderThan = Date.now() - 48 * 60 * 60 * 1000
   const visibleActivity = activityRows?.filter(row => showOlder || row.status !== "Completed" || row.updatedAt >= olderThan)
   const hasOlder = activityRows?.some(row => row.status === "Completed" && row.updatedAt < olderThan)
@@ -148,8 +148,9 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
     const temporary = isTemporary(session)
     const showProject = Boolean(entry) || pinned || (temporary && !archived.has(session.id))
     const expiry = expiresAt[session.id]
-    const pinBesideStatus = !!entry && entry.status !== "Completed"
-    const pinOverTime = entry ? entry.status === "Completed" : !showProject || Boolean(expiry)
+    const timeSlot = entry?.status === "Completed" || entry?.status === "Temporary" || entry?.status === "Pinned"
+    const pinBesideStatus = !!entry && !timeSlot
+    const pinOverTime = entry ? timeSlot : !showProject || Boolean(expiry)
     const isCurrent = !drafting && project && projectKey(project) === projectKey(item) && project.active === session.id
     const chatRunning = running.has(session.id)
     const request = pendingApprovals.get(session.id)
@@ -190,8 +191,8 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
               {prIndicator}
               {entry.status === "Needs Attention" && <Icon icon={HelpCircleIcon} size={14} className="size-3.5 shrink-0 text-(--attention)" />}
               {entry.status === "Working" && <span className="grid size-3.5 shrink-0 place-content-center"><HeliosMark size={28} cubesOnly decorative loading /></span>}
-              {entry.status === "Completed" && <span className="min-w-5 text-end @max-[185px]:invisible [@media(hover:hover)]:group-hover/chat:invisible [@media(hover:hover)]:group-has-[:focus-visible]/chat:invisible [@media(hover:hover)]:group-has-[[data-thread-menu-open]]/chat:invisible">
-                <SessionTime timestamp={entry.updatedAt || undefined} />
+              {timeSlot && <span className="min-w-5 text-end @max-[185px]:invisible [@media(hover:hover)]:group-hover/chat:invisible [@media(hover:hover)]:group-has-[:focus-visible]/chat:invisible [@media(hover:hover)]:group-has-[[data-thread-menu-open]]/chat:invisible">
+                {entry.status !== "Completed" && running.has(entry.source.id) ? <HeliosMark size={28} cubesOnly decorative loading /> : entry.status === "Temporary" ? expiry && <SessionExpiry timestamp={expiry} /> : <SessionTime timestamp={entry.updatedAt || undefined} />}
               </span>}
             </span>
           </span> : <>
@@ -208,7 +209,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
           </>}
         </Button>
       </ThreadMenu>
-      <IconButton className={cn(
+      {!temporary && <IconButton className={cn(
         "shrink-0 text-muted-foreground hover:bg-transparent group-data-pinned/chat:[&>svg]:fill-current",
         "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0",
         pinOverTime && "[@media(hover:hover)]:absolute [@media(hover:hover)]:end-0",
@@ -225,7 +226,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
             const target = row?.querySelector<HTMLButtonElement>('[data-slot="sidebar-pin"]') ?? document.getElementById(`${id}-toggle-${projectKey(item)}`)
             target?.focus()
           })
-        }}><Icon icon={PinIcon} size={14} /></IconButton>
+        }}><Icon icon={PinIcon} size={14} /></IconButton>}
     </li>}</ChatHoverDetails>
   }
 
