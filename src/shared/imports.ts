@@ -18,3 +18,6 @@ export type SourceChat = { turns: import("./hub.js").SavedTurn[]; gaps: string[]
 export type ReadSourceChat = (id: string, signal?: AbortSignal) => Promise<SourceChat>
 export type RemoteSource = { id: string; hostId: string; home: string }
 export type RemoteDiscovery = { source: RemoteSource; conversations: ImportCandidate[]; warnings: string[]; complete: boolean; capabilities: { provider: string; nativeContinuation: boolean }; reason: string }
+
+/** A chat in an agent's own history, listed for review before it is imported. */
+export type NativeChat = { accountId: string; accountName: string; provider: string; host: string; nativeId: string; title: string; directory: string; updatedAt: number; imported: boolean; projectId?: string }
