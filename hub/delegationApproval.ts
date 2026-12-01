@@ -7,9 +7,12 @@ import type { Runtime } from "./runtime.ts"
 
 type Request = { runId: string; input: string; state: "approval" | "allowed" | "declined" | "cancelled" }
 
-/** Ask first always asks. Reviews and investigation asks only for work that changes files. A follow-up to an approved chat does not ask again. */
-const needsApproval = (policy: DelegationPolicy | undefined, input: DelegationInput) =>
-  typeof input.continueTaskId !== "string" && (policy?.mode === "suggest" || (policy?.mode === "read-only" && input.mode !== "plan"))
+/** Ask first always asks. Reviews and investigation asks only for work that changes files. A follow-up to a chat the user already approved does not ask again, unless it turns read-only work into a build. */
+const needsApproval = (policy: DelegationPolicy | undefined, input: DelegationInput) => {
+  const writes = input.mode !== "plan"
+  if (typeof input.continueTaskId === "string") return policy?.mode === "read-only" && input.mode === "build"
+  return policy?.mode === "suggest" || (policy?.mode === "read-only" && writes)
+}
 
 export class DelegationApprovals {
   private requests = new Map<string, Request>()
