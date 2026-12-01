@@ -16,8 +16,10 @@ const needsApproval = (policy: DelegationPolicy | undefined, input: DelegationIn
 
 export class DelegationApprovals {
   private requests = new Map<string, Request>()
+  private runtime: Runtime
 
-  constructor(private runtime: Runtime) {
+  constructor(runtime: Runtime) {
+    this.runtime = runtime
     const answer = runtime.answerProjectCommand
     runtime.answerProjectCommand = (id, decision) => {
       const request = this.requests.get(id)
