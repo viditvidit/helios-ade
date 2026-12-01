@@ -7,6 +7,7 @@ import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
 import { participantLabel } from "@/shared/runtime"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 import { Fragment, memo, useContext, useId, useMemo, useState } from "react"
+import { useStableFn } from "./StableChatContexts"
 import { AlertCircleIcon, ArrowRight01Icon, Edit03Icon, HelpCircleIcon, ReloadIcon } from "@hugeicons/core-free-icons"
 import type { ComponentProps, ReactNode } from "react"
 import { latestProposedPlan, PlanMessage } from "../Plans/PlanView"
@@ -187,7 +188,74 @@ function conversationTurns(turns: Turn[], roots: Map<string, string>) {
   return groups
 }
 
+type GroupProps = {
+  segments: Turn[]; previousParts?: TranscriptPart[]; previousProvider?: Turn["providerKind"]; models?: WorkspaceRunner["models"]; delegatedTurnId?: string
+  active: boolean; latest: boolean; waiting: boolean; waitingForChild: boolean; sending: boolean; complete: boolean; status?: string; delegationStatus?: string
+  returnedTask?: DelegationView; groupTasks: DelegationView[]; headerTasks: DelegationView[]; sourceChat: boolean; monochrome: boolean
+  agent: ComponentProps<typeof AgentIcon>["agent"] | null; readAttachment?: WorkspaceRunner["readAttachment"]; canEdit: boolean
+  editFrom?: (turnId: string, prompt: string) => Promise<void>; reviewChanges?: (review: TurnReview) => void
+  renderDelegation?: (task: DelegationView) => ReactNode; planDecision?: PlanAction
+}
+
+// Callbacks rebuilt on every composer keystroke are passed only to groups that call them while rendering, so typing re-renders just the live group.
+function sameGroupProps(previous: GroupProps, next: GroupProps) {
+  return (Object.keys(next) as (keyof GroupProps)[]).every(key => {
+    const a = previous[key], b = next[key]
+    return Object.is(a, b) || Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index])
+  })
+}
+
+const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, previousProvider, models, delegatedTurnId, active, latest, waiting, waitingForChild, sending, complete, status, delegationStatus,
+  returnedTask, groupTasks, headerTasks, sourceChat, monochrome, agent, readAttachment, canEdit, editFrom, reviewChanges, renderDelegation, planDecision }: GroupProps) {
+  const turn = segments[0]
+  const response = segments.at(-1)!
+  const model = (models?.find(entry => entry.id === turn.modelId)?.name ?? turn.modelId?.replace(/^[^/]+\//, ""))?.replace(/(?:\[[\w.-]+=[^\]\n]+\])+$/, "")
+  const effort = turn.reasoningEffort ? effortLabel(turn.reasoningEffort) : turn.id === delegatedTurnId && (turn.providerKind ?? agent) === "codex" ? "Provider default" : undefined
+  const recorded = segments.flatMap(({ startedAt, finishedAt }) => startedAt !== undefined && finishedAt !== undefined ? [Math.max(0, finishedAt - startedAt)] : [])
+  const durationMs = recorded.length ? recorded.reduce((total, ms) => total + ms, 0) : undefined
+  const parts = segments.flatMap(segment => {
+    const tasks = groupTasks.filter(task => task.parentRunId === segment.id && !headerTasks.includes(task))
+    return orderedResponseParts(segment.parts, segment.steers, tasks).map((part): RoutedPart => {
+      if (part.type === "tool" && pendingTool(part.status) && (segment.stopped || segment.runState === "interrupted")) return { ...part, status: "Turn stopped", runId: segment.id }
+      return { ...part, runId: segment.id }
+    })
+  })
+  const responseText = parts.flatMap(part => part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? [part.text] : []).join("\n\n")
+  const copyText = withoutGenerativeUi(responseText)
+  const hasResponse = headerTasks.length > 0 || parts.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || delegationStatus || waiting || sending || response.stopped || response.error
+  return <>
+    {!turn.continuationOf && turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {previousProvider !== undefined && <AgentIcon agent={previousProvider ?? "codex"} size={12} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
+    {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
+    {returnedTask ? <p className="text-xs text-muted-foreground">Continued after delegated work · {returnedTask.child.title}</p> :
+      !turn.continuationOf && <PromptMessage turn={turn} previousParts={previousParts} sourceChat={sourceChat && turn.id.startsWith("import-")} readAttachment={readAttachment} resend={canEdit && !turn.senderName && (turn.prompt.trim() || turn.attachments?.length) ? prompt => editFrom!(turn.id, prompt) : undefined} />}
+    {hasResponse && <Message className="group/response">
+      <MessageContent>
+        <div className="flex items-center gap-[7px] font-medium select-none">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantLabel(turn.participantName, turn.providerKind)}</span>
+          {model && <span className="truncate text-xs">{model}{effort && ` · ${effort}`}</span>}
+        </span></div>
+        {headerTasks.map(task => <Fragment key={task.id}>{renderDelegation?.(task)}</Fragment>)}
+        <ResponseParts parts={parts} responseId={response.id} renderDelegation={renderDelegation} delegationStatus={delegationStatus} activeRunId={active ? response.id : undefined} status={status} needsInput={waiting} loading={active || waitingForChild || sending}
+          monochrome={monochrome} durationMs={durationMs} runningSince={active && !response.finishedAt ? response.startedAt : undefined} planDecision={latest && !delegationStatus ? planDecision : undefined} />
+        {!delegationStatus && !active && segments.map(segment => !segment.error && !segment.stopped && (!segment.runState || segment.runState === "completed") &&
+          <TurnFiles key={segment.id} turn={segment} reviewChanges={reviewChanges} />)}
+        {complete && responseText && <div className={`${messageActions} group-hover/response:opacity-100 group-focus-within/response:opacity-100`}>
+          {copyText && <CopyButton text={copyText} content="message" />}
+          <SessionTime timestamp={response.finishedAt ?? response.startedAt} absolute />
+        </div>}
+        {response.stopped && !delegationStatus && <span className="text-xs text-muted-foreground">Stopped</span>}
+        {response.error && <Alert variant="destructive">
+          <Icon icon={AlertCircleIcon} />
+          <AlertTitle>Turn failed</AlertTitle>
+          <AlertDescription>{response.error}</AlertDescription>
+        </Alert>}
+      </MessageContent>
+    </Message>}
+  </>
+}, sameGroupProps)
+
 export function ConversationTimeline({ turns, delegatedTurnId, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, reviewChanges, delegations = [], renderDelegation, agent = "codex", monochrome = false }: { turns: Turn[]; delegatedTurnId?: string; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string, prompt: string) => Promise<void>; readAttachment?: WorkspaceRunner["readAttachment"]; reviewChanges?: (review: TurnReview) => void; delegations?: DelegationView[]; renderDelegation?: (task: DelegationView) => ReactNode; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
+  const stableEdit = useStableFn(editFrom)
+  const stableReview = useStableFn(reviewChanges)
   turns = visibleConversationTurns(turns.filter(turn => !turn.replacesTurnId || !turn.pendingAdmission))
   const roots = responseTurnRoots(turns, delegations)
   const groups = conversationTurns(turns, roots)
@@ -210,55 +278,19 @@ export function ConversationTimeline({ turns, delegatedTurnId, models, running, 
           ? held.state === "uncertain" ? "Delegated work needs reconciliation" : "Parent response on hold" : undefined
         const returnedTask = delegations.find(task => delegationContinuationId(task.id) === turn.id)
         const request = approvalActivity?.approval.runId === response.id ? approvalActivity : undefined
-        const waiting = request && !request.sending
-        const status = request?.sending ? "Sending response…" : waiting ? request.approval.questions ? "Waiting for your answer" : "Waiting for approval"
+        const waiting = Boolean(request && !request.sending)
+        const status = request?.sending ? "Sending response…" : waiting ? request?.approval.questions ? "Waiting for your answer" : "Waiting for approval"
           : active ? startupStatus(response) : undefined
         const complete = !active && !request && !delegationStatus && !response.error && !response.stopped &&
           (!response.runState || response.runState === "completed")
-        const model = (models?.find(entry => entry.id === turn.modelId)?.name ?? turn.modelId?.replace(/^[^/]+\//, ""))?.replace(/(?:\[[\w.-]+=[^\]\n]+\])+$/, "")
-        const effort = turn.reasoningEffort ? effortLabel(turn.reasoningEffort) : turn.id === delegatedTurnId && (turn.providerKind ?? agent) === "codex" ? "Provider default" : undefined
-        const recorded = segments.flatMap(({ startedAt, finishedAt }) => startedAt !== undefined && finishedAt !== undefined ? [Math.max(0, finishedAt - startedAt)] : [])
-        const durationMs = recorded.length ? recorded.reduce((total, ms) => total + ms, 0) : undefined
         const headerTasks = returnedTask || turn.continuationOf ? [] : delegations.filter(task => task.parentRunId === turn.id &&
           (task.parentPosition?.steerCount ?? turn.steers?.length ?? 0) === 0)
-        const parts = segments.flatMap(segment => {
-          const tasks = delegations.filter(task => task.parentRunId === segment.id && !headerTasks.includes(task))
-          return orderedResponseParts(segment.parts, segment.steers, tasks).map((part): RoutedPart => {
-            if (part.type === "tool" && pendingTool(part.status) && (segment.stopped || segment.runState === "interrupted")) return { ...part, status: "Turn stopped", runId: segment.id }
-            return { ...part, runId: segment.id }
-          })
-        })
-        const responseText = parts.flatMap(part => part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? [part.text] : []).join("\n\n")
-        const copyText = withoutGenerativeUi(responseText)
-        const hasResponse = headerTasks.length > 0 || parts.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || delegationStatus || request || response.stopped || response.error
-        return <Fragment key={turn.id}>
-          {!turn.continuationOf && turn.handoffFrom && <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {index > 0 && <AgentIcon agent={groups[index - 1][0].providerKind ?? "codex"} size={12} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
-          {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
-          {returnedTask ? <p className="text-xs text-muted-foreground">Continued after delegated work · {returnedTask.child.title}</p> :
-            !turn.continuationOf && <PromptMessage turn={turn} previousParts={groups[index - 1]?.at(-1)?.parts} sourceChat={sourceChat && turn.id.startsWith("import-")} readAttachment={readAttachment} resend={editFrom && !turn.senderName && (turn.prompt.trim() || turn.attachments?.length) ? prompt => editFrom(turn.id, prompt) : undefined} />}
-          {hasResponse && <Message className="group/response">
-            <MessageContent>
-              <div className="flex items-center gap-[7px] font-medium select-none">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantLabel(turn.participantName, turn.providerKind)}</span>
-                {model && <span className="truncate text-xs">{model}{effort && ` · ${effort}`}</span>}
-              </span></div>
-              {headerTasks.map(task => <Fragment key={task.id}>{renderDelegation?.(task)}</Fragment>)}
-              <ResponseParts parts={parts} responseId={response.id} renderDelegation={renderDelegation} delegationStatus={delegationStatus} activeRunId={active ? response.id : undefined} status={status} needsInput={Boolean(waiting)} loading={active || waitingForChild || Boolean(request?.sending)}
-                monochrome={monochrome} durationMs={durationMs} runningSince={active && !response.finishedAt ? response.startedAt : undefined} planDecision={latest && !delegationStatus ? planDecision : undefined} />
-              {!delegationStatus && !active && segments.map(segment => !segment.error && !segment.stopped && (!segment.runState || segment.runState === "completed") &&
-                <TurnFiles key={segment.id} turn={segment} reviewChanges={reviewChanges} />)}
-              {complete && responseText && <div className={`${messageActions} group-hover/response:opacity-100 group-focus-within/response:opacity-100`}>
-                {copyText && <CopyButton text={copyText} content="message" />}
-                <SessionTime timestamp={response.finishedAt ?? response.startedAt} absolute />
-              </div>}
-              {response.stopped && !delegationStatus && <span className="text-xs text-muted-foreground">Stopped</span>}
-              {response.error && <Alert variant="destructive">
-                <Icon icon={AlertCircleIcon} />
-                <AlertTitle>Turn failed</AlertTitle>
-                <AlertDescription>{response.error}</AlertDescription>
-              </Alert>}
-            </MessageContent>
-          </Message>}
-        </Fragment>
+        const groupTasks = delegations.filter(task => segments.some(segment => segment.id === task.parentRunId))
+        return <TimelineGroup key={turn.id} segments={segments} previousParts={groups[index - 1]?.at(-1)?.parts} previousProvider={index > 0 ? groups[index - 1][0].providerKind : undefined}
+          models={models} delegatedTurnId={delegatedTurnId} active={active} latest={latest} waiting={waiting} waitingForChild={waitingForChild} sending={Boolean(request?.sending)} complete={complete}
+          status={status} delegationStatus={delegationStatus} returnedTask={returnedTask} groupTasks={groupTasks} headerTasks={headerTasks} sourceChat={sourceChat} monochrome={monochrome}
+          agent={agent} readAttachment={readAttachment} canEdit={Boolean(editFrom)} editFrom={stableEdit} reviewChanges={stableReview}
+          renderDelegation={groupTasks.length ? renderDelegation : undefined} planDecision={latest ? planDecision : undefined} />
       })}
     </section>
   )

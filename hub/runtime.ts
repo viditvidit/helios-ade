@@ -12,7 +12,7 @@ import { accountDevice, deviceAccount, modelRunsOn } from "../src/shared/devices
 import type { DeviceRun } from "../src/shared/devices.ts"
 import { createHash } from "node:crypto"
 import { providerRuns } from "./providerRuns.ts"
-import { AdmissionBusyError, QueuedRuns } from "./queuedRuns.ts"
+import { AdmissionBusyError, QueuedRuns, UncertainWorkError } from "./queuedRuns.ts"
 import { isProviderChild, OrchestrationStore, type StoredRun } from "./orchestrationStore.ts"
 import { accessSync, constants, mkdirSync, realpathSync, statSync } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
@@ -90,6 +90,15 @@ function providerPrompt(run: StoredRun) {
 }
 
 type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
+/** A Map that reports each change, so a new or cleared approval reaches connected clients. */
+class ObservedMap<K, V> extends Map<K, V> {
+  private changed: () => void
+  constructor(changed: () => void) { super(); this.changed = changed }
+  override set(key: K, value: V) { super.set(key, value); this.changed(); return this }
+  override delete(key: K) { const removed = super.delete(key); if (removed) this.changed(); return removed }
+  override clear() { if (this.size) { super.clear(); this.changed() } }
+}
+
 export class Runtime {
   private turnDiffs = new WeakMap<StoredRun, { turnId: string; diff: string }>()
   projectContext: (run: StoredRun) => string = () => ""
@@ -109,9 +118,22 @@ export class Runtime {
   delegationTasks: (threadId: string) => DelegationView[] = () => []
   delegationBarrier: (threadId: string, afterRunId?: string) => "waiting" | "held" | undefined = () => undefined
   processDelegations: () => void = () => {}
+  /** Announces that something clients can see changed. The server pushes it to subscribers. */
+  onChange: () => void = () => {}
+  touch() { this.onChange() }
   recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
+  /** Live run records without building the public view; callers must not mutate them. */
+  recordedRuns(): StoredRun[] { return [...this.runs.values()] }
   recordedTurns(threadId: string) { return [...this.runs.values()].filter(run => run.threadId === threadId && !run.assignmentId).map(run => run.turn) }
-  get hasRunCapacity() { return [...this.runs.values()].filter(run => activeRun(run.state)).length < 3 }
+  /** A run blocked inside a delegation wait does no work, so it leaves its slot to the children it waits for. */
+  private delegationWaits = new Map<string, number>()
+  holdsRunSlot(run: StoredRun) { return activeRun(run.state) && (run.state !== "running" || !this.delegationWaits.has(run.id)) }
+  setDelegationWait(runId: string, waiting: boolean) {
+    const count = (this.delegationWaits.get(runId) ?? 0) + (waiting ? 1 : -1)
+    if (count > 0) this.delegationWaits.set(runId, count)
+    else this.delegationWaits.delete(runId)
+  }
+  get hasRunCapacity() { return [...this.runs.values()].filter(run => this.holdsRunSlot(run)).length < 3 }
 
   workspaceLockState: (directory: string) => "busy" | "uncertain" | undefined = () => undefined
   workspaceLocked(directory: string) { return this.workspaceLockState(directory) !== undefined }
@@ -145,7 +167,7 @@ export class Runtime {
   private stoppingAcp = new Set<string>()
   private cursorUsageAuth: CursorUsageAuth
   readonly agentSetup: AgentSetup
-  private approvals = new Map<string, PendingApproval>()
+  private approvals = new ObservedMap<string, PendingApproval>(() => this.touch())
   private runs = new Map<string, StoredRun>()
   catalogModels: Catalog["models"] = []
   private directory: string
@@ -168,6 +190,7 @@ export class Runtime {
     this.cursorUsageAuth = new CursorUsageAuth(store.hubId)
     this.agentSetup = new AgentSetup(store, directory)
     this.followUps = new QueuedRuns(store, threadId => responseTurnRoots(this.recordedTurns(threadId), this.delegationTasks(threadId)))
+    this.followUps.onChange = () => this.touch()
     this.store = store; this.directory = directory; this.devices = devices; this.executionHosts = hosts
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
@@ -282,6 +305,7 @@ export class Runtime {
       if (!this.recovering && !activeRun(run.state)) this.context.record(run.threadId, run.turn, run.participantId)
       this.store.db.exec("COMMIT")
     } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
+    this.touch()
   }
   previewProcesses() {
     const recent = Date.now() - 15_000
@@ -838,7 +862,7 @@ export class Runtime {
   }
   requireProjectWorkspaceIdle(directory: string, hostId: string) {
     const lock = this.projectWorkspaceLock(directory, hostId)
-    if (lock === "uncertain") throw new Error(`A workspace operation in ${directory} has an unknown outcome. Inspect the checkout and review the operation in Settings → Devices.`)
+    if (lock === "uncertain") throw new UncertainWorkError(`A workspace operation in ${directory} has an unknown outcome. Inspect the checkout and review the operation in Settings → Devices.`)
     if (lock === "busy") throw new AdmissionBusyError(`A workspace operation is running in ${directory}. Wait for it to finish.`)
   }
   workspaceActive(directory: string, readOnly = false, hostId?: string, requestingRunId?: string, delegationParentId?: string) {
@@ -1004,7 +1028,7 @@ export class Runtime {
       : [physicalDirectory]
     if (device && (projectScope || codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
     const preparations = workspaceRoots.map(root => this.delegationPreparation(root, hostId))
-    if (preparations.includes("uncertain")) throw new Error("Reconcile the worktree preparation before starting another turn")
+    if (preparations.includes("uncertain")) throw new UncertainWorkError("Reconcile the worktree preparation before starting another turn")
     if (preparations.includes("preparing")) throw new AdmissionBusyError("A worktree is being prepared for this checkout")
     const conflicts = [...this.runs.values()].filter(run => {
       if (!activeRun(run.state)) return false
@@ -1025,7 +1049,7 @@ export class Runtime {
       thread.host_id === "local" ? this.workspaceLockState(input.directory) : undefined,
       ...(!execution ? workspaceRoots.map(root => this.workspaceLockState(root)) : []),
     ]
-    if (locks.includes("uncertain") || conflicts.some(run => run.state === "uncertain")) throw new Error("This workspace has uncertain work; reconcile it first")
+    if (locks.includes("uncertain") || conflicts.some(run => run.state === "uncertain")) throw new UncertainWorkError("This workspace has uncertain work; reconcile it first")
     for (const root of workspaceRoots) this.requireProjectWorkspaceIdle(root, hostId)
     if (locks.includes("busy") || conflicts.length) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
     if (this.logins.has(accountId)) throw new Error("Finish signing in to this account before starting work")

@@ -16,6 +16,12 @@ export function ensureDelegationSchema(db: DatabaseSync) {
       db.exec("COMMIT")
     } catch (error) { db.exec("ROLLBACK"); throw error }
   }
+  // Settled tasks (result recorded, follow-up sent or discarded) need no more processing; the hub skips them in SQL.
+  if (!db.prepare("SELECT 1 FROM pragma_table_xinfo('delegations') WHERE name='open'").get()) {
+    db.exec(`ALTER TABLE delegations ADD COLUMN open INTEGER GENERATED ALWAYS AS (
+      json_extract(data,'$.result') IS NULL OR COALESCE(json_extract(data,'$.continuation'),'') NOT IN ('sent','discarded')) VIRTUAL`)
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS delegations_open ON delegations(open)")
   db.exec("CREATE INDEX IF NOT EXISTS delegations_child ON delegations(child_id)")
   db.exec("CREATE INDEX IF NOT EXISTS delegations_parent ON delegations(parent_thread_id)")
 }
