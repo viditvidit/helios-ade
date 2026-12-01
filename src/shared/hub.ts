@@ -20,6 +20,8 @@ export type DelegationPolicy = {
   reasoningEffort?: string
   /** Build tasks start in a Git worktree. Defaults to on. */
   worktree?: boolean
+  /** What each computer is for, such as "runs tests and GPU jobs". Shown to agents so they pick a computer by purpose. */
+  routes?: { computerId: string; note: string }[]
 }
 export type ProjectPreferences = {
   registration?: "added" | "suggested" | "removed"
@@ -88,6 +90,10 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
       for (const key of ["computerId", "modelId", "reasoningEffort"]) {
         if (policy[key] !== undefined && (typeof policy[key] !== "string" || !String(policy[key]).trim() || String(policy[key]).length > 8192)) throw new Error("Invalid delegation setting")
       }
+      if (policy.routes !== undefined && (!Array.isArray(policy.routes) || policy.routes.length > 32 || policy.routes.some(route => {
+        const row = object(route)
+        return typeof row.computerId !== "string" || !row.computerId || row.computerId.length > 8192 || typeof row.note !== "string" || !row.note.trim() || row.note.length > 500
+      }))) throw new Error("Invalid delegation computer notes")
       if (policy.worktree !== undefined && typeof policy.worktree !== "boolean") throw new Error("Invalid delegation worktree setting")
     }
     if (p.agentDefaults !== undefined) for (const [computer, model] of Object.entries(object(p.agentDefaults))) {
