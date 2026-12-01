@@ -168,7 +168,7 @@ export class Delegations {
   }
 
   private resultForCaller(task: Delegation) {
-    return { ...this.view(task), resultReceipt: resultReceipt(task) }
+    return { ...this.view(task), resultReceipt: resultReceipt(task), ...(task.takenOver && { instruction: takeoverNote.trim() }) }
   }
 
   private confirmInlineResult(task: Delegation) {
