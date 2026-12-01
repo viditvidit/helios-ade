@@ -65,7 +65,7 @@ export interface WorkspaceRunner {
   delegations?: import("./delegation.js").DelegationAccess
   resumeSource?: (threadId: string, modelId?: string) => Promise<import("./imports.js").SourceContinuation>
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
-  queueFollowUp?: (id: string, runId: string, prompt: string, settings?: import("./runtime.js").QueuedTurnSettings) => Promise<void>
+  queueFollowUp?: (id: string, runId: string, prompt: string, settings?: import("./runtime.js").QueuedTurnSettings, attachments?: import("./chatAttachments.js").ChatAttachment[]) => Promise<void>
   steer?: (request: import("./runtime.js").SteerRequest) => Promise<void>
   stop?: (threadId: string) => Promise<void>
   skills?: (threadId: string, modelId: string, computerId?: string, projectFolder?: string, projectId?: string, native?: boolean) => Promise<Skill[]>

@@ -232,10 +232,10 @@ export class AcpAgent {
     return this.rpc.request("session/prompt", { sessionId: this.sessionId, prompt }, 0)
   }
 
-  steer(text: string) {
+  steer(text: string, media: object[] = []) {
     if (!this.capabilities.steer) throw new Error("This agent does not support live follow-ups")
     const method = this.account.providerKind === "claude" ? claudeSteer : "session/prompt"
-    return this.rpc.request(method, { sessionId: this.sessionId, prompt: [{ type: "text", text }] }, 15_000)
+    return this.rpc.request(method, { sessionId: this.sessionId, prompt: [{ type: "text", text }, ...media] }, 15_000)
   }
 
   /** Runs the adapter's local `/usage` command, which reads plan limits without a model request. */

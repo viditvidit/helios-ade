@@ -42,7 +42,7 @@ import type { AcpApproval } from "./acp.ts"
 import { acpAttachments } from "./acpAttachments.ts"
 import { captureAcpTurnFiles, captureAcpTurnStart } from "./acpTurnFiles.ts"
 import { attachmentInputs, readChatAttachment } from "./chatAttachments.ts"
-import { validateChatAttachments } from "../src/shared/chatAttachments.ts"
+import { validateChatAttachments, type ChatAttachment } from "../src/shared/chatAttachments.ts"
 import { chatPermissions } from "../src/shared/runner.ts"
 import { AgentSetup } from "./agentSetup.ts"
 import type { CodexAccountRead, Frame } from "./codex.ts"
@@ -1669,8 +1669,9 @@ export class Runtime {
     return this.view()
   }
   async steer(input: SteerRequest, consumeQueued?: () => void, steerContext?: string) {
+    if (input?.attachments !== undefined) validateChatAttachments(input.attachments)
     if (!input || ![input.id, input.runId].every(id => typeof id === "string" && /^[\w-]{1,120}$/.test(id)) ||
-      typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000 || /^\s*\//.test(input.prompt)) throw new Error("Enter a live follow-up without a slash command")
+      typeof input.prompt !== "string" || (!input.prompt.trim() && !input.attachments?.length) || input.prompt.length > 100_000 || /^\s*\//.test(input.prompt)) throw new Error("Enter a live follow-up without a slash command")
     const run = this.runs.get(input.runId)
     const existing = run?.turn.steers?.find(steer => steer.id === input.id)
     if (run && existing) {
@@ -1686,10 +1687,12 @@ export class Runtime {
     const agent = this.acpRuns.get(run.id)
     if (consumeQueued && run.runtimeHostId && this.devices!.connection(run.runtimeHostId).status !== "connected") throw new Error("The queued message’s computer is unavailable.")
     if (!run.runtimeHostId && !providerSteer && (!agent?.capabilities.steer || this.stoppingAcp.has(run.id))) throw new Error("This turn is not accepting live follow-ups")
-    const steer: RunSteer = { id: input.id, prompt: input.prompt, state: "sending", position: steerPosition(run.turn.parts) }
+    // Resolve attachments before recording the steer, so an unsupported image is rejected rather than left uncertain.
+    const media = run.runtimeHostId ? [] : attachmentInputs(this.store, input.attachments, providerSteer ? "codex" : "acp", providerSteer ? true : agent?.capabilities.images === true)
+    const steer: RunSteer = { id: input.id, prompt: input.prompt, attachments: input.attachments?.length ? input.attachments : undefined, state: "sending", position: steerPosition(run.turn.parts) }
     const references = mentionedChatIds(input.prompt)
     const padRefs = mentionedScratchpadIds(input.prompt)
-    if (consumeQueued || !run.runtimeHostId || references.length || padRefs.length) {
+    if (consumeQueued || !run.runtimeHostId || references.length || padRefs.length || input.attachments?.length) {
       const previousReferences = run.steerChatReferences
       const previousPadReferences = run.steerScratchpadReferences
       if (references.length) run.steerChatReferences = { ...previousReferences, [input.id]: references }
@@ -1706,14 +1709,15 @@ export class Runtime {
     })()
     if (run.runtimeHostId) {
       try {
-        const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/control", { id: run.id, action: "steer", steer: input, steerContext: resolvedPadContext || undefined })
+        const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/control", { id: run.id, action: "steer", steer: input, steerContext: resolvedPadContext || undefined,
+          steerData: input.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")) })
         if (consumeQueued && !result.runs?.some(remote => remote.id === run.id && remote.turn.steers?.some(item => item.id === steer.id))) {
           throw new Error("The computer did not confirm the live follow-up.")
         }
         this.acceptDevice(run.runtimeHostId, result)
       } catch (error) {
         const pending = run.turn.steers?.find(item => item.id === steer.id)
-        if ((consumeQueued || references.length || padRefs.length) && pending?.state === "sending") { pending.state = "uncertain"; this.persist(run) }
+        if ((consumeQueued || references.length || padRefs.length || input.attachments?.length) && pending?.state === "sending") { pending.state = "uncertain"; this.persist(run) }
         throw error
       }
       return this.view()
@@ -1723,7 +1727,7 @@ export class Runtime {
       agentProjectPrompt(steer.prompt),
       resolvedPadContext,
     ].filter(Boolean).join("\n\n")
-    void (providerSteer ? providerSteer(run, { ...input, prompt }) : agent!.steer(prompt)).then(
+    void (providerSteer ? providerSteer(run, { ...input, prompt }, media) : agent!.steer(prompt, media)).then(
       () => { steer.state = "accepted"; this.persist(run) },
       () => { steer.state = "uncertain"; this.persist(run) },
     )
@@ -1744,13 +1748,14 @@ export class Runtime {
     return computerId === "local" ? realpathSync(folder) : folder
   }
 
-  queueFollowUp(input: { id: string; runId: string; prompt: string; settings?: QueuedTurnSettings }) {
+  queueFollowUp(input: { id: string; runId: string; prompt: string; settings?: QueuedTurnSettings; attachments?: ChatAttachment[] }) {
+    if (input?.attachments !== undefined) validateChatAttachments(input.attachments)
     if (!input || ![input.id, input.runId].every(id => typeof id === "string" && /^[\w-]{1,120}$/.test(id)) ||
-      typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000) throw new Error("Enter a valid follow-up")
+      typeof input.prompt !== "string" || (!input.prompt.trim() && !input.attachments?.length) || input.prompt.length > 100_000) throw new Error("Enter a valid follow-up")
     const run = this.runs.get(input.runId)
     if (!run || run.assignmentId || !run.participantId) throw new Error("Select a chat turn to queue a follow-up")
     const settings = input.settings
-    if (settings === undefined) this.followUps.add(input.id, input.prompt, run)
+    if (settings === undefined) this.followUps.add(input.id, input.prompt, run, undefined, input.attachments)
     else {
       if (!settings || typeof settings !== "object") throw new Error("Invalid follow-up settings")
       validateTurnSettings(settings)
@@ -1761,7 +1766,7 @@ export class Runtime {
       this.followUps.add(input.id, input.prompt, run, {
         settings: { computerId, projectFolder, modelId, mode, permission, agentMode, reasoningEffort, serviceTier },
         checkout: this.followUpCheckout(run.threadId, computerId, projectFolder),
-      })
+      }, input.attachments)
     }
     return this.view()
   }
@@ -1770,7 +1775,7 @@ export class Runtime {
     if (input.action === "steer") {
       const queued = this.followUps.prepareSteer(input.id, this.runs.get(input.runId))
       if (!queued) return this.view()
-      return this.steer({ id: input.id, runId: input.runId, prompt: queued.prompt }, queued.consume)
+      return this.steer({ id: input.id, runId: input.runId, prompt: queued.prompt, attachments: queued.attachments }, queued.consume)
     }
     if (input.action === "edit" && (typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000)) throw new Error("Enter a valid follow-up")
     this.followUps.change(input)

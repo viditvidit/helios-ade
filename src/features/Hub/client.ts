@@ -410,8 +410,8 @@ export class HubClient implements WorkspaceRunner {
     else this.connectRuntime()
     return () => { this.listeners.delete(listener); if (!this.listeners.size) { clearTimeout(this.reconnect); this.reconnect = undefined; this.socket?.close(); this.socket = undefined } }
   }
-  queueFollowUp: NonNullable<WorkspaceRunner["queueFollowUp"]> = async (id, runId, prompt, settings) => {
-    await this.api("/runs/queue", { id, runId, prompt, settings })
+  queueFollowUp: NonNullable<WorkspaceRunner["queueFollowUp"]> = async (id, runId, prompt, settings, attachments) => {
+    await this.api("/runs/queue", { id, runId, prompt, settings, attachments })
     await this.refreshRuntime()
   }
   async changeQueuedFollowUp(input: QueuedRunAction) {
