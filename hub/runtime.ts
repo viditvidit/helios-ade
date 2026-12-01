@@ -674,23 +674,46 @@ export class Runtime {
       this.store.db.exec("COMMIT")
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
   }
+  /**
+   * Claude's models, found once per account, adapter release and login and shared by concurrent catalog requests. Every
+   * Claude CLI that starts may refresh the login's single-use OAuth token, so a catalog refresh must not start another one.
+   */
+  private claudeDiscoveries = new Map<string, Promise<{ models: AcpAgent["models"]; capabilities: AcpAgent["capabilities"] }>>()
   private async acpModels(account: AcpAccount): Promise<Catalog["models"]> {
     try {
+      let subscription = false
       if (account.providerKind === "claude") {
         const login = await this.claudeLogin(account)
         if (!login.authenticated) { account.authRequired = true; return [] }
         account.usageAccountKey = login.accountKey
         account.identity = login.identity
+        subscription = login.subscription === true
         if (!await this.claudeAdapter(account)) { account.error = "Install the Claude Code ACP adapter in Settings → Updates to run Claude Code here."; return [] }
       }
       const { binary, env, cwd } = await this.agentSetup.prepare(account)
-      const agent = new AcpAgent(account, binary, cwd, env, () => {})
-      try {
-        await agent.open(cwd, [], undefined, this.agentSetup.authMethod(account))
-        account.capabilities = agent.capabilities
-        account.identity ??= "Signed in"
-        return agent.models.map(model => ({ ...model, id: `${account.id}/${model.id}`, provider: account.name, providerKind: account.providerKind, capabilities: agent.capabilities }))
-      } finally { await agent.rpc.close() }
+      const discover = async () => {
+        const agent = new AcpAgent(account, binary, cwd, env, () => {})
+        try {
+          await agent.open(cwd, [], undefined, this.agentSetup.authMethod(account))
+          // A subscription login refreshes its token on first use, and stopping the CLI before the new token is saved
+          // leaves the stored one spent, which signs Claude Code out everywhere. An authenticated request finishes first.
+          if (subscription) await agent.claudeUsage(8_000).catch(() => {})
+          return { models: agent.models, capabilities: agent.capabilities }
+        } finally { await agent.rpc.close() }
+      }
+      const key = JSON.stringify([account.id, binary, account.usageAccountKey])
+      let discovery = account.providerKind === "claude" ? this.claudeDiscoveries.get(key) : undefined
+      if (!discovery) {
+        discovery = discover()
+        if (account.providerKind === "claude") {
+          this.claudeDiscoveries.set(key, discovery)
+          discovery.catch(() => this.claudeDiscoveries.delete(key))
+        }
+      }
+      const { models, capabilities } = await discovery
+      account.capabilities = capabilities
+      account.identity ??= "Signed in"
+      return models.map(model => ({ ...model, id: `${account.id}/${model.id}`, provider: account.name, providerKind: account.providerKind, capabilities }))
     } catch (error) {
       if (record(error).code === -32000 || /authentication required|not (?:authenticated|logged in|signed in)/i.test(String(error))) account.authRequired = true
       else account.error = String(error)
