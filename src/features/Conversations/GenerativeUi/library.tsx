@@ -1,6 +1,6 @@
 import { useCallback, useContext, useId, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react"
-import { createLibrary, defineComponent, type ComponentRenderProps } from "@openuidev/react-lang"
-import { AlertCircleIcon, Alert02Icon, CheckmarkCircle02Icon, CircleIcon, InformationCircleIcon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
+import { createLibrary, defineComponent, useStateField, type ComponentRenderProps } from "@openuidev/react-lang"
+import { GitPullRequestIcon, AlertCircleIcon, Alert02Icon, CheckmarkCircle02Icon, CircleIcon, InformationCircleIcon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { scaleLinear, scalePoint } from "d3-scale"
 import { area, curveMonotoneX, line } from "d3-shape"
 import { cn } from "cn"
@@ -11,6 +11,10 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { DiffCounts, FileTypeIcon, fileName } from "@/features/Workbench"
+import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
+import { GitHubLink } from "../Transcript/GitHubLink"
+import { fileTarget, MessageFiles } from "../Transcript/MessageText"
 import { accents, generativeUiRoot, generativeUiSchemas as schemas } from "./schemas"
 import { GenerativeUiSend } from "./send"
 
@@ -366,6 +370,61 @@ function FormView({ props }: Props<typeof schemas.form>) {
   </form>
 }
 
+function PickerView({ props }: Props<typeof schemas.picker>) {
+  const field = useStateField("value", props.value)
+  const options = (props.options ?? []).filter((option): option is string => typeof option === "string" && !!option)
+  const label = useId()
+  if (!options.length) return null
+  const current = typeof field.value === "string" && options.includes(field.value) ? field.value : options[0]
+  return <div className="flex min-w-0 flex-wrap items-center gap-2">
+    {props.label && <span id={label} className="text-xs font-medium text-muted-foreground">{props.label}</span>}
+    <div role="radiogroup" aria-labelledby={props.label ? label : undefined} aria-label={props.label ? undefined : "Options"} className="inline-flex max-w-full flex-wrap gap-0.5 rounded-lg bg-muted p-0.5">
+      {options.map(option => <button key={option} type="button" role="radio" aria-checked={option === current} onClick={() => field.setValue(option)}
+        className={cn(focusRing, "rounded-md px-2.5 py-1 text-xs font-medium transition-colors", option === current ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground")}>{option}</button>)}
+    </div>
+  </div>
+}
+
+function gitHubRef(value: string): GitHubRef | undefined {
+  const short = /^([\w.-]+\/[\w.-]+)#([1-9]\d{0,9})$/.exec(value.trim())
+  return short ? { repo: short[1].toLowerCase(), number: Number(short[2]) } : gitHubRefFromUrl(value.trim())
+}
+
+function GitHubItemView({ props }: Props<typeof schemas.gitHubItem>) {
+  const reference = typeof props.ref === "string" ? gitHubRef(props.ref) : undefined
+  const label = props.ref?.replace(/^https:\/\/github\.com\//, "").replace(/\/(?:pull|issues)\//, "#")
+  return <div className={cn(surface, "flex min-w-0 items-start gap-2.5 px-3 py-2.5")}>
+    <Icon icon={GitPullRequestIcon} size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
+    <div className="min-w-0">
+      <p className="min-w-0 text-pretty">{reference ? <GitHubLink reference={reference}>{label}</GitHubLink> : <span>{label}</span>}{props.title && <span className="font-medium"> · {props.title}</span>}</p>
+      {props.detail && <p className="mt-0.5 text-xs text-muted-foreground text-pretty">{props.detail}</p>}
+    </div>
+  </div>
+}
+
+function DiffSummaryView({ props }: Props<typeof schemas.diffSummary>) {
+  const files = useContext(MessageFiles)
+  const rows = (props.files ?? []).filter(file => typeof file?.path === "string" && file.path)
+  if (!rows.length) return null
+  return <div className={cn(surface, "min-w-0 px-1 py-1")}>
+    {props.title && <p className="px-2 py-1 text-xs font-medium text-muted-foreground">{props.title}</p>}
+    <ul className="flex min-w-0 flex-col">
+      {rows.map((file, index) => {
+        const target = files && fileTarget(file.path, files.directory)
+        const content = <>
+          <FileTypeIcon path={file.path} />
+          <span className="min-w-0 flex-1 truncate text-left" title={file.path}>{fileName(file.path)}<span className="ms-1.5 text-xs text-muted-foreground">{file.note ?? file.path.slice(0, Math.max(0, file.path.length - fileName(file.path).length - 1))}</span></span>
+          <DiffCounts additions={file.additions} deletions={file.deletions} compact />
+        </>
+        return <li key={index} className="min-w-0">{target && files
+          ? <button type="button" aria-label={`Open ${file.path}`} onClick={() => files.open(target.path, target.directory)}
+            className={cn(focusRing, "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted")}>{content}</button>
+          : <div className="flex min-w-0 items-center gap-2 px-2 py-1.5">{content}</div>}</li>
+      })}
+    </ul>
+  </div>
+}
+
 export const generativeUiLibrary = createLibrary({
   root: generativeUiRoot,
   components: [
@@ -376,6 +435,7 @@ export const generativeUiLibrary = createLibrary({
     defineComponent({ ...schemas.lineChart, component: LineChartView }), defineComponent({ ...schemas.breakdown, component: BreakdownView }),
     defineComponent({ ...schemas.steps, component: StepsView }), defineComponent({ ...schemas.tags, component: TagsView }),
     defineComponent({ ...schemas.checklist, component: ChecklistView }), defineComponent({ ...schemas.choices, component: ChoicesView }),
-    defineComponent({ ...schemas.form, component: FormView }),
+    defineComponent({ ...schemas.form, component: FormView }), defineComponent({ ...schemas.picker, component: PickerView }),
+    defineComponent({ ...schemas.gitHubItem, component: GitHubItemView }), defineComponent({ ...schemas.diffSummary, component: DiffSummaryView }),
   ],
 })

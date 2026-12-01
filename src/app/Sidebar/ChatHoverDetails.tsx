@@ -67,8 +67,9 @@ export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals,
     return { queries, terminalDevices }
   }, [project, session, lastChatRun, chatTerminals, visible, open])
 
+  const known = new Set(Array.from(queries.keys()).filter(key => key.startsWith("https://")))
   const gitRows = Array.from(queries, ([key, query]) => !open && activity && query.path === indicatorQuery?.path && query.directory === indicatorQuery.directory
-    ? null : <ChatGitRows key={key} query={query} visible={open}
+    ? null : <ChatGitRows key={key} query={query} visible={open} known={known}
       openPullRequest={openPullRequest && ((url, root) => { onOpenChange(false); openPullRequest(url, root) })} />)
 
   function containsTarget(target: EventTarget | null) {
