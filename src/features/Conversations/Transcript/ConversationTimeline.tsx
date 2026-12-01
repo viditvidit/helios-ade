@@ -47,10 +47,10 @@ function startupStatus({ contextStatus, parts, providerKind, runState }: Turn) {
 type PlanAction = (markdown: string) => ReactNode
 
 type RoutedPart = ResponsePart & { runId: string }
-function ResponseParts({ parts, responseId, planDecision, activeRunId, status, needsInput, loading, monochrome, durationMs, runningSince, delegationStatus, renderDelegation }: {
+function ResponseParts({ parts, responseId, planDecision, activeRunId, status, needsInput, loading, monochrome, durationMs, runningSince, delegationStatus, renderDelegation, readAttachment }: {
   parts: RoutedPart[]; responseId: string; activeRunId?: string; planDecision?: PlanAction; status?: string; needsInput: boolean
   loading: boolean; monochrome: boolean; durationMs?: number; runningSince?: number
-  delegationStatus?: string; renderDelegation?: (task: DelegationView) => ReactNode
+  delegationStatus?: string; renderDelegation?: (task: DelegationView) => ReactNode; readAttachment?: WorkspaceRunner["readAttachment"]
 }) {
   const [expanded, setExpanded] = useState(false)
   const detailsId = useId()
@@ -82,7 +82,7 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
       continue
     }
     let content: ReactNode
-    if (part.type === "steer") content = <PromptMessage turn={part.steer} delivery={part.steer.state} />
+    if (part.type === "steer") content = <PromptMessage turn={part.steer} readAttachment={readAttachment} delivery={part.steer.state} />
     else if (part.phase === "reasoning") {
       if (!expanded) continue
       content = <div className="border-s ps-3 text-xs text-muted-foreground"><MessageText text={part.text} /></div>
@@ -234,7 +234,7 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
           {model && <span className="truncate text-xs">{model}{effort && ` · ${effort}`}</span>}
         </span></div>
         {headerTasks.map(task => <Fragment key={task.id}>{renderDelegation?.(task)}</Fragment>)}
-        <ResponseParts parts={parts} responseId={response.id} renderDelegation={renderDelegation} delegationStatus={delegationStatus} activeRunId={active ? response.id : undefined} status={status} needsInput={waiting} loading={active || waitingForChild || sending}
+        <ResponseParts parts={parts} responseId={response.id} readAttachment={readAttachment} renderDelegation={renderDelegation} delegationStatus={delegationStatus} activeRunId={active ? response.id : undefined} status={status} needsInput={waiting} loading={active || waitingForChild || sending}
           monochrome={monochrome} durationMs={durationMs} runningSince={active && !response.finishedAt ? response.startedAt : undefined} planDecision={latest && !delegationStatus ? planDecision : undefined} />
         {!delegationStatus && !active && segments.map(segment => !segment.error && !segment.stopped && (!segment.runState || segment.runState === "completed") &&
           <TurnFiles key={segment.id} turn={segment} reviewChanges={reviewChanges} />)}
