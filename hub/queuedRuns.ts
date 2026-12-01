@@ -25,12 +25,16 @@ function canSteerInto(row: Queued, run?: StoredRun) {
 }
 
 export class AdmissionBusyError extends Error {}
+/** Other work on the checkout has an unverified outcome. User turns report it; queued delegations wait for its reconciliation. */
+export class UncertainWorkError extends Error {}
 
 function needsHold(run: StoredRun | undefined) {
   return !run || run.stopRequested || run.state === "uncertain" || (!activeRun(run.state) && run.state !== "completed")
 }
 
 export class QueuedRuns {
+  /** Called after the queue changes, so clients see it without asking. */
+  onChange: () => void = () => {}
   private store: Store
   private responseRoots: (threadId: string) => Map<string, string>
   constructor(store: Store, responseRoots: (threadId: string) => Map<string, string>) {
@@ -100,12 +104,14 @@ export class QueuedRuns {
       }
       db.exec("COMMIT")
     } catch (error) { db.exec("ROLLBACK"); throw error }
+    this.onChange()
   }
 
   private set(row: Queued, state: string, reason?: string) {
     const db = this.store.db
     db.prepare("UPDATE orchestration_queue SET state=?,reason=? WHERE id=?").run(state, reason ?? null, row.id)
     this.store.orchestration.append(row.threadId, row.afterRunId, "queue." + state, { id: row.id, reason })
+    this.onChange()
   }
 
   private remove(row: Queued, state: "discarded" | "steered") {
@@ -134,6 +140,7 @@ export class QueuedRuns {
           checkout: row.checkout, originRunId: row.originRunId, originalPrompt: row.originalPrompt ?? row.prompt }
         this.store.db.prepare("UPDATE orchestration_queue SET request=? WHERE id=?").run(JSON.stringify(target), id)
         this.store.orchestration.append(row.threadId, row.afterRunId, "queue.edited", { id })
+        this.onChange()
       } else this.remove(row, "discarded")
     })
   }
@@ -150,6 +157,7 @@ export class QueuedRuns {
       this.store.db.prepare(`UPDATE orchestration_queue SET after_run_id=?,state='waiting'
         WHERE thread_id=? AND state IN ('waiting','ready') AND after_run_id IN (SELECT value FROM json_each(?))`)
         .run(run.id, run.threadId, JSON.stringify(this.responseRunIds(run.threadId, run.turn.continuationOf)))
+      this.onChange()
     }
     const row = this.rows().find(row => row.id === run.id)
     if (!row) return

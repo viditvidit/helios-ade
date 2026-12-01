@@ -1,0 +1,102 @@
+import { createHash, timingSafeEqual } from "node:crypto"
+import type { Delegations } from "./delegations.ts"
+import type { DeviceService } from "./deviceService.ts"
+import type { Runtime } from "./runtime.ts"
+import type { WebSocketPeer } from "./webSocket.ts"
+
+// Pushes runtime changes over WebSocket, so clients never poll. The desktop subscribes to `runtime`; a coordinating hub subscribes to `device`
+// on a device service. Both start from a cursor, so a reconnect receives only what it missed.
+const AUTH_WINDOW_MS = 5_000
+const HEARTBEAT_MS = 20_000
+// A burst of changes (a streaming reply) sends at most one update per window, and the first change after quiet goes out at once.
+const COOLDOWN_MS = 150
+
+type Subscription = { channel: "runtime"; after: number; delegations?: string; rest?: string } | { channel: "device"; after: number; rest?: string }
+type Peer = { socket: WebSocketPeer; authed: boolean; subscription?: Subscription }
+
+const digest = (value: string) => createHash("sha256").update(value).digest()
+
+export class Push {
+  private peers = new Set<Peer>()
+  private heartbeat?: ReturnType<typeof setInterval>
+  private scheduled = false
+  private cooling = false
+  private dirty = false
+  private options: { token: string; hubId: string; runtime: Runtime; delegations: Delegations; device?: DeviceService; flushed: () => void }
+  /** `flushed` runs after each batch of changes, for work that follows runtime state such as opening device links. */
+  constructor(options: Push["options"]) { this.options = options }
+
+  attach(socket: WebSocketPeer) {
+    const peer: Peer = { socket, authed: false }
+    const deadline = setTimeout(() => socket.close(), AUTH_WINDOW_MS)
+    socket.onMessage = text => {
+      const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; after?: unknown; delegations?: unknown }
+      if (!peer.authed) {
+        if (message.type !== "auth" || typeof message.token !== "string" || !timingSafeEqual(digest(message.token), digest(this.options.token))) { socket.close(); return }
+        peer.authed = true
+        clearTimeout(deadline)
+        socket.send(JSON.stringify({ type: "hello", id: this.options.hubId }))
+        return
+      }
+      if (message.type !== "subscribe" || !Number.isSafeInteger(message.after) || (message.after as number) < 0 ||
+          (message.channel !== "runtime" && !(message.channel === "device" && this.options.device))) { socket.close(); return }
+      peer.subscription = message.channel === "runtime"
+        ? { channel: "runtime", after: message.after as number, delegations: typeof message.delegations === "string" ? message.delegations : undefined }
+        : { channel: "device", after: message.after as number }
+      this.send(peer)
+    }
+    socket.onClose = () => {
+      clearTimeout(deadline)
+      this.peers.delete(peer)
+      if (!this.peers.size) { clearInterval(this.heartbeat); this.heartbeat = undefined }
+    }
+    this.peers.add(peer)
+    // Clients treat silence as a dead connection, so a quiet one still hears from the hub.
+    this.heartbeat ??= setInterval(() => { for (const item of this.peers) if (item.authed) item.socket.send('{"type":"heartbeat"}') }, HEARTBEAT_MS)
+    this.heartbeat.unref()
+  }
+
+  close() { for (const peer of this.peers) peer.socket.close() }
+
+  /** Called whenever anything a subscriber can see may have changed. */
+  notify() {
+    if (this.cooling) { this.dirty = true; return }
+    if (this.scheduled) return
+    this.scheduled = true
+    // Changes are announced from inside transactions, so send once the current work has committed.
+    setImmediate(() => {
+      this.scheduled = false
+      this.options.flushed()
+      for (const peer of this.peers) this.send(peer)
+      this.cooling = true
+      setTimeout(() => {
+        this.cooling = false
+        if (this.dirty) { this.dirty = false; this.notify() }
+      }, COOLDOWN_MS).unref()
+    })
+  }
+
+  private send({ socket, subscription }: Peer) {
+    if (!subscription) return
+    const { runtime, delegations, device } = this.options
+    if (subscription.channel === "runtime") {
+      const view = runtime.view(subscription.after)
+      const version = delegations.version()
+      const rest = JSON.stringify([view.approvals, view.queued, view.worktrees])
+      const listChanged = version !== subscription.delegations
+      if (!view.runs.length && rest === subscription.rest && !listChanged) return
+      subscription.after = Math.max(subscription.after, ...view.runs.map(run => run.sequence))
+      subscription.rest = rest
+      subscription.delegations = version
+      // The delegation list is large and rarely changes, so it travels only when its version moves.
+      socket.send(JSON.stringify({ type: "runtime", view: { ...view, ...(listChanged ? { delegations: delegations.list() } : {}), delegationsVersion: version } }))
+      return
+    }
+    const poll = device!.poll(subscription.after)
+    const rest = JSON.stringify([poll.runtime.approvals, poll.runtime.queued, poll.runtime.worktrees, poll.requests.map(request => request.id)])
+    if (!poll.runtime.runs.length && rest === subscription.rest) return
+    subscription.after = Math.max(subscription.after, ...poll.runtime.runs.map(run => run.sequence))
+    subscription.rest = rest
+    socket.send(JSON.stringify({ type: "poll", poll }))
+  }
+}

@@ -54,6 +54,8 @@ export interface WorkspaceRunner {
   /** Reads a PR, issue, or commit through the GitHub CLI login on the checkout's computer. */
   readGitHub?: (request: import("./github.js").GitHubRequest, signal?: AbortSignal) => Promise<import("./github.js").GitHubView | import("./github.js").GitHubPage<import("./github.js").GitHubFile>>
   lastChatRun?: (id: string) => { hostId?: string; access?: import("./hosts.js").WorkspaceAccess; device: string; directory?: string; branch?: string; model?: string; provider?: import("./runtime.js").ProviderKind } | undefined
+  /** Whether the hub still records runs for this chat id, including chats that were deleted. */
+  chatHasRuns?: (id: string) => boolean
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computerName?: (id: string) => string | undefined
   computers?: (projectId: string, checkHostId?: string) => Promise<import("./hosts.js").WorkspaceComputer[]>

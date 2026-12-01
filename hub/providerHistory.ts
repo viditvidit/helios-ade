@@ -173,7 +173,7 @@ export class ProviderHistory {
         changed = true
       }
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
-        .run(randomUUID(), "history.synced", JSON.stringify(this.store.snapshot().projects), Date.now())
+        .run(randomUUID(), "history.synced", this.store.projectIdsPayload(), Date.now())
       const snapshot = this.store.snapshot()
       db.exec("COMMIT")
       return { ...snapshot, warnings }
