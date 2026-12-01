@@ -239,10 +239,10 @@ export class AcpAgent {
   }
 
   /** Runs the adapter's local `/usage` command, which reads plan limits without a model request. */
-  async claudeUsage() {
+  async claudeUsage(timeout = 30_000) {
     this.reply = ""
     try {
-      await this.rpc.request("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text: "/usage" }] }, 30_000)
+      await this.rpc.request("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text: "/usage" }] }, timeout)
       return claudeUsageLimits(this.reply)
     } finally { this.reply = undefined }
   }

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client"
 import { ToastHost } from "./components/ToastHost"
 import { HubWorkspace } from "./features/Hub/HubWorkspace"
 import { PreferencesProvider } from "./shared/PreferencesProvider"
+import { ChatNoticesProvider } from "./shared/ChatNotices"
 import type { WorkspaceRunner } from "./shared/runner"
 import "./styles/app.css"
 
@@ -20,5 +21,5 @@ export function createDesktopRouter(runner?: WorkspaceRunner) {
 }
 
 createRoot(document.getElementById("root")!).render(
-  <PreferencesProvider><RouterProvider router={createDesktopRouter()} /><ToastHost /></PreferencesProvider>,
+  <PreferencesProvider><ChatNoticesProvider><RouterProvider router={createDesktopRouter()} /></ChatNoticesProvider><ToastHost /></PreferencesProvider>,
 )

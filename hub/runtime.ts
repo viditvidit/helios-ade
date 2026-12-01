@@ -20,7 +20,7 @@ import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
 import type { Hosts } from "./hosts.ts"
 import { Participants } from "./participants.ts"
-import { SharedContext } from "./context.ts"
+import { SharedContext, handoffBudget } from "./context.ts"
 import { uiContext } from "./generativeUi.ts"
 import type { Participant } from "../src/shared/participants.ts"
 import { randomUUID } from "node:crypto"
@@ -698,23 +698,46 @@ export class Runtime {
       this.store.db.exec("COMMIT")
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
   }
+  /**
+   * Claude's models, found once per account, adapter release and login and shared by concurrent catalog requests. Every
+   * Claude CLI that starts may refresh the login's single-use OAuth token, so a catalog refresh must not start another one.
+   */
+  private claudeDiscoveries = new Map<string, Promise<{ models: AcpAgent["models"]; capabilities: AcpAgent["capabilities"] }>>()
   private async acpModels(account: AcpAccount): Promise<Catalog["models"]> {
     try {
+      let subscription = false
       if (account.providerKind === "claude") {
         const login = await this.claudeLogin(account)
         if (!login.authenticated) { account.authRequired = true; return [] }
         account.usageAccountKey = login.accountKey
         account.identity = login.identity
+        subscription = login.subscription === true
         if (!await this.claudeAdapter(account)) { account.error = "Install the Claude Code ACP adapter in Settings → Updates to run Claude Code here."; return [] }
       }
       const { binary, env, cwd } = await this.agentSetup.prepare(account)
-      const agent = new AcpAgent(account, binary, cwd, env, () => {})
-      try {
-        await agent.open(cwd, [], undefined, this.agentSetup.authMethod(account))
-        account.capabilities = agent.capabilities
-        account.identity ??= "Signed in"
-        return agent.models.map(model => ({ ...model, id: `${account.id}/${model.id}`, provider: account.name, providerKind: account.providerKind, capabilities: agent.capabilities }))
-      } finally { await agent.rpc.close() }
+      const discover = async () => {
+        const agent = new AcpAgent(account, binary, cwd, env, () => {})
+        try {
+          await agent.open(cwd, [], undefined, this.agentSetup.authMethod(account))
+          // A subscription login refreshes its token on first use, and stopping the CLI before the new token is saved
+          // leaves the stored one spent, which signs Claude Code out everywhere. An authenticated request finishes first.
+          if (subscription) await agent.claudeUsage(8_000).catch(() => {})
+          return { models: agent.models, capabilities: agent.capabilities }
+        } finally { await agent.rpc.close() }
+      }
+      const key = JSON.stringify([account.id, binary, account.usageAccountKey])
+      let discovery = account.providerKind === "claude" ? this.claudeDiscoveries.get(key) : undefined
+      if (!discovery) {
+        discovery = discover()
+        if (account.providerKind === "claude") {
+          this.claudeDiscoveries.set(key, discovery)
+          discovery.catch(() => this.claudeDiscoveries.delete(key))
+        }
+      }
+      const { models, capabilities } = await discovery
+      account.capabilities = capabilities
+      account.identity ??= "Signed in"
+      return models.map(model => ({ ...model, id: `${account.id}/${model.id}`, provider: account.name, providerKind: account.providerKind, capabilities }))
     } catch (error) {
       if (record(error).code === -32000 || /authentication required|not (?:authenticated|logged in|signed in)/i.test(String(error))) account.authRequired = true
       else account.error = String(error)
@@ -1112,8 +1135,11 @@ export class Runtime {
     const previous = member.nativeId && (!run.turn.providerKind || run.turn.providerKind === "codex")
       ? [...this.runs.values()].findLast(prior => prior !== run && prior.participantId === member.id &&
           prior.nativeThreadId === member.nativeId && prior.context?.delivery === "acknowledged") : undefined
+    // The session's last reported occupancy counts, but a model change drops its window.
+    const occupied = member.nativeId ? [...this.runs.values()].findLast(prior => prior !== run && prior.participantId === member.id && prior.nativeThreadId === member.nativeId && prior.contextUsage) : undefined
+    const usage = occupied?.contextUsage && { usedTokens: occupied.contextUsage.usedTokens, ...(occupied.request.modelId === run.request.modelId && occupied.contextUsage.maxTokens ? { maxTokens: occupied.contextUsage.maxTokens } : {}) }
     run.context = await this.context.prepare(run.threadId, member, this.participants.cursor(member.id), run.executionDirectory ?? run.request.directory,
-      remoteContext, previous?.context, run.injectedContext === undefined ? this.projectContext(run) : "")
+      remoteContext, previous?.context, run.injectedContext === undefined ? this.projectContext(run) : "", handoffBudget({ userText: run.request.prompt, attachments: run.request.attachments, usage }))
     if (run.injectedContext !== undefined) run.context.text = run.injectedContext
     else if (run.sideChat) run.context.text = `Answer the request in this side chat. Use the parent transcript as reference. Change files, Git state, or other workspace state only when explicitly asked in the side chat. Keep those changes scoped to the request and avoid disrupting work in the parent chat.\n\n${run.context.text}`
     const evidence = this.delegationEvidence(run.id)
@@ -1386,6 +1412,7 @@ export class Runtime {
       if (this.recordNativeTitle(run, update.title)) this.persist(run)
       return
     }
+    if (update.sessionUpdate === "usage_update" && typeof update.used === "number") run.contextUsage = { usedTokens: update.used, ...(typeof update.size === "number" && update.size > 0 ? { maxTokens: update.size } : {}) }
     const kind = isAcpKind(run.turn.providerKind) ? run.turn.providerKind : "cursor"
     const cursor = kind === "cursor"
     if (message.id !== undefined) {
@@ -1469,6 +1496,11 @@ export class Runtime {
     const p = frame.params ?? {}
     const run = [...this.runs.values()].find(r => r.accountId === accountId && r.nativeThreadId === p.threadId && activeRun(r.state))
     if (!run) { if (frame.method && frame.id !== undefined) void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+    if (frame.method === "thread/tokenUsage/updated") {
+      const { last, modelContextWindow } = record(p.tokenUsage), used = record(last).totalTokens
+      if (typeof used === "number") run.contextUsage = { usedTokens: used, ...(typeof modelContextWindow === "number" && modelContextWindow > 0 ? { maxTokens: modelContextWindow } : {}) }
+      return
+    }
     if (frame.method === "thread/name/updated") {
       if (this.recordNativeTitle(run, p.threadName)) this.persist(run)
       return

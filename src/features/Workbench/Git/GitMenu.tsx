@@ -13,6 +13,7 @@ import { Kbd } from "@/components/ui/kbd"
 import { projectName } from "@/features/Sessions"
 import { fileRootKey } from "../projectRoots"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
+import type { ChatWorktreeView } from "@/shared/runtime"
 import type { GitBranches, WorkingTree } from "./projectGit"
 import { useProjectRead } from "../useProjectRead"
 
@@ -31,7 +32,10 @@ const remoteActions = [
 
 type GitForm = { kind: "commit" } | { kind: "rename" | "delete"; name: string }
 
-export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepository }: { activeTree?: WorkingTree; onRepository?: (tree: WorkingTree) => void; side?: "top" | "bottom"; trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean }) {
+/** Local or a new worktree is chosen before a chat's first message, then shown as recorded. */
+export type CheckoutChoice = { editable: boolean; chosen: boolean; worktree?: ChatWorktreeView; onChange: (worktree: boolean) => void }
+
+export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepository, checkout }: { checkout?: CheckoutChoice; activeTree?: WorkingTree; onRepository?: (tree: WorkingTree) => void; side?: "top" | "bottom"; trees: WorkingTree[]; checkoutInUse?: (computerId: string, directory: string) => boolean }) {
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
@@ -137,6 +141,7 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
     <Popover.Trigger asChild>
       <Button type="button" variant="ghost" size="sm" onPointerEnter={() => setWarm(true)} onFocus={() => setWarm(true)} className="h-[26px] min-w-0 flex-[0_1_auto] rounded-full ps-2 pe-1.5 text-[length:12px] text-muted-foreground focus-visible:bg-accent focus-visible:underline focus-visible:underline-offset-[3px]" aria-label={`Git, ${label}`}>
         {branch && !detached && states.has(branch) ? <><Icon icon={prIcons[states.get(branch)!]} className={prColor(states.get(branch))} /><span className="truncate">{label}</span></> : <WorkspaceBranch variant="detail" branch={label} />}
+        {checkout?.editable && checkout.chosen && <span className="shrink-0 text-muted-foreground/70">· new worktree</span>}
         <Icon icon={ArrowDown01Icon} size={12} />
       </Button>
     </Popover.Trigger>
@@ -147,6 +152,12 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
           event.preventDefault()
           closeForm()
         }}>
+        {checkout && (checkout.editable ? <div role="group" aria-label="Checkout" className="flex gap-1 p-1">
+          {([[false, "Local", "Work in the selected folder"], [true, "New worktree", "New branch from the current commit. Uncommitted changes stay in the folder."]] as const).map(([worktree, text, hint]) =>
+            <Button key={text} type="button" size="xs" variant={checkout.chosen === worktree ? "secondary" : "ghost"} aria-pressed={checkout.chosen === worktree} title={hint}
+              className="flex-1" onClick={() => checkout.onChange(worktree)}>{text}</Button>)}
+        </div> : (checkout.worktree || checkout.chosen) && <p className={noteClass} title={checkout.worktree?.directory}>
+          {checkout.worktree?.state === "ready" ? `Worktree · ${checkout.worktree.branch}` : checkout.worktree?.error ?? "This chat’s worktree is being created"}</p>)}
         {!selected ? <div role="group" aria-label="Choose Git repository">
           <p className="px-2 py-1 text-xs text-muted-foreground">Repository</p>
           {repositories.map(tree => <Button key={fileRootKey(tree.root)} variant="ghost" size="sm"
