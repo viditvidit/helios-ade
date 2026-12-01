@@ -7,11 +7,10 @@ import { accountDevice, modelRunsOn } from "@/shared/devices"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, sameAgentSettings, turnPermission, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
 import { isSupervisedMode, resolveAcpMode } from "@/shared/acpMode"
-import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, ComputerTerminal01Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
+import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { useWorkspaceAccess } from "@/features/Hub"
 import { PendingApprovals } from "@/features/Hub"
 import { MentionComputerName, MessageFiles } from "./Transcript/MessageText"
 import { AddToChat, AskInSideChat } from "./Selection/SelectionToChat"
@@ -32,7 +31,6 @@ import { ActivityRow } from "./Transcript/TranscriptActivity"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Message, MessageContent } from "@/components/ui/message"
 import { Icon } from "@/components/ui/icon"
-import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectGroup, SelectItem } from "@/components/ui/select"
 import { TranscriptFind } from "./Transcript/TranscriptFind"
@@ -65,7 +63,6 @@ type Props = {
   directory: string
   projectSelector?: ReactNode
   routeControls?: ReactNode
-  branch?: string
   session: Session
   runner?: WorkspaceRunner
   running: boolean
@@ -90,7 +87,7 @@ type Props = {
   isSideChat?: boolean
 }
 
-export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, branch, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
+export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
   function openPreviewLink(url: string, runId?: string) {
@@ -107,7 +104,6 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const approvals = useContext(PendingApprovals)
   const approvalActivity = approvals.get(session.id)
   const waitingForApproval = approvalActivity && !approvalActivity.sending
-  const workspaceAccess = useWorkspaceAccess()
   const { preferences, update: updatePreferences } = usePreferences()
   const empty = session.turns.length === 0 && !session.importInfo
   const [selector, setSelector] = useState<"mode" | "permission" | "model">()
@@ -348,10 +344,6 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const identity = <header className="border-0 pb-[18px] text-center">
     <HeliosMark className="mx-auto" cubesOnly size={88} loading={loading || (running && !waitingForApproval)} monochrome={sideChat} />
     <h1 className="text-[length:clamp(25px,5.5cqw,36px)] leading-tight font-semibold tracking-[-.025em] wrap-anywhere">{sideChat ? "Side chat" : <>{session.temporary ? "Start a temporary chat in" : "What do you want to build in"} {projectSelector ?? projectName(directory)}{session.temporary ? "" : "?"}</>}</h1>
-    <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[length:12px] text-muted-foreground">
-      {branch && <WorkspaceBranch branch={branch} />}
-      <span className="inline-flex min-w-0 items-center gap-[5px]"><Icon icon={ComputerTerminal01Icon} size={14} className="shrink-0" />{workspaceAccess.label(directory)}</span>
-    </div>
   </header>
 
   const localQueueHeld = Boolean(queued && (queued.held || (!running &&
@@ -446,8 +438,15 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           change={draft => { setComposerNotice(undefined); edit({ draft }) }}
           onKeyDown={(event) => {
             const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
-            if (event.key !== "Enter" || event.shiftKey || event.altKey || composing) return
+            if (event.key !== "Enter" || event.altKey || composing) return
             const modified = event.metaKey || event.ctrlKey
+            // Command+Shift+Enter (Ctrl on other systems) sends a new chat's first message as a temporary chat.
+            if (event.shiftKey) {
+              if (!modified || !empty || sideChat || running || !canSend || !canSubmit || commands.submit) return
+              event.preventDefault()
+              if (!event.repeat) void send(prompt, undefined, undefined, false, files.length ? files : undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
+              return
+            }
             if (running && modified) {
               const mac = navigator.platform.startsWith("Mac")
               const alternate = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey

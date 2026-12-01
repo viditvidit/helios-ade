@@ -37,7 +37,6 @@ import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fil
 import { Titlebar } from "./DesktopChrome"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
 import { ComputerSelector } from "./ComputerSelector"
-import { WorktreeSelector } from "./WorktreeSelector"
 import { useSideChatRoute } from "./useSideChatRoute"
 import type { WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { ChatOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
@@ -906,7 +905,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     await run(chat, prompt, undefined, target, undefined, true, turn.attachments, turnId)
   }
 
-  async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ChatOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string, resumeOf?: string) {
+  async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ChatOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string, resumeOf?: string, temporary = session.temporary) {
     const executionTrees = session.id === activeId ? trees : session.id === paneChat?.id ? paneTrees : []
     if (!projectId || !directory || !runner || executionTrees.some(tree => tree.updatingFiles) || inflight.current.has(session.id) || running.has(session.id)) {
       if (replacesTurnId) throw new Error("Wait for the chat and checkout to finish their current work.")
@@ -947,7 +946,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       return editProject({ ...state, draftProjectId: undefined, newDrafts }, ownerId, project =>
         openSession({ ...project, sessions: [append(session), ...project.sessions] }, id))
     }
-    if (firstMessage && session.temporary) updatePreferences({
+    if (firstMessage && temporary) updatePreferences({
       expiresAt: { ...preferences.expiresAt, [id]: Date.now() + Number(preferences.temporaryHours) * 3600000 },
     })
     if (firstMessage) setDesktop(startChat)
@@ -1052,10 +1051,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     <ComputerSelector projectId={projectId ?? ""} computerId={mainComputer?.id ?? (followedHost ? undefined : "local")} label={mainComputer?.name ?? followedHost ?? "This computer"}
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
       workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />
-    {runner?.chatWorktree && !mainDelegation && (chatWorktree || trees.some(tree => tree.data?.repository)) &&
-      <WorktreeSelector editable={drafting} worktree={chatWorktree} chosen={(drafting ? session?.worktree ?? project?.defaultWorktree : session?.worktree) === true}
-        onChange={worktree => editCurrent({ worktree })} />}
-    {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse} />}
+    {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
+      checkout={runner?.chatWorktree && !mainDelegation ? { editable: drafting, worktree: chatWorktree, chosen: (drafting ? session?.worktree ?? project?.defaultWorktree : session?.worktree) === true,
+        onChange: worktree => editCurrent({ worktree }) } : undefined} />}
   </>
   function showChanges(review?: TurnReview, chatId?: string) {
     setWorkbenchVisible(true)
@@ -1247,7 +1245,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       onLastWorkbenchTabClose={() => rightSidebarToggle.current?.focus({ preventScroll: true })}
                       onBrowserCloseError={() => setCleanupError(true)}
                       edit={editCurrent}
-                      send={(prompt, mode, operation, keepDraft, attachments, resumeOf) => run(session, prompt, mode, computer, operation, keepDraft, attachments, undefined, resumeOf)} editFrom={(turnId, prompt) => editFrom(session, turnId, prompt, computer)} stop={() => {
+                      send={(prompt, mode, operation, keepDraft, attachments, resumeOf, temporary) => run(session, prompt, mode, computer, operation, keepDraft, attachments, undefined, resumeOf, temporary)} editFrom={(turnId, prompt) => editFrom(session, turnId, prompt, computer)} stop={() => {
                         if (session.queued) updateSession(projectId, session.id, current => ({ ...current, queued: current.queued && { ...current.queued, held: true } }))
                         stop(session)
                       }}
