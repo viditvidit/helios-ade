@@ -29,6 +29,7 @@ createInterface({ input: process.stdin }).on("line", line => {
         body: JSON.stringify(reader ? args ?? {} : { tool: name, args: args ?? {} }), signal: AbortSignal.timeout(30_000) })
       const deadline = Date.now() + (waitingForTask ? 195_000 : 180_000)
       while (true) {
+        const started = Date.now()
         const response = await call()
         const result = await response.json()
         // Commands and app actions return a receipt; repeat the same operation ID while it waits for approval or runs.
@@ -40,7 +41,8 @@ createInterface({ input: process.stdin }).on("line", line => {
           send({ result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: !response.ok || commandFailed || ["failed", "uncertain"].includes(result?.state) } })
           break
         }
-        await new Promise(resolve => setTimeout(resolve, waitingForTask ? 2000 : 1200))
+        // A wait the hub held for several seconds is asked again at once; quick answers are paced.
+        await new Promise(resolve => setTimeout(resolve, Math.max(0, (waitingForTask ? 2000 : 1200) - (Date.now() - started))))
       }
     } catch { send({ result: { content: [{ type: "text", text: [projectExecTool.name, appsExecuteTool.name].includes(String(request.params?.name)) ?
       "The operation status is unavailable. Use the same operation ID and inputs to check the receipt. Do not launch a replacement." :

@@ -126,10 +126,18 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const expiringChats = useRef(new Set<string>())
   const inflight = useRef(new Map<string, AbortController>())
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
+  const [runThreads, setRunThreads] = useState<ReadonlySet<string>>(new Set())
   const pendingApprovals = useContext(PendingApprovals)
 
   useEffect(() => runner?.subscribe?.(runs => {
-    setRunning(new Set(runs.filter(r => !r.assignmentId && activeRun(r.state)).map(r => r.threadId)))
+    const byThread = new Map<string, typeof runs>()
+    for (const run of runs) {
+      const group = byThread.get(run.threadId)
+      if (group) group.push(run); else byThread.set(run.threadId, [run])
+    }
+    const nextRunning = new Set(runs.filter(r => !r.assignmentId && activeRun(r.state)).map(r => r.threadId))
+    setRunning(current => current.size === nextRunning.size && [...nextRunning].every(id => current.has(id)) ? current : nextRunning)
+    setRunThreads(current => current.size === byThread.size && [...byThread.keys()].every(id => current.has(id)) ? current : new Set(byThread.keys()))
     const tasks = runner.delegations?.views() ?? []
     setDesktop(state => {
       let changed = false
@@ -142,8 +150,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           }
         }
         return { ...project, sessions: sessions.map(session => {
-          const updates = runs.filter(r => r.threadId === session.id)
-          if (!updates.length) return session
+          const updates = byThread.get(session.id)
+          if (!updates) return session
           const ids = new Set(updates.map(r => r.id))
           const turns = [...session.turns.filter(t => !ids.has(t.id)), ...updates.map(r => r.turn)]
           const latest = updates.at(-1)
@@ -151,7 +159,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           const lastTurn: Turn | undefined = session.turns.at(-1)
           const enterAgent = planId && latest.modelId === session.modelId && (!session.agentMode || session.agentMode === "plan") &&
             !lastTurn?.pendingAdmission && session.turns.find(turn => turn.id === latest.id)?.implementationPlanId !== planId
-          if (!enterAgent && JSON.stringify(turns) === JSON.stringify(session.turns)) return session
+          // Run turns keep their object identity until the hub reports a newer sequence, so a reference check replaces serializing every transcript.
+          if (!enterAgent && turns.length === session.turns.length && turns.every((turn, index) => turn === session.turns[index])) return session
           changed = true
           return withNativeTitle(enterAgent ? { ...session, turns, mode: "build" as const, agentMode: "agent" } : { ...session, turns }, session.turns)
         }) }
@@ -182,6 +191,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const drafting = Boolean(chatProject && (desktop.draftProjectId === projectId || !chatProject.sessions.length ||
     (project?.active && !visibleSelection)))
   const savedDraft = projectId ? desktop.newDrafts?.[projectId] : undefined
+  // The hub continues whatever chat owns an id, so a saved draft whose id already belongs to a chat or its recorded runs (even a deleted one) needs a new id.
+  const draftIdTaken = Boolean(savedDraft && (runThreads.has(savedDraft.id) || desktop.projects.some(item => item.sessions.some(chat => chat.id === savedDraft.id))))
   const follow = Boolean(visibleSelection && !drafting && runner?.computerFor && (activeSelection ? !chosen :
     visibleSelection.participantId || visibleSelection.turns.at(-1)?.participantId || visibleSelection.importInfo))
   const preferredModel = (drafting ? savedDraft?.modelId : visibleSelection?.modelId) ?? defaultModel
@@ -225,6 +236,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const draft = drafting && projectId ? savedDraft ?? newSessionDraft(draftId, {
     mode: project?.defaultMode ?? defaultMode, modelId: project?.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault,
   }) : undefined
+  useEffect(() => {
+    if (!projectId || !draftIdTaken) return
+    setDesktop(state => {
+      const saved = state.newDrafts?.[projectId]
+      return saved ? { ...state, newDrafts: { ...state.newDrafts, [projectId]: { ...saved, id: uid() } } } : state
+    })
+  }, [projectId, draftIdTaken])
   const selectedSession = drafting ? undefined : visibleSelection
   const delegationByChild = new Map(delegations.map(task => [task.child.id, task]))
   const workingChats = new Set(running)

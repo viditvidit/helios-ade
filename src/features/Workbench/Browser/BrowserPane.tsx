@@ -244,9 +244,15 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
     const size = new ResizeObserver(schedule)
     size.observe(element)
     // Native views paint above the renderer. Hide them when a DOM dialog opens.
+    // Streamed transcript chunks mutate the body constantly, so check for overlays once per frame instead of per mutation batch.
+    let overlayFrame = 0
     const dialogs = new MutationObserver(() => {
-      const next = Boolean(document.querySelector(overlaySelector))
-      if (next !== modal) { modal = next; schedule() }
+      if (overlayFrame) return
+      overlayFrame = requestAnimationFrame(() => {
+        overlayFrame = 0
+        const next = Boolean(document.querySelector(overlaySelector))
+        if (next !== modal) { modal = next; schedule() }
+      })
     })
     dialogs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-state", "data-separator"] })
     window.addEventListener("resize", schedule)
@@ -305,6 +311,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
       unlistenPage?.()
       openUrl.current = undefined
       cancelAnimationFrame(frame)
+      cancelAnimationFrame(overlayFrame)
       window.clearInterval(watch)
       window.clearInterval(reconnect)
       size.disconnect()

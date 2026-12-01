@@ -52,7 +52,7 @@ export class Imports {
         }
       }
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
-        .run(randomUUID(), "codex.linked", JSON.stringify(this.store.snapshot().projects), Date.now())
+        .run(randomUUID(), "codex.linked", this.store.projectIdsPayload(), Date.now())
       db.exec("COMMIT")
     } catch (error) { db.exec("ROLLBACK"); throw error }
   }
@@ -133,7 +133,7 @@ export class Imports {
       const data = JSON.parse(String(current.data)) as SavedThread
       this.store.writeThread({ ...data, participantId, modelId, turns: [] }, String(db.prepare("SELECT project_id FROM threads WHERE id=?").get(threadId)?.project_id))
       const event = db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
-        .run(randomUUID(), "codex.resumed", JSON.stringify(this.store.snapshot().projects), Date.now())
+        .run(randomUUID(), "codex.resumed", this.store.projectIdsPayload(), Date.now())
       db.exec("COMMIT")
       return { revision: Number(event.lastInsertRowid), participantId, modelId }
     } catch (error) { db.exec("ROLLBACK"); throw error }
@@ -188,7 +188,7 @@ export class Imports {
       const snapshot = this.store.snapshot()
       validateProjects(snapshot.projects)
       if (Buffer.byteLength(JSON.stringify(snapshot)) > 24 * 1024 * 1024) throw new Error("Imported workspace is too large. Select fewer or smaller chats.")
-      this.store.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "codex.linked", JSON.stringify(snapshot.projects), Date.now())
+      this.store.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "codex.linked", this.store.projectIdsPayload(), Date.now())
       this.store.db.exec("COMMIT")
       return { ...this.store.snapshot(), warnings }
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error }

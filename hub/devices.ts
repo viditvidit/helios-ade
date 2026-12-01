@@ -60,6 +60,15 @@ export class Devices {
     return this.catalog()
   }
   connection(id: string) { const device = this.connections().find(d => d.hostId === id); if (!device) throw new Error('Connect this device’s agents in Settings → Devices'); return device }
+  async socket(hostId: string) {
+    const device = this.connection(hostId)
+    const port = await this.hosts.tunnel(hostId, device.port)
+    return { socket: new WebSocket(`ws://127.0.0.1:${port}/ws`), token: device.token, deviceId: device.deviceId }
+  }
+  socketConnected(hostId: string) {
+    const device = this.connection(hostId)
+    if (device.status !== 'connected') this.save({ ...device, status: 'connected', error: undefined })
+  }
   compatibilityIssue(hostId: string) {
     const version = this.connection(hostId).catalog?.version
     if (version === CATALOG_VERSION) return
