@@ -23,8 +23,8 @@ export type AgentMode = { id: string; name: string }
 export type AgentCommand = { name: string; description: string }
 export const antigravityPlanCommand = { name: "plan", description: "Draft an implementation plan with Antigravity" } satisfies AgentCommand
 export type ProviderCapabilities = { autoReview?: boolean; readOnlyPlan?: boolean; nativeChatOperations?: boolean; skills?: boolean; modes: AgentMode[]; commands?: AgentCommand[]; steer?: boolean; images?: boolean; audio?: boolean; embeddedContext?: boolean }
-export type SteerRequest = { id: string; runId: string; prompt: string }
-export type RunSteer = { id: string; prompt: string; state: "sending" | "accepted" | "uncertain"; position?: { part: number; offset: number } }
+export type SteerRequest = { id: string; runId: string; prompt: string; attachments?: import("./chatAttachments.js").ChatAttachment[] }
+export type RunSteer = { id: string; prompt: string; attachments?: import("./chatAttachments.js").ChatAttachment[]; state: "sending" | "accepted" | "uncertain"; position?: { part: number; offset: number } }
 
 export function steerPosition(parts: TranscriptPart[]): NonNullable<RunSteer["position"]> {
   const last = parts.at(-1)
@@ -47,7 +47,7 @@ export function sameAgentSettings(a: AgentSettings, b: AgentSettings) {
 export type RunState = "starting" | "running" | "completed" | "interrupted" | "failed" | "uncertain"
 export type RunView = { projectDirectory?: string; modelId?: string; branch?: string; runtimeHostId?: string; hostId?: string; executionDirectory?: string; workspaceRoots?: string[]; assignmentId?: string; sideChat?: true; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; agentMode?: string; state: RunState; stoppedBeforeDispatch?: true; turn: SavedTurn; sequence: number }
 export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; providerKind?: ProviderKind; options?: { id: string; label: string }[]; questions?: { id: string; question: string; isSecret?: boolean; multiple?: boolean; allowsOther?: boolean; options?: { id?: string; label: string; description?: string }[] | null }[] }
-export type QueuedRun = { id: string; threadId: string; prompt: string; state: "waiting" | "ready" | "held"; reason?: string; steerRunId?: string }
+export type QueuedRun = { id: string; threadId: string; prompt: string; attachments?: import("./chatAttachments.js").ChatAttachment[]; state: "waiting" | "ready" | "held"; reason?: string; steerRunId?: string }
 export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { id: string; action: "edit"; prompt: string } | { id: string; action: "steer"; runId: string }
 /** A chat's own Git worktree, created from `checkout` on its first send. */
 export type ChatWorktreeView = { threadId: string; computerId: string; checkout: string; directory: string; branch: string; base: string; state: "preparing" | "ready" | "uncertain"; error?: string }

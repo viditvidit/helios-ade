@@ -3,6 +3,7 @@ import type { QueuedRun, QueuedRunAction, QueuedTurnSettings, RunRequest } from 
 import { activeRun, sameAgentSettings } from "../src/shared/runtime.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
 import type { Store } from "./store.ts"
+import type { ChatAttachment } from "../src/shared/chatAttachments.ts"
 
 type QueueTarget = { request: RunRequest; checkout: string; originRunId?: string; originalPrompt?: string }
 type Queued = QueuedRun & QueueTarget & { afterRunId: string }
@@ -65,13 +66,13 @@ export class QueuedRuns {
     return rows.map(row => {
       const { id, threadId, prompt, state, reason } = row
       const run = active.get(threadId)
-      return { id, threadId, prompt, state, reason, steerRunId: canSteerInto(row, run) ? run?.id : undefined }
+      return { id, threadId, prompt, attachments: row.request.attachments, state, reason, steerRunId: canSteerInto(row, run) ? run?.id : undefined }
     })
   }
 
-  add(id: string, prompt: string, previous: StoredRun, selection?: { settings: QueuedTurnSettings; checkout: string }) {
+  add(id: string, prompt: string, previous: StoredRun, selection?: { settings: QueuedTurnSettings; checkout: string }, attachments?: ChatAttachment[]) {
     const { id: _id, prompt: _prompt, operation: _operation, resumeOf: _resumeOf, mentionedChatIds: _mentions, ...target } = previous.request
-    const request: RunRequest = { ...target, replacesTurnId: undefined, attachments: undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
+    const request: RunRequest = { ...target, replacesTurnId: undefined, attachments: attachments?.length ? attachments : undefined, id, prompt, participantId: previous.participantId, computerId: previous.hostId ?? "local" }
     const previousCheckout = previous.executionDirectory ?? realpathSync(previous.request.directory)
     const checkout = selection?.checkout ?? previousCheckout
     if (selection) {
@@ -124,7 +125,7 @@ export class QueuedRuns {
     const row = this.rows().find(row => row.id === id)
     if (!row && run?.turn.steers?.some(steer => steer.id === id)) return
     if (!row || !canSteerInto(row, run)) throw new Error("This queued message can no longer steer that turn.")
-    return { prompt: row.prompt, consume: () => this.remove(row, "steered") }
+    return { prompt: row.prompt, attachments: row.request.attachments, consume: () => this.remove(row, "steered") }
   }
 
   change(input: Exclude<QueuedRunAction, { action: "steer" }>) {

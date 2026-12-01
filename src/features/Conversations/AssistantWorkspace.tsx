@@ -44,6 +44,7 @@ import { ConversationTimeline } from "./Transcript/ConversationTimeline"
 import { appendToChatDraft, pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
 import { ChatAttachments } from "./Attachments/ChatAttachments"
+import type { ChatAttachment } from "@/shared/chatAttachments"
 import { UsageRing } from "@/features/Usage"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
 import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
@@ -198,7 +199,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const dragDepth = useRef(0)
   const [dragging, setDragging] = useState(false)
   const currentComputerId = commandComputer?.id ?? accountDevice(accountOf(commandModel?.id) ?? account ?? "")?.hostId ?? "local"
-  const prompt = nativeCommandPrompt(session.draft)
+  // With attachments, skill pills stay inline instead of becoming a leading command, which cannot carry attachments.
+  const prompt = files.length ? session.draft : nativeCommandPrompt(session.draft)
   const sideCommand = createSideChat && !files.length && !attachments.busy ? {
     name: "side", description: "Open a side chat", select: () => {
       edit({ draft: "" })
@@ -207,8 +209,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   } : undefined
   const submitSide = Boolean(sideCommand && /^\s*\/side\s*$/i.test(session.draft))
   const attachmentBlock = attachments.selectionError || (files.some(file => file.mimeType !== "text/plain") && !imagesAllowed ? "Choose an agent that accepts images or remove the image attachments."
-    : files.length && prompt.trimStart().startsWith("/") ? "Send attachments in a regular message."
-    : files.length && running ? "Attachments can be sent after this turn finishes." : undefined)
+    : files.length && /^\s*\/[\w-]/.test(prompt) ? "Send attachments in a regular message." : undefined)
   const canSend = !sendingFollowUp && !attachments.busy && !attachmentBlock &&
     (submitSide || Boolean(commands.submit) || canRun && Boolean(session.draft.trim() || files.length))
   // A side chat opened by Ask sends its question once it can run.
@@ -250,7 +251,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   } : undefined
   const followUp = prompt.trim()
   const activeModel = lastTurn?.modelId ? runner?.models?.find(model => model.id === lastTurn.modelId) : selectedModel
-  const canFollowUp = running && !sendingFollowUp && !attachments.busy && !attachmentBlock && !files.length && Boolean(followUp)
+  const canFollowUp = running && !sendingFollowUp && !attachments.busy && !attachmentBlock && Boolean(followUp || files.length)
   const queueRunId = parked ? pendingTask?.parentRunId : lastTurn?.id
   const canQueue = canFollowUp && Boolean(queueSettings) && (parked || lastTurn?.runState === "running" || lastTurn?.runState === "starting") &&
     Boolean(runner?.queueFollowUp)
@@ -305,22 +306,22 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     setSendingFollowUp(true)
     try {
       await flushScratchpads?.(followUp)
-      if (action === "steer") await runner!.steer!({ id, runId: lastTurn.id, prompt: followUp })
-      else await runner!.queueFollowUp!(id, queueRunId!, followUp, queueSettings)
-      edit(current => current.draft === draft ? { draft: "" } : {})
+      if (action === "steer") await runner!.steer!({ id, runId: lastTurn.id, prompt: followUp, attachments: files.length ? files : undefined })
+      else await runner!.queueFollowUp!(id, queueRunId!, followUp, queueSettings, files.length ? files : undefined)
+      edit(current => current.draft === draft ? { draft: "", draftAttachments: undefined } : {})
     } catch (error) {
       setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
     } finally { setSendingFollowUp(false) }
   }
 
-  async function restoreQueuedFollowUp(prompt: string, withdraw: () => Promise<void>) {
+  async function restoreQueuedFollowUp(prompt: string, withdraw: () => Promise<void>, restored?: ChatAttachment[]) {
     if (sendingFollowUp || attachments.busy) throw new Error("Wait for the composer to finish its current action.")
     if (session.draft.trim() || files.length) throw new Error("Clear or send the current draft before editing a queued message.")
 
     setSendingFollowUp(true)
     try {
       await withdraw()
-      edit(current => ({ draft: current.draft.trim() ? `${current.draft}\n\n${prompt}` : prompt }))
+      edit(current => ({ draft: current.draft.trim() ? `${current.draft}\n\n${prompt}` : prompt, ...(restored?.length ? { draftAttachments: restored } : {}) }))
       setComposerNotice(undefined)
       requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true }))
     } finally { setSendingFollowUp(false) }
@@ -358,7 +359,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         <DelegationPreview task={visibleTask} run={runner?.delegations?.run(visibleTask)} models={runner?.models} computerName={delegationComputerName ?? runner?.computerName} />
       </button>}
       {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue} activeSteerRunId={activeSteerRunId}
-        onEdit={item => restoreQueuedFollowUp(item.prompt, () => hubQueue.change({ id: item.id, action: "discard" }))} />}
+        onEdit={item => restoreQueuedFollowUp(item.prompt, () => hubQueue.change({ id: item.id, action: "discard" }), item.attachments)} />}
     </div>
     <div className="relative flex flex-col rounded-[18px] border border-border/30 bg-card shadow-[0_8px_24px_rgb(0_0_0/.15)]">
       <form ref={form} className="@container/composer" aria-label="Prompt composer" onDragEnter={event => {

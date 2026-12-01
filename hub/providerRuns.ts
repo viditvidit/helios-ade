@@ -12,7 +12,7 @@ type ProviderRunAdapter = {
   capabilities: ProviderCapabilities
   start: (target: Start) => Promise<void>
   stop: (run: StoredRun) => Promise<void>
-  steer?: (run: StoredRun, input: SteerRequest) => Promise<void>
+  steer?: (run: StoredRun, input: SteerRequest, media?: object[]) => Promise<void>
   verifyInactive: (run: StoredRun) => Promise<string>
 }
 
@@ -37,12 +37,12 @@ export function providerRuns(hooks: RuntimeHooks) {
       if (!run.nativeTurnId) throw new Error("Turn is still starting; retry Stop shortly")
       await rpc.request("turn/interrupt", { threadId: run.nativeThreadId, turnId: run.nativeTurnId })
     },
-    async steer(run, input) {
+    async steer(run, input, media = []) {
       const { nativeThreadId: threadId, nativeTurnId: expectedTurnId } = run
       const rpc = await hooks.codex(run.accountId)
       if (!codexAtLeast(rpc.version, CODEX_VERSION) || !threadId || !expectedTurnId ||
         run.nativeTurnId !== expectedTurnId || run.state !== "running" || run.stopRequested) throw new Error("This turn is not accepting live follow-ups")
-      await rpc.request("turn/steer", { threadId, expectedTurnId, clientUserMessageId: input.id, input: [{ type: "text", text: input.prompt }] })
+      await rpc.request("turn/steer", { threadId, expectedTurnId, clientUserMessageId: input.id, input: [{ type: "text", text: input.prompt }, ...media] })
     },
     async verifyInactive(run) {
       const rpc = await hooks.codex(run.accountId)
