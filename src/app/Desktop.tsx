@@ -6,7 +6,7 @@ import { closeShell, useTerminalTabs, type SavedTerminalTab } from "@/features/T
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { Alert02Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon, Sun01Icon, Moon02Icon, SunriseIcon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArrowExpand01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon, Sun01Icon, Moon02Icon, SunriseIcon } from "@hugeicons/core-free-icons"
 import { useDefaultLayout } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
@@ -71,7 +71,7 @@ function chatVisible(chat: Session, showAgentNativeThreads: boolean) {
 
 type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promise<void>
 
-const workspaceIcons = { files: File01Icon, contents: Search01Icon, model: ArtificialIntelligence04Icon, computer: ComputerIcon, permissions: Shield01Icon, attention: Alert02Icon }
+const workspaceIcons = { files: File01Icon, contents: Search01Icon, model: ArtificialIntelligence04Icon, computer: ComputerIcon, permissions: Shield01Icon, attention: Alert02Icon, fullView: ArrowExpand01Icon }
 
 const appearanceModes = [
   { value: "light", label: "Light mode", icon: Sun01Icon, keywords: ["bright", "day"] },
@@ -595,8 +595,18 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       })
       return true
     }
+    if (id === "theme") {
+      setThemeSheet(true)
+      return true
+    }
     // Terminals own Ctrl+letter chords on non-Mac platforms, so only chat-wide actions remain available there.
-    if (settingsOpen || !activeId || from?.closest('[data-slot="session-bottom-pane"]') && (!mac || id !== "files" && id !== "contents")) return false
+    if (settingsOpen || !activeId || from?.closest('[data-slot="session-bottom-pane"]') && (!mac || id !== "files" && id !== "contents" && id !== "fullView")) return false
+    if (id === "fullView") {
+      // Full view applies to an open right sidebar; with it hidden, the shortcut opens the sidebar first.
+      if (sidePane) window.dispatchEvent(new Event("helios-toggle-full-view"))
+      else toggleWorkbench()
+      return true
+    }
     if (id === "find") return findInWorkspace(from, previewFocused)
     if (id === "model" || id === "computer" || id === "permissions") return openWorkspacePicker(from, id)
     setWorkbenchVisible(true)
@@ -1141,9 +1151,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       id: `mode:${value}`, label, icon: <Icon icon={icon} />, hint: preferences.theme === value ? "Current" : undefined,
       keywords: ["appearance", "theme", "mode", ...keywords], run: () => updatePreferences({ theme: value }),
     })),
-    { id: "theme", label: "Change theme…", icon: <Icon icon={PaintBoardIcon} />, keywords: ["appearance", "color", "dark", "light", "mode", "auto"], run: () => setThemeSheet(true) },
+    { id: "theme", label: "Change theme…", icon: <Icon icon={PaintBoardIcon} />, shortcut: chordLabel(shortcutKey("theme", preferences.shortcuts)), keywords: ["appearance", "color", "dark", "light", "mode", "auto"], run: () => setThemeSheet(true) },
     { id: "project", label: "Open project", icon: <Icon icon={Folder01Icon} />, shortcut: chordLabel("mod+shift+o"), keywords: ["folder", "add"], run: () => runSpotlight("project") },
-    ...inChat ? (["files", "contents", "model", "computer", "permissions", "attention"] as const).map(id => ({
+    ...inChat ? (["files", "contents", "model", "computer", "permissions", "attention", "fullView"] as const).map(id => ({
       id, label: workspaceShortcuts[id].label, icon: <Icon icon={workspaceIcons[id]} />,
       shortcut: shortcutKey(id, preferences.shortcuts) ? chordLabel(shortcutKey(id, preferences.shortcuts)) : undefined,
       run: () => runSpotlight(id),

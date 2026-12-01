@@ -1,7 +1,7 @@
 import type { PreviewRoute } from "@/shared/previewPorts"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { Add01Icon, ArrowExpand01Icon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
-import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
@@ -219,6 +219,13 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
 
   useLayoutEffect(() => { setBrowserPages({}) }, [browserScope])
 
+  // The explorer beside a full-view file opens at that file's folder. A stable object keeps its search from resetting on every render.
+  const activeFile = activeTab?.kind === "file" ? activeTab : undefined
+  const openFolderRoot = activeFile?.root ?? activeRoot
+  const openFolderPath = activeFile?.path.split("/").slice(0, -1).join("/")
+  const openFolder = useMemo(() => fullscreen && openFolderRoot && openFolderPath ? { root: openFolderRoot, path: openFolderPath } : undefined,
+    [fullscreen, openFolderRoot, openFolderPath])
+
   const shortcutClass = "h-auto min-h-[70px] min-w-0 flex-col items-start gap-2 rounded-xl bg-(--settings-surface) px-3 py-2.5 text-start whitespace-normal wrap-anywhere hover:bg-accent focus-visible:bg-accent aria-pressed:bg-accent [&>svg]:text-muted-foreground"
   function createScratchpad() {
     const created = scratchpads?.createDraft(projectId)
@@ -332,7 +339,13 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
       if (tab.kind === "file") {
         const access = tab.root ? accessFor(tab.root) : inherited
         const owner = tab.root ? trees.find(tree => sameFileRoot(tree.root, tab.root)) : workingTree
-        return <TabsContent key={tab.id} value={tab.id} className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount={tab.directory ? undefined : true}>
+        return <TabsContent key={tab.id} value={tab.id} className="min-h-0 min-w-0 flex-row overflow-hidden data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount={tab.directory ? undefined : true}>
+          {/* Full view has room for the project's files beside the open file. */}
+          {fullscreen && active === tab.id && <aside aria-label="Project files" className="flex w-64 shrink-0 flex-col border-e border-border/30">
+            <ProjectFiles chatId={session.id} directory={directory} revision={trees.reduce((sum, tree) => sum + tree.filesRevision, 0)} roots={roots} activeRoot={tab.root ?? activeRoot}
+              revealedFolder={openFolder} accessFor={accessFor} openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
+          </aside>}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
           {access ? <WorkspaceAccessContext.Provider value={access}>
             <ProjectFile tabId={tab.id} active={active === tab.id} key={`${tab.staged}:${tab.fragment ?? ""}`} directory={tab.root?.directory ?? tab.directory ?? directory} path={tab.path} staged={tab.staged}
               status={tab.directory ? undefined : owner?.data} readStatus={!!tab.root && !owner}
@@ -341,6 +354,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
               fragment={active === tab.id ? tab.fragment : undefined} openFile={(path, fragment) =>
                 open({ id: uid(), kind: "file", path, directory: tab.directory, root: tab.root, fragment })} />
           </WorkspaceAccessContext.Provider> : <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="alert">This file’s original folder is unavailable.</p>}
+          </div>
         </TabsContent>
       }
       if (active !== tab.id) return null

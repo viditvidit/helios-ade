@@ -112,7 +112,8 @@ export function ReviewFileList({ files, review, renderDiff, empty, expanded, fin
                 return next
               })}><Icon icon={ArrowRight01Icon} size={12} className={open ? "rotate-90" : undefined} /></IconButton>
             <FileTypeIcon path={file.path} />
-            <bdi dir="ltr" className="min-w-0 wrap-anywhere">{file.path}</bdi>
+            {/* Agents can report absolute paths; inside the checkout, show the path relative to it. */}
+            <bdi dir="ltr" className="min-w-0 wrap-anywhere">{(checkout && checkoutPath(file.path, checkout.directory)) || file.path}</bdi>
             <DiffCounts additions={file.additions} deletions={file.deletions} compact />
             <span className="opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100"><CopyButton content="file path" text={file.path} /></span>
             {checkout && checkoutPath(file.path, checkout.directory) !== undefined && <span className="flex items-center opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100 has-[[role=alert]]:opacity-100">

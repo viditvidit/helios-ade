@@ -72,7 +72,7 @@ export function ChangesReview({ session, review, runner, trees, openFile, active
   }
   const find = useReviewFind()
   const recorded = source === "turn" || !!commit
-  const [wrap, setWrap] = useState(true)
+  const [wrap, setWrap] = useState(false)
   const [bulk, setBulk] = useState<{ source: Source; review?: TurnReview; expanded: boolean }>()
   const currentBulk = bulk?.source === source && bulk.review === review ? bulk : undefined
   const expanded = currentBulk?.expanded ?? recorded
