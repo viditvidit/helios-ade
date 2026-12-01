@@ -105,7 +105,12 @@ export class Acp {
       void this.exited.then(() => {
         clearTimeout(timer)
         // The agent can exit before a helper in its detached process group.
-        if (process.platform !== "win32" && this.signal(0)) this.signal("SIGKILL")
+        // A helper this user may not signal (EPERM) is not ours to stop and does not undo a clean exit.
+        try { if (process.platform !== "win32" && this.signal(0)) this.signal("SIGKILL") }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error
+          console.warn("An agent helper process could not be stopped (permission denied)")
+        }
       }).then(resolve, reject)
     })
     return this.closing

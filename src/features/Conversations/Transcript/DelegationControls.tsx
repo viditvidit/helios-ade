@@ -14,6 +14,8 @@ import { participantLabel } from "@/shared/runtime"
 import { ElapsedTime } from "./ElapsedTime"
 import { TurnChangeCounts } from "./TurnFiles"
 
+const policyModes = { suggest: "Ask first", "read-only": "Reviews and investigation", auto: "Automatic" }
+
 function Elapsed({ task }: { task: DelegationView }) {
   const start = task.child.updatedAt
   if (!start) return null
@@ -79,12 +81,14 @@ export function DelegationCard({ access, task, open, models, computerName }: {
         <Button size="xs" variant="ghost" className="focus-visible:ring-2 focus-visible:ring-ring" disabled={busy} onClick={() => void act("stop")}>Stop</Button>
       </span>}
     </div>
+    {task.policy && <p className="px-3 pb-2 text-xs text-muted-foreground">Project policy ({policyModes[task.policy.mode]}){task.policy.applied.length ? ` chose the ${task.policy.applied.join(", ")}` : ""}. Change it in project settings.</p>}
     {task.state === "queued" && task.waitReason && <p className="px-3 pb-2 text-xs text-muted-foreground">{task.waitReason}</p>}
     {task.error && <p className="px-3 pb-2 text-xs text-destructive">{task.error}</p>}
     {actionError && <p role="alert" className="px-3 pb-2 text-xs text-destructive">{actionError}</p>}
     {task.continuation === "stopped" && <p className="px-3 pb-2 text-xs text-muted-foreground">Parent response stopped</p>}
     {held && <p className="px-3 pb-2 text-xs text-muted-foreground">{task.continuationError ?? "Parent follow-up is held."}</p>}
-    {(task.state === "uncertain" || held) && <div className="flex flex-wrap gap-2 px-2 pb-1">
+    {(task.state === "uncertain" || held || canStop) && <div className="flex flex-wrap gap-2 px-2 pb-1">
+      {canStop && <Button size="xs" variant="ghost" disabled={busy} onClick={() => void act("takeover")}>Take over here</Button>}
       {task.state === "uncertain" && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act("reconcile")}>Reconcile</Button>}
       {held && <>
         <Button size="xs" variant="outline" disabled={busy} onClick={() => void act("resume")}>Resume parent</Button>
