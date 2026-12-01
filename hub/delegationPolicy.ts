@@ -5,7 +5,7 @@ export function delegationGuidance(policy: DelegationPolicy | undefined) {
   if (!policy || policy.mode === "off") return ""
   const rule = {
     suggest: "When part of the request suits another agent or computer, propose delegating it in your reply and call helios_delegate_task only after the user agrees.",
-    "read-only": "You may call helios_delegate_task without being asked for read-only work such as review or investigation (mode plan). Ask the user before delegating work that changes files.",
+    "read-only": "You may call helios_delegate_task without being asked for read-only work such as review or investigation. Use mode plan only on models whose supportsReadOnlyPlan is true; otherwise use build, which asks the user first. Ask the user before delegating work that changes files.",
     auto: "You may call helios_delegate_task without being asked for bounded, independent tasks that another agent or computer can do in parallel. Keep working on the original request meanwhile.",
   }[policy.mode]
   const defaults = [policy.computerId && `computer ${policy.computerId}`, policy.modelId && `model ${policy.modelId}`, policy.reasoningEffort && `reasoning effort ${policy.reasoningEffort}`,

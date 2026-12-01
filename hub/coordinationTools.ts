@@ -1,6 +1,6 @@
 export const delegateTool = {
   name: "helios_delegate_task",
-  description: "Delegate a bounded task when the user asks for another agent, or when the project delegation policy in your context allows it. Use plan for a read-only review. Keep working on the original request and its steering. After independent work, use helios_delegation_status with waitForTaskId to collect an outstanding result. Send related follow-ups to the existing child chat using continueTaskId. If the named target is unavailable, report its reason and keep its assigned work pending.",
+  description: "Delegate a bounded task when the user asks for another agent, or when the project delegation policy in your context allows it. Delegating to another agent on the same computer is normal. Use plan for a read-only review only on a model whose supportsReadOnlyPlan is true in helios_delegation_status. Other agents cannot enforce it, so use build with a prompt that says not to change files. Keep working on the original request and its steering. After independent work, use helios_delegation_status with waitForTaskId to collect an outstanding result. Send related follow-ups to the existing child chat using continueTaskId. If the named target is unavailable, report its reason and keep its assigned work pending.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["id", "prompt"],
     properties: {
@@ -11,7 +11,7 @@ export const delegateTool = {
       projectFolder: { type: "string", description: "Exact registered directory on the target computer" },
       modelId: { type: "string", description: "Account-qualified model ID on the target computer; defaults to the current model" },
       reasoningEffort: { type: "string", description: "Pass the requested reasoning effort here using a supported value from the target model." },
-      mode: { enum: ["plan", "build"], description: "Use plan for a read-only task on a supported agent" },
+      mode: { enum: ["plan", "build"], description: "Use plan only for models with supportsReadOnlyPlan true in helios_delegation_status" },
       worktree: { type: "boolean", description: "Build tasks default to a worktree from HEAD; set false to share the checkout and its uncommitted files" },
     },
   },
