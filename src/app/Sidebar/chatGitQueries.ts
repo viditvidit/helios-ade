@@ -50,7 +50,7 @@ export function chatGitQueries(project: Project, chat: Session, lastChatRun?: La
   const queries = new Map<string, GitQuery>()
   let branchQuery: GitQuery | undefined
   if (branch && !["main", "master", "HEAD"].includes(branch)) {
-    branchQuery = { path: branch, directory, access }
+    branchQuery = { path: branch, directory, access, computerId: host }
     queries.set(JSON.stringify([receipt?.device ?? host, directory, branch]), branchQuery)
   }
   let pullRequestQuery: GitQuery | undefined
