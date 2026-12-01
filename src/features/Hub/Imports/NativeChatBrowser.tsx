@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -31,6 +31,7 @@ export function NativeChatBrowser({ client, accounts, state, restore, lock }: {
   const [filter, setFilter] = useState(""), [picked, setPicked] = useState<Set<string>>(new Set()), [projectId, setProjectId] = useState("")
   const [viewing, setViewing] = useState<{ chat: NativeChat; transcript?: SourceChat; error?: string }>()
   const [status, setStatus] = useState("")
+  const viewRequest = useRef(0)
   const visible = useMemo(() => (chats ?? []).filter(chat => `${chat.title} ${chat.directory} ${chat.accountName}`.toLowerCase().includes(filter.toLowerCase())), [chats, filter])
   const importable = (chat: NativeChat) => !chat.imported && !empty.has(key(chat)) && !!(chat.projectId || projectId)
 
@@ -57,13 +58,19 @@ export function NativeChatBrowser({ client, accounts, state, restore, lock }: {
     finally { setBusy(false); lock(false) }
   }
   async function view(chat: NativeChat) {
+    // A reply only counts while its dialog is still the one the user is looking at.
+    const request = ++viewRequest.current
+    const current = () => request === viewRequest.current
     setViewing({ chat })
     try {
       const transcript = await client.api<SourceChat>("/imports/view", { accountId: chat.accountId, nativeId: chat.nativeId, directory: chat.directory }, AbortSignal.timeout(120_000))
       const turns = readable(transcript)
-      if (turns.length) setViewing({ chat, transcript: { ...transcript, turns } })
-      else { setViewing(undefined); setEmpty(current => new Set(current).add(key(chat))); setPicked(current => { const next = new Set(current); next.delete(key(chat)); return next }) }
-    } catch (error) { setViewing({ chat, error: error instanceof Error ? error.message : String(error) }) }
+      if (turns.length) { if (current()) setViewing({ chat, transcript: { ...transcript, turns } }) }
+      else {
+        if (current()) setViewing(undefined)
+        setEmpty(known => new Set(known).add(key(chat))); setPicked(known => { const next = new Set(known); next.delete(key(chat)); return next })
+      }
+    } catch (error) { if (current()) setViewing({ chat, error: error instanceof Error ? error.message : String(error) }) }
   }
   async function importPicked() {
     const selections = chats!.filter(chat => picked.has(key(chat)) && importable(chat)).map(chat => ({ accountId: chat.accountId, nativeId: chat.nativeId, projectId: chat.projectId ? undefined : projectId }))
@@ -80,7 +87,8 @@ export function NativeChatBrowser({ client, accounts, state, restore, lock }: {
   }
   const agent = accounts.find(account => account.id === accountId)
   const toggle = (chat: NativeChat) => setPicked(current => { const next = new Set(current); if (!next.delete(key(chat))) next.add(key(chat)); return next })
-  const selectAll = () => setPicked(new Set(visible.filter(importable).map(key)))
+  // Only the rows on screen are selected, so each can be deselected and the batch stays within the server's limit.
+  const selectAll = () => { setPicked(new Set(visible.slice(0, shown).filter(importable).map(key))); if (visible.length > shown) setStatus(`Selected from the first ${shown} matches. Refine your search to select more.`) }
 
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Agents">
@@ -124,7 +132,7 @@ export function NativeChatBrowser({ client, accounts, state, restore, lock }: {
     </>}
     {status && <p role="status" className="text-sm text-muted-foreground">{status}</p>}
     {!!warnings.length && <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
-    {viewing && <Dialog open onOpenChange={open => { if (!open) setViewing(undefined) }}>
+    {viewing && <Dialog open onOpenChange={open => { if (!open) { viewRequest.current++; setViewing(undefined) } }}>
       <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-2xl" aria-describedby={undefined}>
         <DialogHeader><DialogTitle className="truncate">{viewing.chat.title}</DialogTitle></DialogHeader>
         {!viewing.transcript && !viewing.error && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />Reading the transcript…</p>}
