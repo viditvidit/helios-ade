@@ -1,8 +1,9 @@
 import { pausedThisSession, unreadReplyAt, type ReplyReadState, recentSessions, workbenchParent, type Project, type Session, type Turn } from "@/features/Sessions"
+import { proseParagraph } from "./previewText"
 import { cursorPlanRequest, type Approval, type QueuedRun } from "@/shared/runtime"
 import { delegationWait, parentPauseReason, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 
-export const activityStatuses = ["Needs Attention", "Review", "Working", "Completed"] as const
+export const activityStatuses = ["Temporary", "Pinned", "Needs Attention", "Review", "Working", "Completed"] as const
 export type ActivityStatus = typeof activityStatuses[number]
 export type ActivityRow = {
   project: Project
@@ -16,17 +17,18 @@ export type ActivityRow = {
 
 function messagePreview(turn: Turn | undefined) {
   if (!turn) return ""
+  // Newest reply text first; fall back to the prompt when no reply has readable prose.
   for (let index = turn.parts.length - 1; index >= 0; index--) {
     const part = turn.parts[index]
-    if (part.type === "text" && part.phase !== "reasoning" && part.text.trim()) {
-      return part.text
-    }
+    if (part.type !== "text" || part.phase === "reasoning" || !part.text.trim()) continue
+    const paragraph = proseParagraph(part.text)
+    if (paragraph) return paragraph
   }
   return turn.prompt
 }
 
 export function activityGroups(projects: Project[], archived: Set<string>, running: ReadonlySet<string>,
-  approvals: ReadonlyMap<string, { approval: Approval; sending: boolean }>, delegations: readonly DelegationView[], queue: readonly QueuedRun[], readState: ReplyReadState) {
+  approvals: ReadonlyMap<string, { approval: Approval; sending: boolean }>, delegations: readonly DelegationView[], queue: readonly QueuedRun[], readState: ReplyReadState, shelf: (chat: Session) => "Temporary" | "Pinned" | undefined = () => undefined) {
   const rows: ActivityRow[] = []
   const heldTasks = delegations.filter(task => delegationWait(task) === "held" || task.continuation === "stopped")
   const heldQueue = new Set(queue.filter(item => item.state === "held").map(item => item.threadId))
@@ -82,7 +84,11 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
         (previous.status === status && previous.updatedAt >= updatedAt))) continue
       byRoot.set(chat.id, { chat, source, project, status, stopped, action, updatedAt })
     }
-    rows.push(...byRoot.values())
+    // Temporary and pinned chats have their own groups; one that needs an answer still surfaces under Needs Attention.
+    rows.push(...[...byRoot.values()].map(row => {
+      const group = row.status === "Needs Attention" ? undefined : shelf(row.chat)
+      return group ? { ...row, status: group } : row
+    }))
   }
   return rows.sort((a, b) => b.updatedAt - a.updatedAt)
 }
