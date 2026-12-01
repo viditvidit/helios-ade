@@ -10,6 +10,17 @@ export const compareProjectFolders = (a: ProjectFolder, b: ProjectFolder) =>
   Number(b.hostId === "local") - Number(a.hostId === "local") || a.hostId.localeCompare(b.hostId) || a.directory.localeCompare(b.directory)
 export const projectFolderSetKey = (folders: ProjectFolder[]) =>
   JSON.stringify([...new Set(folders.map(folder => JSON.stringify([folder.hostId, folder.directory])))].sort())
+export const delegationModes = ["off", "suggest", "read-only", "auto"] as const
+/** How agents in a project may hand work to another agent or computer. Unset fields fall back to the parent run. */
+export type DelegationPolicy = {
+  /** Off leaves delegation to explicit requests. Suggest asks first. Read-only and Auto let an agent delegate unasked. */
+  mode: typeof delegationModes[number]
+  computerId?: string
+  modelId?: string
+  reasoningEffort?: string
+  /** Build tasks start in a Git worktree. Defaults to on. */
+  worktree?: boolean
+}
 export type ProjectPreferences = {
   registration?: "added" | "suggested" | "removed"
   name?: string
@@ -17,6 +28,7 @@ export type ProjectPreferences = {
   defaultMode?: Mode
   /** New chats in this project start in their own Git worktree. */
   defaultWorktree?: boolean
+  delegation?: DelegationPolicy
   agentDefaults?: Record<string, string>
 }
 export function projectVisible(project: ProjectPreferences) {
@@ -70,6 +82,14 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
     }
     if (p.defaultMode !== undefined && p.defaultMode !== "plan" && p.defaultMode !== "build") throw new Error("Invalid project default mode")
     if (p.defaultWorktree !== undefined && typeof p.defaultWorktree !== "boolean") throw new Error("Invalid project worktree default")
+    if (p.delegation !== undefined) {
+      const policy = object(p.delegation)
+      if (!delegationModes.some(mode => mode === policy.mode)) throw new Error("Invalid delegation mode")
+      for (const key of ["computerId", "modelId", "reasoningEffort"]) {
+        if (policy[key] !== undefined && (typeof policy[key] !== "string" || !String(policy[key]).trim() || String(policy[key]).length > 8192)) throw new Error("Invalid delegation setting")
+      }
+      if (policy.worktree !== undefined && typeof policy.worktree !== "boolean") throw new Error("Invalid delegation worktree setting")
+    }
     if (p.agentDefaults !== undefined) for (const [computer, model] of Object.entries(object(p.agentDefaults))) {
       if (!/^[\w-]{1,120}$/.test(computer) || typeof model !== "string" || !/^[\w:-]+\/.+$/.test(model) || model.length > 8192) throw new Error("Invalid project agent default")
     }

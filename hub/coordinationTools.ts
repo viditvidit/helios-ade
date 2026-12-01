@@ -1,6 +1,6 @@
 export const delegateTool = {
   name: "helios_delegate_task",
-  description: "Delegate a bounded task only when the user asks for another agent. Use plan for a read-only review. Keep working on the original request and its steering. After independent work, use helios_delegation_status with waitForTaskId to collect an outstanding result. Send related follow-ups to the existing child chat using continueTaskId. If the named target is unavailable, report its reason and keep its assigned work pending.",
+  description: "Delegate a bounded task when the user asks for another agent, or when the project delegation policy in your context allows it. Use plan for a read-only review. Keep working on the original request and its steering. After independent work, use helios_delegation_status with waitForTaskId to collect an outstanding result. Send related follow-ups to the existing child chat using continueTaskId. If the named target is unavailable, report its reason and keep its assigned work pending.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["id", "prompt"],
     properties: {
