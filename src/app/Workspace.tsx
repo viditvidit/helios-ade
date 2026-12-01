@@ -156,6 +156,12 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
   const fullView = fullscreen && sidePane
   useEffect(() => { setFullscreen(false) }, [session.id, sidePane])
+  // The Full view shortcut reaches this state through the window, like the search shortcut does for the Files tab.
+  useEffect(() => {
+    const toggle = () => setFullscreen(open => !open)
+    window.addEventListener("helios-toggle-full-view", toggle)
+    return () => window.removeEventListener("helios-toggle-full-view", toggle)
+  }, [])
   const tabs = workbenchTabs(session, sideChats)
   const browserActive = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind === "browser"
   const sideChatActive = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind === "side-chat"

@@ -1,12 +1,14 @@
 export const workspaceShortcuts = {
   files: { label: "Quick open file", key: "mod+p" },
-  contents: { label: "Search project files", key: "mod+shift+f" },
+  contents: { label: "Search project files", key: "mod+alt+f" },
   model: { label: "Select model and account", key: "mod+shift+m" },
   computer: { label: "Select computer", key: "mod+shift+h" },
   attention: { label: "Next needs attention", key: "" },
   focusNext: { label: "Focus next workspace area", key: "f6" },
   find: { label: "Find in focused pane", key: "mod+f" },
   permissions: { label: "Select chat permissions", key: "mod+shift+a" },
+  fullView: { label: "Toggle sidebar full view", key: "mod+shift+f" },
+  theme: { label: "Change theme", key: "mod+shift+t" },
 } as const
 
 export type WorkspaceShortcut = keyof typeof workspaceShortcuts
