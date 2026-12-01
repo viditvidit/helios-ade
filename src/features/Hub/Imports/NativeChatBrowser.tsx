@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react"
+import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -8,37 +9,61 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner"
 import { projectVisible } from "@/shared/hub"
 import type { NativeChat, SourceChat } from "@/shared/imports"
+import type { AccountView } from "@/shared/runtime"
 import { mergeHistory, projectName, type DesktopState } from "@/features/Sessions"
 import type { HubClient } from "../client"
 
 const key = (chat: NativeChat) => `${chat.accountId}\0${chat.nativeId}`
 const shown = 200
+const agentIcons = ["codex", "cursor", "antigravity", "claude", "opencode"] as const
+const readable = (transcript: SourceChat) => transcript.turns.filter(turn => turn.prompt || turn.parts.some(part => part.type === "text" && part.text))
 
 /** Lists the chats in each agent's own history, opens them read-only, and imports the ones the user picks. */
-export function NativeChatBrowser({ client, accountIds, state, restore, lock }: {
-  client: HubClient; accountIds: string[]; state: DesktopState; restore: (state: DesktopState) => void; lock: (busy: boolean) => void
+export function NativeChatBrowser({ client, accounts, state, restore, lock }: {
+  client: HubClient; accounts: AccountView[]; state: DesktopState; restore: (state: DesktopState) => void; lock: (busy: boolean) => void
 }) {
-  const [chats, setChats] = useState<NativeChat[]>()
+  const [accountId, setAccountId] = useState("")
+  const [lists, setLists] = useState<Record<string, NativeChat[]>>({})
+  const [empty, setEmpty] = useState<Set<string>>(new Set())
+  const chats = lists[accountId]
   const [warnings, setWarnings] = useState<string[]>([])
   const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false)
   const [filter, setFilter] = useState(""), [picked, setPicked] = useState<Set<string>>(new Set()), [projectId, setProjectId] = useState("")
   const [viewing, setViewing] = useState<{ chat: NativeChat; transcript?: SourceChat; error?: string }>()
   const [status, setStatus] = useState("")
   const visible = useMemo(() => (chats ?? []).filter(chat => `${chat.title} ${chat.directory} ${chat.accountName}`.toLowerCase().includes(filter.toLowerCase())), [chats, filter])
-  const importable = (chat: NativeChat) => !chat.imported && !!(chat.projectId || projectId)
+  const importable = (chat: NativeChat) => !chat.imported && !empty.has(key(chat)) && !!(chat.projectId || projectId)
 
-  async function load() {
-    setLoading(true); setWarnings([]); setStatus(""); setPicked(new Set())
+  async function load(id: string) {
+    setAccountId(id); setPicked(new Set()); setStatus(""); setWarnings([])
+    if (lists[id] && id !== accountId) return
+    setLoading(true)
     try {
-      const result = await client.api<{ chats: NativeChat[]; warnings: string[] }>("/imports/list", { accountIds }, AbortSignal.timeout(120_000))
-      setChats(result.chats); setWarnings(result.warnings)
+      const result = await client.api<{ chats: NativeChat[]; warnings: string[] }>("/imports/list", { accountIds: [id] }, AbortSignal.timeout(120_000))
+      setLists(current => ({ ...current, [id]: result.chats })); setWarnings(result.warnings)
     } catch (error) { setWarnings([String(error)]) }
     finally { setLoading(false) }
   }
+  async function importProject() {
+    setBusy(true); lock(true); setWarnings([]); setStatus("")
+    try {
+      const result = await client.refreshHistory(state, [accountId])
+      restore(mergeHistory(state, result.projects)); setWarnings(result.warnings)
+      if (!result.warnings.length) {
+        setLists(current => ({ ...current, [accountId]: current[accountId]?.map(chat => chat.projectId ? { ...chat, imported: true } : chat) ?? [] }))
+        setStatus("Chats from your project folders are imported.")
+      }
+    } catch (error) { setWarnings([String(error)]) }
+    finally { setBusy(false); lock(false) }
+  }
   async function view(chat: NativeChat) {
     setViewing({ chat })
-    try { setViewing({ chat, transcript: await client.api<SourceChat>("/imports/view", { accountId: chat.accountId, nativeId: chat.nativeId, directory: chat.directory }, AbortSignal.timeout(120_000)) }) }
-    catch (error) { setViewing({ chat, error: error instanceof Error ? error.message : String(error) }) }
+    try {
+      const transcript = await client.api<SourceChat>("/imports/view", { accountId: chat.accountId, nativeId: chat.nativeId, directory: chat.directory }, AbortSignal.timeout(120_000))
+      const turns = readable(transcript)
+      if (turns.length) setViewing({ chat, transcript: { ...transcript, turns } })
+      else { setViewing(undefined); setEmpty(current => new Set(current).add(key(chat))); setPicked(current => { const next = new Set(current); next.delete(key(chat)); return next }) }
+    } catch (error) { setViewing({ chat, error: error instanceof Error ? error.message : String(error) }) }
   }
   async function importPicked() {
     const selections = chats!.filter(chat => picked.has(key(chat)) && importable(chat)).map(chat => ({ accountId: chat.accountId, nativeId: chat.nativeId, projectId: chat.projectId ? undefined : projectId }))
@@ -47,21 +72,29 @@ export function NativeChatBrowser({ client, accountIds, state, restore, lock }: 
       const result = await client.importChats(state, selections)
       restore(mergeHistory(state, result.projects)); setWarnings(result.warnings)
       if (!result.warnings.length) {
-        setChats(current => current?.map(chat => picked.has(key(chat)) && importable(chat) ? { ...chat, imported: true } : chat))
+        setLists(current => ({ ...current, [accountId]: current[accountId]?.map(chat => picked.has(key(chat)) && importable(chat) ? { ...chat, imported: true } : chat) ?? [] }))
         setStatus(`${selections.length} ${selections.length === 1 ? "chat" : "chats"} imported. Open them in the project sidebar.`); setPicked(new Set())
       } else setStatus("Some chats were not imported. Refresh the list to see what changed.")
     } catch (error) { setWarnings([String(error)]) }
     finally { setBusy(false); lock(false) }
   }
+  const agent = accounts.find(account => account.id === accountId)
   const toggle = (chat: NativeChat) => setPicked(current => { const next = new Set(current); if (!next.delete(key(chat))) next.add(key(chat)); return next })
   const selectAll = () => setPicked(new Set(visible.filter(importable).map(key)))
 
   return <div className="space-y-3">
-    <div className="flex flex-wrap items-center gap-2">
-      <Button variant="outline" size="sm" disabled={loading || busy || !accountIds.length} onClick={() => void load()}>{loading && <Spinner />}{chats ? "Refresh list" : "Browse chats"}</Button>
-      <p className="text-xs text-muted-foreground">Reads each agent’s own history. Nothing is imported until you choose it.</p>
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Agents">
+      {accounts.map(account => {
+        const kind = account.providerKind ?? "codex"
+        return <Button key={account.id} size="sm" variant={account.id === accountId ? "secondary" : "outline"} aria-pressed={account.id === accountId}
+          className="rounded-full" disabled={loading || busy} onClick={() => void load(account.id)}>
+          {(agentIcons as readonly string[]).includes(kind) && <AgentIcon agent={kind as typeof agentIcons[number]} compact />}{account.name}
+        </Button>
+      })}
     </div>
-    {chats && <>
+    {!agent && <p className="text-xs text-muted-foreground">Choose an agent to read its own chat history. Nothing is imported until you choose it.</p>}
+    {loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />Reading {agent?.name}…</p>}
+    {chats && agent && <>
       <div className="space-y-1"><Label htmlFor="native-chat-search">Find a chat</Label>
         <Input id="native-chat-search" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Title, folder or account" /></div>
       <div className="space-y-1"><Label htmlFor="native-chat-project">Project for chats outside your projects</Label>
@@ -70,6 +103,8 @@ export function NativeChatBrowser({ client, accountIds, state, restore, lock }: 
       <div className="flex flex-wrap items-center gap-2">
         <Button size="xs" variant="outline" disabled={busy || !visible.some(importable)} onClick={selectAll}>Select all importable</Button>
         <Button size="xs" variant="ghost" disabled={busy || !picked.size} onClick={() => setPicked(new Set())}>Clear</Button>
+        <Button size="xs" variant="outline" disabled={busy || loading} onClick={() => void load(accountId)}>Refresh</Button>
+        <Button size="xs" variant="outline" disabled={busy || loading} onClick={() => void importProject()}>Import {agent.name} project chats</Button>
         <Button size="sm" className="ml-auto" disabled={busy || !picked.size} onClick={() => void importPicked()}>{busy && <Spinner />}Import {picked.size || ""} {picked.size === 1 ? "chat" : "chats"}</Button>
       </div>
       <ul className="max-h-80 overflow-y-auto rounded-lg border" aria-label="Agent chats">
@@ -78,10 +113,10 @@ export function NativeChatBrowser({ client, accountIds, state, restore, lock }: 
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium">{chat.title}</p>
             <p className="truncate text-xs text-muted-foreground">{chat.accountName} · {chat.directory}</p>
-            <p className="text-xs text-muted-foreground">{chat.updatedAt ? new Date(chat.updatedAt).toLocaleString() : "No date"}{!chat.projectId && !chat.imported && " · No matching project"}</p>
+            <p className="text-xs text-muted-foreground">{chat.updatedAt ? new Date(chat.updatedAt).toLocaleString() : "No date"}{!chat.projectId && !chat.imported && " · No matching project"}{empty.has(key(chat)) && " · No messages"}</p>
           </div>
           {chat.imported && <Badge variant="secondary">In Helios</Badge>}
-          <Button size="xs" variant="outline" onClick={() => void view(chat)}>View</Button>
+          <Button size="xs" variant="outline" disabled={empty.has(key(chat))} onClick={() => void view(chat)}>View</Button>
         </li>)}
         {!visible.length && <li className="p-3 text-sm text-muted-foreground">No chats found.</li>}
       </ul>
@@ -99,7 +134,6 @@ export function NativeChatBrowser({ client, accountIds, state, restore, lock }: 
             {turn.prompt && <p className="whitespace-pre-wrap rounded-lg bg-muted p-3">{turn.prompt}</p>}
             {turn.parts.map((part, index) => part.type === "text" && part.text ? <p key={index} className="whitespace-pre-wrap">{part.text}</p> : null)}
           </div>)}
-          {!viewing.transcript.turns.length && <p className="text-muted-foreground">This chat has no readable messages.</p>}
           {viewing.transcript.gaps.map((gap, index) => <p key={index} className="text-xs text-muted-foreground">{gap}</p>)}
         </div>}
       </DialogContent>
