@@ -65,7 +65,8 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const wantSkills = Boolean(slash && loadSkills)
   const pathQuery = query.slice(filter ? filter.length + 1 : 0)
   const quoted = pathQuery.startsWith('"')
-  const term = quoted ? pathQuery.slice(1).replace(/"$/, "") : pathQuery
+  const closedQuote = quoted && pathQuery.length > 1 && pathQuery.endsWith('"')
+  const term = quoted ? pathQuery.slice(1, closedQuote ? -1 : undefined) : pathQuery
   const needle = term.toLowerCase()
   const browsing = Boolean(mention && filter !== "device" && filter !== "chat" && filter !== "scratchpad" && filter !== "app")
   const folders = navigation && navigation.anchor === prefix ? navigation.folders : undefined
@@ -217,7 +218,9 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     setDismissed(true)
     setNavigation(undefined)
     const start = caret - trigger[1].length - 1
-    const suffix = value.slice(caret).replace(mention ? quoted ? /^[^"\n]*"?/ : /^[^\s@"']*/ : /^[\w.:-]*/, "")
+    const afterCaret = value.slice(caret)
+    const suffix = mention && closedQuote ? afterCaret
+      : afterCaret.replace(mention ? quoted ? /^[^"\n]*"?/ : /^[^\s@"']*/ : /^[\w.:-]*/, "")
     const before = value.slice(0, start)
     if (option.selectInline) {
       if (option.selectInline(before + suffix)) nextCaret.current = start
