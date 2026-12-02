@@ -52,8 +52,15 @@ export async function githubConnection(refresh = false) {
     if (saved && saved.expires > Date.now()) return saved.response as GitHubResponse<T>
     // A read is safe to repeat, so one dropped connection or stalled request (common while many PR calls run at once) gets a second try.
     const known = reading && method === "GET" ? etags.get(cacheKey) : undefined
-    const send = () => fetch(`https://api.github.com${path}`, {
-      method, redirect: "error", signal: AbortSignal.timeout(12_000),
+    // A renamed or transferred repository answers with a redirect to its new API address. Follow it only within api.github.com, so the token stays there.
+    const send = async () => {
+      const first = await sendTo(`https://api.github.com${path}`)
+      const location = first.status >= 300 && first.status < 400 ? first.headers.get("location") : null
+      const next = location ? new URL(location, "https://api.github.com") : undefined
+      return next?.origin === "https://api.github.com" && (reading || first.status === 307 || first.status === 308) ? sendTo(next.href) : first
+    }
+    const sendTo = (url: string) => fetch(url, {
+      method, redirect: "manual", signal: AbortSignal.timeout(12_000),
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Helios",
         ...(known && { "If-None-Match": known.etag }),
         ...(body !== undefined && { "Content-Type": "application/json" }) },

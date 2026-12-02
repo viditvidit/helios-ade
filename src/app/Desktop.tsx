@@ -45,7 +45,7 @@ import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
 import { Workspace } from "./Workspace"
 import { chatMentionCatalog, ChatMentionCatalog, FindReferencedThread, FlushScratchpads, ScratchpadMentionCatalog, type RuntimeComposerPanels } from "@/features/Conversations"
 import {
-  addSession, closeSession, closeWorkbenchTab, copyTurns, deleteSession, editProject, editSession, loadDesktop,
+  closeSession, closeWorkbenchTab, deleteSession, editProject, editSession, loadDesktop,
   openSession, projectKey, saveDesktop, setSessionPause, SessionSearch, sideChatParent, uid, workbenchTabs,
 } from "@/features/Sessions"
 import { projectName, type FileRoot, type Project, type Session, type ThreadAction, type Turn, type TurnReview, type WorkbenchTab } from "@/features/Sessions"
@@ -65,8 +65,8 @@ function openChat(project: Project, id: string, delegations: readonly Delegation
     openWorkbenchTab(session, { kind: "side-chat", id: `side-chat:${id}`, chatId: id }))
 }
 
-function chatVisible(chat: Session, showAgentNativeThreads: boolean) {
-  return showAgentNativeThreads || !chat.importInfo || chat.importInfo.shown || chat.turns.some(turn => !turn.id.startsWith("import-"))
+function chatVisible(chat: Session) {
+  return !chat.importInfo || chat.importInfo.shown || chat.turns.some(turn => !turn.id.startsWith("import-"))
 }
 
 type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promise<void>
@@ -95,7 +95,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 }) {
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
   const { preferences, update: updatePreferences } = usePreferences()
-  const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel, showAgentNativeThreads, browserRemember } = preferences
+  const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel, browserRemember } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pluginsOpen, setPluginsOpen] = useState(false)
   const showingPlugins = pluginsOpen && Boolean(pluginsPage)
@@ -173,9 +173,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const registeredProjects = desktop.projects.filter(projectVisible)
   const dialogProject = registeredProjects.find(p => projectKey(p) === projectDialog?.projectId)
   const project = registeredProjects.find(item => projectKey(item) === desktop.projectId)
-  const chatProject = useMemo(() => project && (showAgentNativeThreads ? project : {
-    ...project, sessions: project.sessions.filter(chat => chatVisible(chat, false)),
-  }), [project, showAgentNativeThreads])
+  const chatProject = useMemo(() => project && {
+    ...project, sessions: project.sessions.filter(chatVisible),
+  }, [project])
   const directory = project?.directory
   const projectId = project && projectKey(project)
   const recordedHost = project?.hostId ?? "local"
@@ -253,9 +253,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const sidebarProjects = registeredProjects.map(item => ({
     ...item,
     sessions: item.sessions.flatMap(chat => {
-      if (!chatVisible(chat, showAgentNativeThreads)) return []
+      if (!chatVisible(chat)) return []
       const parentThreadId = delegationByChild.get(chat.id)?.parentThreadId
-      if (parentThreadId) return item.sessions.some(parent => parent.id === parentThreadId && chatVisible(parent, showAgentNativeThreads)) ? [{ ...chat, parentThreadId }] : []
+      if (parentThreadId) return item.sessions.some(parent => parent.id === parentThreadId && chatVisible(parent)) ? [{ ...chat, parentThreadId }] : []
       return /^delegate-[0-9a-f]{40}$/.test(chat.id) ? [] : [chat]
     }),
   }))
@@ -734,9 +734,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     setPluginsOpen(false)
     if (target) {
       const chat = target.sessions.find(chat => chat.id === id)
-      if (!chat || !chatVisible(chat, showAgentNativeThreads)) return
+      if (!chat || !chatVisible(chat)) return
       const parent = workbenchParent(target, chat, delegations)
-      const openInWorkbench = parent && chatVisible(parent, showAgentNativeThreads)
+      const openInWorkbench = parent && chatVisible(parent)
       if (openInWorkbench) setWorkbenchVisible(true, parent.id)
       const idOfProject = projectKey(target)
       setDesktop(state => editProject({ ...state, projectId: idOfProject, draftProjectId: undefined }, idOfProject, current =>
@@ -758,7 +758,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     return desktop.projects.flatMap(project => {
       const id = projectKey(project)
       const draft = desktop.newDrafts?.[id]
-      const chats = project.sessions.filter(chat => chatVisible(chat, showAgentNativeThreads))
+      const chats = project.sessions.filter(chat => chatVisible(chat))
       return (draft ? [...chats, draft] : chats).flatMap(chat =>
         (chatTerminals[chat.id]?.shells ?? []).filter(shell => shell.owner && shell.root.computerId !== "local").map(shell => ({
           sessionId: shell.id,
@@ -810,7 +810,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   function findReferencedThread(nativeId: string) {
-    const matches = (chat: Session) => chatVisible(chat, showAgentNativeThreads) && chat.importInfo?.nativeId === nativeId &&
+    const matches = (chat: Session) => chatVisible(chat) && chat.importInfo?.nativeId === nativeId &&
       (!session?.importInfo || (chat.importInfo.sourceHost === session.importInfo.sourceHost && chat.importInfo.sourceHome === session.importInfo.sourceHome))
     const target = project?.sessions.some(matches) ? project : registeredProjects.find(item => item.sessions.some(matches))
     const chat = target?.sessions.find(matches)
@@ -1244,12 +1244,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                         </WorkspaceMenu></DropdownMenu.Portal>
                       </DropdownMenu.Root>}
                       openAgentSettings={() => { setSettingsSection("agent"); setSettingsOpen(true) }} openUsageSettings={() => { setSettingsSection("usage"); setSettingsOpen(true) }}
-                      continueSource={session.importInfo?.providerKind && session.importInfo.providerKind !== "codex" ? () => {
-                        const id = uid()
-                        const turns = copyTurns(session.turns)
-                        setDesktop(state => editProject(state, projectId, current => editSession(addSession(current, id, { mode: current.defaultMode ?? defaultMode, modelId: current.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault }), id,
-                          draft => ({ ...draft, title: session.title, turns }))))
-                      } : undefined}
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session, hiddenDelegations.filter(task => task.parentThreadId !== visibleSideChatId))}
                       loading={connecting || opening || source.loading}

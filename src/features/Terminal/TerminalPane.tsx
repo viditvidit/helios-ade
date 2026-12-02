@@ -155,6 +155,8 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
 
   return <Tabs ref={pane} data-workspace-focus tabIndex={-1} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-sidebar gap-0" data-slot="session-bottom-pane" aria-label="Terminal pane" value={active?.id ?? ""}
     onKeyDownCapture={shortcut}
+    // Clicking the pane's header or empty space moves no focus, so Command+W would reach the window. Keep focus in the pane.
+    onPointerDownCapture={() => { if (!pane.current?.contains(document.activeElement)) pane.current?.focus({ preventScroll: true }) }}
     onValueChange={id => { if (!closing) edit(current => ({ ...current, active: id })) }}>
     <header className="flex min-h-(--header-height) shrink-0 items-center justify-between gap-[7px] px-2">
       <div className="flex min-w-0 items-center gap-1">

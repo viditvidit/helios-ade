@@ -107,7 +107,7 @@ export class Store {
     for (const p of projects) for (const thread of p.sessions) {
       const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home,archive,provider,source_directory,shown FROM imports WHERE thread_id=?").get(thread.id)
       if (imported) {
-        thread.importInfo = { providerKind: String(imported.provider), sourceHost: String(imported.host), sourceHome: String(imported.home), ...(imported.source_directory ? { sourceDirectory: String(imported.source_directory) } : {}), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: imported.archive ? "resumed" : "history-only", ...(imported.shown ? { shown: true as const } : {}) }
+        thread.importInfo = { providerKind: String(imported.provider), sourceHost: String(imported.host), sourceHome: String(imported.home), ...(imported.source_directory ? { sourceDirectory: String(imported.source_directory) } : {}), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: imported.archive ? "resumed" : "history-only", ...(imported.shown !== null ? { added: true as const } : {}), ...(imported.shown ? { shown: true as const } : {}) }
         if (imported.host !== "local") { const host = this.db.prepare("SELECT data FROM hosts WHERE id=?").get(imported.host); thread.importInfo.sourceName = host ? JSON.parse(String(host.data)).name : "Unavailable source" }
         thread.turns = []
       }
