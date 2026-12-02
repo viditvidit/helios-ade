@@ -47,8 +47,9 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const id = useId()
   const [caret, setCaret] = useState<number>()
   const [dismissed, setDismissed] = useState(false)
-  const currentDraft = useRef({ value, caret, directory, currentComputerId, projectId })
-  currentDraft.current = { value, caret, directory, currentComputerId, projectId }
+  const currentDraft = useRef({ value, caret, directory, currentComputerId, projectId, dismissed })
+  currentDraft.current = { value, caret, directory, currentComputerId, projectId, dismissed }
+  const [unresolved, setUnresolved] = useState<string>()
   const [active, setActive] = useState<string>()
   const [navigation, setNavigation] = useState<{ anchor: string; folders: MentionMatch[] }>()
   const [devices, setDevices] = useState<{ projectId: string; entries?: WorkspaceComputer[]; error?: true }>()
@@ -72,7 +73,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const browsing = Boolean(mention && filter !== "device" && filter !== "chat" && filter !== "scratchpad" && filter !== "app")
   const folders = navigation && navigation.anchor === prefix ? navigation.folders : undefined
   const within = folders?.at(-1)
-  const { project, result, matches: found, resolveExact } = useMentionMatches({ directory, computerId: currentComputerId, projectId, term, browsing, within, recentFiles })
+  const { project, result, matches: found, resolveTypedPath } = useMentionMatches({ directory, computerId: currentComputerId, projectId, term, browsing, within, recentFiles })
   const showDevices = Boolean(mention && !within && (!filter || filter === "device") && computers)
   const listing = devices?.projectId === projectId ? devices : undefined
   const matchingDevices = showDevices ? (listing?.entries ?? []).filter(device =>
@@ -285,7 +286,10 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       {wantScratchpads && scratchpadList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load scratchpads. Close and reopen mentions to retry.</p>}
       {wantSkills && skillList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load skills. Close and reopen the list to retry.</p>}
       {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantScratchpads && scratchpadList?.error) && !(wantSkills && skillList?.error) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">
-        {(browsing && (!result || result.pending > 0)) || (showDevices && !listing) || (wantScratchpads && !scratchpadList) || (wantSkills && !skillList) ? "Searching…" : within ? "No visible files or folders" : "No matches"}
+        {(browsing && (!result || result.pending > 0)) || (showDevices && !listing) || (wantScratchpads && !scratchpadList) || (wantSkills && !skillList)
+          ? "Searching…" : within ? "No visible files or folders" : browsing && term
+            ? unresolved === prefix ? "No unique match. Enter the full project-relative path." : "Press Enter to resolve the typed path."
+            : "No matches"}
       </p>}
     </div>}
     <PromptEditor {...props} skillNames={skillNames} field={field} nextCaret={nextCaret} value={value} change={change} track={track}
@@ -322,13 +326,14 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
             if (event.key === "Escape") { setDismissed(true); setNavigation(undefined) }
             else if (browsing && !within && !active && term) {
               const previous = currentDraft.current
-              void resolveExact(term, filter).then(match => {
+              void resolveTypedPath(term, filter).then(match => {
                 const current = currentDraft.current
-                if (current.value !== previous.value || current.caret !== previous.caret || current.directory !== previous.directory ||
+                if (current.dismissed || current.value !== previous.value || current.caret !== previous.caret || current.directory !== previous.directory ||
                     current.currentComputerId !== previous.currentComputerId || current.projectId !== previous.projectId ||
                     !field.current || document.activeElement !== field.current) return
                 if (match) insert(fileOption(match))
                 else if (index >= 0) insert(options[index])
+                else setUnresolved(prefix)
               })
             } else if (index >= 0) insert(options[index])
             return

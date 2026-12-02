@@ -388,7 +388,7 @@ fn visible_for_mentions(name: &str) -> bool {
     !name.starts_with('.') && !matches!(name, "node_modules" | "target" | "dist")
 }
 
-fn mention_search(root: &Path, query: &str) -> Result<ProjectSearch, String> {
+fn mention_search(root: &Path, query: &str, typed: bool) -> Result<ProjectSearch, String> {
     const WALK_LIMIT: usize = 16_000;
     let mut folders = vec![String::new()];
     let mut entries = Vec::new();
@@ -406,7 +406,13 @@ fn mention_search(root: &Path, query: &str) -> Result<ProjectSearch, String> {
                 let Ok(name) = child.file_name().into_string() else {
                     continue;
                 };
-                if !visible_for_mentions(&name) {
+                let browseable = if typed {
+                    !matches!(name.as_str(), ".git" | ".venv" | "node_modules" | "target" | "dist")
+                        && !(folder == ".claude" && name == "worktrees")
+                } else {
+                    visible_for_mentions(&name)
+                };
+                if !browseable {
                     continue;
                 }
                 let Ok(kind) = child.file_type() else {
@@ -426,15 +432,20 @@ fn mention_search(root: &Path, query: &str) -> Result<ProjectSearch, String> {
             }
         }
         visited += candidates.len();
-        let ignored = ignored_paths(
-            root,
-            candidates.iter().map(|(path, dir)| (path.as_str(), *dir)),
-        );
+        let ignored = if typed { HashSet::new() } else {
+            ignored_paths(root, candidates.iter().map(|(path, dir)| (path.as_str(), *dir)))
+        };
         for (path, directory) in candidates {
             if ignored.contains(&path) {
                 continue;
             }
-            if path.to_lowercase().contains(query) {
+            let matches = if typed {
+                let candidate = if query.contains('/') { path.as_str() } else { path.rsplit('/').next().unwrap_or("") };
+                candidate.to_lowercase().starts_with(query)
+            } else {
+                path.to_lowercase().contains(query)
+            };
+            if matches {
                 entries.push(SearchHit {
                     path: path.clone(),
                     directory: directory.then_some(true),
@@ -475,6 +486,7 @@ pub async fn project_search(
     contents: bool,
     paths: Option<Vec<String>>,
     directories: Option<bool>,
+    typed: Option<bool>,
 ) -> Result<ProjectSearch, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
@@ -488,7 +500,7 @@ pub async fn project_search(
         let scoped = paths.is_some();
         let include_directories = directories.unwrap_or(false) && !contents;
         if include_directories && !scoped {
-            return mention_search(&root, &query);
+            return mention_search(&root, &query, typed == Some(true));
         }
         // ponytail: bound local search by file count and reuse the text preview limit.
         let (mut paths, mut limited) = match paths {

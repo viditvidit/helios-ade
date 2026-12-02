@@ -129,22 +129,42 @@ export function useMentionMatches({ directory, computerId, projectId, term, brow
     return () => { cancelled = true; window.clearTimeout(timer) }
   }, [browsing, key, location])
 
-  async function resolveExact(path: string, kind?: string): Promise<MentionMatch | undefined> {
+  async function resolveTypedPath(path: string, kind?: string): Promise<MentionMatch | undefined> {
     if (path.split("/").some(part => !part || part === "." || part === ".." || part === ".git") || /[\0\r\n]/.test(path)) return
-    const candidates = await Promise.all(roots.map(async root => {
-      if (project?.offline(root)) return
+    const targets = roots.filter(root => !project?.offline(root)).flatMap(root => {
       const target = project?.roots.length ? project.accessFor(root) : access
-      const listing = await target?.invoke<Listing>("project_files", { directory: root.directory, path, exact: true }).catch(() => undefined)
+      return target ? [{ target, root, matchRoot: project?.roots.length ? root : undefined }] : []
+    })
+    const accepts = (directory: boolean) => kind === "file" ? !directory : kind === "folder" ? directory : true
+    const candidates = await Promise.all(targets.map(async ({ target, root, matchRoot }) => {
+      const listing = await target.invoke<Listing>("project_files", { directory: root.directory, path, exact: true }).catch(() => undefined)
       const match = listing?.exact_match
-      if (!match || kind === "file" && match.directory || kind === "folder" && !match.directory) return
-      return { path, directory: match.directory, root: project?.roots.length ? root : undefined }
+      if (match && accepts(match.directory)) return { path, directory: match.directory, root: matchRoot }
     }))
-    const matches = candidates.filter(entry => entry !== undefined)
-    return matches.find(entry => entry.root?.computerId === computerId && entry.root.directory === directory)
-      ?? (matches.length === 1 ? matches[0] : undefined)
+    const exact = candidates.filter(entry => entry !== undefined)
+    if (exact.length) return exact.find(entry => entry.root?.computerId === computerId && entry.root.directory === directory)
+      ?? (exact.length === 1 ? exact[0] : undefined)
+
+    const query = path.toLowerCase()
+    if (query.length < 3) return
+    const results = await Promise.all(targets.map(async ({ target, root, matchRoot }) => {
+      const matches = await target.invoke<{ entries: { path: string; directory?: boolean }[]; limited: boolean }>(
+        "project_search", { directory: root.directory, query, contents: false, directories: true, typed: true },
+      ).catch(() => undefined)
+      if (!matches || matches.limited) return
+      return matches.entries.filter(entry => accepts(entry.directory === true)).flatMap(entry => {
+        const name = (query.includes("/") ? entry.path : entry.path.split("/").at(-1)!).toLowerCase()
+        if (!name.startsWith(query)) return []
+        const rank = name === query ? 0 : !entry.directory && name.replace(/\.[^.\/]+$/, "") === query ? 1 : 2
+        return [{ path: entry.path, directory: entry.directory === true, root: matchRoot, rank }]
+      })
+    }))
+    if (results.some(entries => !entries)) return
+    const ranked = results.flatMap(entries => entries ?? []).sort((a, b) => a.rank - b.rank)
+    if (ranked[0] && ranked[0].rank !== ranked[1]?.rank) return ranked[0]
   }
 
-  if (!browsing) return { project, matches: [], resolveExact }
+  if (!browsing) return { project, matches: [], resolveTypedPath }
   const search = result?.key === key ? result : undefined
   const priorities = changes?.key === scopeKey ? changes : undefined
   const needle = term.toLowerCase()
@@ -164,5 +184,5 @@ export function useMentionMatches({ directory, computerId, projectId, term, brow
     if (within ? (!within.root || sameFileRoot(entry.root, within.root)) && parentFolder(entry.path) === within.path
       : entry.path.toLowerCase().includes(needle)) matches.set(matchKey(entry), entry)
   }
-  return { project, matches: [...matches.values()], result: search, resolveExact }
+  return { project, matches: [...matches.values()], result: search, resolveTypedPath }
 }
