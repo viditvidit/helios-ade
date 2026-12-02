@@ -105,6 +105,10 @@ body {
   user-select: text;
 }
 
+::highlight(helios-composer-spelling) {
+  text-decoration: underline wavy var(--destructive);
+}
+
 [data-chat-width="wide"] {
   --thread-width: 590px;
   --thread-fill: 70%;
