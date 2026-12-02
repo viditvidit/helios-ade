@@ -8,6 +8,7 @@ import { OpenPlan, OpenedPlans } from "./planContext"
 import { MessageText } from "../Transcript/MessageText"
 import { SelectableText } from "../Selection/SelectionToChat"
 import { proposedPlanTag } from "@/shared/runtime"
+import { GenerativeUiReply } from "../GenerativeUi/send"
 
 export const planTitle = (markdown: string) => markdown.match(/^#\s+(.+)$/m)?.[1] || "Plan"
 export const proposedPlans = (text: string) => [...text.matchAll(proposedPlanTag)].map(match => match[1].trim())
@@ -80,5 +81,5 @@ export function PlanDecision({ disabled, implement, revise, cancel }: {
 }
 
 export function PlanPane({ markdown }: { markdown: string }) {
-  return <SelectableText className="p-5"><MessageText text={markdown} /></SelectableText>
+  return <SelectableText className="p-5"><GenerativeUiReply.Provider value><MessageText text={markdown} /></GenerativeUiReply.Provider></SelectableText>
 }

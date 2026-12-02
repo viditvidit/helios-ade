@@ -7,6 +7,8 @@ use tauri::{
 
 const CLOSE: &str = "helios-close";
 const CLOSE_WINDOW: &str = "helios-close-window";
+const COPY: &str = "helios-copy";
+const PASTE: &str = "helios-paste";
 const NEW_TAB: &str = "helios-new-tab";
 const WORKSPACE: &str = "helios-workspace-shortcuts";
 const SHORTCUTS: &[(&str, &str)] = &[
@@ -27,27 +29,35 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let close = MenuItem::with_id(app, CLOSE, "Close", true, Some("Cmd+W"))?;
     let close_window = MenuItem::with_id(app, CLOSE_WINDOW, "Close Window", true, None::<&str>)?;
     let new_tab = MenuItem::with_id(app, NEW_TAB, "New Tab", true, Some("Cmd+T"))?;
+    let copy = MenuItem::with_id(app, COPY, "Copy", true, Some("Cmd+C"))?;
+    let paste = MenuItem::with_id(app, PASTE, "Paste", true, Some("Cmd+V"))?;
     // Tauri installs an AppKit Close action with the same shortcut in both menus.
     for item in menu.items()? {
         let Some(submenu) = item.as_submenu() else {
             continue;
         };
-        let replacement = match submenu.text()?.as_str() {
+        let title = submenu.text()?;
+        match title.as_str() {
             "File" => {
                 submenu.insert(&new_tab, 0)?;
-                &close
             }
-            "Window" => &close_window,
+            "Window" | "Edit" => {}
             _ => continue,
-        };
+        }
         for (index, item) in submenu.items()?.into_iter().enumerate() {
-            if let Some(predefined) = item.as_predefined_menuitem() {
-                if predefined.text()? == "Close" {
-                    submenu.remove_at(index)?;
-                    submenu.insert(replacement, index)?;
-                    break;
-                }
-            }
+            let Some(predefined) = item.as_predefined_menuitem() else {
+                continue;
+            };
+            let label = predefined.text()?;
+            let replacement = match (title.as_str(), label.trim_start_matches('&')) {
+                ("File", "Close" | "Close Window") => &close,
+                ("Window", "Close" | "Close Window") => &close_window,
+                ("Edit", "Copy") => &copy,
+                ("Edit", "Paste") => &paste,
+                _ => continue,
+            };
+            submenu.remove_at(index)?;
+            submenu.insert(replacement, index)?;
         }
     }
     let shortcuts = Submenu::with_id(app, WORKSPACE, "Workspace", true)?;
@@ -123,9 +133,61 @@ fn preview_focused(main: &tauri::Webview) -> bool {
     focused.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+extern "C" {
+    fn helios_forward_edit_action(paste: bool);
+    fn helios_write_board_clipboard(value: *const std::ffi::c_char);
+    fn helios_read_board_clipboard() -> *mut std::ffi::c_char;
+}
+
+fn edit_clipboard(app: &AppHandle, paste: bool) {
+    let Some(main) = app.get_webview("main") else {
+        return;
+    };
+    if preview_focused(&main) {
+        unsafe { helios_forward_edit_action(paste) };
+        return;
+    }
+
+    // WKWebView's native edit selectors depend on a text selection or editable field.
+    // Ask the renderer only for an active board target and leave all text editing to AppKit.
+    let action = if paste { "target" } else { "copy" };
+    let result = if paste { "board" } else { "text" };
+    let script = format!(
+        "(() => {{ const detail = {{ action: '{action}' }}; window.dispatchEvent(new CustomEvent('helios-board-clipboard', {{ detail }})); return detail.{result} ?? null; }})()"
+    );
+    let renderer = main.clone();
+    let _ = main.eval_with_callback(script, move |result| {
+        let Ok(value) = serde_json::from_str::<String>(&result) else {
+            unsafe { helios_forward_edit_action(paste) };
+            return;
+        };
+        if !paste {
+            if let Ok(text) = std::ffi::CString::new(value) {
+                unsafe { helios_write_board_clipboard(text.as_ptr()) };
+            }
+            return;
+        }
+        let clipboard = unsafe { helios_read_board_clipboard() };
+        if clipboard.is_null() {
+            unsafe { helios_forward_edit_action(true) };
+            return;
+        }
+        let payload = unsafe { std::ffi::CStr::from_ptr(clipboard) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { libc::free(clipboard.cast()) };
+        let board = serde_json::json!(value);
+        let _ = renderer.eval(format!(
+            "window.dispatchEvent(new CustomEvent('helios-board-clipboard', {{ detail: {{ ...{payload}, action: 'paste', board: {board} }} }}))"
+        ));
+    });
+}
+
 pub fn on_event(app: &AppHandle, event: MenuEvent) {
     match event.id().as_ref() {
         CLOSE_WINDOW => close_window(app),
+        COPY => edit_clipboard(app, false),
+        PASTE => edit_clipboard(app, true),
         NEW_TAB => {
             if let Some(main) = app.get_webview("main") {
                 let renderer = main.clone();

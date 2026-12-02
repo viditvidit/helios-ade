@@ -528,13 +528,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       "before:transcript-fade",
       "has-[>[data-composer-position]>[data-floating-agent-requests]]:flex has-[>[data-composer-position]>[data-floating-agent-requests]]:max-h-full has-[>[data-composer-position]>[data-floating-agent-requests]]:flex-col",
     ].join(" ")}>
-    <div className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 data-at-latest:pointer-events-none data-at-latest:opacity-0 data-at-latest:has-focus-visible:pointer-events-auto data-at-latest:has-focus-visible:opacity-100" data-at-latest={atLatest || undefined}>
+    <div className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 data-hidden:pointer-events-none data-hidden:opacity-0 data-hidden:has-focus-visible:pointer-events-auto data-hidden:has-focus-visible:opacity-100" data-hidden={atLatest && !running || undefined}>
       <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
         aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
-        {running && !atLatest && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark className={unread || latestDiff ? "-ml-2" : undefined} cubesOnly size={30} decorative loading monochrome={sideChat} />)}
+        {running && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark className={unread || latestDiff ? "-ml-2" : undefined} cubesOnly size={30} decorative loading monochrome={sideChat} />)}
         {unread && <span>New message</span>}
         {running && latestDiff && lastTurn && <TurnChangeCounts turn={lastTurn} />}
-        {!(running && !atLatest) && <Icon icon={ArrowDown02Icon} />}
+        {!running && <Icon icon={ArrowDown02Icon} />}
       </Button>
     </div>
     {compact ? null : composer}
