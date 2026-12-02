@@ -8,6 +8,10 @@ Desktop → Hub → Codex app-server
               → device-owned hub over SSH
 ```
 
+## GitHub watch
+
+A chat can **watch** an open pull request that its GitHub login opened (the Watch toggle in the workbench GitHub tab). The coordinating hub reads a compact pulse through the checkout computer’s GitHub CLI login every 30 seconds: head-commit check runs, `mergeable_state`, and review, inline, and issue comments from other users. Reads send `If-None-Match`, so an unchanged PR costs no rate limit. Nothing runs while the agent is working or has queued follow-ups. When the chat is idle and CI has finished failing, the branch has a conflict, or there is feedback that was not there when the watch started, the hub queues one follow-up with a stable ID on the chat’s latest participant turn, so it runs on the saved account, computer, and checkout like any queued message. Each CI failure or conflict is delivered once per head commit, and each comment once. Quoted GitHub text is data. The agent is told to fix, check, commit, and push without force-pushing or merging. A watch ends when the PR is closed or merged, pauses after eight wake-ups or an unreachable GitHub, and is removed with its chat. Devices must run a release that knows the `pulse` read; an older device reports the error on the toggle.
+
 ## Run the hub
 
 Use Node.js 24 or newer for a standalone hub. Codex CLI **0.160.0** and later are eligible for managed turns. The installed app-server determines which optional features are available. The hub searches the shell path, common Node installation paths, and macOS Codex and ChatGPT app bundles. Set `HELIOS_CODEX_BIN` to choose a specific executable.
@@ -196,7 +200,8 @@ Explicit preview sharing is configured separately. The coordinator owns session-
 | [`runtime.ts`](runtime.ts), [`delegations.ts`](delegations.ts) | Managed runs, native bindings, and delegated chats. |
 | [`imports.ts`](imports.ts), [`remoteImports.ts`](remoteImports.ts) | Source chat discovery and access. |
 | [`hosts.ts`](hosts.ts), [`devices.ts`](devices.ts) | SSH connections, device packaging, and device access. |
-| [`github.ts`](github.ts), [`githubTransport.ts`](githubTransport.ts) | Read-only GitHub items through the checkout computer’s GitHub CLI login. |
+| [`github.ts`](github.ts), [`githubTransport.ts`](githubTransport.ts) | GitHub items and PR pulses through the checkout computer’s GitHub CLI login, with conditional (`ETag`) reads. |
+| [`prWatch.ts`](prWatch.ts) | PR watches: polls a watched PR and queues a follow-up on the chat when it needs attention. |
 | [`appConnections.ts`](appConnections.ts), [`composio.ts`](composio.ts), [`appActions.ts`](appActions.ts) | App accounts, project enablement, catalog, and app action receipts through Composio. |
 | [`pluginSkills.ts`](pluginSkills.ts) | Skill marketplaces, project skill enablement, and skill reads. |
 

@@ -1,4 +1,4 @@
-import { gitHubReactions, gitHubRefValid, gitHubRepository, type GitHubActivity, type GitHubCommitView, type GitHubFile, type GitHubItemView, type GitHubLabel, type GitHubPage, type GitHubReactionGroup, type GitHubRead, type GitHubRef, type GitHubThread, type GitHubView, type GitHubWrite } from "../src/shared/github.ts"
+import { gitHubReactions, gitHubRefValid, gitHubRepository, type GitHubActivity, type GitHubPulse, type GitHubCommitView, type GitHubFile, type GitHubItemView, type GitHubLabel, type GitHubPage, type GitHubReactionGroup, type GitHubRead, type GitHubRef, type GitHubThread, type GitHubView, type GitHubWrite } from "../src/shared/github.ts"
 import { GitHubError, githubConnection, githubRemotes, type GitHubConnection } from "./githubTransport.ts"
 
 type User = { login?: string }
@@ -160,6 +160,35 @@ async function readItem(connection: GitHubConnection, repo: string, number: numb
   }
 }
 
+type RemotePull = RemoteItem & { mergeable_state?: string; head?: { ref: string; sha: string } }
+
+/** The state a PR watch acts on. Reads are conditional, so an unchanged pull request is cheap to check. */
+async function readPulse(connection: GitHubConnection, repo: string, number: number): Promise<GitHubPulse> {
+  const pullPath = `/repos/${repo}/pulls/${number}`
+  const pull = await connection.get<RemotePull>(pullPath)
+  const sha = pull.head?.sha ?? ""
+  const [viewer, checks, inline, reviews, comments] = await Promise.all([
+    connection.get<User>("/user"),
+    connection.get<{ check_runs: { name: string; status: string; conclusion: string | null }[] }>(`/repos/${repo}/commits/${sha}/check-runs?per_page=100`),
+    recent<RemoteComment>(connection, `${pullPath}/comments`),
+    recent<RemoteComment>(connection, `${pullPath}/reviews`),
+    recent<RemoteComment>(connection, `/repos/${repo}/issues/${number}/comments`),
+  ])
+  const me = viewer.login?.toLowerCase()
+  const others = (kind: string, rows: RemoteComment[]) => rows.filter(row => row.user?.login?.toLowerCase() !== me && row.state !== "PENDING" &&
+    (row.body?.trim() || row.state === "CHANGES_REQUESTED")).map(row => ({
+    id: `${kind}-${row.id}`, author: row.user?.login ?? "GitHub", body: row.body ?? "", url: row.html_url,
+    ...(row.path && { path: row.path }), ...((row.line ?? row.original_line) != null && { line: (row.line ?? row.original_line)! }),
+  }))
+  return {
+    state: pull.merged_at ? "merged" : pull.state === "closed" ? "closed" : "open", sha,
+    own: pull.user?.login?.toLowerCase() === me, conflict: pull.mergeable_state === "dirty",
+    pending: checks.check_runs.filter(run => run.status !== "completed").length,
+    failing: [...new Set(checks.check_runs.filter(run => run.conclusion === "failure" || run.conclusion === "timed_out" || run.conclusion === "startup_failure").map(run => run.name))].sort(),
+    feedback: [...others("inline", inline), ...others("review", reviews), ...others("comment", comments)],
+  }
+}
+
 const validBody = (body: unknown): body is string => typeof body === "string" && body.trim().length > 0 && body.length <= 65_536
 const validNode = (id: unknown): id is string => typeof id === "string" && /^[\w-]{1,120}$/.test(id)
 const validNumber = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0
@@ -208,13 +237,17 @@ export async function requestGitHub(directory: string, { read, write, refresh }:
   return write ? writeGitHub(write) : readGitHub(directory, read!, refresh === true)
 }
 
-async function readGitHub(directory: string, read: GitHubRead, refresh = false): Promise<GitHubView | GitHubPage<GitHubFile>> {
+async function readGitHub(directory: string, read: GitHubRead, refresh = false): Promise<GitHubView | GitHubPage<GitHubFile> | GitHubPulse> {
   if (read?.kind === "files") {
     if (typeof read.repo !== "string" || !gitHubRepository.test(read.repo) || !Number.isSafeInteger(read.number) || read.number < 1 ||
       !Number.isSafeInteger(read.page) || read.page < 1 || read.page > 30) throw new GitHubError("Choose a valid pull request.")
     const connection = await githubConnection(refresh)
     const result = await connection.request<RemoteFile[]>(`/repos/${read.repo}/pulls/${read.number}/files?per_page=100&page=${read.page}`)
     return { rows: result.data.map(file), more: result.more }
+  }
+  if (read?.kind === "pulse") {
+    if (typeof read.repo !== "string" || !gitHubRepository.test(read.repo) || !Number.isSafeInteger(read.number) || read.number < 1) throw new GitHubError("Choose a valid pull request.")
+    return readPulse(await githubConnection(refresh), read.repo, read.number)
   }
   if (read?.kind !== "item" || !gitHubRefValid(read.ref)) throw new GitHubError("Choose a valid GitHub reference.")
   const ref: GitHubRef = read.ref
