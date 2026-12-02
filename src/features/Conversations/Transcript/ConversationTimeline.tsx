@@ -17,6 +17,7 @@ import { GenerativeUiReply, withoutGenerativeUi } from "../GenerativeUi/send"
 import { SourcePrompt } from "./SourcePrompt"
 import { ChatImage } from "../Attachments/ChatImage"
 import { ChatAttachments } from "../Attachments/ChatAttachments"
+import { ImageGallery } from "../Attachments/ImageGallery"
 import { TurnFiles } from "./TurnFiles"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ElapsedTime } from "./ElapsedTime"
@@ -121,6 +122,12 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   const [revision, setRevision] = useState<string>()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
+  const [selectedImage, setSelectedImage] = useState<number>()
+  const attachedImages = (turn.attachments ?? []).filter(file => file.mimeType !== "text/plain")
+  const gallery = [
+    ...attachedImages.map(file => ({ source: file.hash, alt: file.name, attachment: file.mimeType, readAttachment })),
+    ...images.map(image => ({ ...image, directory: files?.directory, clipboard: sourceChat })),
+  ]
 
   async function submit(prompt: string) {
     if (!resend || saving) return
@@ -139,12 +146,16 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   const editing = (resend || saving) && revision !== undefined
   return <Message align="end" className="group/prompt">
     <MessageContent className="gap-1">
-      {turn.attachments && <ChatAttachments files={turn.attachments} read={readAttachment} />}
+      {turn.attachments && <ChatAttachments files={turn.attachments} read={readAttachment} onImageOpen={index => {
+        const file = turn.attachments?.[index]
+        if (file) setSelectedImage(attachedImages.indexOf(file))
+      }} />}
       {images.length > 0 && <ul aria-label="Image attachments" className="flex flex-wrap justify-end gap-2">
         {images.map(({ source, alt }, index) => <li key={index} className="grid h-18 w-24 max-w-full place-items-center overflow-hidden rounded-lg border border-border/30 bg-card">
-          <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail expandable />
+          <ChatImage directory={files?.directory} source={source} alt={alt} clipboard={sourceChat} thumbnail onOpen={() => setSelectedImage(attachedImages.length + index)} />
         </li>)}
       </ul>}
+      <ImageGallery images={gallery} selected={selectedImage} select={setSelectedImage} />
       {!editing && body.trim() && <Bubble align="end" variant="secondary" className={promptBubbleWidth}><BubbleContent className="select-text">
         {sourceChat || body.startsWith("PLEASE IMPLEMENT THIS PLAN:") ? <SourcePrompt text={body} previousParts={previousParts} skillNames={skillNames} /> : <MessageText text={body} inBubble skillNames={skillNames} />}
       </BubbleContent></Bubble>}

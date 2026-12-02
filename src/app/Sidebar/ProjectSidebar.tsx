@@ -66,6 +66,7 @@ type SidebarProps = {
   queue: readonly import("@/shared/runtime").QueuedRun[]
   chatTerminals: Record<string, TerminalTabs>
   lastChatRun?: WorkspaceRunner["lastChatRun"]
+  workspaceFor?: WorkspaceRunner["workspaceFor"]
   projects: Project[]
   project?: Project
   drafting: boolean
@@ -88,7 +89,7 @@ type SidebarProps = {
   pluginsOpen?: boolean
 }
 
-export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
+export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences, update } = usePreferences()
@@ -96,6 +97,26 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
   const id = useId()
   const [previewChat, setPreviewChat] = useState<string | null>(null)
   const [showOlder, setShowOlder] = useState(false)
+  // While Command (Control elsewhere) is held, the first nine listed chats show the digit that opens them.
+  const mac = navigator.platform.startsWith("Mac")
+  const [chatNumbers, setChatNumbers] = useState<Record<string, number>>()
+  useEffect(() => {
+    const held = (event: KeyboardEvent) => mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+    const sync = (event: KeyboardEvent) => {
+      if (!held(event) || event.altKey || event.shiftKey) return setChatNumbers(undefined)
+      const ids = [...document.querySelectorAll<HTMLElement>('[data-slot="sidebar-chat-row"]')].slice(0, 9).map(row => row.dataset.chatRowId ?? "")
+      setChatNumbers(Object.fromEntries(ids.map((id, index) => [id, index + 1]).reverse()))
+    }
+    const clear = () => setChatNumbers(undefined)
+    window.addEventListener("keydown", sync)
+    window.addEventListener("keyup", sync)
+    window.addEventListener("blur", clear)
+    return () => {
+      window.removeEventListener("keydown", sync)
+      window.removeEventListener("keyup", sync)
+      window.removeEventListener("blur", clear)
+    }
+  }, [mac])
   const current = project?.sessions.find(session => session.id === project.active)
   const currentHost = project && current && remoteHost(project, current)
   const expanded = new Set(expandedProjects)
@@ -119,7 +140,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
     const grouped = item.sessions.filter(session =>
       (pins.has(session.id) || isTemporary(session)) && !archived.has(session.id) && !sideChatParent(item, session))
     for (const session of recentSessions(grouped)) {
-      const rows = pins.has(session.id) ? pinnedRows : temporaryRows
+      const rows = isTemporary(session) ? temporaryRows : pinnedRows
       rows.push({ item, session })
     }
   }
@@ -161,7 +182,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
       : waitingSideChatParents.has(session.id) ? "Side chat waiting for a response" : undefined
     const status = sessionStatus(session, chatRunning)
     const togglePin = () => update({ pinnedChats: pinned ? pinnedChats.filter(id => id !== session.id) : [...pinnedChats, session.id] })
-    return <ChatHoverDetails key={session.id} project={item} session={entry?.source ?? session} activity={entry?.status} lastChatRun={lastChatRun} chatTerminals={chatTerminals}
+    return <ChatHoverDetails key={session.id} project={item} session={entry?.source ?? session} terminalChat={session} activity={entry?.status} lastChatRun={lastChatRun} workspaceFor={workspaceFor} chatTerminals={chatTerminals}
       openPullRequest={openPullRequest && ((url, root) => openPullRequest(entry?.source.id ?? session.id, item, url, root))}
       open={previewChat === session.id} onOpenChange={open => {
         setPreviewChat(current => open ? session.id : current === session.id ? null : current)
@@ -171,7 +192,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
         "data-current:bg-sidebar-accent data-current:text-sidebar-accent-foreground",
         "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]),[data-previewing])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
         "hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
-      )} data-slot="sidebar-chat-row" data-current={isCurrent || undefined} data-previewing={previewChat === session.id || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
+      )} data-slot="sidebar-chat-row" data-chat-row-id={session.id} data-current={isCurrent || undefined} data-previewing={previewChat === session.id || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
       <ThreadMenu archived={archived.has(session.id)} closeable={!temporary && item.tabs.includes(session.id)}
         pin={temporary ? undefined : { pinned, toggle: togglePin }}
         onAction={(action, trigger) => onChatAction(session.id, action, trigger, item)}>
@@ -181,7 +202,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
           entry && "group-data-show-project/chat:min-h-[49px]",
           pinBesideStatus && "col-span-full grid grid-cols-subgrid gap-0",
           !entry && pinOverTime && "[@media(hover:hover)]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7",
-        )} type="button" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts="Shift+F10"
+        )} type="button" data-slot="sidebar-chat-select" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts="Shift+F10"
           onClick={() => selectSession(entry?.source.id ?? session.id, item)}>
           {entry ? <span className={pinBesideStatus ? "contents" : "flex min-w-0 flex-1 items-center gap-1.5"}>
             <ActivityRowText title={session.title} project={projectName(item)} message={entry.action}
@@ -209,6 +230,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
           </>}
         </Button>
       </ThreadMenu>
+      {chatNumbers?.[session.id] && <Kbd className="absolute end-2 top-1/2 -translate-y-1/2 bg-sidebar-accent text-foreground">{mac ? "⌘" : "Ctrl"}{chatNumbers[session.id]}</Kbd>}
       {!temporary && <IconButton className={cn(
         "shrink-0 text-muted-foreground hover:bg-transparent group-data-pinned/chat:[&>svg]:fill-current",
         "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0",

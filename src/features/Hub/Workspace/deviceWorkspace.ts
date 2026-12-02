@@ -60,6 +60,7 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
         if (poll && poll.owner === args.owner && ['detach', 'close'].includes(action.kind)) { poll.stop(); polls.delete(sessionId) }
         return client.api<T>('/devices/terminal/control', { ...args, sessionId, id: crypto.randomUUID() })
       }
+      if (command === 'terminal_status') return client.api<T>('/devices/terminal/status', { sessionId, owner: args.owner })
       return client.api<T>('/devices/workspace', { ...args, ...scope, command, ...(command === 'project_git_action' ? { id: crypto.randomUUID() } : {}) })
     },
   }

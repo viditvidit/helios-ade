@@ -61,8 +61,8 @@ const picker = { name: "Picker", description: "Segmented choice bound to a $vari
 const gitHubItem = { name: "GitHubItem", description: "A pull request, issue, or commit on GitHub. Clicking opens it in the workbench. Use for items you worked on or are discussing.",
   props: z.object({ ref: z.string().describe("owner/repo#123 or a github.com URL"), title: z.string().optional(), detail: z.string().optional().describe("Status or why it matters") }) }
 
-const diffSummary = { name: "DiffSummary", description: "Changed files with line counts. Clicking a file opens it in the workbench. List only files you changed or reviewed.",
-  props: z.object({ files: z.array(z.object({ path: z.string(), additions: z.number().optional(), deletions: z.number().optional(), note: z.string().optional() })), title: z.string().optional() }) }
+const diffSummary = { name: "DiffSummary", description: "Changed files with line counts. Clicking a file opens it in the workbench. List only files you changed or reviewed. For files of a pull request or commit that are not in the checkout, pass its ref so a click opens that item's files on GitHub.",
+  props: z.object({ files: z.array(z.object({ path: z.string(), additions: z.number().optional(), deletions: z.number().optional(), note: z.string().optional() })), title: z.string().optional(), ref: z.string().optional().describe("owner/repo#123 or a github.com URL of the PR or commit these files come from") }) }
 
 // A child slot lists the props schemas it accepts; OpenUI resolves each to its component by name.
 const leaves = [text.props, callout.props, stats.props, table.props, barChart.props, lineChart.props, breakdown.props, steps.props, tags.props,

@@ -146,8 +146,7 @@ function Output({ output, label, path, navigate, scroller }: {
         {output.traceback && <pre className={`${outputTextClass} text-foreground`}>{output.traceback}</pre>}
       </div>
     case "image":
-      // Plots are often transparent with dark ink, so dark mode gives them a light plate.
-      return <img src={output.src} alt={label} className="h-auto max-w-full self-start rounded-lg dark:bg-white" />
+      return <PlotImage src={output.src} label={label} />
     case "markdown":
       return <CellMarkdown text={output.text} path={path} navigate={navigate} scroller={scroller} />
     case "html":
@@ -155,6 +154,17 @@ function Output({ output, label, path, navigate, scroller }: {
     case "unavailable":
       return <p className="px-1 text-[12px] text-muted-foreground">{output.reason}</p>
   }
+}
+
+/** Dark mode inverts plots so white figures and black ink match the theme; hue rotation keeps series colors close. Click shows the original. */
+function PlotImage({ src, label }: { src: string; label: string }) {
+  const { dark } = usePreferences()
+  const [original, setOriginal] = useState(false)
+  if (!dark) return <img src={src} alt={label} className="h-auto max-w-full self-start rounded-lg" />
+  return <button type="button" className="self-start rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    aria-label={`${label}, original colors`} aria-pressed={original} title={original ? "Match theme colors" : "Show original colors"} onClick={() => setOriginal(!original)}>
+    <img src={src} alt="" className={`block h-auto max-w-full rounded-lg ${original ? "bg-white" : "invert hue-rotate-180"}`} />
+  </button>
 }
 
 // A script-free document: no requests leave the frame, and only embedded images and inline styles load.

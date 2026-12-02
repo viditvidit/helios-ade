@@ -372,6 +372,16 @@ pub enum TerminalAction {
 }
 
 #[tauri::command]
+pub async fn terminal_status(session_id: String, owner: u64) -> Result<bool, String> {
+    session_key(&session_id)?;
+    #[cfg(unix)]
+    return tauri::async_runtime::spawn_blocking(move || worker::status(&session_id, owner))
+        .await.map_err(|error| error.to_string())?;
+    #[cfg(not(unix))]
+    { let _ = owner; Err("Terminal job status is unavailable on this computer".into()) }
+}
+
+#[tauri::command]
 pub async fn terminal_control(
     app: AppHandle,
     session_id: String,

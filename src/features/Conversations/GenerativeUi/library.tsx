@@ -13,6 +13,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DiffCounts, FileTypeIcon, fileName } from "@/features/Workbench"
 import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
+import { ChatGitHubLinks } from "@/shared/githubLinks"
+import { PreviewLinkRun } from "@/shared/previewLinks"
 import { GitHubLink } from "../Transcript/GitHubLink"
 import { fileTarget, MessageFiles } from "../Transcript/MessageText"
 import { accents, generativeUiRoot, generativeUiSchemas as schemas } from "./schemas"
@@ -57,11 +59,9 @@ function useWidth() {
   return [ref, width] as const
 }
 
+// A tag is a short colored label: no pill, dot or fill. It never wraps, so table columns widen instead.
 function Tag({ label, color, index = 0 }: { label: string; color?: Accent; index?: number }) {
-  return <span style={accent(color, index)} className={cn(tint, "inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium text-foreground")}>
-    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-(--gui-accent)" />
-    <span className="min-w-0 wrap-anywhere">{label}</span>
-  </span>
+  return <span style={accent(color, index)} className="inline-block max-w-full text-xs font-semibold whitespace-nowrap text-[color-mix(in_oklab,var(--gui-accent)_75%,var(--foreground))]">{label}</span>
 }
 
 // Top-level groups sit 16px apart and items within a group 8px apart.
@@ -97,12 +97,10 @@ function TabsView({ props, renderNode }: Props<typeof schemas.tabs>) {
 
 function CardView({ props, renderNode }: Props<typeof schemas.card>) {
   // 20px outer radius = 8px inner surface radius + 12px padding.
-  // A colored card tints its top edge and marks its title; the body keeps the neutral surface.
-  return <section data-gui-card style={props.color ? accent(props.color) : undefined} aria-label={props.title} className={cn("min-w-0 rounded-[20px] border border-border/30 bg-(--settings-surface) p-3 text-card-foreground",
-    props.color && "bg-[linear-gradient(to_bottom,color-mix(in_oklab,var(--gui-accent)_10%,transparent),transparent_6rem)]")}>
+  // A colored card colors its title; the surface stays flat.
+  return <section data-gui-card style={props.color ? accent(props.color) : undefined} aria-label={props.title} className={cn("min-w-0 rounded-[20px] border border-border/30 bg-(--settings-surface) p-3 text-card-foreground")}>
     <header className="mb-3 min-w-0 px-1">
-      <h3 className="flex items-center gap-2 text-sm font-semibold text-pretty">
-        {props.color && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-(--gui-accent)" />}{props.title}</h3>
+      <h3 className={cn("text-sm font-semibold text-pretty", props.color && "text-[color-mix(in_oklab,var(--gui-accent)_75%,var(--foreground))]")}>{props.title}</h3>
       {props.description && <p className="mt-0.5 text-xs text-muted-foreground text-pretty">{props.description}</p>}
     </header>
     <Children items={props.children ?? []} render={renderNode} />
@@ -404,19 +402,26 @@ function GitHubItemView({ props }: Props<typeof schemas.gitHubItem>) {
 
 function DiffSummaryView({ props }: Props<typeof schemas.diffSummary>) {
   const files = useContext(MessageFiles)
+  const openGitHub = useContext(ChatGitHubLinks)
+  const runId = useContext(PreviewLinkRun)
+  // A PR or commit's files may not exist in the checkout, so its rows open the item on GitHub instead.
+  const reference = typeof props.ref === "string" ? gitHubRef(props.ref) : undefined
   const rows = (props.files ?? []).filter(file => typeof file?.path === "string" && file.path)
   if (!rows.length) return null
   return <div className={cn(surface, "min-w-0 px-1 py-1")}>
     {props.title && <p className="px-2 py-1 text-xs font-medium text-muted-foreground">{props.title}</p>}
     <ul className="flex min-w-0 flex-col">
       {rows.map((file, index) => {
-        const target = files && fileTarget(file.path, files.directory)
+        const target = !reference && files && fileTarget(file.path, files.directory)
         const content = <>
           <FileTypeIcon path={file.path} />
           <span className="min-w-0 flex-1 truncate text-left" title={file.path}>{fileName(file.path)}<span className="ms-1.5 text-xs text-muted-foreground">{file.note ?? file.path.slice(0, Math.max(0, file.path.length - fileName(file.path).length - 1))}</span></span>
           <DiffCounts additions={file.additions} deletions={file.deletions} compact />
         </>
-        return <li key={index} className="min-w-0">{target && files
+        return <li key={index} className="min-w-0">{reference && openGitHub
+          ? <button type="button" aria-label={`Open ${file.path} in the pull request`} onClick={() => openGitHub(reference, runId)}
+            className={cn(focusRing, "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted")}>{content}</button>
+          : target && files
           ? <button type="button" aria-label={`Open ${file.path}`} onClick={() => files.open(target.path, target.directory)}
             className={cn(focusRing, "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted")}>{content}</button>
           : <div className="flex min-w-0 items-center gap-2 px-2 py-1.5">{content}</div>}</li>

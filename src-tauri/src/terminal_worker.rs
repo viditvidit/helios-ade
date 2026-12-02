@@ -29,11 +29,13 @@ enum Request {
         owner: Option<u64>,
         action: TerminalAction,
     },
+    Status { owner: u64 },
 }
 #[derive(Serialize, Deserialize)]
 enum Reply {
     Event(TerminalEvent),
     Done(Result<(), String>),
+    Status(Result<bool, String>),
 }
 
 fn socket_root() -> io::Result<PathBuf> {
@@ -163,6 +165,7 @@ pub(super) fn attach(
                 return Ok(());
             }
             Reply::Event(event) => output.send(event).map_err(|e| e.to_string())?,
+            Reply::Status(_) => return Err("Unexpected terminal response.".into()),
         }
     }
     Err("Terminal worker disconnected.".into())
@@ -202,6 +205,16 @@ pub(super) fn control(id: &str, owner: Option<u64>, action: TerminalAction) -> R
     }
 }
 
+pub(super) fn status(id: &str, owner: u64) -> Result<bool, String> {
+    let stream = UnixStream::connect(socket(id).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+    send(&stream, &Request::Status { owner }).map_err(|e| e.to_string())?;
+    match decode(BufReader::new(stream).lines().next().ok_or("Terminal worker disconnected.")?)? {
+        Reply::Status(result) => result,
+        _ => Err("Unexpected terminal response.".into()),
+    }
+}
+
 pub(crate) fn serve() {
     // The desktop passes an already-bound Unix listener as stdin at spawn.
     let listener = unsafe { UnixListener::from_raw_fd(0) };
@@ -228,6 +241,25 @@ pub(crate) fn serve() {
         let Ok(request) = serde_json::from_str(&line) else {
             continue;
         };
+        if let Request::Status { owner } = request {
+            let result = (|| {
+                let terminal = &shell.as_ref().ok_or("Terminal unavailable")?.1;
+                let output = terminal.output.lock().map_err(|e| e.to_string())?;
+                if output.owner != owner || output.exit.is_some() { return Err("Terminal owner unavailable".to_string()); }
+                drop(output);
+                let pid = terminal.shell_pid.lock().map_err(|e| e.to_string())?.ok_or("Terminal unavailable")?;
+                let list = Command::new("/bin/ps").args(["-axo", "pid=,stat="]).output().map_err(|e| e.to_string())?;
+                if !list.status.success() { return Err("Could not inspect terminal jobs".to_string()); }
+                Ok(String::from_utf8_lossy(&list.stdout).lines().any(|line| {
+                    let mut columns = line.split_whitespace();
+                    let candidate = columns.next().and_then(|value| value.parse::<i32>().ok());
+                    let state = columns.next().unwrap_or("Z");
+                    candidate.is_some_and(|id| id != pid && !state.starts_with('Z') && unsafe { libc::getsid(id) } == pid)
+                }))
+            })();
+            let _ = send(&stream, &Reply::Status(result));
+            continue;
+        }
         let mut close = false;
         let result = (|| -> Result<(), String> {
             match request {
@@ -267,6 +299,7 @@ pub(crate) fn serve() {
                     }
                     Ok(())
                 }
+                Request::Status { .. } => unreachable!(),
             }
         })();
         close = (close && result.is_ok()) || shell.is_none();

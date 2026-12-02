@@ -9,8 +9,9 @@ import type { WorkspaceRunner } from "@/shared/runner"
 export const SourceImageContext = createContext<((path: string) => Promise<string>) | undefined>(undefined)
 export const isImagePath = (path: string) => /\.(?:png|jpe?g|gif|webp)$/i.test(path)
 
-export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false, expandable = false, attachment, readAttachment }: {
+export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false, expandable = false, full = false, onOpen, attachment, readAttachment }: {
   directory?: string; source: string; alt: string; clipboard?: boolean; thumbnail?: boolean; expandable?: boolean
+  full?: boolean; onOpen?: () => void
   attachment?: ChatAttachment["mimeType"]; readAttachment?: WorkspaceRunner["readAttachment"]
 }) {
   const readSourceImage = useContext(SourceImageContext)
@@ -51,7 +52,9 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
   const url = embedded ? source : current?.url
   if (url && broken !== url) {
     const image = <img src={url} alt={alt} decoding="async"
-      className={thumbnail ? "block size-full object-contain" : "block max-h-96 max-w-full rounded-md object-contain"} onError={() => setBroken(url)} />
+      className={thumbnail ? "block size-full object-contain" : full ? "mx-auto block max-h-[65dvh] max-w-full object-contain" : "block max-h-96 max-w-full rounded-md object-contain"} onError={() => setBroken(url)} />
+    if (onOpen) return <button type="button" aria-label={`Open ${alt}`} onClick={onOpen}
+      className={thumbnail ? "size-full cursor-zoom-in overflow-hidden rounded-md" : "block max-w-full cursor-zoom-in rounded-md"}>{image}</button>
     return expandable ? <Dialog>
       <DialogTrigger asChild><button type="button" aria-label={`Open ${alt}`}
         className={thumbnail ? "size-full cursor-zoom-in overflow-hidden rounded-md" : "block max-w-full cursor-zoom-in rounded-md"}>{image}</button></DialogTrigger>
