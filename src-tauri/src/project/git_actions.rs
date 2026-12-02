@@ -242,7 +242,8 @@ fn stage_file(
     Ok(())
 }
 
-fn push_branch(root: &Path) -> Result<(), String> {
+/// Pushes the current branch and returns the remote branch name it was pushed to.
+fn push_branch(root: &Path) -> Result<String, String> {
     let branch = git_text(root, &["symbolic-ref", "--quiet", "HEAD"])
         .map_err(|_| "Switch to a branch before pushing.".to_owned())?;
     let branch = branch.trim_end();
@@ -291,7 +292,7 @@ fn push_branch(root: &Path) -> Result<(), String> {
             &refspec,
         ],
     )?;
-    Ok(())
+    Ok(destination.strip_prefix("refs/heads/").unwrap_or(destination).to_owned())
 }
 
 /// Names the PR from its commits: one commit gives its subject and message; several give the branch name and a commit list. None without a default branch to compare with.
@@ -327,9 +328,9 @@ fn create_pr(root: &Path, draft: bool) -> Result<String, String> {
     if protected_branch_names(&branch_refs(root)?).contains(branch) {
         return Err(format!("{branch} is a default branch. Create a feature branch first."));
     }
-    push_branch(root).map_err(|err| format!("Pull request not created. {err}"))?;
+    let head = push_branch(root).map_err(|err| format!("Pull request not created. {err}"))?;
     let mut command = gh_command(root);
-    command.args(["pr", "create", "--head", branch]);
+    command.args(["pr", "create", "--head", &head]);
     match pr_text(root, branch) {
         Some((title, body)) => command.args(["--title", &title, "--body", &body]),
         None => command.arg("--fill"),
@@ -438,7 +439,9 @@ pub async fn project_git_action(directory: String, action: GitAction) -> Result<
                     ],
                 )?;
             }
-            GitAction::Push => push_branch(&root)?,
+            GitAction::Push => {
+                push_branch(&root)?;
+            }
             GitAction::CreatePr { draft } => return create_pr(&root, draft).map(Some),
         }
         Ok(None)
