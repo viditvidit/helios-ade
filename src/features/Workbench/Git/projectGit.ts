@@ -16,6 +16,7 @@ type GitAction =
   | { kind: "deleteBranch"; name: string }
   | { kind: "commitChanges"; message: string; expectedBranch: string; newBranch?: string; push: boolean }
   | { kind: "commit"; message: string }
+  | { kind: "createPr"; draft: boolean }
   | { kind: "fetch" | "pull" | "push" }
 export type Checkout = { root: FileRoot; access: WorkspaceAccess }
 type IndexMove = { action: IndexAction; refreshAt?: number }
@@ -42,6 +43,8 @@ export class WorkingTree {
   data?: GitChanges
   error?: string
   actionError?: string
+  /** What the last successful action returned, such as the link of a pull request it created. */
+  actionResult?: string
   revision = 0
   filesRevision = 0
   exclusiveBusy = false
@@ -82,7 +85,8 @@ export class WorkingTree {
   }
   private async write(action: GitAction | IndexAction) {
     try {
-      await this.access.invoke("project_git_action", { directory: this.root.directory, action })
+      const result = await this.access.invoke<string | null>("project_git_action", { directory: this.root.directory, action })
+      this.actionResult = typeof result === "string" ? result : undefined
       return true
     } catch (error) {
       this.actionError = `Git action failed. ${error instanceof Error ? error.message : String(error)}`
@@ -92,6 +96,7 @@ export class WorkingTree {
   act = async (action: GitAction) => {
     if (this.busy || !this.root.directory) return false
     this.actionError = undefined
+    this.actionResult = undefined
     this.exclusiveBusy = true
     this.updatingFiles = ["switchBranch", "createBranch", "pull"].includes(action.kind) || (action.kind === "commitChanges" && !!action.newBranch)
     this.changed()
