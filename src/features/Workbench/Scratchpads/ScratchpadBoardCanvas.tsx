@@ -579,7 +579,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
   }, [commit])
 
   /** Drag end: move dragged elements in or out of frames, then record the move. */
-  const handleDragStop = useCallback((_event: unknown, _node: BoardNode, dragged: BoardNode[]) => {
+  const handleDragStop = useCallback((_event: unknown, _node: BoardNode | undefined, dragged: BoardNode[]) => {
     const positions = new Map(dragged.map(node => [node.id, node.position]))
     const before = new Map(committed.current.nodes.map(node => [node.id, node]))
     const moved = new Set(dragged.filter(node => {
@@ -943,6 +943,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           onEdgesChange={handleEdgesChange}
           onConnect={handleConnect}
           onNodeDragStop={handleDragStop}
+          onSelectionDragStop={(event, selected) => handleDragStop(event, selected[0], selected)}
           onNodeDoubleClick={(_event, node) => { if (tool === "select" && node.type !== "image" && node.type !== "stroke") startEditing(node.id) }}
           onEdgeDoubleClick={(_event, edge) => flow.setEdges(current => current.map(entry => ({ ...entry, selected: entry.id === edge.id })))}
           onPaneClick={handlePaneClick}
