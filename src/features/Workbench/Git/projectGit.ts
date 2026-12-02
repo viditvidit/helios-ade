@@ -112,6 +112,12 @@ export class WorkingTree {
   }
   /** Stages every unstaged change, for a commit asked for without choosing files. */
   async stageAll() {
+    // The status list is capped, so staging from a truncated one would silently leave files out of the commit.
+    if (this.data?.truncated) {
+      this.actionError = "Too many changed files to stage at once. Stage them in Changes, then commit."
+      this.changed()
+      return false
+    }
     const paths = this.data?.entries.filter(entry => entry.worktree !== " ") ?? []
     this.exclusiveBusy = true
     this.actionError = undefined
