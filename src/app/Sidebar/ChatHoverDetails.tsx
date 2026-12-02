@@ -13,12 +13,13 @@ import { chatGitQueries } from "./chatGitQueries"
 import { participantLabel } from "@/shared/runtime"
 import type { WorkspaceRunner } from "@/shared/runner"
 
-export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals, activity, open, onOpenChange, openPullRequest, children }: {
+export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, workspaceFor, chatTerminals, activity, open, onOpenChange, openPullRequest, children }: {
   chatTerminals: Record<string, TerminalTabs>
   open: boolean; onOpenChange: (open: boolean) => void
   openPullRequest?: OpenPullRequest
   activity?: ActivityStatus
-  children: (indicator?: ReactElement) => ReactElement; project: Project; session: Session; lastChatRun?: WorkspaceRunner["lastChatRun"]
+  children: (indicator?: ReactElement) => ReactElement; project: Project; session: Session; terminalChat: Session; lastChatRun?: WorkspaceRunner["lastChatRun"]
+  workspaceFor?: WorkspaceRunner["workspaceFor"]
 }) {
   const row = useRef<HTMLAnchorElement>(null)
   const card = useRef<HTMLDivElement>(null)
@@ -44,28 +45,52 @@ export function ChatHoverDetails({ project, session, lastChatRun, chatTerminals,
   const provider = run?.provider ?? session.turns.at(-1)?.providerKind ?? source?.providerKind ?? (source ? "codex" : undefined)
   const lastTurn = session.turns.at(-1)
   const indicatorQuery = useMemo(() => chatGitQueries(project, session, lastChatRun).indicator, [project, session, lastChatRun])
-  const { queries, terminalDevices } = useMemo(() => {
+  const { queries, terminals } = useMemo(() => {
     const queries = new Map<string, GitQuery>()
-    const terminalDevices = new Map<string, string>()
-    if (!visible && !open) return { queries, terminalDevices }
-    const family = new Set([session])
-    for (const parent of family) {
-      for (const child of project.sessions) {
-        if (sideChatParent(project, child)?.id === parent.id) family.add(child)
+    const terminals: { chatId: string; shell: NonNullable<TerminalTabs["shells"]>[number] }[] = []
+    if (!visible && !open) return { queries, terminals }
+    const family = (root: Session) => {
+      const chats = new Set([root])
+      for (const parent of chats) for (const child of project.sessions) {
+        if (sideChatParent(project, child)?.id === parent.id) chats.add(child)
+      }
+      return chats
+    }
+    for (const chat of family(terminalChat)) {
+      for (const shell of chatTerminals[chat.id]?.shells ?? []) {
+        if (shell.attached && shell.owner && !shell.unavailable) terminals.push({ chatId: chat.id, shell })
       }
     }
-    for (const chat of family) {
-      for (const shell of chatTerminals[chat.id]?.shells ?? []) {
-        if (shell.attached && !shell.unavailable) terminalDevices.set(shell.root.computerId, shell.computer)
-      }
+    for (const chat of family(session)) {
       const own = chatGitQueries(project, chat, lastChatRun).queries
       for (const [key, query] of own) {
         // Only the hovered chat lists its linked pull requests.
         if (chat.id === session.id || !key.startsWith("https://")) queries.set(key, query)
       }
     }
-    return { queries, terminalDevices }
-  }, [project, session, lastChatRun, chatTerminals, visible, open])
+    return { queries, terminals }
+  }, [project, session, terminalChat, lastChatRun, chatTerminals, visible, open])
+
+  const terminalKey = JSON.stringify(terminals)
+  const terminalRequests = useMemo(() => JSON.parse(terminalKey) as typeof terminals, [terminalKey])
+  const [terminalDevices, setTerminalDevices] = useState<Map<string, string>>(new Map())
+  useEffect(() => {
+    setTerminalDevices(new Map())
+    if (!open || !workspaceFor) return
+    let current = true
+    void Promise.all(terminalRequests.map(async ({ chatId, shell }) => {
+      try {
+        const root = shell.root
+        const access = workspaceFor(chatId, undefined, undefined, { id: root.computerId, name: shell.computer,
+          directory: root.directory, projectFolder: root.directory, projectDirectory: project.directory, projectId: project.id,
+          kind: root.computerId === "local" ? "local" : "device", available: true })
+        return await access.invoke<boolean>("terminal_status", { sessionId: shell.id, pinned: true, owner: shell.owner }) ? shell : undefined
+      } catch { return undefined }
+    })).then(shells => {
+      if (current) setTerminalDevices(new Map(shells.flatMap(shell => shell ? [[shell.root.computerId, shell.computer]] : [])))
+    })
+    return () => { current = false }
+  }, [open, terminalRequests, workspaceFor, project.id, project.directory])
 
   const known = new Set(Array.from(queries.keys()).filter(key => key.startsWith("https://")))
   const gitRows = Array.from(queries, ([key, query]) => !open && activity && query.path === indicatorQuery?.path && query.directory === indicatorQuery.directory

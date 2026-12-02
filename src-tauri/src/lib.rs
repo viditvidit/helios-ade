@@ -74,6 +74,7 @@ pub fn run() {
             project::git_actions::project_git_action,
             terminal::terminal_attach,
             terminal::terminal_control,
+            terminal::terminal_status,
             terminal::terminal_discard,
         ])
         .build(tauri::generate_context!())

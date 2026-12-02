@@ -166,6 +166,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     }
   }
 
+  const lastWorkbenchInteraction = useRef(false)
   const closeFromShortcut = useEffectEvent((event: Event) => {
     const previewFocused = (event as CustomEvent<boolean>).detail
     if (event.defaultPrevented || (!previewFocused && document.activeElement?.closest('[data-slot="session-bottom-pane"]'))) return
@@ -174,14 +175,38 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     // Only focus in the main chat keeps Command+W for the window; focus anywhere else, including the page body, closes this tab.
     const focus = document.activeElement
     const inMainChat = Boolean(focus?.closest('[data-chat-workspace]')) && !focus?.closest('[data-slot="workbench"]')
-    if (!activeTab || inMainChat && !fullView && !(previewFocused && activeTab.kind === "browser")) return
+    if (!activeTab || inMainChat && !fullView && !lastWorkbenchInteraction.current && !(previewFocused && activeTab.kind === "browser")) return
     event.preventDefault()
     close(activeTab, true)
   })
 
   useEffect(() => {
+    const rememberFocus = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof Element) || target === document.body) return
+      const workbench = target.closest<HTMLElement>('[data-slot="workbench"]')
+      lastWorkbenchInteraction.current = Boolean(workbench)
+      if (event.type === "pointerdown" && workbench && document.activeElement?.closest('[data-slot="session-bottom-pane"]')) {
+        workbench.focus({ preventScroll: true })
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!navigator.platform.startsWith("Mac") || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== "w" || event.defaultPrevented) return
+      if (!(event.target instanceof Element) || !event.target.closest('[data-slot="workbench"]')) return
+      const closeEvent = new CustomEvent("helios-close-workbench", { cancelable: true, detail: false })
+      window.dispatchEvent(closeEvent)
+      if (closeEvent.defaultPrevented) event.preventDefault()
+    }
+    document.addEventListener("pointerdown", rememberFocus, true)
+    document.addEventListener("focusin", rememberFocus, true)
+    window.addEventListener("keydown", onKeyDown)
     window.addEventListener("helios-close-workbench", closeFromShortcut)
-    return () => window.removeEventListener("helios-close-workbench", closeFromShortcut)
+    return () => {
+      document.removeEventListener("pointerdown", rememberFocus, true)
+      document.removeEventListener("focusin", rememberFocus, true)
+      window.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("helios-close-workbench", closeFromShortcut)
+    }
   }, [])
 
   function saveUrl(id: string, url: string, preview?: PreviewRoute) {

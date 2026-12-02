@@ -4,7 +4,7 @@ import { realpath } from "node:fs/promises"
 import { readFileSync } from "node:fs"
 import type { Store } from "./store.ts"
 type Event = { sequence: number; type: "data" | "exit"; bytes?: number[]; replay?: boolean; code?: number | null }
-type Session = { owner: number; hostId: string; directory: string; process: ChildProcessWithoutNullStreams; events: Event[]; sequence: number; ended: boolean; commands: Set<string>; waiters: Set<() => void> }
+type Session = { owner: number; hostId: string; directory: string; process: ChildProcessWithoutNullStreams; events: Event[]; sequence: number; ended: boolean; commands: Set<string>; waiters: Set<() => void>; statuses: Map<string, (active?: boolean) => void> }
 const validSize=(size?:{cols:number;rows:number})=>size&&[size.cols,size.rows].every(n=>Number.isInteger(n)&&n>0&&n<=500)
 export class HostTerminals {
   private sessions = new Map<string,Session>()
@@ -23,12 +23,22 @@ export class HostTerminals {
     this.store.db.prepare("INSERT INTO host_terminals VALUES (?,?,?,'active') ON CONFLICT(id) DO UPDATE SET host_id=excluded.host_id,directory=excluded.directory,state='active'").run(input.sessionId,location.hostId,location.directory)
     const command=['python3','-u','-c',['terminal_processes.py', 'remote_terminal.py'].map(file => readFileSync(new URL(file, import.meta.url), 'utf8')).join('\n'),args]
     const child=spawn(command[0],command.slice(1),{stdio:'pipe'})
-    const session:Session={owner:input.owner,hostId:location.hostId,directory:location.directory,process:child,events:[],sequence:0,ended:false,commands:new Set(),waiters:new Set()};this.sessions.set(input.sessionId,session)
+    const session:Session={owner:input.owner,hostId:location.hostId,directory:location.directory,process:child,events:[],sequence:0,ended:false,commands:new Set(),waiters:new Set(),statuses:new Map()};this.sessions.set(input.sessionId,session)
     const event=(value:Omit<Event,'sequence'>)=>{session.events.push({...value,sequence:++session.sequence});while(session.events.reduce((n,e)=>n+(e.bytes?.length??0),0)>1024*1024)session.events.shift();for(const wake of [...session.waiters])wake()}
-    createInterface({input:child.stdout}).on('line',line=>{try{event(JSON.parse(line))}catch{child.kill()}})
+    createInterface({input:child.stdout}).on('line',line=>{try{const value=JSON.parse(line);if(value.type==='status'){session.statuses.get(value.id)?.(value.error ? undefined : value.active);return}event(value)}catch{child.kill()}})
     child.stderr.resume();child.stdin.on('error',()=>{})
-    const exit=()=>{if(session.ended)return;session.ended=true;event({type:'exit',code:null});if(this.sessions.get(input.sessionId)===session)this.store.db.prepare("UPDATE host_terminals SET state='ended' WHERE id=?").run(input.sessionId)}
+    const exit=()=>{if(session.ended)return;session.ended=true;for(const done of session.statuses.values())done();event({type:'exit',code:null});if(this.sessions.get(input.sessionId)===session)this.store.db.prepare("UPDATE host_terminals SET state='ended' WHERE id=?").run(input.sessionId)}
     child.on('error',exit);child.on('exit',exit);return {attached:true}
+  }
+  async status(id:string,owner:number):Promise<boolean> {
+    const s=this.sessions.get(id);if(!s||s.ended||s.owner!==owner)throw new Error("Terminal owner unavailable")
+    return new Promise((resolve,reject)=>{
+      const request=crypto.randomUUID()
+      const done=(active?:boolean)=>{clearTimeout(timer);s.statuses.delete(request);if(typeof active !== 'boolean'||s.owner!==owner)reject(new Error("Terminal job status unavailable"));else resolve(active)}
+      const timer=setTimeout(()=>done(),5000)
+      s.statuses.set(request,done)
+      s.process.stdin.write(JSON.stringify({kind:'status',id:request})+'\n')
+    })
   }
   // With `wait`, an empty read stays open until output arrives, so remote typing echoes without a polling delay.
   async read(id:string,owner:number,after:number,wait=0){

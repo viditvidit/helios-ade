@@ -969,6 +969,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     setRunning(current => new Set(current).add(id))
     const append = (session: Session): Session => ({
       ...session,
+      temporary: firstMessage && temporary ? true : session.temporary,
       worktree: worktree || undefined,
       draft: keepDraft || (requestedMode && !operation) ? session.draft : "",
       draftAttachments: attachments?.length && !replacesTurnId ? undefined : session.draftAttachments,
@@ -983,9 +984,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       return editProject({ ...state, draftProjectId: undefined, newDrafts }, ownerId, project =>
         openSession({ ...project, sessions: [append(session), ...project.sessions] }, id))
     }
-    if (firstMessage && temporary) updatePreferences({
-      expiresAt: { ...preferences.expiresAt, [id]: Date.now() + Number(preferences.temporaryHours) * 3600000 },
-    })
+    if (firstMessage && temporary) updatePreferences(current => ({
+      expiresAt: { ...current.expiresAt, [id]: Date.now() + Number(current.temporaryHours) * 3600000 },
+    }))
     if (firstMessage) setDesktop(startChat)
     else updateSession(ownerId, id, append)
 
@@ -1214,7 +1215,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           className={settingsOpen ? "absolute inset-0 invisible" : undefined} inert={settingsOpen}>
           {sidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
-              <ProjectSidebar delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
+              <ProjectSidebar delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
                 remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
                 connected={Boolean(runner)} running={workingChats}
                 onProjectAction={(project, action, trigger) => {
