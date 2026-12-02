@@ -6,7 +6,7 @@ import type { WorkspaceAccess } from "@/shared/hosts"
 import type { ProjectReference } from "@/shared/projectReference"
 
 type Entry = { path: string; directory: boolean }
-type Listing = { entries: { name: string; directory: boolean; ignored?: boolean }[] }
+type Listing = { entries: { name: string; directory: boolean; ignored?: boolean }[]; exact_match?: { directory: boolean } }
 export type MentionMatch = Entry & { root?: FileRoot; change?: string }
 type SearchResult = { key: string; location: string; matches: MentionMatch[]; pending: number; errors: number }
 const visible = (path: string) => path.split("/").every(part =>
@@ -129,7 +129,22 @@ export function useMentionMatches({ directory, computerId, projectId, term, brow
     return () => { cancelled = true; window.clearTimeout(timer) }
   }, [browsing, key, location])
 
-  if (!browsing) return { project, matches: [] }
+  async function resolveExact(path: string, kind?: string): Promise<MentionMatch | undefined> {
+    if (path.split("/").some(part => !part || part === "." || part === ".." || part === ".git") || /[\0\r\n]/.test(path)) return
+    const candidates = await Promise.all(roots.map(async root => {
+      if (project?.offline(root)) return
+      const target = project?.roots.length ? project.accessFor(root) : access
+      const listing = await target?.invoke<Listing>("project_files", { directory: root.directory, path, exact: true }).catch(() => undefined)
+      const match = listing?.exact_match
+      if (!match || kind === "file" && match.directory || kind === "folder" && !match.directory) return
+      return { path, directory: match.directory, root: project?.roots.length ? root : undefined }
+    }))
+    const matches = candidates.filter(entry => entry !== undefined)
+    return matches.find(entry => entry.root?.computerId === computerId && entry.root.directory === directory)
+      ?? (matches.length === 1 ? matches[0] : undefined)
+  }
+
+  if (!browsing) return { project, matches: [], resolveExact }
   const search = result?.key === key ? result : undefined
   const priorities = changes?.key === scopeKey ? changes : undefined
   const needle = term.toLowerCase()
@@ -149,5 +164,5 @@ export function useMentionMatches({ directory, computerId, projectId, term, brow
     if (within ? (!within.root || sameFileRoot(entry.root, within.root)) && parentFolder(entry.path) === within.path
       : entry.path.toLowerCase().includes(needle)) matches.set(matchKey(entry), entry)
   }
-  return { project, matches: [...matches.values()], result: search }
+  return { project, matches: [...matches.values()], result: search, resolveExact }
 }

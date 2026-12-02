@@ -27,7 +27,9 @@ export function PromptEditor({ skillNames, computerName, value, ...props }: Prop
   return <MarkdownEditor {...props} value={value} className={composerClass} plainInput
     tokens={tokens} tokenDeps={skillNames}
     skipToken={(mention, caret) =>
-      mention.token.startsWith("/") && !mention.token.startsWith("/$") &&
-      caret === mention.start + mention.token.length && caret === value.length}
+      caret === mention.start + mention.token.length && (
+        mention.token.startsWith("/") && !mention.token.startsWith("/$") && caret === value.length ||
+        mention.token.startsWith("@file:") || mention.token.startsWith("@folder:")
+      )}
     renderToken={(mention) => <PromptTokenLabel mention={mention} computerName={computerName} />} />
 }

@@ -109,6 +109,15 @@ async function main() {
   }
   if(input.command==='context')return {directory:root,branch:(await git(['symbolic-ref','--quiet','--short','HEAD']).catch(()=> '')).trim() || undefined,head:(await git(['rev-parse','HEAD'])).trim(),status:(await git(['status','--porcelain'])).slice(0,5000),diff:(await git(['diff','--stat'])).slice(0,3000)}
   if(input.command==='project_files') {
+    if (input.exact === true) {
+      const parts = typeof input.path === 'string' && input.path.split('/')
+      if (!parts || parts.some(part => !part || part === '.' || part === '..' || part === '.git')) throw Error('Choose a path inside the project')
+      const path = await safe(input.path)
+      if (path !== join(root, input.path)) throw Error('The path cannot be a symbolic link')
+      const info = await stat(path)
+      if (!info.isFile() && !info.isDirectory()) throw Error('Choose a file or folder')
+      return {entries: [], truncated: false, exact_match: {name: parts.at(-1), directory: info.isDirectory()}}
+    }
     const directory = await safe(input.path)
     const contents = await readdir(directory, {withFileTypes:true})
     const entries = contents.filter(entry => input.visible === true
