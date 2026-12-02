@@ -18,12 +18,13 @@ import { activeRun } from "../src/shared/runtime.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
 import { git } from "./gitWorktree.ts"
 
-type GitReply = { result: null } | { error: string; uncertain?: true }
+type GitReply = { result: string | null } | { error: string; uncertain?: true }
 
 function gitOutcome(reply: GitReply | null) {
   // Older remote receipts stored a successful Git action as null.
   if (reply && "error" in reply) throw new Error(reply.error)
-  return null
+  // A pull request action returns its URL.
+  return reply && typeof reply.result === "string" ? reply.result : null
 }
 
 const execute = promisify(execFile)
@@ -121,7 +122,7 @@ export class Hosts {
     if(!["project_file","project_files","project_search","project_changes","project_history","project_branches","project_branch_prs","project_diff","project_git_action","chat_image"].includes(input.command))throw new Error("Unsupported workspace operation")
     const request = { ...input, directory: location.directory }
     if (input.command === "project_git_action") {
-      return this.write(location, input, () => this.remoteReply<null>(this.host(location.hostId), request), checkGit)
+      return this.write(location, input, () => this.remoteReply<string | null>(this.host(location.hostId), request), checkGit)
     }
     return this.call(location.hostId, request)
   }

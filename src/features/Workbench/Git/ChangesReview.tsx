@@ -106,7 +106,7 @@ export function ChangesReview({ session, review, runner, trees, openFile, active
         {find.control}
         <IconButton size="icon-xs" label="Wrap lines" title="Wrap lines" aria-pressed={wrap} className="aria-pressed:bg-accent" onClick={() => setWrap(!wrap)}><Icon icon={TextWrapIcon} /></IconButton>
         <IconButton size="icon-xs" disabled={find.active} label={expanded ? "Collapse all diffs" : "Expand all diffs"} title={expanded ? "Collapse all diffs" : "Expand all diffs"} onClick={() => setBulk({ source, review, expanded: !expanded })}><Icon icon={expanded ? ArrowShrink01Icon : ArrowExpand01Icon} /></IconButton>
-        {repository && <CommitActions key={fileRootKey(repository.root)} tree={repository} locked={!!runner?.checkoutInUse?.(repository.root.computerId, repository.root.directory)} />}
+        {repository && <CommitActions key={fileRootKey(repository.root)} tree={repository} threadId={session?.id} locked={!!runner?.checkoutInUse?.(repository.root.computerId, repository.root.directory)} />}
       </div>
     </header>
     {source === "turn" ? <ReviewFileList key={selected?.id + String(expanded) + JSON.stringify(review)} expanded={expanded} finding={find.active} files={turnFiles} review={review}
