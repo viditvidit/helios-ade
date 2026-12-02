@@ -115,7 +115,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const lastTurn = session.turns.at(-1)
   const replyIndex = lastTurn?.parts.reduce((last, part, index) =>
     part.type === "text" && part.phase !== "reasoning" && part.text.trim() ? index : last, -1) ?? -1
-  const latestDiff = useMemo(() => !!lastTurn && turnFileChanges(lastTurn).some(file => file.additions !== undefined && file.deletions !== undefined), [lastTurn])
+  const latestDiff = useMemo(() => !!lastTurn && turnFileChanges(lastTurn).some(file => file.additions !== undefined || file.deletions !== undefined), [lastTurn])
   const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
   const slot = useContext(ComposerSlot)
   const { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events } = useChatScroll(session.id, empty, reply)
@@ -533,12 +533,12 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       "has-[>[data-composer-position]>[data-floating-agent-requests]]:flex has-[>[data-composer-position]>[data-floating-agent-requests]]:max-h-full has-[>[data-composer-position]>[data-floating-agent-requests]]:flex-col",
     ].join(" ")}>
     <div className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 data-at-latest:pointer-events-none data-at-latest:opacity-0 data-at-latest:has-focus-visible:pointer-events-auto data-at-latest:has-focus-visible:opacity-100" data-at-latest={atLatest || undefined}>
-      <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running || latestDiff ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
+      <Button variant="outline" className="rounded-full shadow-[0_3px_12px_rgb(0_0_0/.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" type="button" size={unread || running ? "sm" : "icon-sm"} tabIndex={atLatest ? -1 : 0} onClick={latest}
         aria-label={unread ? "New message. Scroll to latest message" : "Scroll to latest message"}>
-        {running && !atLatest && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark cubesOnly size={30} decorative loading monochrome={sideChat} />)}
+        {running && !atLatest && (waitingForApproval ? <Icon icon={HelpCircleIcon} /> : <HeliosMark className={unread || latestDiff ? "-ml-2" : undefined} cubesOnly size={30} decorative loading monochrome={sideChat} />)}
         {unread && <span>New message</span>}
-        {latestDiff && lastTurn && <TurnChangeCounts turn={lastTurn} />}
-        {!(running && !atLatest) && !latestDiff && <Icon icon={ArrowDown02Icon} />}
+        {running && latestDiff && lastTurn && <TurnChangeCounts turn={lastTurn} />}
+        {!(running && !atLatest) && <Icon icon={ArrowDown02Icon} />}
       </Button>
     </div>
     {compact ? null : composer}
