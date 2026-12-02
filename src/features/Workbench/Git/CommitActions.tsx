@@ -9,6 +9,7 @@ import { WebLink } from "@/components/WebLink"
 import { gitHubRefFromUrl } from "@/shared/github"
 import { GitHubLinks } from "@/shared/githubLinks"
 import { useProjectRead } from "../useProjectRead"
+import { commitMessage } from "./commitMessage"
 import type { GitBranches, WorkingTree } from "./projectGit"
 
 // `pr` pushes the branch if needed, then opens a pull request with the checkout's GitHub CLI. Its title and description come from the commits, so a pull request without a commit takes no input and runs when chosen.
@@ -32,14 +33,15 @@ export function CommitActions({ tree, locked, threadId }: { tree: WorkingTree; l
   const [open, setOpen] = useState(false)
   const [openedBranch, setOpenedBranch] = useState<string>()
   const [name, setName] = useState("")
-  const [message, setMessage] = useState("")
   const [feedback, setFeedback] = useState("")
   const branch = tree.data?.branch ?? undefined
   const remotes = useProjectRead<GitBranches>("project_branches", open && (action.push || action.pr) ? tree.root.directory : undefined, "", undefined, tree.revision, tree.access)
   const branchChanged = openedBranch !== branch
   const pushes = action.push || action.pr
   const prOnly = action.pr && !action.commit && !action.branch
-  const disabled = (pushes && !remotes.data?.has_remote) || branchChanged || tree.busy || locked || (action.commit && (!tree.data?.has_staged || !message.trim()))
+  // Without a branch name to ask for, choosing the action runs it: changes are staged if none are, and the message is written from the files.
+  const oneClick = !action.branch
+  const disabled = (pushes && !remotes.data?.has_remote) || (!oneClick && branchChanged) || tree.busy || locked || (action.commit && !tree.data?.entries.length)
     || (action.branch && !name.trim()) || (pushes && tree.data?.detached && !action.branch)
 
   async function createPullRequest(draft: boolean) {
@@ -49,14 +51,17 @@ export function CommitActions({ tree, locked, threadId }: { tree: WorkingTree; l
     if (await tree.act({ kind: "createPr", draft })) { setPrUrl(tree.actionResult); setFeedback("Pull request created.") }
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault()
+  async function run() {
     if (prOnly) return void createPullRequest(action.draft)
-    if (disabled || !openedBranch) return
+    const expectedBranch = oneClick ? branch : openedBranch
+    if (disabled || !expectedBranch) return
     setFeedback("")
     setPrUrl(undefined)
+    const staged = !!tree.data?.has_staged
+    const message = action.commit ? commitMessage(tree.data?.entries ?? [], staged) : ""
+    if (action.commit && !staged && !await tree.stageAll()) return
     const first = action.commit
-      ? { kind: "commitChanges" as const, message: message.trim(), expectedBranch: openedBranch, newBranch: action.branch ? name.trim() : undefined, push: action.push }
+      ? { kind: "commitChanges" as const, message, expectedBranch, newBranch: action.branch ? name.trim() : undefined, push: action.push }
       : action.branch ? { kind: "createBranch" as const, name: name.trim() } : undefined
     if (first && !await tree.act(first)) return
     if (action.pr) {
@@ -64,36 +69,34 @@ export function CommitActions({ tree, locked, threadId }: { tree: WorkingTree; l
       if (success) {
         setPrUrl(tree.actionResult)
         setFeedback("Pull request created.")
-        setMessage("")
       } else if (first) {
         // The commit and push are done, so a retry should only create the pull request.
         setAction(createPr)
-        setMessage("")
         setFeedback("Committed and pushed. Fix the problem below, then create the pull request.")
       }
       return
     }
-    setMessage("")
     setName("")
     setFeedback(action.push ? "Committed and pushed." : action.commit ? "Committed staged changes." : "Branch created.")
   }
 
+  const submit = (event: FormEvent) => { event.preventDefault(); void run() }
+  const progress = action.pr ? "Committing, pushing and creating the pull request…" : action.push ? "Committing and pushing…" : "Committing…"
   const pr = prUrl && gitHubRefFromUrl(prUrl)
 
   return <div className="inline-flex min-w-0">
     <Popover.Root open={open} onOpenChange={next => { setOpen(next); if (next) setOpenedBranch(branch); setFeedback("") }}>
-      <Popover.Trigger asChild><Button size="xs" className="min-w-0 rounded-e-none" title={action.label} onClick={() => { if (prOnly && !open) void createPullRequest(action.draft) }}><span className="truncate">{action.label}</span></Button></Popover.Trigger>
+      <Popover.Trigger asChild><Button size="xs" className="min-w-0 rounded-e-none" title={action.label} onClick={() => { if (oneClick && !open) void run() }}><span className="truncate">{action.label}</span></Button></Popover.Trigger>
       <Popover.Portal><Popover.Content align="end" sideOffset={5} className="z-50 w-64 rounded-xl border bg-popover p-3 text-popover-foreground shadow-md" aria-label={action.label}>
         <form className="grid gap-2" onSubmit={submit}>
           <span className="truncate text-xs text-muted-foreground" title={tree.root.directory}>{branch} · {tree.root.directory.split("/").filter(Boolean).at(-1)}</span>
           {action.branch && <Input aria-label="New branch name" placeholder="New branch name" value={name} onChange={event => setName(event.target.value)} />}
-          {action.commit && <Input aria-label="Commit message" placeholder="Commit message" value={message} onChange={event => setMessage(event.target.value)} />}
-          {(tree.actionError || remotes.error) && <p role="alert" className="wrap-anywhere whitespace-pre-line text-xs text-destructive">{tree.actionError || remotes.error}</p>}
-          <p role="status" className="empty:hidden text-xs text-muted-foreground">{feedback || (prOnly && tree.busy ? "Creating the pull request from your commits…" : branchChanged && !prOnly ? "The branch changed. Reopen the action." : locked ? "This checkout is in use." : pushes && remotes.data && !remotes.data.has_remote ? "Configure a Git remote to push." : action.commit && !tree.data?.has_staged ? "Stage files to commit them." : "")}</p>
+                    {(tree.actionError || remotes.error) && <p role="alert" className="wrap-anywhere whitespace-pre-line text-xs text-destructive">{tree.actionError || remotes.error}</p>}
+          <p role="status" className="empty:hidden text-xs text-muted-foreground">{feedback || (oneClick && tree.busy ? (action.commit ? progress : "Creating the pull request from your commits…") : branchChanged && !oneClick ? "The branch changed. Reopen the action." : locked ? "This checkout is in use." : pushes && remotes.data && !remotes.data.has_remote ? "Configure a Git remote to push." : action.commit && !tree.data?.entries.length ? "No changes to commit." : "")}</p>
           {prUrl && (pr && openGitHub && threadId
             ? <Button size="xs" type="button" variant="secondary" onClick={() => openGitHub(pr, { computerId: tree.root.computerId, directory: tree.root.directory }, threadId)}>Open pull request</Button>
             : <WebLink href={prUrl}>Open pull request</WebLink>)}
-          {(!prOnly || (tree.actionError && !tree.busy)) && <Button size="xs" type="submit" disabled={prOnly ? tree.busy || locked : disabled}>{prOnly ? "Try again" : action.label}</Button>}
+          {(!oneClick || (tree.actionError && !tree.busy)) && <Button size="xs" type="submit" disabled={oneClick ? tree.busy || locked : disabled}>{oneClick ? "Try again" : action.label}</Button>}
         </form>
       </Popover.Content></Popover.Portal>
     </Popover.Root>

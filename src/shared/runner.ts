@@ -63,6 +63,8 @@ export interface WorkspaceRunner {
   computerFor?: (directory: string, threadId: string, participantId?: string, modelId?: string) => Promise<import("./hosts.js").WorkspaceComputer>
   workspaceFor?: (threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./hosts.js").WorkspaceAccess
   delegations?: import("./delegation.js").DelegationAccess
+  /** Moves added native chats into the sidebar. */
+  showImported?: (threadIds: string[]) => Promise<void>
   resumeSource?: (threadId: string, modelId?: string) => Promise<import("./imports.js").SourceContinuation>
   subscribe?: (listener: (runs: import("./runtime.js").RunView[]) => void) => () => void
   queueFollowUp?: (id: string, runId: string, prompt: string, settings?: import("./runtime.js").QueuedTurnSettings, attachments?: import("./chatAttachments.js").ChatAttachment[]) => Promise<void>

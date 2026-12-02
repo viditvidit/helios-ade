@@ -211,6 +211,10 @@ const readImport = (id: string) => {
   const source = store.db.prepare("SELECT host,provider FROM imports WHERE thread_id=?").get(id)
   return source && source.provider !== "codex" ? history.read(id) : source && source.host !== "local" ? remoteImports.read(id) : imports.read(id)
 }
+const resumeImport = (input: { threadId: unknown; expectedRevision: number; modelId?: string }) => {
+  const source = store.db.prepare("SELECT provider FROM imports WHERE thread_id=?").get(String(input.threadId))
+  return source && source.provider !== "codex" ? history.resume(input) : imports.resume(input)
+}
 store.runtimeTurns = () => runtime.recordedRuns()
 await imports.reconcileManagedLinks()
 runtime.context.readSource = id => readImport(id)
@@ -287,7 +291,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/imports/list", "/imports/view", "/imports/link", "/project/folder", "/project/clone", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -433,12 +437,13 @@ const server = createServer(async (request, response) => {
           case "/imports/list": result = await history.list(input); break
           case "/imports/view": result = await history.view(input); break
           case "/imports/link": result = await history.link(input); break
+          case "/imports/show": result = await history.show(input); break
           case "/device/imports/discover": result = await history.discover(input.accountId, input.cwd); break
           case "/device/imports/read": result = await history.replay(input.accountId, input.cwd, input.nativeId); break
           case "/imports/discover": result = await imports.discover(input.accountId); break
           case "/imports/codex": result = await imports.import(input); break
           case "/accounts/configure": result = await runtime.configureAgent(input.id, input.settings); break
-          case "/imports/resume": result = await imports.resume(input); break
+          case "/imports/resume": result = await resumeImport(input); break
           case "/accounts/rename": result = await runtime.renameAccount(input.id, input.name); break
           case "/accounts/remove": result = await runtime.removeAccount(input.id); break;
           case "/accounts/restore": result = await runtime.restoreAccount(input.id); break;
