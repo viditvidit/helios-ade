@@ -139,7 +139,7 @@ type Props<T extends EditorToken> = Pick<ComponentProps<"div">, "aria-label" | "
   placeholder?: string
   autoFocus?: boolean
   readOnly?: boolean
-  /** Turns off the operating system's spell check, autocorrect, capitalization, and inline predictions. */
+  /** Keeps spelling marks and turns off autocorrect, automatic capitalization, and inline predictions. */
   plainInput?: boolean
   onPasteFiles?: (files: File[]) => void
 }
@@ -513,7 +513,7 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
   }
 
   return <>
-    <div {...props} {...plainInput && { spellCheck: false, autoCorrect: "off", autoCapitalize: "off", writingsuggestions: "false" }} ref={field} role="textbox" aria-multiline="true" aria-readonly={readOnly || undefined}
+    <div {...props} {...plainInput && { spellCheck: true, autoCorrect: "off", autoCapitalize: "off", writingsuggestions: "false" }} ref={field} role="textbox" aria-multiline="true" aria-readonly={readOnly || undefined}
       aria-placeholder={placeholder} data-placeholder={placeholder} data-empty={!value || undefined} tabIndex={0}
       className={className ?? defaultEditorClass} contentEditable={readOnly ? false : "plaintext-only"}
       onInput={event => {
