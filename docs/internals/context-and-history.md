@@ -40,7 +40,7 @@ The bridge resolves project reads and commands by computer and registered folder
 
 ## Source discovery
 
-**Import chats** asks connected accounts for history that matches projects already added. Codex uses its native history index. Cursor and Antigravity must advertise both listing and transcript loading over ACP. The hub collects discovery results before checking the workspace revision and writing links in one transaction.
+**Add all project chats** asks connected accounts for history that matches projects already added. Codex uses its native history index. Cursor and Antigravity must advertise both listing and transcript loading over ACP. The hub collects discovery results before checking the workspace revision and writing links in one transaction.
 
 | Source case | How Helios handles it |
 | --- | --- |
@@ -56,6 +56,6 @@ For example, suppose `native-42` appears in two independent account homes. The a
 
 The first managed reply to a linked Codex chat verifies the account home, native thread, and checkout before binding the original session. Helios can then show the original transcript followed by managed turns in the same chat. A device verifies its own session and mapping when it owns execution.
 
-ACP replay instead loads a readable transcript. **Continue in a new Helios session** copies the visible history into a fresh chat. The provider opens a new native session at the first send with that retained history available to the context builder. A cloned chat and an imported source have separate Helios identities. Native tool results and attachments may be missing from the replay. [User steps for opening history](../user/agents-and-chats.md#open-linked-history)
+ACP replay instead loads a readable transcript. The first send in an imported chat binds the native session to a new participant (`ProviderHistory.resume`) and saves the transcript as the chat's archive, so later reads no longer replay the session. Prompts the harness injected itself (`<ci-monitor-event>`, hooks, system reminders) are dropped and their replies join the previous turn. Native tool results and attachments may be missing from the replay. [User steps for opening history](../user/agents-and-chats.md#open-linked-history)
 
 Next, [trace workspace selection and delegated chats](workspaces-and-team.md).

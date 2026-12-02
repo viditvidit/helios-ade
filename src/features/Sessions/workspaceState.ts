@@ -314,7 +314,9 @@ export function mergeHistory(state: DesktopState, additions: import("@/shared/hu
     const existing = projects[index]
     const imported = entry.sessions.filter(thread => !existing?.sessions.some(session => session.id === thread.id))
       .map(thread => ({ ...thread, draft: "" }))
-    if (existing) projects[index] = { ...existing, sessions: [...existing.sessions, ...imported] }
+    // A chat linked earlier and picked later keeps its place but gains its new import state, so it appears in the sidebar at once.
+    const sources = new Map(entry.sessions.flatMap(thread => thread.importInfo ? [[thread.id, thread.importInfo] as const] : []))
+    if (existing) projects[index] = { ...existing, sessions: [...existing.sessions.map(session => session.importInfo && sources.has(session.id) ? { ...session, importInfo: sources.get(session.id) } : session), ...imported] }
     else projects.push({ ...entry, sessions: imported, tabs: [] })
   }
   return { ...state, projects }

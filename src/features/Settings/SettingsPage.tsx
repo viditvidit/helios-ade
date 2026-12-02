@@ -168,9 +168,6 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                   <ModelPicker models={runner.models} model={runner.models.some(model => model.id === prefs.askModelId) ? prefs.askModelId : undefined}
                     usage={runner.usage} label="Same as the chat" choose={askModelId => update({ askModelId })} />
                 </SettingRow> : null}
-                <SettingRow id="preference-native-threads" title="Show agent-native threads" description="Include linked Codex, Cursor, and Antigravity history in chat lists.">
-                  <Switch id="preference-native-threads" checked={prefs.showAgentNativeThreads} onCheckedChange={(showAgentNativeThreads) => update({ showAgentNativeThreads })} />
-                </SettingRow>
               </FieldGroup>}
               {id === "appearance" && <AppearanceSettings />}
               {(id === "agent" || id === "devices" || id === "imports" || id === "project" || id === "updates") && panels?.[id]}

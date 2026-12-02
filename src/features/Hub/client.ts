@@ -273,6 +273,15 @@ export class HubClient implements WorkspaceRunner {
     const result = await this.api<import("@/shared/imports").SourceChat>(`/imports/read?id=${encodeURIComponent(id)}`, undefined, signal ?? null)
     return {...result, readImage: (path: string) => this.api<string>("/imports/remote/image",{id,path})}
   }
+  showImported: NonNullable<WorkspaceRunner["showImported"]> = threadIds => {
+    const queue = this.queue
+    const show = queue.then(async () => {
+      const snapshot = await this.api<HubSnapshot>("/imports/show", { threadIds, expectedRevision: this.revision })
+      this.revision = snapshot.revision
+    })
+    this.queue = queue.then(() => show.then(() => {}, () => {}))
+    return show
+  }
   resumeSource: NonNullable<WorkspaceRunner["resumeSource"]> = (threadId, modelId) => {
     const queue = this.queue
     const resume = queue.then(async () => {
@@ -492,12 +501,13 @@ export class HubClient implements WorkspaceRunner {
   private syncHistory(state: DesktopState, path: string, body: Record<string, unknown>) {
     const known = this.projectData(state)
     const knownThreads = new Set(known.flatMap(project => project.sessions.map(thread => thread.id)))
+    const importStates = new Map(state.projects.flatMap(project => project.sessions.flatMap(thread => thread.importInfo ? [[thread.id, `${thread.importInfo.added}${thread.importInfo.shown}`] as const] : [])))
     const saved = this.save(state)
     const refresh = saved.then(async () => {
       const snapshot = await this.api<HubSnapshot & { warnings: string[] }>(path, { ...body, expectedRevision: this.revision })
       validateProjects(snapshot.projects)
       const changed = snapshot.projects.flatMap(project => {
-        const sessions = project.sessions.filter(thread => thread.importInfo && !knownThreads.has(thread.id))
+        const sessions = project.sessions.filter(thread => thread.importInfo && (!knownThreads.has(thread.id) || importStates.get(thread.id) !== `${thread.importInfo.added}${thread.importInfo.shown}`))
         return sessions.length || !known.some(item => item.id === project.id) ? [{ ...project, sessions }] : []
       })
       if (changed.length) {

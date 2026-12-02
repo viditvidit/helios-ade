@@ -71,7 +71,6 @@ type Props = {
   loading: boolean
   openAgentSettings?: () => void
   openUsageSettings?: () => void
-  continueSource?: () => void
   sourceAccountId?: string
   sourceImage?: (path: string) => Promise<string>
   sourceError?: string
@@ -89,7 +88,7 @@ type Props = {
   isSideChat?: boolean
 }
 
-export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, continueSource, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
+export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
   function openPreviewLink(url: string, runId?: string) {
@@ -124,12 +123,11 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const [changingDelegation, setChangingDelegation] = useState(false)
   const accountOf = (modelId?: string) => modelId?.split("/")[0]
   const account = accountOf(session.modelId)
-  const historyOnlyAcp = sourceOnly && session.importInfo?.providerKind !== undefined && session.importInfo.providerKind !== "codex"
-  const originalSelected = sourceOnly && !historyOnlyAcp && !session.participantId && (!account || account === sourceAccountId)
+  const originalSelected = sourceOnly && !session.participantId && (!account || account === sourceAccountId)
   const selectedModel = models.find(model => model.id === session.modelId)
   const memberModel = selectedModel?.id
   const originalAvailable = Boolean(sourceAccountId && models.some(model => accountOf(model.id) === sourceAccountId) && runner?.resumeSource)
-  const participantReady = !historyOnlyAcp && (originalSelected ? originalAvailable : !runner?.models || Boolean(memberModel))
+  const participantReady = originalSelected ? originalAvailable : !runner?.models || Boolean(memberModel)
   function chooseModel(modelId: string) {
     const target = accountOf(modelId)
     changeSettings({ modelId, ...(target !== account ?
@@ -189,7 +187,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     selectedModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId) : undefined)
   const files = session.draftAttachments ?? []
   const [sendingFollowUp, setSendingFollowUp] = useState(false)
-  const canAttach = Boolean(runner?.uploadAttachment && !historyOnlyAcp && !sendingFollowUp)
+  const canAttach = Boolean(runner?.uploadAttachment && !sendingFollowUp)
   const imagesAllowed = !commandModel || commandModel.providerKind === "codex" || commandModel.capabilities?.images === true
   const attachments = useComposerAttachments(files, runner?.uploadAttachment, edit, imagesAllowed)
   const commands = useComposerCommands({ session, model: commandModel, canRun: canRun && !files.length && !attachments.busy, running, edit, send, setNotice: setComposerNotice,
@@ -344,9 +342,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const pending = waitingForApproval ? approvalActivity.approval : undefined
   const inlinePlan = pending?.method === cursorPlanRequest && lastTurn?.runState === "running" && lastTurn.id === pending.runId &&
     latestProposedPlan(lastTurn.parts)?.markdown === pending.details.trim() ? pending : undefined
-  const composer = historyOnlyAcp ? <div className={composerPosition} data-composer-position data-workspace-focus tabIndex={-1}>
-    <Button type="button" variant="outline" disabled={!continueSource || sourceLoading || Boolean(sourceError)} onClick={continueSource}>Continue in a new Helios session</Button>
-  </div> : <div className={composerPosition} data-composer-position data-workspace-focus tabIndex={-1}>
+  const composer = <div className={composerPosition} data-composer-position data-workspace-focus tabIndex={-1}>
     {runtimeRequests?.requests(inlinePlan?.id)}
     <div className="mx-2.5 -mb-2 flex min-w-0 flex-col gap-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] shadow-[0_2px_8px_rgb(0_0_0/.08)] empty:hidden">
       {routeControls && !compact && <div className="flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} onKeyDownCapture={event => { if (event.key === "Enter" || event.key === " ") setSelector(undefined) }} role="group" aria-label="Execution computer and branch">{routeControls}
@@ -475,7 +471,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
   const ready = !heldTask && sessionStatus(session, running).tone === "success"
   // Generative UI clicks send like the composer when idle; during a run they become a draft to queue or steer.
-  const sendFromUi = historyOnlyAcp || session.importInfo || !runner ? undefined : (message: string) => {
+  const sendFromUi = session.importInfo || !runner ? undefined : (message: string) => {
     setComposerNotice(undefined)
     if (canRun && !session.draft.trim() && !files.length) {
       void send(message, undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
@@ -485,8 +481,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true }))
   }
   // Selections from replies join this chat's draft, except in chats that cannot take a new message.
-  const addToChat = historyOnlyAcp || session.importInfo || !runner ? undefined : (text: string, separator?: string) => appendToChatDraft(edit, session.id, text, separator)
-  const askContext = createSideChat && !historyOnlyAcp && models.length ? { models, defaultModelId: memberModel, ask: createSideChat } : undefined
+  const addToChat = session.importInfo || !runner ? undefined : (text: string, separator?: string) => appendToChatDraft(edit, session.id, text, separator)
+  const askContext = createSideChat && models.length ? { models, defaultModelId: memberModel, ask: createSideChat } : undefined
   return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
     <div className="relative flex min-h-0 flex-1 data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade" data-fade-top={!atTop || undefined}>
     <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} />
