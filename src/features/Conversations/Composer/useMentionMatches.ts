@@ -45,8 +45,8 @@ function gitMatches(data: GitChanges | undefined, root?: FileRoot): MentionMatch
   })
 }
 
-export function useMentionMatches({ directory, computerId, projectId, term, browsing, within, recentFiles }: {
-  directory: string; computerId: string; projectId?: string; term: string; browsing: boolean
+export function useMentionMatches({ directory, computerId, projectId, term, kind, browsing, within, recentFiles }: {
+  directory: string; computerId: string; projectId?: string; term: string; kind?: string; browsing: boolean
   within?: MentionMatch; recentFiles?: () => ProjectReference[]
 }) {
   const access = useWorkspaceAccess()
@@ -54,8 +54,9 @@ export function useMentionMatches({ directory, computerId, projectId, term, brow
   const roots = project?.roots.length ? project.roots : [{ computerId, directory }]
   const scopeKey = JSON.stringify([projectId, directory, computerId, access.id, roots.map(root => [root, project?.offline(root)])])
   const location = JSON.stringify([scopeKey, within?.root, within?.path])
-  const key = JSON.stringify([location, term])
+  const key = JSON.stringify([location, term, kind])
   const [result, setResult] = useState<SearchResult>()
+  const [typedResult, setTypedResult] = useState<{ key: string; match?: MentionMatch }>()
   const [changes, setChanges] = useState<{ key: string; git: Map<string, GitChanges>; recent: MentionMatch[] }>()
   // Draft edits can recreate the project context. Only a new checkout or query should restart a read.
   const readTargets = useEffectEvent(() => roots.map(root => ({
@@ -63,7 +64,7 @@ export function useMentionMatches({ directory, computerId, projectId, term, brow
     tree: project?.workingTrees?.find(tree => sameFileRoot(tree.root, root)),
     target: project?.roots.length ? project.accessFor(root) : access,
   })))
-  const readSearch = useEffectEvent(() => ({ term, within }))
+  const readSearch = useEffectEvent(() => ({ term, kind, within }))
   const readRecent = useEffectEvent(() => recentFiles?.() ?? [])
 
   useEffect(() => {
@@ -96,7 +97,7 @@ export function useMentionMatches({ directory, computerId, projectId, term, brow
   useEffect(() => {
     if (!browsing) return
     let cancelled = false
-    const { term, within } = readSearch()
+    const { term, kind, within } = readSearch()
     const candidates = readTargets().filter(({ root }) => !within?.root || sameFileRoot(root, within.root))
     const needle = within ? "" : term.toLowerCase()
     const folder = within?.path ?? parentFolder(term)
@@ -108,6 +109,9 @@ export function useMentionMatches({ directory, computerId, projectId, term, brow
       matches: [...registered, ...(previous?.location === location ? previous.matches.filter(entry => entry.path) : [])],
     }))
     const timer = window.setTimeout(() => {
+      if (term && !within) void resolveTypedPath(term, kind).then(match => {
+        if (!cancelled) setTypedResult({ key, match })
+      })
       for (const { root, matchRoot, target } of candidates) {
         const listing = target && listFiles(target, root.directory, folder)
         const search = !within && term && target ? target.invoke<{ entries: { path: string; directory?: boolean }[] }>(
@@ -129,7 +133,7 @@ export function useMentionMatches({ directory, computerId, projectId, term, brow
     return () => { cancelled = true; window.clearTimeout(timer) }
   }, [browsing, key, location])
 
-  async function resolveTypedPath(path: string, kind?: string): Promise<MentionMatch | undefined> {
+  const resolveTypedPath = useEffectEvent(async (path: string, kind?: string): Promise<MentionMatch | undefined> => {
     if (path.split("/").some(part => !part || part === "." || part === ".." || part === ".git") || /[\0\r\n]/.test(path)) return
     const targets = roots.filter(root => !project?.offline(root)).flatMap(root => {
       const target = project?.roots.length ? project.accessFor(root) : access
@@ -162,9 +166,9 @@ export function useMentionMatches({ directory, computerId, projectId, term, brow
     if (results.some(entries => !entries)) return
     const ranked = results.flatMap(entries => entries ?? []).sort((a, b) => a.rank - b.rank)
     if (ranked[0] && ranked[0].rank !== ranked[1]?.rank) return ranked[0]
-  }
+  })
 
-  if (!browsing) return { project, matches: [], resolveTypedPath }
+  if (!browsing) return { project, matches: [] }
   const search = result?.key === key ? result : undefined
   const priorities = changes?.key === scopeKey ? changes : undefined
   const needle = term.toLowerCase()
@@ -184,5 +188,9 @@ export function useMentionMatches({ directory, computerId, projectId, term, brow
     if (within ? (!within.root || sameFileRoot(entry.root, within.root)) && parentFolder(entry.path) === within.path
       : entry.path.toLowerCase().includes(needle)) matches.set(matchKey(entry), entry)
   }
-  return { project, matches: [...matches.values()], result: search, resolveTypedPath }
+  return {
+    project, matches: [...matches.values()], result: search,
+    typedMatch: typedResult?.key === key ? typedResult.match : undefined,
+    typedPending: Boolean(term && !within && typedResult?.key !== key),
+  }
 }
