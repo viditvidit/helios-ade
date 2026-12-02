@@ -51,6 +51,7 @@ export class Store {
     restoreSteerPositions(db, hash => this.artifact(hash))
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "parent_native_id")) this.db.exec("ALTER TABLE imports ADD COLUMN parent_native_id TEXT")
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "source_directory")) this.db.exec("ALTER TABLE imports ADD COLUMN source_directory TEXT")
+    if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "shown")) this.db.exec("ALTER TABLE imports ADD COLUMN shown INTEGER")
     const fields = this.db.prepare("PRAGMA table_info(projects)").all()
     if (!fields.some(row => row.name === "registration")) this.db.exec("ALTER TABLE projects ADD COLUMN registration TEXT")
     if (!fields.some(row => row.name === "agent_defaults")) this.db.exec("ALTER TABLE projects ADD COLUMN agent_defaults TEXT")
@@ -104,9 +105,9 @@ export class Store {
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
     for (const p of projects) for (const thread of p.sessions) {
-      const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home,archive,provider,source_directory FROM imports WHERE thread_id=?").get(thread.id)
+      const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home,archive,provider,source_directory,shown FROM imports WHERE thread_id=?").get(thread.id)
       if (imported) {
-        thread.importInfo = { providerKind: String(imported.provider), sourceHost: String(imported.host), sourceHome: String(imported.home), ...(imported.source_directory ? { sourceDirectory: String(imported.source_directory) } : {}), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: imported.archive ? "resumed" : "history-only" }
+        thread.importInfo = { providerKind: String(imported.provider), sourceHost: String(imported.host), sourceHome: String(imported.home), ...(imported.source_directory ? { sourceDirectory: String(imported.source_directory) } : {}), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: imported.archive ? "resumed" : "history-only", ...(imported.shown ? { shown: true as const } : {}) }
         if (imported.host !== "local") { const host = this.db.prepare("SELECT data FROM hosts WHERE id=?").get(imported.host); thread.importInfo.sourceName = host ? JSON.parse(String(host.data)).name : "Unavailable source" }
         thread.turns = []
       }

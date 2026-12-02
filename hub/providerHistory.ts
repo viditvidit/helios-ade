@@ -158,16 +158,17 @@ export class ProviderHistory {
     return { candidates, warnings }
   }
 
-  /** Records one source chat as a linked, history-only thread; false when Helios already has it. */
-  private insert(source: { id: string; host: string; provider: string; home: string; chat: ImportCandidate; target: string }) {
+  /** Records one source chat as a linked, history-only thread; false when Helios already has it. A chat the user picked is shown in the sidebar. */
+  private insert(source: { id: string; host: string; provider: string; home: string; chat: ImportCandidate; target: string }, shown = false) {
     const db = this.store.db
     const { id: accountId, host, provider, home, chat, target } = source
-    if (db.prepare("SELECT 1 FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=? AND p.native_id=?").get(accountId, chat.nativeId) ||
-      db.prepare("SELECT 1 FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, home, chat.nativeId)) return false
+    if (db.prepare("SELECT 1 FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=? AND p.native_id=?").get(accountId, chat.nativeId)) return false
+    if (db.prepare("SELECT 1 FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, home, chat.nativeId))
+      return shown && Number(db.prepare("UPDATE imports SET shown=1 WHERE provider=? AND host=? AND home=? AND native_id=? AND shown IS NOT 1").run(provider, host, home, chat.nativeId).changes) > 0
     const id = `${provider}-${provider === "codex" ? identity(host, home, chat.nativeId) : identity(host, accountId, chat.nativeId)}`
     this.store.writeThread({ id, title: chat.title, mode: "plan", turns: [], files: [], updatedAt: chat.updatedAt }, target)
-    db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id,source_directory) VALUES (?,?,?,?,?,'',?,?,?)")
-      .run(id, provider, host, home, chat.nativeId, JSON.stringify(chat.gaps), chat.parentNativeId ?? null, chat.directory)
+    db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id,source_directory,shown) VALUES (?,?,?,?,?,'',?,?,?,?)")
+      .run(id, provider, host, home, chat.nativeId, JSON.stringify(chat.gaps), chat.parentNativeId ?? null, chat.directory, shown ? 1 : null)
     return true
   }
 
@@ -199,7 +200,10 @@ export class ProviderHistory {
         return await Promise.all(found.chats.map(async chat => {
           const directory = host === "local" ? await realpath(chat.directory).catch(() => chat.directory) : chat.directory
           return { accountId: id, accountName: account.name, provider, host, nativeId: chat.nativeId, title: chat.title, directory, updatedAt: chat.updatedAt,
-            imported: !!db.prepare("SELECT 1 FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, found.home, chat.nativeId),
+            ...(() => {
+              const row = db.prepare("SELECT shown FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, found.home, chat.nativeId)
+              return { imported: !!row, ...(row && !row.shown ? { hidden: true as const } : {}) }
+            })(),
             projectId: folders.get(directory) }
         }))
       } catch (error) { warnings.push(String(error instanceof Error ? error.message : error)); return [] }
@@ -242,7 +246,7 @@ export class ProviderHistory {
     try {
       if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during import. Refresh before importing again.")
       let changed = false
-      for (const source of sources) changed = this.insert(source) || changed
+      for (const source of sources) changed = this.insert(source, true) || changed
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "history.synced", JSON.stringify(this.store.snapshot().projects), Date.now())
       const snapshot = this.store.snapshot()
       db.exec("COMMIT")

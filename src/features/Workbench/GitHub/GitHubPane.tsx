@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { ArrowRight01Icon, BubbleChatAddIcon, GitCommitIcon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { ArrowRight01Icon, BubbleChatAddIcon, GitCommitIcon, ReloadIcon, ViewIcon } from "@hugeicons/core-free-icons"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/IconButton"
@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { WebLink } from "@/components/WebLink"
 import { SessionTime } from "@/features/Sessions"
 import type { WorkbenchTab } from "@/features/Sessions"
-import { gitHubItemStatus, gitHubRefUrl, type GitHubActivity as Entry, type GitHubFile, type GitHubItemStatus, type GitHubItemView, type GitHubPage, type GitHubRef, type GitHubRoute, type GitHubView } from "@/shared/github"
+import { gitHubItemStatus, gitHubRefUrl, type GitHubActivity as Entry, type GitHubFile, type GitHubItemStatus, type GitHubItemView, type GitHubPage, type GitHubRef, type GitHubRoute, type GitHubView, type GitHubWatch } from "@/shared/github"
 import { DiffCounts } from "../Git/DiffCounts"
 import { prColor, prIcons } from "../Git/pullRequestStatus"
 import { GitHubActivity } from "./GitHubActivity"
@@ -21,6 +21,28 @@ import { useGitHubRead, type ReadGitHub } from "./githubCache"
 type Tab = Extract<WorkbenchTab, { kind: "github" }>
 
 const prViewTab = "h-7 bg-secondary px-3 text-xs"
+
+/** Turns the chat's watch on this pull request on or off. While it is on, Helios wakes the chat's agent when CI fails, the branch conflicts, or someone else comments. */
+function PullWatch({ route, repo, number, read, revision, reload }: { route: GitHubRoute; repo: string; number: number; read: ReadGitHub; revision: number; reload: () => void }) {
+  const watch = useGitHubRead<GitHubWatch | null>(read, { ...route, read: { kind: "watch", repo, number } }, revision)
+  const send = useGitHubWrite(read, route, reload)
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const on = watch.value?.state === "watching"
+  async function toggle() {
+    setBusy(true); setError(undefined)
+    try { await send({ kind: "watch", repo, number, enabled: !on }) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setBusy(false) }
+  }
+  const note = error ?? watch.value?.note
+  return <>
+    <Button size="xs" variant="ghost" aria-pressed={on} disabled={busy || (!watch.value && watch.loading)} onClick={() => void toggle()}
+      title={on ? "Stop watching this pull request" : "Wake this chat's agent when CI fails, the branch conflicts, or someone comments"}
+      className={on ? "text-foreground" : "text-muted-foreground"}><Icon icon={ViewIcon} size={14} />{on ? "Watching" : "Watch"}</Button>
+    {note && <span role={error ? "alert" : "status"} className={`max-w-64 truncate text-xs ${error ? "text-destructive" : "text-muted-foreground"}`} title={note}>{note}</span>}
+  </>
+}
 
 /** The Helios mark in gray, centered in the tab, while GitHub has nothing to show yet. */
 export function GitHubLoading() {
@@ -146,6 +168,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
           onClick={() => addToChat(chatReference(view))}><Icon icon={BubbleChatAddIcon} /></IconButton>
       : <Button size="xs" variant="ghost" className="text-muted-foreground"
           onClick={() => addToChat(chatReference(view))}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>)}
+    {view?.kind === "pull" && view.state === "open" && <PullWatch route={route} repo={view.repo} number={view.number} read={read} revision={revision} reload={reload} />}
     <IconButton size="icon-xs" label="Refresh" title="Refresh" disabled={result.loading} onClick={reload}>
       <Icon icon={ReloadIcon} size={13} className={result.loading && view ? "motion-safe:animate-spin" : undefined} /></IconButton>
     {url && view?.kind !== "pull" && <span className="text-xs"><WebLink href={url}>Open on GitHub</WebLink></span>}

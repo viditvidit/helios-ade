@@ -237,6 +237,7 @@ async function main() {
       request.child.stdin.end()
       return (await request).stdout
     }
+    let pushedHead = ''
     async function pushBranch() {
       const branch=(await git(['symbolic-ref','--quiet','HEAD'])).trim(),name=branch.replace(/^refs\/heads\//,''),remotes=(await git(['remote'])).trim().split('\n').filter(Boolean)
       const configured=(await git(['config','--get',`branch.${name}.remote`]).catch(()=>'' )).trim(),remote=remotes.includes(configured)?configured:remotes.includes('origin')?'origin':remotes.length===1?remotes[0]:null
@@ -252,6 +253,7 @@ async function main() {
         if (reports.length === destinations && reports.every(([flag,,summary]) => flag === '!' && /^\[(?:remote )?rejected\](?:\s|$)/.test(summary))) throw error
         throw new UnconfirmedPush(`Git did not confirm the push of ${destination} to ${remote}. Inspect the remote branch before reconciling in Settings → Devices.\n${error.stderr?.trim() || error.message}`)
       }
+      pushedHead = destination.replace(/^refs\/heads\//, '')
       return null
     }
     const a=input.action;let args
@@ -290,6 +292,40 @@ async function main() {
     else if(a.kind==='fetch')args=localGit?['fetch','--all']:['fetch']
     else if(a.kind==='pull')args=localGit?['pull','--ff-only','--no-rebase','--no-autostash','--no-recurse-submodules']:['pull','--ff-only']
     else if(a.kind==='push') return pushBranch()
+    else if (a.kind === 'createPr') {
+      const branch = (await git(['symbolic-ref','--quiet','--short','HEAD']).catch(() => '')).trim()
+      if (!branch) throw Error('Switch to a branch before creating a pull request.')
+      const protectedNames = ['main','master']
+      for (const line of (await git(['for-each-ref','--format=%(refname)%00%(symref)','refs/remotes']).catch(() => '')).split('\n')) {
+        const [ref, target] = line.split('\0')
+        const prefix = ref?.endsWith('/HEAD') && ref.slice(0, -4)
+        if (prefix && target?.startsWith(prefix)) protectedNames.push(target.slice(prefix.length))
+      }
+      if (protectedNames.includes(branch)) throw Error(branch + ' is a default branch. Create a feature branch first.')
+      try { await pushBranch() } catch (error) { throw Object.assign(error, {stderr: 'Pull request not created. ' + (error.stderr || error.message)}) }
+      const args = ['pr','create','--head',pushedHead || branch]
+      let base = ''
+      for (const candidate of ['origin/HEAD','origin/main','origin/master']) if (!base && await git(['rev-parse','--verify','--quiet',candidate]).then(() => true, () => false)) base = candidate
+      const commits = base ? (await git(['log','--reverse','--format=%s%x1f%b%x1e',base + '..HEAD']).catch(() => '')).split('\x1e').map(entry => entry.trim().split('\x1f').map(part => part.trim())).filter(([subject]) => subject) : []
+      if (commits.length) {
+        const [[subject, message]] = commits
+        const title = commits.length === 1 ? subject : (branch.split('/').pop() || branch).replace(/[-_]/g, ' ').trim().replace(/^./, letter => letter.toUpperCase())
+        const summary = commits.length === 1 && message ? message : commits.slice(0, 20).map(([line]) => '- ' + line).join('\n')
+        const stat = (await git(['diff','--shortstat',base + '...HEAD']).catch(() => '')).trim()
+        args.push('--title', title, '--body', (summary + '\n\n' + stat).trim())
+      } else args.push('--fill')
+      if (a.draft === true) args.push('--draft')
+      const path = [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(':')
+      try {
+        const { stdout } = await execute('gh', args, { cwd: root, timeout: 60000, maxBuffer: 1024 * 1024, env: { ...process.env, PATH: path, GH_PROMPT_DISABLED: '1' } })
+        const url = stdout.split('\n').reverse().find(line => line.startsWith('https://'))
+        if (!url) throw Error('Pull request created, but GitHub returned no link.')
+        return url
+      } catch (error) {
+        if (error.code === 'ENOENT') throw Error('The GitHub CLI (gh) is not available on this computer.')
+        throw Object.assign(error, {stderr: 'Pushed ' + branch + ', but the pull request was not created. ' + (error.stderr || error.message).trim()})
+      }
+    }
     else if(['switchBranch','createBranch','renameBranch','deleteBranch'].includes(a.kind)){
       const name=a.name;if(typeof name!=='string'||name.startsWith('-'))throw Error('Enter a valid branch name')
       const ref=`refs/${a.kind==='switchBranch' && a.remote?'remotes':'heads'}/${name}`;await git(['check-ref-format',ref])
