@@ -672,6 +672,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         else updatePreferences({ sidebarVisible: !sidebar })
         return
       }
+      // Command (Control elsewhere) plus 1-9 opens the nth chat in the sidebar as listed. Terminals keep Control chords.
+      if (command && !event.altKey && !event.shiftKey && /^[1-9]$/.test(key) && !(!mac && document.activeElement?.closest('[data-slot="session-bottom-pane"]'))) {
+        const row = document.querySelectorAll<HTMLElement>('[data-slot="sidebar-chat-select"]')[Number(key) - 1]
+        if (row) {
+          event.preventDefault()
+          row.click()
+        }
+        return
+      }
       if (event.altKey) return
       if (!event.shiftKey && key === ",") {
         event.preventDefault()

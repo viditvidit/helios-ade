@@ -102,7 +102,6 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   const activeTab = tabs.find(tab => tab.id === active)
   const changesTab = activeTab?.kind === "panel" && activeTab.id === "changes" ? activeTab : undefined
   const review = changesTab?.review
-  const inWorkbench = useRef(false)
   const heading = useRef<HTMLElement>(null)
   const previous = useRef<string>(undefined)
   const focusTab = useRef(false)
@@ -129,15 +128,29 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     edit(current => openWorkbenchTab(current, tab))
   }
 
+  // Choosing from an empty New tab fills that tab. Command or Control keeps it and opens a new one.
+  function launch(tab: WorkbenchTab, event?: { metaKey: boolean; ctrlKey: boolean }) {
+    const blank = activeTab?.kind === "browser" && activeTab.id !== session.id && !event?.metaKey && !event?.ctrlKey &&
+      !(browserAddresses[activeTab.id] ?? (preferences.browserRemember ? activeTab.url : undefined)) && !browserPages[activeTab.id] ? activeTab : undefined
+    open(tab)
+    if (blank) close(blank, false, true)
+  }
+
   function openFile(path: string, revision: FileRevision, root: FileRoot) {
     open({ id: uid(), kind: "file", path, root, staged: revision?.stage === "staged" || undefined })
   }
 
-  function close(tab: WorkbenchTab, restoreFocus: boolean) {
+  function close(tab: WorkbenchTab, restoreFocus: boolean, replaced = false) {
     focusTab.current = restoreFocus
     edit(current => closeWorkbenchTab(current, tab.id, sideChats))
-    if (tabs.length === 1) onLastTabClose()
+    if (tabs.length === 1 && !replaced) onLastTabClose()
     if (tab.kind === "side-chat") onCloseSideChat?.(tab.chatId)
+    // A draft scratchpad that was never filled in is not worth keeping.
+    const draft = tab.kind === "scratchpad" && tab.draftId ? scratchpads?.drafts.find(entry => entry.draftId === tab.draftId) : undefined
+    if (draft && !(draft.title.trim() || draft.markdown.trim() || draft.board.nodes.length || draft.images.length)) {
+      if (onDiscardScratchpadDraft) onDiscardScratchpadDraft(draft.draftId)
+      else scratchpads?.discardDraft(projectId, draft.draftId)
+    }
     if (tab.kind === "browser") {
       setBrowserPages(pages => {
         const remaining = { ...pages }
@@ -158,26 +171,17 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     if (event.defaultPrevented || (!previewFocused && document.activeElement?.closest('[data-slot="session-bottom-pane"]'))) return
     // Full view covers the chat, so Command+W closes the sidebar's tab wherever focus is, including the floating composer.
     const fullView = Boolean(document.querySelector('[data-composer-slot]'))
-    if (!activeTab || !(inWorkbench.current || fullView || previewFocused && activeTab.kind === "browser")) return
+    // Only focus in the main chat keeps Command+W for the window; focus anywhere else, including the page body, closes this tab.
+    const focus = document.activeElement
+    const inMainChat = Boolean(focus?.closest('[data-chat-workspace]')) && !focus?.closest('[data-slot="workbench"]')
+    if (!activeTab || inMainChat && !fullView && !(previewFocused && activeTab.kind === "browser")) return
     event.preventDefault()
     close(activeTab, true)
   })
 
-  const markWorkbenchFocus = () => { inWorkbench.current = true }
-
   useEffect(() => {
-    const track = (event: Event) => {
-      inWorkbench.current = event.target instanceof Element && Boolean(event.target.closest('[data-slot="workbench"]'))
-    }
-    inWorkbench.current = Boolean(document.activeElement?.closest('[data-slot="workbench"]'))
-    document.addEventListener("pointerdown", track, true)
-    document.addEventListener("focusin", track, true)
     window.addEventListener("helios-close-workbench", closeFromShortcut)
-    return () => {
-      document.removeEventListener("pointerdown", track, true)
-      document.removeEventListener("focusin", track, true)
-      window.removeEventListener("helios-close-workbench", closeFromShortcut)
-    }
+    return () => window.removeEventListener("helios-close-workbench", closeFromShortcut)
   }, [])
 
   function saveUrl(id: string, url: string, preview?: PreviewRoute) {
@@ -227,27 +231,27 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     [fullscreen, openFolderRoot, openFolderPath])
 
   const shortcutClass = "h-auto min-h-[70px] min-w-0 flex-col items-start gap-2 rounded-xl bg-(--settings-surface) px-3 py-2.5 text-start whitespace-normal wrap-anywhere hover:bg-accent focus-visible:bg-accent aria-pressed:bg-accent [&>svg]:text-muted-foreground"
-  function createScratchpad() {
+  function createScratchpad(event?: { metaKey: boolean; ctrlKey: boolean }) {
     const created = scratchpads?.createDraft(projectId)
     if (!created) return
-    open({ id: `scratchpad-draft:${created.draftId}`, kind: "scratchpad", draftId: created.draftId })
+    launch({ id: `scratchpad-draft:${created.draftId}`, kind: "scratchpad", draftId: created.draftId }, event)
   }
   const launcher = <>
     <div className="grid auto-rows-max grid-cols-[repeat(auto-fit,minmax(min(100%,88px),1fr))] gap-2" role="group" aria-label="Workspace shortcuts">
       <Button className={shortcutClass} variant="ghost" aria-pressed={terminalOpen} onClick={toggleTerminal}><Icon icon={ComputerTerminal01Icon} />Terminal</Button>
-      <Button className={shortcutClass} variant="ghost" onClick={() => open({ kind: "panel", id: "changes" })}><Icon icon={GitPullRequestIcon} />Changes</Button>
-      <Button className={shortcutClass} variant="ghost" onClick={() => open({ kind: "panel", id: "files" })}><Icon icon={Folder01Icon} />Files</Button>
+      <Button className={shortcutClass} variant="ghost" onClick={event => launch({ kind: "panel", id: "changes" }, event)}><Icon icon={GitPullRequestIcon} />Changes</Button>
+      <Button className={shortcutClass} variant="ghost" onClick={event => launch({ kind: "panel", id: "files" }, event)}><Icon icon={Folder01Icon} />Files</Button>
       {createSideChat && <Button className={shortcutClass} variant="ghost" onClick={() => createSideChat()}><Icon icon={MessageMultiple01Icon} />Side chat</Button>}
-      {scratchpads && <Button className={shortcutClass} variant="ghost" onClick={createScratchpad}><Icon icon={Note01Icon} />Scratchpad</Button>}
+      {scratchpads && <Button className={shortcutClass} variant="ghost" onClick={event => createScratchpad(event)}><Icon icon={Note01Icon} />Scratchpad</Button>}
     </div>
     {scratchpads && <ScratchpadsSection
       pads={scratchpads.pads}
-      drafts={scratchpads.drafts}
+      drafts={scratchpads.drafts.filter(draft => draft.title.trim() || draft.markdown.trim() || draft.board.nodes.length || draft.images.length || tabs.some(tab => tab.kind === "scratchpad" && tab.draftId === draft.draftId))}
       loading={scratchpads.loading}
       loadError={scratchpads.loadError}
-      onCreate={createScratchpad}
-      onOpenPad={id => open({ id: `scratchpad:${id}`, kind: "scratchpad", scratchpadId: id })}
-      onOpenDraft={draftId => open({ id: `scratchpad-draft:${draftId}`, kind: "scratchpad", draftId })}
+      onCreate={() => createScratchpad()}
+      onOpenPad={id => launch({ id: `scratchpad:${id}`, kind: "scratchpad", scratchpadId: id })}
+      onOpenDraft={draftId => launch({ id: `scratchpad-draft:${draftId}`, kind: "scratchpad", draftId })}
       onRenamePad={(id, title) => scratchpads.updatePad(projectId, id, { title })}
       onDeletePad={async id => {
         if (onDeleteScratchpad) await onDeleteScratchpad(id)
@@ -265,7 +269,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
           <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
             onAction={(action, trigger) => { if (action === "rename" || action === "delete") sideChatAction(chat.id, action, trigger) }}>
           <Button className="w-full min-w-0 flex-1 justify-start gap-3 px-[9px] font-normal hover:bg-transparent" variant="ghost" size="sm" title={chat.title}
-            onClick={() => open({ id: `side-chat:${chat.id}`, kind: "side-chat", chatId: chat.id })}>
+            onClick={event => launch({ id: `side-chat:${chat.id}`, kind: "side-chat", chatId: chat.id }, event)}>
             <span className="min-w-0 flex-1 truncate text-left">{chat.title}</span>
             <SessionTime timestamp={chat.updatedAt ?? chat.turns.at(-1)?.startedAt} />
           </Button>
@@ -276,7 +280,6 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   </>
 
   return <Tabs data-workspace-focus tabIndex={-1} value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0" data-slot="workbench"
-    onFocusCapture={markWorkbenchFocus} onPointerDownCapture={markWorkbenchFocus}
     data-side-chat={activeTab?.kind === "side-chat" || undefined} data-browser={activeTab?.kind === "browser" || undefined}>
     <header ref={heading} data-slot="workbench-header" className="relative flex min-h-(--header-height) shrink-0 items-center">
       {tabs.length > 0 && <TabsList aria-label="Workspace tabs" onFocusCapture={event => revealTab(event.target)}

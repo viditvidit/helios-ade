@@ -13,6 +13,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DiffCounts, FileTypeIcon, fileName } from "@/features/Workbench"
 import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
+import { ChatGitHubLinks } from "@/shared/githubLinks"
+import { PreviewLinkRun } from "@/shared/previewLinks"
 import { GitHubLink } from "../Transcript/GitHubLink"
 import { fileTarget, MessageFiles } from "../Transcript/MessageText"
 import { accents, generativeUiRoot, generativeUiSchemas as schemas } from "./schemas"
@@ -404,19 +406,26 @@ function GitHubItemView({ props }: Props<typeof schemas.gitHubItem>) {
 
 function DiffSummaryView({ props }: Props<typeof schemas.diffSummary>) {
   const files = useContext(MessageFiles)
+  const openGitHub = useContext(ChatGitHubLinks)
+  const runId = useContext(PreviewLinkRun)
+  // A PR or commit's files may not exist in the checkout, so its rows open the item on GitHub instead.
+  const reference = typeof props.ref === "string" ? gitHubRef(props.ref) : undefined
   const rows = (props.files ?? []).filter(file => typeof file?.path === "string" && file.path)
   if (!rows.length) return null
   return <div className={cn(surface, "min-w-0 px-1 py-1")}>
     {props.title && <p className="px-2 py-1 text-xs font-medium text-muted-foreground">{props.title}</p>}
     <ul className="flex min-w-0 flex-col">
       {rows.map((file, index) => {
-        const target = files && fileTarget(file.path, files.directory)
+        const target = !reference && files && fileTarget(file.path, files.directory)
         const content = <>
           <FileTypeIcon path={file.path} />
           <span className="min-w-0 flex-1 truncate text-left" title={file.path}>{fileName(file.path)}<span className="ms-1.5 text-xs text-muted-foreground">{file.note ?? file.path.slice(0, Math.max(0, file.path.length - fileName(file.path).length - 1))}</span></span>
           <DiffCounts additions={file.additions} deletions={file.deletions} compact />
         </>
-        return <li key={index} className="min-w-0">{target && files
+        return <li key={index} className="min-w-0">{reference && openGitHub
+          ? <button type="button" aria-label={`Open ${file.path} in the pull request`} onClick={() => openGitHub(reference, runId)}
+            className={cn(focusRing, "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted")}>{content}</button>
+          : target && files
           ? <button type="button" aria-label={`Open ${file.path}`} onClick={() => files.open(target.path, target.directory)}
             className={cn(focusRing, "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted")}>{content}</button>
           : <div className="flex min-w-0 items-center gap-2 px-2 py-1.5">{content}</div>}</li>
