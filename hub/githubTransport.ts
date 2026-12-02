@@ -48,12 +48,14 @@ export async function githubConnection(refresh = false) {
     const cacheKey = `${key}:${path}${body === undefined ? "" : JSON.stringify(body)}`
     const saved = reading && !refresh ? cache.get(cacheKey) : undefined
     if (saved && saved.expires > Date.now()) return saved.response as GitHubResponse<T>
-    const response = await fetch(`https://api.github.com${path}`, {
+    // A read is safe to repeat, so one dropped connection or stalled request (common while many PR calls run at once) gets a second try.
+    const send = () => fetch(`https://api.github.com${path}`, {
       method, redirect: "error", signal: AbortSignal.timeout(12_000),
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Helios",
         ...(body !== undefined && { "Content-Type": "application/json" }) },
       ...(body !== undefined && { body: JSON.stringify(body) }),
-    }).catch(() => {
+    })
+    const response = await (reading ? send().catch(send) : send()).catch(() => {
       throw new GitHubError(reading ? "Could not reach GitHub from this computer." : "GitHub didn’t confirm this change. Refresh to check before trying again.")
     })
     if (!reading) for (const entry of cache.keys()) if (entry.startsWith(`${key}:`)) cache.delete(entry)
