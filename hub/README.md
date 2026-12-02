@@ -200,7 +200,7 @@ Explicit preview sharing is configured separately. The coordinator owns session-
 | [`runtime.ts`](runtime.ts), [`delegations.ts`](delegations.ts) | Managed runs, native bindings, and delegated chats. |
 | [`imports.ts`](imports.ts), [`remoteImports.ts`](remoteImports.ts) | Source chat discovery and access. |
 | [`hosts.ts`](hosts.ts), [`devices.ts`](devices.ts) | SSH connections, device packaging, and device access. |
-| [`github.ts`](github.ts), [`githubTransport.ts`](githubTransport.ts) | GitHub items and PR pulses through the checkout computer’s GitHub CLI login, with conditional (`ETag`) reads. |
+| [`github.ts`](github.ts), [`githubTransport.ts`](githubTransport.ts) | GitHub items and PR pulses through the checkout computer’s GitHub CLI login, with conditional (`ETag`) reads. A renamed or transferred repository’s redirect is followed once, only within `api.github.com`. |
 | [`prWatch.ts`](prWatch.ts) | PR watches: polls a watched PR and queues a follow-up on the chat when it needs attention. |
 | [`appConnections.ts`](appConnections.ts), [`composio.ts`](composio.ts), [`appActions.ts`](appActions.ts) | App accounts, project enablement, catalog, and app action receipts through Composio. |
 | [`pluginSkills.ts`](pluginSkills.ts) | Skill marketplaces, project skill enablement, and skill reads. |

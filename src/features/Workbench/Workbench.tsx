@@ -186,7 +186,8 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
       if (!(target instanceof Element) || target === document.body) return
       const workbench = target.closest<HTMLElement>('[data-slot="workbench"]')
       lastWorkbenchInteraction.current = Boolean(workbench)
-      if (event.type === "pointerdown" && workbench && document.activeElement?.closest('[data-slot="session-bottom-pane"]')) {
+      // A click on text or empty space moves no focus, so take it here: Command+W then closes this pane's tab instead of falling through to the window.
+      if (event.type === "pointerdown" && workbench && !workbench.contains(document.activeElement)) {
         workbench.focus({ preventScroll: true })
       }
     }
