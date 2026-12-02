@@ -12,6 +12,7 @@ fn main() {
 
     let commands = &[
         "set_workspace_shortcuts",
+        "composer_spelling",
         "browser_control",
         "browser_pick",
         "open_codex_thread",

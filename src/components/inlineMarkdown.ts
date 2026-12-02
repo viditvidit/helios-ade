@@ -6,6 +6,7 @@ import { codeBodyEnd, codeFences } from "@/shared/codeFences"
 // always use Markdown source, while the editor displays formatted content.
 function marker(text: string) {
   const span = document.createElement("span")
+  span.dataset.markdownDelimiter = ""
   span.className = "text-[length:0px] leading-none"
   span.textContent = text
   return span
@@ -144,6 +145,7 @@ function inlineMarkdown(text: string, lineStart: boolean): DocumentFragment {
       continue
     } else {
       const delimiter = boldItalic ? 3 : bold || strike || highlight ? 2 : 1
+      if (code) span.dataset.inlineCode = ""
       span.className = code ? "rounded bg-muted px-1 font-mono text-[0.9em]"
         : boldItalic ? "font-semibold italic"
         : bold ? "font-semibold"
