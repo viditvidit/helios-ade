@@ -35,14 +35,15 @@ export function CommitActions({ tree, locked, threadId }: { tree: WorkingTree; l
   const [name, setName] = useState("")
   const [feedback, setFeedback] = useState("")
   const branch = tree.data?.branch ?? undefined
-  const remotes = useProjectRead<GitBranches>("project_branches", open && (action.push || action.pr) ? tree.root.directory : undefined, "", undefined, tree.revision, tree.access)
+  const remotes = useProjectRead<GitBranches>("project_branches", (action.push || action.pr) ? tree.root.directory : undefined, "", undefined, tree.revision, tree.access)
   const branchChanged = openedBranch !== branch
   const pushes = action.push || action.pr
-  const prOnly = action.pr && !action.commit && !action.branch
   // Without a branch name to ask for, choosing the action runs it: changes are staged if none are, and the message is written from the files.
   const oneClick = !action.branch
-  const disabled = (pushes && !remotes.data?.has_remote) || (!oneClick && branchChanged) || tree.busy || locked || (action.commit && !tree.data?.entries.length)
-    || (action.branch && !name.trim()) || (pushes && tree.data?.detached && !action.branch)
+  // An unknown remote does not block a one-click action; Git reports a missing remote itself.
+  const blocked = (chosen: typeof action) => ((chosen.push || chosen.pr) && remotes.data?.has_remote === false) || (chosen.branch && branchChanged) || tree.busy || locked
+    || (chosen.commit && !tree.data?.entries.length) || (chosen.branch && !name.trim()) || ((chosen.push || chosen.pr) && tree.data?.detached && !chosen.branch)
+  const disabled = blocked(action)
 
   async function createPullRequest(draft: boolean) {
     if (tree.busy || locked) return
@@ -51,21 +52,21 @@ export function CommitActions({ tree, locked, threadId }: { tree: WorkingTree; l
     if (await tree.act({ kind: "createPr", draft })) { setPrUrl(tree.actionResult); setFeedback("Pull request created.") }
   }
 
-  async function run() {
-    if (prOnly) return void createPullRequest(action.draft)
-    const expectedBranch = oneClick ? branch : openedBranch
-    if (disabled || !expectedBranch) return
+  async function run(chosen = action) {
+    if (chosen.pr && !chosen.commit && !chosen.branch) return void createPullRequest(chosen.draft)
+    const expectedBranch = chosen.branch ? openedBranch : branch
+    if (blocked(chosen) || !expectedBranch) return
     setFeedback("")
     setPrUrl(undefined)
     const staged = !!tree.data?.has_staged
-    const message = action.commit ? commitMessage(tree.data?.entries ?? [], staged) : ""
-    if (action.commit && !staged && !await tree.stageAll()) return
-    const first = action.commit
-      ? { kind: "commitChanges" as const, message, expectedBranch, newBranch: action.branch ? name.trim() : undefined, push: action.push }
-      : action.branch ? { kind: "createBranch" as const, name: name.trim() } : undefined
+    const message = chosen.commit ? commitMessage(tree.data?.entries ?? [], staged) : ""
+    if (chosen.commit && !staged && !await tree.stageAll()) return
+    const first = chosen.commit
+      ? { kind: "commitChanges" as const, message, expectedBranch, newBranch: chosen.branch ? name.trim() : undefined, push: chosen.push }
+      : chosen.branch ? { kind: "createBranch" as const, name: name.trim() } : undefined
     if (first && !await tree.act(first)) return
-    if (action.pr) {
-      const success = await tree.act({ kind: "createPr", draft: action.draft })
+    if (chosen.pr) {
+      const success = await tree.act({ kind: "createPr", draft: chosen.draft })
       if (success) {
         setPrUrl(tree.actionResult)
         setFeedback("Pull request created.")
@@ -77,7 +78,7 @@ export function CommitActions({ tree, locked, threadId }: { tree: WorkingTree; l
       return
     }
     setName("")
-    setFeedback(action.push ? "Committed and pushed." : action.commit ? "Committed staged changes." : "Branch created.")
+    setFeedback(chosen.push ? "Committed and pushed." : chosen.commit ? "Committed staged changes." : "Branch created.")
   }
 
   const submit = (event: FormEvent) => { event.preventDefault(); void run() }
@@ -107,7 +108,7 @@ export function CommitActions({ tree, locked, threadId }: { tree: WorkingTree; l
         openingForm.current = false
         setOpen(true)
       }}>{actions.map(option =>
-        <DropdownMenu.Item key={option.label} className="text-xs" onSelect={() => { setAction(option); setOpenedBranch(branch); setFeedback(""); setPrUrl(undefined); openingForm.current = true; if (option.pr && !option.commit && !option.branch) void createPullRequest(option.draft) }}>{option.label}</DropdownMenu.Item>
+        <DropdownMenu.Item key={option.label} className="text-xs" onSelect={() => { setAction(option); setOpenedBranch(branch); setFeedback(""); setPrUrl(undefined); openingForm.current = true; if (!option.branch) void run(option) }}>{option.label}</DropdownMenu.Item>
       )}</WorkspaceMenu></DropdownMenu.Portal>
     </DropdownMenu.Root>
   </div>
