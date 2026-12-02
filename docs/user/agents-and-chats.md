@@ -90,16 +90,16 @@ For example, you can try a new prompt after a design discussion while keeping th
 
 ## Open linked history
 
-Open the project first, then choose **Settings → Imports → Import chats**. Helios matches readable chats from connected accounts to added projects by their folder or device mapping. Enable **Settings → General → Show agent-native threads** to browse linked source-only chats in the workspace. Chats with Helios-run turns stay visible. For a Codex history source on SSH, you can also choose the source explicitly and link specific chats.
+Open the project first, then choose **Settings → Imports**, pick an agent, and **Add** the chats you want (or **Add all project chats**). Added chats wait in a list below on the same page, where you can read them with **View** and then **Import** them into the sidebar to continue them. Chats with Helios-run turns stay visible. For a Codex history source on SSH, you can also choose the source explicitly and link specific chats.
 
 | Source | What you can do |
 | --- | --- |
 | Managed Helios chat | Select an account and model to resume its compatible native session. |
 | Linked Codex chat | Read the original transcript. Reply as the original account when Helios can verify its session, account home, and checkout. |
-| Linked Cursor or Antigravity chat | Read text replay when the CLI advertises both session listing and transcript loading. **Continue in a new Helios session** starts fresh with the retained conversation available as context. |
+| Linked Cursor, Claude Code, or Antigravity chat | Read text replay when the CLI advertises both session listing and transcript loading. Reply as the original account: the first send resumes its native session. |
 
 If the device or account is unavailable, the link stays associated with its original source. Some linked transcripts can show their last cached copy. Native tool results or attachments may be missing from ACP history. [Discovery and replay implementation](../../hub/providerHistory.ts)
 
-For example, open a project whose local folder you previously used in Cursor, then choose **Import chats**. If the installed CLI can list and replay that session, enable **Show agent-native threads** and open the linked chat to read its transcript. Choose **Continue in a new Helios session** to carry the transcript into a fresh chat, then choose the account and model you want for the first managed turn.
+For example, open a project whose local folder you previously used in Cursor, then pick that agent in Imports and add the chat. If the installed CLI can list and replay that session, import it from the Added list, open it in the sidebar, and send a message to continue the same native session.
 
 Next, [delegate work or ask a read-only peer](collaboration.md).

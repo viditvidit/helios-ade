@@ -29,7 +29,6 @@ export type Preferences = {
   chatContextVisible?: Record<string, boolean>
   sideChatComputers?: Record<string, string>
   contextVisible: boolean
-  showAgentNativeThreads: boolean
   sendOn: "ctrlEnter" | "enter"
   runningMessageAction: "queue" | "steer"
   shortcuts: ShortcutOverrides
@@ -75,7 +74,6 @@ const defaults: Preferences = {
   temporaryHours: "1", expiresAt: {}, archivedChats: [],
   pinnedChats: [],
   contextVisible: true,
-  showAgentNativeThreads: false,
   sendOn: "ctrlEnter",
   runningMessageAction: "queue",
   shortcuts: {},

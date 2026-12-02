@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { realpath, stat } from "node:fs/promises"
-import { isAbsolute } from "node:path"
+import { homedir } from "node:os"
+import { isAbsolute, join, relative } from "node:path"
 import { AcpAgent, isAcp } from "./acpAgent.ts"
 import { record, records, string } from "./acp.ts"
 import { CodexImporter } from "./codexImport.ts"
@@ -8,11 +9,19 @@ import type { Runtime } from "./runtime.ts"
 import { Conflict } from "./store.ts"
 import type { Store } from "./store.ts"
 import { accountDevice } from "../src/shared/devices.ts"
-import type { ImportCandidate, SourceChat } from "../src/shared/imports.ts"
-import type { SavedTurn } from "../src/shared/hub.ts"
+import type { ImportCandidate, SourceChat, SourceContinuation } from "../src/shared/imports.ts"
+import type { SavedThread, SavedTurn } from "../src/shared/hub.ts"
 import type { AccountView } from "../src/shared/runtime.ts"
 
+/** Chats Helios fires itself (usage reads and the like) run from its own data folders and are never the user's work. */
+const heliosHome = join(homedir(), ".helios")
+const internalFolder = (cwd: string) => { const path = relative(heliosHome, cwd); return !path.startsWith("..") && !isAbsolute(path) }
+/** A chat that is only a slash command (`/login`, `/usage`) holds no conversation. */
+const bareCommand = (title: string) => /^\/[\w:-]+$/.test(title.trim())
 const identity = (...parts: string[]) => createHash("sha256").update(parts.join("\0")).digest("hex")
+/** Messages the agent's own harness injects as user turns (CI events, hooks, slash-command echoes); native apps do not show them as prompts. */
+const internalMessage = /^\s*<(?:ci-monitor-event|system-reminder|command-name|command-message|command-args|local-command-\w+|task-notification|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook)\b/
+const visiblePrompt = (text: string) => text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim()
 
 export class ProviderHistory {
   private store: Store
@@ -57,7 +66,8 @@ export class ProviderHistory {
         const page = await agent.historyPage(directory, cursor)
         for (const entry of records(page.sessions).slice(0, 200)) {
           const id = string(entry.sessionId), cwd = string(entry.cwd)
-          if (!id || id.length > 4096 || !cwd || !isAbsolute(cwd) || owned.has(id)) continue
+          if (bareCommand(string(entry.title) ?? "")) continue
+          if (!id || id.length > 4096 || !cwd || !isAbsolute(cwd) || internalFolder(cwd) || owned.has(id)) continue
           const updatedAt = typeof entry.updatedAt === "string" ? Date.parse(entry.updatedAt) : Number(entry.updatedAt ?? 0)
           chats.push({ key: identity(account.id, id), nativeId: id, title: (string(entry.title) || "Agent conversation").slice(0, 200), directory: cwd,
             updatedAt: Number.isFinite(updatedAt) && updatedAt >= 0 ? updatedAt : 0, continuation: "history-only", gaps: [] })
@@ -98,7 +108,7 @@ export class ProviderHistory {
         if ((role !== "user_message_chunk" && role !== "agent_message_chunk") || !text || size + text.length > 2_000_000) return
         size += text.length
         if (!current || (role === "user_message_chunk" && !userChunk)) {
-          current = { id: identity(account.id, nativeId, String(turns.length)), providerKind: account.providerKind, prompt: "", parts: [] }
+          current = { id: `import-${identity(account.id, nativeId, String(turns.length))}`, providerKind: account.providerKind, prompt: "", parts: [] }
           turns.push(current)
         }
         userChunk = role === "user_message_chunk"
@@ -109,7 +119,14 @@ export class ProviderHistory {
           else current.parts.push({ type: "text", text })
         }
       })
-      return { turns, gaps: ["The provider transcript contains text messages. Native tool results and attachments remain with the source."] }
+      // Harness-injected prompts are hidden; the agent's reply to one continues the previous turn, as in the native app.
+      const shown: SavedTurn[] = []
+      for (const turn of turns) {
+        const prompt = internalMessage.test(turn.prompt) ? "" : visiblePrompt(turn.prompt)
+        if (prompt || !shown.length) shown.push({ ...turn, prompt: prompt || "[Earlier prompt unavailable]" })
+        else shown.at(-1)!.parts.push(...turn.parts)
+      }
+      return { turns: shown, gaps: ["The provider transcript contains text messages. Native tool results and attachments remain with the source."] }
     } finally { await agent.close() }
   }
 
@@ -158,17 +175,17 @@ export class ProviderHistory {
     return { candidates, warnings }
   }
 
-  /** Records one source chat as a linked, history-only thread; false when Helios already has it. A chat the user picked is shown in the sidebar. */
-  private insert(source: { id: string; host: string; provider: string; home: string; chat: ImportCandidate; target: string }, shown = false) {
+  /** Records one source chat as an added, history-only thread (`shown` 0, readable in Settings but not in the sidebar); false when it was already added. */
+  private insert(source: { id: string; host: string; provider: string; home: string; chat: ImportCandidate; target: string }) {
     const db = this.store.db
     const { id: accountId, host, provider, home, chat, target } = source
     if (db.prepare("SELECT 1 FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=? AND p.native_id=?").get(accountId, chat.nativeId)) return false
     if (db.prepare("SELECT 1 FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, home, chat.nativeId))
-      return shown && Number(db.prepare("UPDATE imports SET shown=1 WHERE provider=? AND host=? AND home=? AND native_id=? AND shown IS NOT 1").run(provider, host, home, chat.nativeId).changes) > 0
+      return Number(db.prepare("UPDATE imports SET shown=0 WHERE provider=? AND host=? AND home=? AND native_id=? AND shown IS NULL").run(provider, host, home, chat.nativeId).changes) > 0
     const id = `${provider}-${provider === "codex" ? identity(host, home, chat.nativeId) : identity(host, accountId, chat.nativeId)}`
     this.store.writeThread({ id, title: chat.title, mode: "plan", turns: [], files: [], updatedAt: chat.updatedAt }, target)
     db.prepare("INSERT INTO imports(thread_id,provider,host,home,native_id,archive,gaps,parent_native_id,source_directory,shown) VALUES (?,?,?,?,?,'',?,?,?,?)")
-      .run(id, provider, host, home, chat.nativeId, JSON.stringify(chat.gaps), chat.parentNativeId ?? null, chat.directory, shown ? 1 : null)
+      .run(id, provider, host, home, chat.nativeId, JSON.stringify(chat.gaps), chat.parentNativeId ?? null, chat.directory, 0)
     return true
   }
 
@@ -202,7 +219,7 @@ export class ProviderHistory {
           return { accountId: id, accountName: account.name, provider, host, nativeId: chat.nativeId, title: chat.title, directory, updatedAt: chat.updatedAt,
             ...(() => {
               const row = db.prepare("SELECT shown FROM imports WHERE provider=? AND host=? AND home=? AND native_id=?").get(provider, host, found.home, chat.nativeId)
-              return { imported: !!row, ...(row && !row.shown ? { hidden: true as const } : {}) }
+              return row?.shown === 1 ? { state: "imported" as const } : row?.shown === 0 ? { state: "added" as const } : {}
             })(),
             projectId: folders.get(directory) }
         }))
@@ -246,11 +263,28 @@ export class ProviderHistory {
     try {
       if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during import. Refresh before importing again.")
       let changed = false
-      for (const source of sources) changed = this.insert(source, true) || changed
+      for (const source of sources) changed = this.insert(source) || changed
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "history.synced", JSON.stringify(this.store.snapshot().projects), Date.now())
       const snapshot = this.store.snapshot()
       db.exec("COMMIT")
       return { ...snapshot, warnings }
+    } catch (error) { db.exec("ROLLBACK"); throw error }
+  }
+
+  /** Moves added chats into the sidebar. */
+  async show(input: { threadIds: string[]; expectedRevision: number }) {
+    if (!Number.isSafeInteger(input.expectedRevision) || !Array.isArray(input.threadIds) || input.threadIds.length > 1000 || input.threadIds.some(id => typeof id !== "string")) throw new Error("Invalid import request")
+    const db = this.store.db
+    db.exec("BEGIN IMMEDIATE")
+    try {
+      if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during import. Refresh before importing again.")
+      const update = db.prepare("UPDATE imports SET shown=1 WHERE thread_id=? AND shown=0")
+      let changed = false
+      for (const id of input.threadIds) changed = Number(update.run(id).changes) > 0 || changed
+      if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "history.synced", this.store.projectIdsPayload(), Date.now())
+      const snapshot = this.store.snapshot()
+      db.exec("COMMIT")
+      return snapshot
     } catch (error) { db.exec("ROLLBACK"); throw error }
   }
 
@@ -276,18 +310,63 @@ export class ProviderHistory {
     } catch (error) { db.exec("ROLLBACK"); throw error }
   }
 
+  private sourceAccount(row: Record<string, unknown>) {
+    return (row.host !== "local" ? this.runtime.devices?.accounts() ?? [] : this.runtime.accounts()).find(account =>
+      account.providerKind === row.provider && account.home === row.home && (account.hostId ?? "local") === row.host && !account.error)
+  }
+
+  /** Binds the chat's native session to a Helios participant so the next turn resumes it, as for Codex. */
+  async resume(input: { threadId: unknown; expectedRevision: number; modelId?: string }): Promise<SourceContinuation> {
+    if (typeof input.threadId !== "string" || !Number.isSafeInteger(input.expectedRevision) || (input.modelId !== undefined && typeof input.modelId !== "string")) throw new Error("Invalid chat, model, or workspace revision")
+    const { threadId, expectedRevision } = input
+    const db = this.store.db
+    const lookup = db.prepare("SELECT i.host,i.home,i.provider,i.native_id,i.archive,i.source_directory,t.data,t.project_id FROM imports i JOIN threads t ON t.id=i.thread_id WHERE i.thread_id=? AND i.provider<>'codex'")
+    const source = lookup.get(threadId)
+    if (!source) throw new Error("Original session unavailable")
+    const host = String(source.host), nativeId = String(source.native_id)
+    const account = this.sourceAccount(source)
+    if (!account) throw new Error("Connect the original account in Settings → Agents")
+    const modelId = input.modelId ?? this.runtime.catalogModels.find(model => model.id.startsWith(`${account.id}/`))?.id
+    if (!modelId?.startsWith(`${account.id}/`)) throw new Error("Choose a model from the original account")
+    const transcript = source.archive ? undefined : await this.read(threadId)
+    const directory = this.store.threadFolder(threadId, host, source.source_directory ? String(source.source_directory) : undefined)
+    db.exec("BEGIN IMMEDIATE")
+    try {
+      const current = lookup.get(threadId)
+      const snapshot = this.store.snapshot()
+      if (!current || current.native_id !== nativeId || current.host !== host || snapshot.revision !== expectedRevision) throw new Conflict("The workspace changed. Try again.")
+      const owner = db.prepare("SELECT p.id,p.thread_id,p.model_id FROM participants p JOIN orchestration_provider_threads b ON b.participant_id=p.id WHERE b.account_id=? AND b.native_id=?").get(account.id, nativeId)
+      if (current.archive && owner?.thread_id === threadId) { db.exec("COMMIT"); return { revision: snapshot.revision, participantId: String(owner.id), modelId } }
+      if (!transcript || owner) throw new Error("This native session already has a Helios participant")
+      if (this.runtime.workspaceActive(directory, false, host === "local" ? undefined : host)) throw new Error("Resolve active work in this project before resuming the chat")
+      const participantId = randomUUID()
+      const names = this.runtime.participants.list(threadId).map(member => member.name.toLowerCase())
+      const label = { claude: "Claude Code", cursor: "Cursor", antigravity: "Antigravity" }[String(source.provider)] ?? "Agent"
+      let name = label
+      for (let i = 2; names.includes(name.toLowerCase()); i++) name = `${label} ${i}`
+      this.runtime.participants.add({ id: participantId, threadId, name, modelId })
+      this.runtime.participants.bind(participantId, nativeId)
+      db.prepare("UPDATE imports SET archive=? WHERE thread_id=?").run(this.store.putArtifact(Buffer.from(JSON.stringify({ turns: transcript.turns, gaps: transcript.gaps }))), threadId)
+      this.store.writeThread({ ...JSON.parse(String(current.data)) as SavedThread, participantId, modelId, turns: [] }, String(current.project_id))
+      const event = db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "history.resumed", this.store.projectIdsPayload(), Date.now())
+      db.exec("COMMIT")
+      return { revision: Number(event.lastInsertRowid), participantId, modelId }
+    } catch (error) { db.exec("ROLLBACK"); throw error }
+  }
+
   async read(id: string): Promise<SourceChat> {
     const row = this.store.db.prepare("SELECT i.*,p.directory,p.id AS project_id FROM imports i JOIN threads t ON t.id=i.thread_id JOIN projects p ON p.id=t.project_id WHERE i.thread_id=?").get(id)
     if (!row) throw new Error("This source chat is unavailable")
-    const { host, home, native_id: nativeId, provider } = row
+    const { host, home, native_id: nativeId } = row
+    // After the chat is continued in Helios its source is the saved snapshot; the native session now holds Helios turns too.
+    if (row.archive) return { ...JSON.parse(this.store.artifact(String(row.archive)).toString()) as SourceChat, accountId: this.sourceAccount(row)?.id }
     try {
       const remote = host !== "local"
-      const account = (remote ? this.runtime.devices?.accounts() ?? [] : this.runtime.accounts()).find(account =>
-        account.providerKind === provider && account.home === home && (account.hostId ?? "local") === host)
+      const account = this.sourceAccount(row)
       if (!account) throw new Error("Connect this chat’s source account")
       const cwd = row.source_directory ? String(row.source_directory) : this.store.threadFolder(id, String(host))
-      const transcript = remote ? await this.runtime.devices!.call<SourceChat>(String(host), "/device/imports/read", { accountId: accountDevice(account.id)!.accountId, cwd, nativeId }) :
-        await this.replay(account.id, cwd, String(nativeId))
+      const transcript = { ...(remote ? await this.runtime.devices!.call<SourceChat>(String(host), "/device/imports/read", { accountId: accountDevice(account.id)!.accountId, cwd, nativeId }) :
+        await this.replay(account.id, cwd, String(nativeId))), accountId: account.id }
       const artifact = this.store.putArtifact(Buffer.from(JSON.stringify(transcript)))
       this.store.db.prepare("INSERT INTO provider_source_transcripts VALUES (?,?) ON CONFLICT(thread_id) DO UPDATE SET artifact=excluded.artifact").run(id, artifact)
       return transcript
