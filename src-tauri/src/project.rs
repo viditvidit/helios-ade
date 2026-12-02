@@ -117,6 +117,8 @@ pub struct FileEntry {
 
 #[derive(Serialize)]
 pub struct FileList {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exact_match: Option<FileEntry>,
     entries: Vec<FileEntry>,
     truncated: bool,
 }
@@ -202,10 +204,18 @@ pub async fn project_files(
     directory: String,
     path: String,
     visible: Option<bool>,
+    exact: Option<bool>,
 ) -> Result<FileList, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
         let directory = within_project(&root, &path)?;
+        if exact == Some(true) {
+            let metadata = fs::metadata(&directory).map_err(|error| error.to_string())?;
+            let exact_match = directory.file_name().and_then(OsStr::to_str)
+                .filter(|_| !path.is_empty() && (metadata.is_file() || metadata.is_dir()))
+                .map(|name| FileEntry { name: name.into(), directory: metadata.is_dir(), ignored: false });
+            return Ok(FileList { exact_match, entries: Vec::new(), truncated: false });
+        }
         let mut entries = Vec::new();
         for entry in fs::read_dir(&directory).map_err(|error| error.to_string())? {
             let Ok(entry) = entry else { continue };
@@ -246,7 +256,7 @@ pub async fn project_files(
         for entry in &mut entries {
             entry.ignored = ignored.contains(&entry.name);
         }
-        Ok(FileList { entries, truncated })
+        Ok(FileList { exact_match: None, entries, truncated })
     })
     .await
     .map_err(|error| error.to_string())?

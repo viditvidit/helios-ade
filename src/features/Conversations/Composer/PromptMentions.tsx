@@ -47,6 +47,8 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const id = useId()
   const [caret, setCaret] = useState<number>()
   const [dismissed, setDismissed] = useState(false)
+  const currentDraft = useRef({ value, caret, directory, currentComputerId, projectId })
+  currentDraft.current = { value, caret, directory, currentComputerId, projectId }
   const [active, setActive] = useState<string>()
   const [navigation, setNavigation] = useState<{ anchor: string; folders: MentionMatch[] }>()
   const [devices, setDevices] = useState<{ projectId: string; entries?: WorkspaceComputer[]; error?: true }>()
@@ -54,7 +56,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const [apps, setApps] = useState<{ load: typeof loadApps; entries: AppMention[] }>()
   const [scratchpads, setScratchpads] = useState<{ load: typeof loadScratchpads; entries: ScratchpadMention[]; error?: true }>()
   const prefix = caret === undefined || dismissed || props.readOnly ? undefined : value.slice(0, caret)
-  const mention = prefix === undefined ? null : /(?:^|\s)@((?:chat|scratchpad):[^{}\n@"]*)$/.exec(prefix) ?? /(?:^|\s)@((?:(?:file|folder|chat|scratchpad):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
+  const mention = prefix === undefined ? null : /(?:^|\s)@((?:chat|scratchpad):[^{}\n@"]*)$/.exec(prefix) ?? /(?:^|\s)@((?:(?:file|folder|chat|scratchpad):)?"[^"\n]*"?|[^\s@"']*)$/.exec(prefix)
   const slash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
   const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
@@ -63,13 +65,14 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const query = mention?.[1] ?? ""
   const filter = /^(device|file|folder|chat|scratchpad|app):/.exec(query)?.[1]
   const wantSkills = Boolean(slash && loadSkills)
-  const quoted = query.slice(filter ? filter.length + 1 : 0).startsWith('"')
-  const term = query.slice((filter ? filter.length + 1 : 0) + Number(quoted))
+  const pathQuery = query.slice(filter ? filter.length + 1 : 0)
+  const quoted = pathQuery.startsWith('"')
+  const term = quoted ? pathQuery.slice(1).replace(/"$/, "") : pathQuery
   const needle = term.toLowerCase()
   const browsing = Boolean(mention && filter !== "device" && filter !== "chat" && filter !== "scratchpad" && filter !== "app")
   const folders = navigation && navigation.anchor === prefix ? navigation.folders : undefined
   const within = folders?.at(-1)
-  const { project, result, matches: found } = useMentionMatches({ directory, computerId: currentComputerId, projectId, term, browsing, within, recentFiles })
+  const { project, result, matches: found, resolveExact } = useMentionMatches({ directory, computerId: currentComputerId, projectId, term, browsing, within, recentFiles })
   const showDevices = Boolean(mention && !within && (!filter || filter === "device") && computers)
   const listing = devices?.projectId === projectId ? devices : undefined
   const matchingDevices = showDevices ? (listing?.entries ?? []).filter(device =>
@@ -102,7 +105,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const exactDirectories = directoryMatches.filter(entry => matchLabel(entry).toLowerCase() === needle).length
   const matchingPaths = within ? matches : [...directoryMatches.slice(0, Math.max(12, exactDirectories)),
     ...matches.filter(entry => !entry.directory).slice(0, 12)]
-  const fileOptions: Option[] = (browsing ? matchingPaths : []).map(({ path, directory, root, change }) => ({
+  const fileOption = ({ path, directory, root, change }: MentionMatch): Option => ({
     label: matchLabel({ path, root, directory }), path, change,
     detail: root ? `${path ? projectName(root.directory) + " · " : ""}${project?.nameFor(root)}` : directory ? "Folder" : "File",
     title: root && `${project?.nameFor(root)} · ${root.directory}${path ? "/" + path : ""}`,
@@ -110,7 +113,8 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     folder: directory ? { path, root, directory } : undefined,
     token: root ? projectReferenceToken(directory ? "folder" : "file", { hostId: root.computerId, directory: root.directory, path })
       : (directory ? "@folder:" : "@file:") + (/[\s@"'\\]/.test(path) ? JSON.stringify(path) : path),
-  }))
+  })
+  const fileOptions = browsing ? matchingPaths.map(fileOption) : []
   const options: Option[] = [
     ...(slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline) &&
       command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
@@ -316,7 +320,17 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
           if (event.key === "Escape" || (event.key === "Enter" && (mention || index >= 0))) {
             event.preventDefault()
             if (event.key === "Escape") { setDismissed(true); setNavigation(undefined) }
-            else if (index >= 0) insert(options[index])
+            else if (browsing && !within && !active && term) {
+              const previous = currentDraft.current
+              void resolveExact(term, filter).then(match => {
+                const current = currentDraft.current
+                if (current.value !== previous.value || current.caret !== previous.caret || current.directory !== previous.directory ||
+                    current.currentComputerId !== previous.currentComputerId || current.projectId !== previous.projectId ||
+                    !field.current || document.activeElement !== field.current) return
+                if (match) insert(fileOption(match))
+                else if (index >= 0) insert(options[index])
+              })
+            } else if (index >= 0) insert(options[index])
             return
           }
         }
