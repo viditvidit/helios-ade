@@ -33,7 +33,7 @@ export function NativeChatBrowser({ client, accounts, state, restore, lock }: {
   const [status, setStatus] = useState("")
   const viewRequest = useRef(0)
   const visible = useMemo(() => (chats ?? []).filter(chat => `${chat.title} ${chat.directory} ${chat.accountName}`.toLowerCase().includes(filter.toLowerCase())), [chats, filter])
-  const importable = (chat: NativeChat) => !chat.imported && !empty.has(key(chat)) && !!(chat.projectId || projectId)
+  const importable = (chat: NativeChat) => (!chat.imported || chat.hidden) && !empty.has(key(chat)) && !!(chat.projectId || projectId)
 
   async function load(id: string) {
     setAccountId(id); setPicked(new Set()); setStatus(""); setWarnings([])
@@ -79,7 +79,7 @@ export function NativeChatBrowser({ client, accounts, state, restore, lock }: {
       const result = await client.importChats(state, selections)
       restore(mergeHistory(state, result.projects)); setWarnings(result.warnings)
       if (!result.warnings.length) {
-        setLists(current => ({ ...current, [accountId]: current[accountId]?.map(chat => picked.has(key(chat)) && importable(chat) ? { ...chat, imported: true } : chat) ?? [] }))
+        setLists(current => ({ ...current, [accountId]: current[accountId]?.map(chat => picked.has(key(chat)) && importable(chat) ? { ...chat, imported: true, hidden: undefined } : chat) ?? [] }))
         setStatus(`${selections.length} ${selections.length === 1 ? "chat" : "chats"} imported. Open them in the project sidebar.`); setPicked(new Set())
       } else setStatus("Some chats were not imported. Refresh the list to see what changed.")
     } catch (error) { setWarnings([String(error)]) }
@@ -123,7 +123,7 @@ export function NativeChatBrowser({ client, accounts, state, restore, lock }: {
             <p className="truncate text-xs text-muted-foreground">{chat.accountName} · {chat.directory}</p>
             <p className="text-xs text-muted-foreground">{chat.updatedAt ? new Date(chat.updatedAt).toLocaleString() : "No date"}{!chat.projectId && !chat.imported && " · No matching project"}{empty.has(key(chat)) && " · No messages"}</p>
           </div>
-          {chat.imported && <Badge variant="secondary">In Helios</Badge>}
+          {chat.imported && <Badge variant="secondary">{chat.hidden ? "Not in sidebar" : "In Helios"}</Badge>}
           <Button size="xs" variant="outline" disabled={empty.has(key(chat))} onClick={() => void view(chat)}>View</Button>
         </li>)}
         {!visible.length && <li className="p-3 text-sm text-muted-foreground">No chats found.</li>}

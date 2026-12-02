@@ -66,7 +66,7 @@ function openChat(project: Project, id: string, delegations: readonly Delegation
 }
 
 function chatVisible(chat: Session, showAgentNativeThreads: boolean) {
-  return showAgentNativeThreads || !chat.importInfo || chat.turns.some(turn => !turn.id.startsWith("import-"))
+  return showAgentNativeThreads || !chat.importInfo || chat.importInfo.shown || chat.turns.some(turn => !turn.id.startsWith("import-"))
 }
 
 type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promise<void>

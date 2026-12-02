@@ -34,3 +34,4 @@ dist-ssr
 /PHASES-4-8.local.md
 *.helios-trial
 /roadmap/
+scripts/updateMacApp.sh

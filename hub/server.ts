@@ -29,7 +29,8 @@ import { Hosts } from "./hosts.ts"
 import { Delegations } from "./delegations.ts"
 import { ChatWorktrees } from "./chatWorktrees.ts"
 import { requestGitHub as runGitHub } from "./github.ts"
-import type { GitHubRequest } from "../src/shared/github.ts"
+import type { GitHubPulse, GitHubRequest } from "../src/shared/github.ts"
+import { PrWatches } from "./prWatch.ts"
 import { modelRunsOn } from "../src/shared/devices.ts"
 import { adoptLoginPath } from "./detection.ts"
 import { Runtime } from "./runtime.ts"
@@ -123,11 +124,12 @@ async function stopHostRuns(hostId: string) {
 
 const delegations = new Delegations(store, runtime, directory)
 const delegationApprovals = new DelegationApprovals(runtime)
+const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
 const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
 runtime.onChange = () => push.notify()
 store.onSaved = () => runtime.touch()
 // GitHub reads and writes use a checkout this chat may already reach: a registered project folder, its worktree, or a recorded run directory.
-async function requestGitHub({ projectId, threadId, hostId, directory: folder, read, write, refresh }: GitHubRequest) {
+async function requestGitHub({ projectId, threadId, hostId, directory: folder, read, write, refresh }: GitHubRequest): Promise<unknown> {
   if (process.env.HELIOS_DEVICE === "1") throw new Error("Open GitHub items from the coordinating desktop.")
   if (typeof threadId !== "string" || typeof hostId !== "string" || typeof folder !== "string" || !folder.startsWith("/") || folder.includes("\0")) throw new Error("Choose a checkout for this GitHub item.")
   const worker = [runtime.delegatedWorkspace(threadId), runtime.chatWorktree(threadId)].some(row => row?.computerId === hostId && row.directory === folder)
@@ -137,6 +139,9 @@ async function requestGitHub({ projectId, threadId, hostId, directory: folder, r
     if (chat) store.threadFolder(threadId, hostId, folder)
     else store.projectFolder(store.registeredProjectId(projectId) ?? "", hostId, folder)
   }
+  // A PR watch belongs to the coordinating hub. It is routed here so it reuses the checkout checks above.
+  if (read?.kind === "watch") return prWatches.status({ projectId, threadId, hostId, directory: folder, repo: read.repo, number: read.number })
+  if (write?.kind === "watch") { await prWatches.set({ projectId, threadId, hostId, directory: folder, repo: write.repo, number: write.number }, write.enabled === true); return {} }
   if (hostId === "local") return runGitHub(folder, { read, write, refresh })
   if (devices.connection(hostId).status !== "connected") throw new Error("This computer is unavailable. Reconnect it in Devices.")
   return devices.call(hostId, "/device/github", { directory: folder, read, write, refresh })

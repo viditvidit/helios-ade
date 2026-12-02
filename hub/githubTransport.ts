@@ -7,6 +7,8 @@ import { git } from "./gitWorktree.ts"
 
 const run = promisify(execFile)
 const cache = new Map<string, { expires: number; response: GitHubResponse<unknown> }>()
+// A read GitHub reports unchanged (304) costs no rate limit, so a watch can check often.
+const etags = new Map<string, { etag: string; response: GitHubResponse<unknown> }>()
 type GitHubResponse<T> = { data: T; more: boolean; lastPage?: number }
 
 export class GitHubError extends Error {}
@@ -48,15 +50,23 @@ export async function githubConnection(refresh = false) {
     const cacheKey = `${key}:${path}${body === undefined ? "" : JSON.stringify(body)}`
     const saved = reading && !refresh ? cache.get(cacheKey) : undefined
     if (saved && saved.expires > Date.now()) return saved.response as GitHubResponse<T>
-    const response = await fetch(`https://api.github.com${path}`, {
+    // A read is safe to repeat, so one dropped connection or stalled request (common while many PR calls run at once) gets a second try.
+    const known = reading && method === "GET" ? etags.get(cacheKey) : undefined
+    const send = () => fetch(`https://api.github.com${path}`, {
       method, redirect: "error", signal: AbortSignal.timeout(12_000),
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Helios",
+        ...(known && { "If-None-Match": known.etag }),
         ...(body !== undefined && { "Content-Type": "application/json" }) },
       ...(body !== undefined && { body: JSON.stringify(body) }),
-    }).catch(() => {
+    })
+    const response = await (reading ? send().catch(send) : send()).catch(() => {
       throw new GitHubError(reading ? "Could not reach GitHub from this computer." : "GitHub didn’t confirm this change. Refresh to check before trying again.")
     })
     if (!reading) for (const entry of cache.keys()) if (entry.startsWith(`${key}:`)) cache.delete(entry)
+    if (response.status === 304 && known) {
+      cache.set(cacheKey, { response: known.response, expires: Date.now() + 15_000 })
+      return known.response as GitHubResponse<T>
+    }
     if (!response.ok) {
       const result = await response.json().catch(() => null) as { message?: unknown } | null
       if (response.status === 401) throw new GitHubError("GitHub rejected this login. Sign in to GitHub CLI again on this computer.")
@@ -72,6 +82,11 @@ export async function githubConnection(refresh = false) {
     if (reading) {
       if (cache.size >= 128) cache.delete(cache.keys().next().value!)
       cache.set(cacheKey, { response: result, expires: Date.now() + 15_000 })
+      const etag = method === "GET" ? response.headers.get("etag") : null
+      if (etag) {
+        if (etags.size >= 256) etags.delete(etags.keys().next().value!)
+        etags.set(cacheKey, { etag, response: result })
+      }
     }
     return result
   }
