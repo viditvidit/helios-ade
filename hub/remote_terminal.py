@@ -28,6 +28,14 @@ try:
                     line,pending=pending.split(b'\n',1);action=json.loads(line)
                     if action['kind']=='write': os.write(fd,bytes(action['bytes']))
                     elif action['kind']=='resize': size(action['size']['cols'],action['size']['rows'])
+                    elif action['kind']=='status':
+                        try:
+                            active = any(info and info[0] != 'Z' and info[2] == pid
+                                for entry in os.listdir('/proc') if entry.isdecimal() and int(entry) != pid
+                                for info in [process_info(int(entry))])
+                            emit({'type':'status','id':action['id'],'active':active})
+                        except (OSError, RuntimeError):
+                            emit({'type':'status','id':action['id'],'error':'Could not inspect terminal jobs'})
                     elif action['kind']=='close': raise EOFError()
 except (EOFError, BrokenPipeError): pass
 finally:
