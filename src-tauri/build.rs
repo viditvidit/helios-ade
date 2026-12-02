@@ -3,8 +3,10 @@ fn main() {
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/preview_webkit.m");
+        println!("cargo:rerun-if-changed=src/workspace_clipboard.m");
         cc::Build::new()
             .file("src/preview_webkit.m")
+            .file("src/workspace_clipboard.m")
             .flag("-fobjc-arc")
             .compile("helios_preview_webkit");
         println!("cargo:rustc-link-lib=framework=WebKit");

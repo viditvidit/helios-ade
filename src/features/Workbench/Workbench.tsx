@@ -3,6 +3,7 @@ import type { WorkspaceRunner } from "@/shared/runner"
 import { Add01Icon, ArrowExpand01Icon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
+import { isTauri } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Icon } from "@/components/ui/icon"
@@ -167,15 +168,14 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
   }
 
   const lastWorkbenchInteraction = useRef(false)
+  const workbenchRoot = useRef<HTMLDivElement>(null)
   const closeFromShortcut = useEffectEvent((event: Event) => {
     const previewFocused = (event as CustomEvent<boolean>).detail
-    if (event.defaultPrevented || (!previewFocused && document.activeElement?.closest('[data-slot="session-bottom-pane"]'))) return
-    // Full view covers the chat, so Command+W closes the sidebar's tab wherever focus is, including the floating composer.
-    const fullView = Boolean(document.querySelector('[data-composer-slot]'))
-    // Only focus in the main chat keeps Command+W for the window; focus anywhere else, including the page body, closes this tab.
     const focus = document.activeElement
-    const inMainChat = Boolean(focus?.closest('[data-chat-workspace]')) && !focus?.closest('[data-slot="workbench"]')
-    if (!activeTab || inMainChat && !fullView && !lastWorkbenchInteraction.current && !(previewFocused && activeTab.kind === "browser")) return
+    if (event.defaultPrevented || !activeTab || (!previewFocused && focus?.closest('[data-slot="session-bottom-pane"]'))) return
+    const ownsFocus = previewFocused ? activeTab.kind === "browser" :
+      fullscreen || workbenchRoot.current?.contains(focus) || lastWorkbenchInteraction.current
+    if (!ownsFocus) return
     event.preventDefault()
     close(activeTab, true)
   })
@@ -184,10 +184,11 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     const rememberFocus = (event: Event) => {
       const target = event.target
       if (!(target instanceof Element) || target === document.body) return
-      const workbench = target.closest<HTMLElement>('[data-slot="workbench"]')
-      lastWorkbenchInteraction.current = Boolean(workbench)
+      const workbench = workbenchRoot.current
+      const inside = Boolean(workbench?.contains(target))
+      lastWorkbenchInteraction.current = inside
       // A click on text or empty space moves no focus, so take it here: Command+W then closes this pane's tab instead of falling through to the window.
-      if (event.type === "pointerdown" && workbench && !workbench.contains(document.activeElement)) {
+      if (event.type === "pointerdown" && inside && workbench && !workbench.contains(document.activeElement)) {
         workbench.focus({ preventScroll: true })
       }
     }
@@ -200,12 +201,14 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     }
     document.addEventListener("pointerdown", rememberFocus, true)
     document.addEventListener("focusin", rememberFocus, true)
-    window.addEventListener("keydown", onKeyDown)
+    // AppKit owns Command+W in the desktop app. The DOM route is for the standalone renderer.
+    const domShortcut = !isTauri()
+    if (domShortcut) window.addEventListener("keydown", onKeyDown)
     window.addEventListener("helios-close-workbench", closeFromShortcut)
     return () => {
       document.removeEventListener("pointerdown", rememberFocus, true)
       document.removeEventListener("focusin", rememberFocus, true)
-      window.removeEventListener("keydown", onKeyDown)
+      if (domShortcut) window.removeEventListener("keydown", onKeyDown)
       window.removeEventListener("helios-close-workbench", closeFromShortcut)
     }
   }, [])
@@ -305,7 +308,7 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
     </section>}
   </>
 
-  return <Tabs data-workspace-focus tabIndex={-1} value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0" data-slot="workbench"
+  return <Tabs ref={workbenchRoot} data-workspace-focus tabIndex={-1} value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0" data-slot="workbench"
     data-side-chat={activeTab?.kind === "side-chat" || undefined} data-browser={activeTab?.kind === "browser" || undefined}>
     <header ref={heading} data-slot="workbench-header" className="relative flex min-h-(--header-height) shrink-0 items-center">
       {tabs.length > 0 && <TabsList aria-label="Workspace tabs" onFocusCapture={event => revealTab(event.target)}
