@@ -237,6 +237,7 @@ async function main() {
       request.child.stdin.end()
       return (await request).stdout
     }
+    let pushedHead = ''
     async function pushBranch() {
       const branch=(await git(['symbolic-ref','--quiet','HEAD'])).trim(),name=branch.replace(/^refs\/heads\//,''),remotes=(await git(['remote'])).trim().split('\n').filter(Boolean)
       const configured=(await git(['config','--get',`branch.${name}.remote`]).catch(()=>'' )).trim(),remote=remotes.includes(configured)?configured:remotes.includes('origin')?'origin':remotes.length===1?remotes[0]:null
@@ -252,6 +253,7 @@ async function main() {
         if (reports.length === destinations && reports.every(([flag,,summary]) => flag === '!' && /^\[(?:remote )?rejected\](?:\s|$)/.test(summary))) throw error
         throw new UnconfirmedPush(`Git did not confirm the push of ${destination} to ${remote}. Inspect the remote branch before reconciling in Settings → Devices.\n${error.stderr?.trim() || error.message}`)
       }
+      pushedHead = destination.replace(/^refs\/heads\//, '')
       return null
     }
     const a=input.action;let args
@@ -293,10 +295,15 @@ async function main() {
     else if (a.kind === 'createPr') {
       const branch = (await git(['symbolic-ref','--quiet','--short','HEAD']).catch(() => '')).trim()
       if (!branch) throw Error('Switch to a branch before creating a pull request.')
-      const defaultBranch = (await git(['symbolic-ref','--quiet','--short','refs/remotes/origin/HEAD']).catch(() => '')).trim().replace(/^origin\//, '')
-      if (['main','master',defaultBranch].includes(branch)) throw Error(branch + ' is a default branch. Create a feature branch first.')
+      const protectedNames = ['main','master']
+      for (const line of (await git(['for-each-ref','--format=%(refname)%00%(symref)','refs/remotes']).catch(() => '')).split('\n')) {
+        const [ref, target] = line.split('\0')
+        const prefix = ref?.endsWith('/HEAD') && ref.slice(0, -4)
+        if (prefix && target?.startsWith(prefix)) protectedNames.push(target.slice(prefix.length))
+      }
+      if (protectedNames.includes(branch)) throw Error(branch + ' is a default branch. Create a feature branch first.')
       try { await pushBranch() } catch (error) { throw Object.assign(error, {stderr: 'Pull request not created. ' + (error.stderr || error.message)}) }
-      const args = ['pr','create','--head',branch]
+      const args = ['pr','create','--head',pushedHead || branch]
       let base = ''
       for (const candidate of ['origin/HEAD','origin/main','origin/master']) if (!base && await git(['rev-parse','--verify','--quiet',candidate]).then(() => true, () => false)) base = candidate
       const commits = base ? (await git(['log','--reverse','--format=%s%x1f%b%x1e',base + '..HEAD']).catch(() => '')).split('\x1e').map(entry => entry.trim().split('\x1f').map(part => part.trim())).filter(([subject]) => subject) : []
