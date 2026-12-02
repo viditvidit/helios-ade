@@ -323,16 +323,16 @@ export function Workbench({ projectId, runner, directory, roots, activeRoot, rev
             : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" || tab.kind === "scratchpad" ? Note01Icon
             : tab.kind === "github" ? "sha" in tab.ref ? GitCommitIcon : tab.pull === false ? CircleDotIcon : prIcons[tab.status ?? "open"]
             : url || page?.url ? Globe02Icon : Add01Icon
-          return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted" data-slot="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
+          return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted has-[[role=tab]:focus-visible]:bg-muted" data-slot="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
             {chat ? <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
               onAction={(action, trigger) => { if (action === "rename" || action === "delete") sideChatAction(chat.id, action, trigger) }}>
-              <TabsTrigger className="min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent focus-visible:shadow-[inset_0_0_0_1px_var(--ring)] data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+              <TabsTrigger className="min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
                 value={tab.id} title={title} aria-description={working ? "Working" : undefined} aria-keyshortcuts="Delete"
                 onKeyDown={event => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
                 {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span> : <Icon icon={icon} size={14} />}
                 <span className="truncate">{title}</span>
               </TabsTrigger>
-            </ThreadMenu> : <TabsTrigger className="min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent focus-visible:shadow-[inset_0_0_0_1px_var(--ring)] data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+            </ThreadMenu> : <TabsTrigger className="min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
               value={tab.id} title={title} aria-description={working ? "Working" : tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : tab.kind === "github" ? tab.status : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
               {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span>
