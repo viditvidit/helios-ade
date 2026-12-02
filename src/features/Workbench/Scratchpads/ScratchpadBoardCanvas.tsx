@@ -1,12 +1,12 @@
 import "@xyflow/react/dist/style.css"
 import {
-  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
-  type ClipboardEvent as ReactClipboardEvent, type CSSProperties, type DragEvent as ReactDragEvent,
+  createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState,
+  type CSSProperties, type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from "react"
 import {
-  Background, ConnectionMode, Handle, MarkerType, NodeResizeControl, NodeResizer, Panel, ResizeControlVariant, Position, ReactFlow, ReactFlowProvider,
-  SelectionMode, useReactFlow, ViewportPortal,
+  Background, ConnectionMode, Handle, MarkerType, NodeResizeControl, NodeResizer, Panel, Position, ReactFlow, ReactFlowProvider,
+  SelectionMode, useKeyPress, useReactFlow, ViewportPortal,
   type Connection, type Edge, type EdgeChangeset, type Node, type NodeChangeset, type NodeProps, type Viewport,
 } from "@xyflow/react"
 import {
@@ -14,6 +14,7 @@ import {
   SourceCodeIcon, SquareIcon, StickyNote01Icon, Undo02Icon, ZoomInAreaIcon,
 } from "@hugeicons/core-free-icons"
 import { Markdown } from "@tanstack/markdown/react"
+import { useReducedMotion } from "motion/react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
@@ -28,13 +29,16 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { ScratchpadDocument } from "./ScratchpadDocument"
 import { readSnapshotTheme, renderBoardPng } from "./boardSnapshot"
 import { round, stickyTokens, strokeExtent, strokePadding, strokePath } from "./boardStrokes"
+import { editableTarget, useBoardClipboard } from "./useBoardClipboard"
 import type { WorkspaceRunner } from "@/shared/runner"
 import {
   scratchpadAgentDocument, scratchpadConnectableKinds, scratchpadHandleSides, scratchpadNodeShapes, scratchpadStickyColors,
   type ScratchpadBoard, type ScratchpadBoardEdge, type ScratchpadBoardNode, type ScratchpadBoardNodeKind,
   type ScratchpadHandleSide, type ScratchpadImage, type ScratchpadNodeShape,
-  scratchpadSnapshotLimit,
+  scratchpadBoardImageBytesLimit, scratchpadBoardImageLimit, scratchpadNodeLimit, scratchpadNodeTextLimit, scratchpadSnapshotLimit,
+  validateScratchpadBoard, validateScratchpadImages,
 } from "@/shared/scratchpads"
+import noteStyles from "./boardNote.module.css"
 
 export type BoardSnapshot = { frameId: string | null; hash: string; size: number }
 
@@ -170,15 +174,15 @@ function readViewport(key: string): Viewport | undefined {
 function writeViewport(key: string, viewport: Viewport) {
   try {
     const all = JSON.parse(localStorage.getItem(viewportStorageKey) ?? "{}") ?? {}
-    all[key] = { x: round(viewport.x), y: round(viewport.y), zoom: round(viewport.zoom) }
+    all[key] = viewport
     localStorage.setItem(viewportStorageKey, JSON.stringify(all))
   } catch {
     // The viewport is a convenience; the board still opens fitted.
   }
 }
 
-function editableTarget(target: EventTarget | null) {
-  return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+function finishTextEditing(element: HTMLElement) {
+  element.closest<HTMLElement>("[data-scratchpad-board]")?.focus({ preventScroll: true })
 }
 
 // ---------- Node context ----------
@@ -204,7 +208,8 @@ function useBoard() {
 function SideHandles() {
   return <>
     {scratchpadHandleSides.map(entry => <Handle key={entry} id={entry} type="source" position={handlePositions[entry]}
-      className="size-2! border-background! bg-muted-foreground! opacity-0 group-hover:opacity-100 group-data-selected:opacity-100" />)}
+      className="pointer-events-none! z-10 size-2.5! border-background! bg-muted-foreground! opacity-0 group-hover:pointer-events-auto! group-hover:opacity-100 group-data-selected:pointer-events-auto! group-data-selected:opacity-100"
+      style={{ top: entry === "left" || entry === "right" ? "35%" : undefined, left: entry === "top" || entry === "bottom" ? "35%" : undefined }} />)}
   </>
 }
 
@@ -232,7 +237,7 @@ function InlineText({ value, onChange, onDone, label, className = "" }: {
     onBlur={onDone}
     onKeyDown={event => {
       event.stopPropagation()
-      if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) event.currentTarget.blur()
+      if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) finishTextEditing(event.currentTarget)
     }} />
 }
 
@@ -251,24 +256,28 @@ function ShapeNode({ id, data, selected }: NodeProps<BoardNode>) {
   </div>
 }
 
+const BoardNoteMarkdown = memo(function BoardNoteMarkdown({ markdown }: { markdown: string }) {
+  return <MarkdownSurface className={noteStyles.preview}>
+    {markdown.trim() ? <Markdown>{markdown}</Markdown> : <p className="text-muted-foreground">Double-click to write</p>}
+  </MarkdownSurface>
+})
+
 function NoteNode({ id, data, selected }: NodeProps<BoardNode>) {
   const board = useBoard()
   const element = data.element as Extract<ScratchpadBoardNode, { kind: "note" }>
   const editing = board.editingId === id
   return <div data-selected={selected || undefined} className="group w-full">
-    {selected && (["left", "right"] as const).map(side => <NodeResizeControl key={side} position={side} variant={ResizeControlVariant.Line}
-      resizeDirection="horizontal" minWidth={120} />)}
-    <div className={`min-h-12 w-full rounded-md border ${selected || editing ? "border-ring/60" : "border-transparent group-hover:border-border/40"}`}>
+    {selected && !editing && (["left", "right"] as const).map(side => <NodeResizeControl key={side} position={side}
+      className="z-10 size-2.5! rounded-full! border-background!" resizeDirection="horizontal" minWidth={120} />)}
+    <div className={`${noteStyles.note} min-h-12 w-full rounded-md border ${selected || editing ? "border-ring/60" : "border-transparent group-hover:border-border/40"}`}>
       {editing
         ? <MarkdownEditor aria-label="Note markdown" placeholder="Write Markdown…" autoFocus value={element.markdown}
             change={markdown => board.updateElement(id, { markdown })}
             onBlur={board.stopEditing}
-            onKeyDown={event => { event.stopPropagation(); if (event.key === "Escape") event.currentTarget.blur() }}
+            onKeyDown={event => { event.stopPropagation(); if (event.key === "Escape") finishTextEditing(event.currentTarget) }}
             onPasteFiles={files => board.pasteImagesNear(id, files)}
-            className="nodrag block w-full px-3 py-2 text-[length:13px] leading-relaxed [&_[data-heading='1']]:text-[1.6em] [&_[data-heading='2']]:text-[1.3em] [&_[data-heading='3']]:text-[1.15em] [&_[data-heading]]:font-semibold whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-muted-foreground data-empty:before:content-[attr(data-placeholder)]" />
-        : <MarkdownSurface className="w-full px-3 py-2 text-[length:13px]">
-            {element.markdown.trim() ? <Markdown>{element.markdown}</Markdown> : <p className="text-muted-foreground">Double-click to write</p>}
-          </MarkdownSurface>}
+            className={`${noteStyles.editor} nodrag block w-full whitespace-pre-wrap wrap-anywhere focus:outline-none data-empty:before:pointer-events-none data-empty:before:text-muted-foreground data-empty:before:content-[attr(data-placeholder)]`} />
+        : <BoardNoteMarkdown markdown={element.markdown} />}
     </div>
     <SideHandles />
   </div>
@@ -317,8 +326,8 @@ function FrameNode({ id, data, selected }: NodeProps<BoardNode>) {
         ? <Input autoFocus aria-label="Frame title" value={element.title} className="nodrag h-6 px-1.5 text-xs"
             onChange={event => board.updateElement(id, { title: event.currentTarget.value })}
             onBlur={board.stopEditing}
-            onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur() }} />
-        : <span className="truncate" onDoubleClick={() => board.startEditing(id)}>{element.title || "Untitled frame"}</span>}
+            onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter" || event.key === "Escape") finishTextEditing(event.currentTarget) }} />
+        : <span className="truncate">{element.title || "Untitled frame"}</span>}
     </div>
     <div className={`size-full rounded-xl border border-dashed bg-muted/20 ${selected ? "border-ring" : "border-border"}`} />
   </div>
@@ -370,14 +379,18 @@ const tools: { tool: Tool; label: string; key: string; icon: typeof Cursor01Icon
 ]
 
 const snapshotDelay = 1500
+const panKeys = [1, 2]
 
 function CanvasInner({ board, images, notes, viewportKey, readAttachment, uploadImages, onChange, onBack, uploadSnapshot, onSnapshots, snapshotsCurrent }: CanvasProps) {
   const { dark } = usePreferences()
+  const reduceMotion = useReducedMotion()
+  const spacePressed = useKeyPress("Space", { preventDefault: false })
   const flow = useReactFlow<BoardNode, BoardEdge>()
   const [nodes, setNodes] = useState<BoardNode[]>(() => board.nodes.map(toFlowNode))
   const [edges, setEdges] = useState<BoardEdge[]>(() => board.edges.map(toFlowEdge))
   const [tool, setTool] = useState<Tool>("select")
   const [editingId, setEditingId] = useState<string>()
+  const pendingTextEdit = useRef<string>(undefined)
   const [showMermaid, setShowMermaid] = useState(false)
   const [error, setError] = useState("")
   const [history, setHistory] = useState<{ past: ScratchpadBoard[]; future: ScratchpadBoard[] }>({ past: [], future: [] })
@@ -394,10 +407,9 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
   edgesRef.current = edges
 
   const imageMap = useMemo(() => new Map(images.map(image => [image.hash, image])), [images])
-  const currentBoard = useMemo(() => toBoard(nodes, edges), [nodes, edges])
   const agentDocument = useMemo(() => showMermaid
-    ? scratchpadAgentDocument({ title: "", markdown: notes, board: currentBoard, images, snapshots: [], revision: 0, updatedAt: 0 }, { snapshotNote: false })
-    : "", [showMermaid, notes, currentBoard, images])
+    ? scratchpadAgentDocument({ title: "", markdown: notes, board, images, snapshots: [], revision: 0, updatedAt: 0 }, { snapshotNote: false })
+    : "", [showMermaid, notes, board, images])
 
   /** Apply a new state, send it to the pane, and optionally record the previous committed state for undo. */
   const commit = useCallback((nextNodes: BoardNode[], nextEdges: BoardEdge[], { record = true, addedImages }: { record?: boolean; addedImages?: ScratchpadImage[] } = {}) => {
@@ -423,6 +435,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
     setNodes(nextNodes)
     setEdges(nextEdges)
     committed.current = target
+    pendingTextEdit.current = undefined
     setEditingId(undefined)
     setChanges(count => count + 1)
     onChange(target)
@@ -448,28 +461,33 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
     })
   }, [restore])
 
-  /** Typing passes `record: false`; its undo point is taken once, when editing starts. */
+  const recordTextEdit = useCallback((id: string) => {
+    if (pendingTextEdit.current !== id) return false
+    pendingTextEdit.current = undefined
+    return true
+  }, [])
+
   const updateElement = useCallback((id: string, patch: Partial<ScratchpadBoardNode>, record = false) => {
     const nextNodes = nodesRef.current.map(node => node.id === id
       ? { ...node, data: { element: { ...node.data.element, ...patch } as ScratchpadBoardNode } }
       : node)
-    commit(nextNodes, edgesRef.current, { record })
-  }, [commit])
+    commit(nextNodes, edgesRef.current, { record: record || recordTextEdit(id) })
+  }, [commit, recordTextEdit])
 
   const startEditing = useCallback((id: string) => {
-    setHistory(current => ({ past: [...current.past, committed.current].slice(-historyLimit), future: [] }))
+    pendingTextEdit.current = id
     setEditingId(id)
   }, [])
 
   const stopEditing = useCallback(() => {
+    pendingTextEdit.current = undefined
     setEditingId(undefined)
-    wrapper.current?.focus({ preventScroll: true })
   }, [])
 
   /** The top-level frame containing a flow point, smallest first. */
-  const frameAt = useCallback((point: { x: number; y: number }, except?: string) => {
+  const frameAt = useCallback((point: { x: number; y: number }) => {
     return nodesRef.current
-      .filter(node => node.type === "frame" && node.id !== except)
+      .filter(node => node.type === "frame")
       .map(node => ({ node, width: node.width ?? node.measured?.width ?? 0, height: node.height ?? node.measured?.height ?? 0 }))
       .filter(({ node, width, height }) => point.x >= node.position.x && point.x <= node.position.x + width && point.y >= node.position.y && point.y <= node.position.y + height)
       .sort((a, b) => a.width * a.height - b.width * b.height)[0]?.node
@@ -535,10 +553,16 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
   // ---------- React Flow events ----------
 
   const handleNodesChange = useCallback((changes: NodeChangeset<BoardNode>) => {
-    const next = changes.applyTo(nodesRef.current)
+    const current = nodesRef.current
+    const next = changes.applyTo(current)
     const removed = changes.getByType("remove").length > 0
-    const resized = changes.getByType("dimensions").some(change => change.resizing === false)
-    if (removed || resized) commit(next, edgesRef.current)
+    const dimensions = changes.getByType("dimensions")
+    const resized = dimensions.some(change => change.resizing === false &&
+      current.some(node => node.id === change.id && node.resizing))
+    // XYFlow emits dragging:false both for a keyboard nudge and for the last frame of a drag.
+    const nudged = !dimensions.length && changes.getByType("position").some(change =>
+      change.dragging === false && !current.some(node => node.id === change.id && node.dragging))
+    if (removed || resized || nudged) commit(next, edgesRef.current)
     else {
       nodesRef.current = next
       setNodes(next)
@@ -555,22 +579,32 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
   }, [commit])
 
   /** Drag end: move dragged elements in or out of frames, then record the move. */
-  const handleDragStop = useCallback((_event: unknown, _node: BoardNode, dragged: BoardNode[]) => {
-    const moved = new Set(dragged.map(node => node.id))
+  const handleDragStop = useCallback((_event: unknown, _node: BoardNode | undefined, dragged: BoardNode[]) => {
+    const positions = new Map(dragged.map(node => [node.id, node.position]))
+    const before = new Map(committed.current.nodes.map(node => [node.id, node]))
+    const moved = new Set(dragged.filter(node => {
+      const previous = before.get(node.id)
+      return previous && (previous.x !== round(node.position.x) || previous.y !== round(node.position.y))
+    }).map(node => node.id))
+    if (!moved.size) return
+    const byId = new Map(nodesRef.current.map(node => [node.id, node]))
     const next = nodesRef.current.map(node => {
-      if (!moved.has(node.id) || node.type === "frame") return node
-      const internal = flow.getInternalNode(node.id)
-      const absolute = internal?.internals.positionAbsolute ?? node.position
+      if (!moved.has(node.id)) return node
+      const dropped = positions.get(node.id) ?? node.position
+      if (node.type === "frame") return { ...node, position: dropped }
+      const parent = node.parentId ? positions.get(node.parentId) ?? byId.get(node.parentId)?.position : undefined
+      if (node.parentId && moved.has(node.parentId)) return node
+      const absolute = parent ? { x: dropped.x + parent.x, y: dropped.y + parent.y } : dropped
       const width = node.width ?? node.measured?.width ?? 0
       const height = node.height ?? node.measured?.height ?? 0
       const frame = frameAt({ x: absolute.x + width / 2, y: absolute.y + height / 2 })
-      if ((frame?.id ?? undefined) === node.parentId) return node
+      if (frame?.id === node.parentId) return { ...node, position: dropped }
       const position = frame ? { x: absolute.x - frame.position.x, y: absolute.y - frame.position.y } : absolute
       const { parentId: _parent, ...rest } = node
       return frame ? { ...rest, parentId: frame.id, position } : { ...rest, position }
     })
     commit(next, edgesRef.current)
-  }, [commit, flow, frameAt])
+  }, [commit, frameAt])
 
   const handleConnect = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target || connection.source === connection.target) return
@@ -585,15 +619,14 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
   }, [commit])
 
   const handlePaneClick = useCallback((event: ReactMouseEvent) => {
-    setEditingId(undefined)
-    if (tool === "select" || tool === "hand" || tool === "draw" || tool === "eraser") return
+    stopEditing()
+    if (spacePressed || tool === "select" || tool === "hand" || tool === "draw" || tool === "eraser") return
     createAt(tool, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }))
-  }, [createAt, flow, tool])
+  }, [createAt, flow, spacePressed, stopEditing, tool])
 
   // ---------- Keyboard, clipboard and drop ----------
 
-  const copySelection = useCallback((event: ReactClipboardEvent, cut: boolean) => {
-    if (editableTarget(event.target)) return
+  const clipboardSelection = useCallback(() => {
     const selected = new Set(nodesRef.current.filter(node => node.selected).map(node => node.id))
     for (const node of nodesRef.current) if (node.parentId && selected.has(node.parentId)) selected.add(node.id)
     if (!selected.size) return
@@ -607,58 +640,64 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
       return { ...rest, x: rest.x + (parent?.position.x ?? 0), y: rest.y + (parent?.position.y ?? 0) } as ScratchpadBoardNode
     })
     const usedImages = images.filter(image => subset.nodes.some(node => node.kind === "image" && node.hash === image.hash))
-    event.clipboardData.setData("text/plain", clipboardPrefix + JSON.stringify({ board: subset, images: usedImages }))
-    event.preventDefault()
-    if (cut) {
-      commit(nodesRef.current.filter(node => !selected.has(node.id)),
-        edgesRef.current.filter(edge => !selected.has(edge.source) && !selected.has(edge.target)))
-    }
-  }, [commit, images])
+    return { selected, text: clipboardPrefix + JSON.stringify({ board: subset, images: usedImages }) }
+  }, [images])
 
-  const pasteBoard = useCallback((payload: { board: ScratchpadBoard; images: ScratchpadImage[] }) => {
-    const ids = new Map(payload.board.nodes.map(node => [node.id, `${node.kind}-${uid().slice(0, 8)}`]))
-    const topLevel = payload.board.nodes.filter(node => !node.parentId)
+  const pasteBoard = useCallback((payload: { board: unknown; images: unknown }) => {
+    const sourceImages = validateScratchpadImages(payload.images, scratchpadBoardImageLimit, scratchpadBoardImageBytesLimit)
+    const source = validateScratchpadBoard(payload.board, sourceImages)
+    if (!source.nodes.length) return
+    const ids = new Map(source.nodes.map(node => [node.id, `${node.kind}-${uid().slice(0, 8)}`]))
+    const topLevel = source.nodes.filter(node => !node.parentId)
     const minX = Math.min(...topLevel.map(node => node.x))
     const minY = Math.min(...topLevel.map(node => node.y))
     const target = viewportCenter()
-    const pasted = payload.board.nodes.map(node => ({
+    const pasted = source.nodes.map(node => ({
       ...node,
       id: ids.get(node.id)!,
       ...(node.parentId ? { parentId: ids.get(node.parentId) } : { x: round(node.x - minX + target.x), y: round(node.y - minY + target.y) }),
     }) as ScratchpadBoardNode)
-    const pastedEdges = payload.board.edges.flatMap(edge => ids.has(edge.source) && ids.has(edge.target)
-      ? [toFlowEdge({ ...edge, id: `edge-${uid().slice(0, 8)}`, source: ids.get(edge.source)!, target: ids.get(edge.target)! })]
-      : [])
+    const pastedEdges = source.edges.map(edge =>
+      toFlowEdge({ ...edge, id: `edge-${uid().slice(0, 8)}`, source: ids.get(edge.source)!, target: ids.get(edge.target)! }))
     const knownImages = new Set(images.map(image => image.hash))
-    const addedImages = payload.images.filter(image => !knownImages.has(image.hash))
+    const addedImages = sourceImages.filter(image => !knownImages.has(image.hash))
     const flowNodes = pasted.map(toFlowNode).map(node => ({ ...node, selected: !node.parentId }))
-    commit([...nodesRef.current.map(node => node.selected ? { ...node, selected: false } : node), ...flowNodes],
-      [...edgesRef.current, ...pastedEdges], { addedImages })
+    const nextNodes = [...nodesRef.current.map(node => node.selected ? { ...node, selected: false } : node), ...flowNodes]
+    const nextEdges = [...edgesRef.current.map(edge => edge.selected ? { ...edge, selected: false } : edge), ...pastedEdges]
+    const nextImages = validateScratchpadImages([...images, ...addedImages], scratchpadBoardImageLimit, scratchpadBoardImageBytesLimit)
+    validateScratchpadBoard(toBoard(nextNodes, nextEdges), nextImages)
+    commit(nextNodes, nextEdges, { addedImages })
   }, [commit, images, viewportCenter])
 
-  const handlePaste = useCallback((event: ReactClipboardEvent) => {
-    if (editableTarget(event.target)) return
-    const files = Array.from(event.clipboardData.files)
+  const pasteClipboard = useCallback((text: string, files: File[]) => {
+    if (!files.length && !text.trim()) return
+    setError("")
+    if (nodesRef.current.length + Math.max(files.length, 1) > scratchpadNodeLimit) {
+      setError(`A board can have up to ${scratchpadNodeLimit} elements.`)
+      return
+    }
     if (files.length) {
-      event.preventDefault()
       void addImagesAt(files, viewportCenter(), true)
       return
     }
-    const text = event.clipboardData.getData("text/plain")
-    if (!text.trim()) return
-    event.preventDefault()
     if (text.startsWith(clipboardPrefix)) {
       try {
         pasteBoard(JSON.parse(text.slice(clipboardPrefix.length)))
-        return
-      } catch {
-        // Fall through and paste the text as a note.
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "Unable to paste board elements.")
       }
+      return
     }
     const point = viewportCenter()
     const size = defaultSizes.note
-    addElements([{ id: `note-${uid().slice(0, 8)}`, kind: "note", markdown: text.slice(0, 20_000), x: round(point.x - size.width / 2), y: round(point.y - size.height / 2), ...size }])
+    addElements([{ id: `note-${uid().slice(0, 8)}`, kind: "note", markdown: text.slice(0, scratchpadNodeTextLimit), x: round(point.x - size.width / 2), y: round(point.y - size.height / 2), ...size }])
   }, [addElements, addImagesAt, pasteBoard, viewportCenter])
+
+  const cutSelection = useCallback((selected: Set<string>) => {
+    commit(nodesRef.current.filter(node => !selected.has(node.id)),
+      edgesRef.current.filter(edge => !selected.has(edge.source) && !selected.has(edge.target)))
+  }, [commit])
+  useBoardClipboard(wrapper, viewportKey, clipboardSelection, cutSelection, pasteClipboard)
 
   const selectAll = useCallback(() => {
     flow.setNodes(current => current.map(node => node.selected ? node : { ...node, selected: true }))
@@ -681,7 +720,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
   }, [selectAll])
 
   const handleKeyDown = useCallback((event: ReactKeyboardEvent) => {
-    if (editableTarget(event.target)) return
+    if (event.defaultPrevented || editableTarget(event.target)) return
     const mod = event.metaKey || event.ctrlKey
     if (mod && event.key.toLowerCase() === "z") {
       event.preventDefault()
@@ -702,12 +741,13 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
     if (mod || event.altKey) return
     if (event.key === "Escape") {
       setTool("select")
-      setEditingId(undefined)
+      stopEditing()
       return
     }
     if (event.key === "Enter") {
+      if (event.target instanceof Element && event.target.closest('button, a[href], [role="combobox"]')) return
       const selected = nodesRef.current.filter(node => node.selected)
-      if (selected.length === 1) {
+      if (selected.length === 1 && selected[0].type !== "image" && selected[0].type !== "stroke") {
         event.preventDefault()
         startEditing(selected[0].id)
       }
@@ -722,7 +762,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
       event.preventDefault()
       setTool(match.tool)
     }
-  }, [redo, selectAll, startEditing, undo])
+  }, [redo, selectAll, startEditing, stopEditing, undo])
 
   const handleDrop = useCallback((event: ReactDragEvent) => {
     const files = Array.from(event.dataTransfer.files)
@@ -784,6 +824,18 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
 
   const [liveStroke, setLiveStroke] = useState<number[][]>()
   const drawing = useRef<{ points: number[][]; erased: Set<string> }>(undefined)
+  const strokeFrame = useRef<number>(undefined)
+  const previewStroke = useCallback(() => {
+    if (strokeFrame.current !== undefined) return
+    strokeFrame.current = requestAnimationFrame(() => {
+      strokeFrame.current = undefined
+      const points = drawing.current?.points
+      if (points) setLiveStroke([...points])
+    })
+  }, [])
+  useEffect(() => () => {
+    if (strokeFrame.current !== undefined) cancelAnimationFrame(strokeFrame.current)
+  }, [])
 
   const flowPoint = useCallback((event: ReactPointerEvent) => {
     const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
@@ -818,6 +870,8 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
   const finishStroke = useCallback(() => {
     const current = drawing.current
     drawing.current = undefined
+    if (strokeFrame.current !== undefined) cancelAnimationFrame(strokeFrame.current)
+    strokeFrame.current = undefined
     setLiveStroke(undefined)
     if (!current) return
     if (tool === "eraser") {
@@ -834,8 +888,8 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
 
   // ---------- Inspector ----------
 
-  const selectedNodes = nodes.filter(node => node.selected)
-  const selectedEdges = edges.filter(edge => edge.selected)
+  const selectedNodes = useMemo(() => nodes.filter(node => node.selected), [nodes])
+  const selectedEdges = useMemo(() => edges.filter(edge => edge.selected), [edges])
   const selectedNode = selectedNodes.length === 1 && !selectedEdges.length ? selectedNodes[0] : undefined
   const selectedEdge = selectedEdges.length === 1 && !selectedNodes.length ? selectedEdges[0] : undefined
 
@@ -844,7 +898,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
       if (edge.id !== id) return edge
       const dashed = patch.dashed ?? (edge.data as { dashed?: boolean } | undefined)?.dashed ?? false
       return { ...edge, ...(patch.label !== undefined ? { label: patch.label } : {}), data: { dashed }, style: dashed ? { strokeDasharray: "6 4" } : undefined }
-    }), { record: patch.label === undefined })
+    }), { record: patch.label === undefined || recordTextEdit(id) })
   }
 
   function deleteSelection() {
@@ -856,17 +910,22 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
   }), [editingId, imageMap, pasteImagesNear, readAttachment, startEditing, stopEditing, updateElement])
 
   const creating = tool !== "select" && tool !== "hand" && tool !== "draw" && tool !== "eraser"
+  const panning = tool === "hand" || spacePressed
+  const drawOverlay = tool === "draw" || tool === "eraser"
+  const zoomDuration = reduceMotion ? 0 : 150
 
   return <BoardContext.Provider value={context}>
-    <div ref={wrapper} tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col outline-none"
+    <div ref={wrapper} data-scratchpad-board tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring"
       onKeyDown={handleKeyDown}
-      onCopy={event => copySelection(event, false)}
-      onCut={event => copySelection(event, true)}
-      onPaste={handlePaste}
       onPointerMove={event => { pointer.current = { x: event.clientX, y: event.clientY } }}
       onPointerLeave={() => { pointer.current = undefined }}
       // Capture phase: React Flow's pan handler stops pointer events before they bubble, which would leave focus (and ⌘Z, ⌘W) in the composer.
-      onPointerDownCapture={event => { if (!editableTarget(event.target)) wrapper.current?.focus({ preventScroll: true }) }}
+      onPointerDownCapture={event => {
+        if (event.target instanceof Element && !editableTarget(event.target) &&
+            !event.target.closest('button, a[href], [role="combobox"], [data-board-agent-view]')) {
+          wrapper.current?.focus({ preventScroll: true })
+        }
+      }}
       onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault() }}
       onDrop={handleDrop}>
       <input ref={imagePicker} type="file" hidden multiple accept=".png,.jpg,.jpeg,.gif,.webp" aria-label="Add images to board"
@@ -875,7 +934,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           event.currentTarget.value = ""
         }} />
       {/* WebKit gives transitions and animations their own layers, rasterized at 1x and stretched when the board is zoomed, so nothing inside the zoomed viewport animates. */}
-      <div className={`relative min-h-0 flex-1 [&_.react-flow\_\_viewport_*]:transition-none! [&_.react-flow\_\_viewport_*]:animate-none! ${creating ? "[&_.react-flow__pane]:cursor-crosshair" : ""}`}>
+      <div className={`relative isolate min-h-0 flex-1 [&_.react-flow\_\_viewport_*]:transition-none! [&_.react-flow\_\_viewport_*]:animate-none! ${panning && !editingId ? "[&_:is(.react-flow__node,.frame-handle,.react-flow__handle,.react-flow__resize-control,.react-flow__nodesselection-rect)]:pointer-events-none!" : ""} ${creating && !panning ? "[&_.react-flow__pane]:cursor-crosshair" : ""}`}>
         <ReactFlow<BoardNode, BoardEdge>
           nodes={nodes}
           edges={edges}
@@ -884,29 +943,27 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           onEdgesChange={handleEdgesChange}
           onConnect={handleConnect}
           onNodeDragStop={handleDragStop}
-          onSelectionDragStop={(event, dragged) => handleDragStop(event, dragged[0], dragged)}
-          onNodeDoubleClick={(_event, node) => { if (node.type !== "image") startEditing(node.id) }}
+          onSelectionDragStop={(event, selected) => handleDragStop(event, selected[0], selected)}
+          onNodeDoubleClick={(_event, node) => { if (tool === "select" && node.type !== "image" && node.type !== "stroke") startEditing(node.id) }}
           onEdgeDoubleClick={(_event, edge) => flow.setEdges(current => current.map(entry => ({ ...entry, selected: entry.id === edge.id })))}
           onPaneClick={handlePaneClick}
-          onMoveEnd={(_event, viewport) => {
-            // WebKit draws text on fractional offsets soft; settle the pan on whole pixels.
-            const settled = { x: Math.round(viewport.x), y: Math.round(viewport.y), zoom: viewport.zoom }
-            if (settled.x !== viewport.x || settled.y !== viewport.y) void flow.setViewport(settled)
-            writeViewport(viewportKey, settled)
-          }}
+          onMoveEnd={(_event, viewport) => writeViewport(viewportKey, viewport)}
           defaultViewport={initialViewport}
           connectionMode={ConnectionMode.Loose}
           defaultEdgeOptions={{ markerEnd }}
           deleteKeyCode={editingId ? null : ["Backspace", "Delete"]}
           multiSelectionKeyCode={["Meta", "Shift"]}
-          panOnDrag={tool === "hand" ? true : [1, 2]}
-          selectionOnDrag={tool === "select"}
+          panOnDrag={panning ? true : panKeys}
+          nodesDraggable={tool === "select" && !panning}
+          elementsSelectable={tool === "select" && !panning}
+          nodesConnectable={tool === "select" && !panning}
+          nodeDragThreshold={3}
+          paneDragThreshold={3}
+          selectionOnDrag={tool === "select" && !panning}
           selectionMode={SelectionMode.Partial}
           panOnScroll
           panOnScrollSpeed={1}
-          // Whole-pixel element positions keep text crisp without the stickiness of a coarse grid.
-          snapToGrid
-          snapGrid={[1, 1]}
+          snapToGrid={false}
           zoomOnDoubleClick={false}
           minZoom={0.2}
           maxZoom={3}
@@ -915,29 +972,32 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           proOptions={{ hideAttribution: true }}
         >
           <Background gap={16} size={1} />
-          <Panel position="bottom-left" className="mb-2! ml-2! flex flex-col items-center gap-0.5 rounded-xl border border-border/30 bg-card p-1 shadow-xs" role="toolbar" aria-label="Zoom" aria-orientation="vertical">
-            <IconButton size="icon-sm" label="Zoom in" title="Zoom in" onClick={() => void flow.zoomIn({ duration: 150 })}><Icon icon={PlusSignIcon} size={17} /></IconButton>
-            <IconButton size="icon-sm" label="Zoom out" title="Zoom out" onClick={() => void flow.zoomOut({ duration: 150 })}><Icon icon={MinusSignIcon} size={17} /></IconButton>
-            <IconButton size="icon-sm" label="Fit board" title="Fit board" onClick={() => void flow.fitView({ padding: 0.2, maxZoom: 1, duration: 150 })}><Icon icon={ZoomInAreaIcon} size={17} /></IconButton>
-          </Panel>
-          <Panel position="center-left" className="ml-2! flex max-h-[calc(100%-1rem)] flex-col flex-wrap items-center gap-0.5 rounded-xl border border-border/30 bg-card p-1 shadow-xs" role="toolbar" aria-label="Board tools" aria-orientation="vertical">
-            {onBack && <IconButton size="icon-sm" label="Back to notes" title="Back to notes" onClick={onBack}><Icon icon={ArrowLeft01Icon} size={17} /></IconButton>}
-            {tools.map(entry => <IconButton key={entry.tool} size="icon-sm" variant={tool === entry.tool ? "secondary" : "ghost"}
-              aria-pressed={tool === entry.tool} label={entry.label} title={`${entry.label} (${entry.key})`} onClick={() => setTool(entry.tool)}>
-              <Icon icon={entry.icon} size={17} />
-            </IconButton>)}
-            <IconButton size="icon-sm" label="Add image" title="Add image (I)" disabled={!uploadImages} onClick={() => imagePicker.current?.click()}>
-              <Icon icon={Image01Icon} size={17} />
-            </IconButton>
-            <span className="my-0.5 h-px w-5 bg-border/60" aria-hidden="true" />
-            <IconButton size="icon-sm" label="Undo" title="Undo (⌘Z)" disabled={!history.past.length} onClick={undo}><Icon icon={Undo02Icon} size={17} /></IconButton>
-            <IconButton size="icon-sm" label="Redo" title="Redo (⇧⌘Z)" disabled={!history.future.length} onClick={redo}><Icon icon={Redo02Icon} size={17} /></IconButton>
-            <IconButton size="icon-sm" variant={showMermaid ? "secondary" : "ghost"} aria-pressed={showMermaid} label="Show what agents read" title="Show what agents read"
-              onClick={() => setShowMermaid(open => !open)}><Icon icon={SourceCodeIcon} size={17} /></IconButton>
+          <Panel position="top-left" className="pointer-events-none! top-2! bottom-2! left-2! z-[7]! m-0! flex min-h-0 flex-col items-start gap-2">
+            <div className="nowheel pointer-events-auto my-auto flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/30 bg-card p-1 shadow-xs [scrollbar-width:thin] [&>button]:shrink-0"
+              role="toolbar" aria-label="Board tools" aria-orientation="vertical">
+              {onBack && <IconButton size="icon-sm" label="Back to notes" title="Back to notes" onClick={onBack}><Icon icon={ArrowLeft01Icon} size={17} /></IconButton>}
+              {tools.map(entry => <IconButton key={entry.tool} size="icon-sm" variant={tool === entry.tool ? "secondary" : "ghost"}
+                aria-pressed={tool === entry.tool} label={entry.label} title={`${entry.label} (${entry.key})`} onClick={() => setTool(entry.tool)}>
+                <Icon icon={entry.icon} size={17} />
+              </IconButton>)}
+              <IconButton size="icon-sm" label="Add image" title="Add image (I)" disabled={!uploadImages} onClick={() => imagePicker.current?.click()}>
+                <Icon icon={Image01Icon} size={17} />
+              </IconButton>
+              <span className="my-0.5 h-px w-5 bg-border/60" aria-hidden="true" />
+              <IconButton size="icon-sm" label="Undo" title="Undo (⌘Z)" disabled={!history.past.length} onClick={undo}><Icon icon={Undo02Icon} size={17} /></IconButton>
+              <IconButton size="icon-sm" label="Redo" title="Redo (⇧⌘Z)" disabled={!history.future.length} onClick={redo}><Icon icon={Redo02Icon} size={17} /></IconButton>
+              <IconButton size="icon-sm" variant={showMermaid ? "secondary" : "ghost"} aria-pressed={showMermaid} label="Show what agents read" title="Show what agents read"
+                onClick={() => setShowMermaid(open => !open)}><Icon icon={SourceCodeIcon} size={17} /></IconButton>
+            </div>
+            <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-0.5 rounded-xl border border-border/30 bg-card p-1 shadow-xs" role="toolbar" aria-label="Zoom" aria-orientation="vertical">
+              <IconButton size="icon-sm" label="Zoom in" title="Zoom in" onClick={() => void flow.zoomIn({ duration: zoomDuration })}><Icon icon={PlusSignIcon} size={17} /></IconButton>
+              <IconButton size="icon-sm" label="Zoom out" title="Zoom out" onClick={() => void flow.zoomOut({ duration: zoomDuration })}><Icon icon={MinusSignIcon} size={17} /></IconButton>
+              <IconButton size="icon-sm" label="Fit board" title="Fit board" onClick={() => void flow.fitView({ padding: 0.2, maxZoom: 1, duration: zoomDuration })}><Icon icon={ZoomInAreaIcon} size={17} /></IconButton>
+            </div>
           </Panel>
 
           {(selectedNode || selectedEdge || selectedNodes.length + selectedEdges.length > 1) && (!editingId || editingId === selectedEdge?.id) &&
-            <Panel position="bottom-center" className="mb-2! flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-1 rounded-lg border border-border/30 bg-card p-1 shadow-xs" aria-label="Selection">
+            <Panel position="bottom-right" className="z-[7]! mb-2! mr-2! flex max-w-[calc(100%-3.75rem)] flex-wrap items-center gap-1 rounded-lg border border-border/30 bg-card p-1 shadow-xs" aria-label="Selection">
               {selectedNode?.type === "shape" && <Select value={(selectedNode.data.element as Extract<ScratchpadBoardNode, { kind: "shape" }>).shape}
                 onValueChange={shape => updateElement(selectedNode.id, { shape: shape as ScratchpadNodeShape }, true)}>
                 <SelectTrigger size="sm" className="h-6 text-xs" aria-label="Shape"><SelectValue /></SelectTrigger>
@@ -954,12 +1014,12 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
                     onClick={() => updateElement(selectedNode.id, { color }, true)} />
                 })}
               </div>}
-              {selectedNode && selectedNode.type !== "image" && <Button type="button" size="xs" variant="ghost" onClick={() => startEditing(selectedNode.id)}>Edit</Button>}
+              {selectedNode && selectedNode.type !== "image" && selectedNode.type !== "stroke" && <Button type="button" size="xs" variant="ghost" onClick={() => startEditing(selectedNode.id)}>Edit</Button>}
               {selectedEdge && <>
                 <Input aria-label="Arrow label" placeholder="Arrow label" className="h-6 w-36 px-1.5 text-xs"
                   value={typeof selectedEdge.label === "string" ? selectedEdge.label : ""}
                   onFocus={() => startEditing(selectedEdge.id)}
-                  onBlur={() => setEditingId(undefined)}
+                  onBlur={stopEditing}
                   onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur() }}
                   onChange={event => updateEdge(selectedEdge.id, { label: event.currentTarget.value })} />
                 <Button type="button" size="xs" variant={(selectedEdge.data as { dashed?: boolean } | undefined)?.dashed ? "secondary" : "ghost"}
@@ -981,14 +1041,14 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
             </svg>
           </ViewportPortal>}
         </ReactFlow>
-        {(tool === "draw" || tool === "eraser") && <div aria-hidden="true"
-          className={`absolute inset-0 z-[5] touch-none ${tool === "draw" ? "cursor-crosshair" : "cursor-cell"}`}
+        {drawOverlay && <div aria-hidden="true"
+          className={`absolute inset-0 z-[5] touch-none ${panning ? "pointer-events-none" : tool === "draw" ? "cursor-crosshair" : "cursor-cell"}`}
           onPointerDown={event => {
-            if (event.button !== 0) return
+            if (event.button !== 0 || panning) return
             event.currentTarget.setPointerCapture(event.pointerId)
             const point = flowPoint(event)
             drawing.current = { points: tool === "draw" ? [point] : [], erased: new Set() }
-            if (tool === "draw") setLiveStroke([point])
+            if (tool === "draw") previewStroke()
             else eraseAt(point)
           }}
           onPointerMove={event => {
@@ -1002,7 +1062,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
             const last = current.points.at(-1)!
             if (current.points.length >= strokePointLimit || Math.hypot(point[0] - last[0], point[1] - last[1]) < 1 / flow.getZoom()) return
             current.points.push(point)
-            setLiveStroke([...current.points])
+            previewStroke()
           }}
           onPointerUp={finishStroke}
           onPointerCancel={finishStroke} />}
@@ -1010,7 +1070,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
 
       {error && <p role="alert" className="border-t border-border/30 px-3 py-1.5 text-xs text-destructive">{error}</p>}
 
-      {showMermaid && <div className="max-h-[45%] overflow-auto border-t border-border/30 bg-(--settings-surface) p-3">
+      {showMermaid && <div data-board-agent-view className="max-h-[45%] overflow-auto overscroll-contain border-t border-border/30 bg-(--settings-surface) p-3">
         <div className="mb-2 flex items-center gap-2">
           <span className="text-xs font-medium text-muted-foreground">What agents read</span>
           <CopyButton text={agentDocument} content="code" />
