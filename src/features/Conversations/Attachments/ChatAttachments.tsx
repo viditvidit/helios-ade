@@ -35,15 +35,15 @@ function TextAttachment({ file, read }: { file: ChatAttachment; read?: Workspace
   </Dialog>
 }
 
-export function ChatAttachments({ files, read, remove }: {
-  files: ChatAttachment[]; read?: WorkspaceRunner["readAttachment"]; remove?: (index: number) => void
+export function ChatAttachments({ files, read, remove, onImageOpen }: {
+  files: ChatAttachment[]; read?: WorkspaceRunner["readAttachment"]; remove?: (index: number) => void; onImageOpen?: (index: number) => void
 }) {
   if (!files.length) return null
   return <ul aria-label="Attachments" className={`flex flex-wrap items-center gap-2 ${remove ? "px-3 pt-2" : "justify-end"}`}>
     {files.map((file, index) => <li key={file.hash + ":" + index} className="relative flex min-w-0 max-w-full items-center rounded-lg border border-border/30 bg-card">
       {file.mimeType === "text/plain" ? <TextAttachment file={file} read={read} />
         : <div className="grid h-18 w-24 max-w-full place-items-center">
-          <ChatImage source={file.hash} alt={file.name} attachment={file.mimeType} readAttachment={read} thumbnail expandable />
+          <ChatImage source={file.hash} alt={file.name} attachment={file.mimeType} readAttachment={read} thumbnail expandable={!onImageOpen} onOpen={onImageOpen && (() => onImageOpen(index))} />
         </div>}
       {remove && <Button type="button" size="icon-xs" variant="outline" className={file.mimeType === "text/plain" ? "mr-1" : "absolute right-1 top-1"}
         aria-label={`Remove ${file.name}`} onClick={() => remove(index)}><Icon icon={Cancel01Icon} /></Button>}

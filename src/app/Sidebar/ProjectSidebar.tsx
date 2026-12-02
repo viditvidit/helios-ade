@@ -66,6 +66,7 @@ type SidebarProps = {
   queue: readonly import("@/shared/runtime").QueuedRun[]
   chatTerminals: Record<string, TerminalTabs>
   lastChatRun?: WorkspaceRunner["lastChatRun"]
+  workspaceFor?: WorkspaceRunner["workspaceFor"]
   projects: Project[]
   project?: Project
   drafting: boolean
@@ -88,7 +89,7 @@ type SidebarProps = {
   pluginsOpen?: boolean
 }
 
-export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
+export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences, update } = usePreferences()
@@ -139,7 +140,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
     const grouped = item.sessions.filter(session =>
       (pins.has(session.id) || isTemporary(session)) && !archived.has(session.id) && !sideChatParent(item, session))
     for (const session of recentSessions(grouped)) {
-      const rows = pins.has(session.id) ? pinnedRows : temporaryRows
+      const rows = isTemporary(session) ? temporaryRows : pinnedRows
       rows.push({ item, session })
     }
   }
@@ -181,7 +182,7 @@ export function ProjectSidebar({ delegations, queue, chatTerminals, lastChatRun,
       : waitingSideChatParents.has(session.id) ? "Side chat waiting for a response" : undefined
     const status = sessionStatus(session, chatRunning)
     const togglePin = () => update({ pinnedChats: pinned ? pinnedChats.filter(id => id !== session.id) : [...pinnedChats, session.id] })
-    return <ChatHoverDetails key={session.id} project={item} session={entry?.source ?? session} activity={entry?.status} lastChatRun={lastChatRun} chatTerminals={chatTerminals}
+    return <ChatHoverDetails key={session.id} project={item} session={entry?.source ?? session} terminalChat={session} activity={entry?.status} lastChatRun={lastChatRun} workspaceFor={workspaceFor} chatTerminals={chatTerminals}
       openPullRequest={openPullRequest && ((url, root) => openPullRequest(entry?.source.id ?? session.id, item, url, root))}
       open={previewChat === session.id} onOpenChange={open => {
         setPreviewChat(current => open ? session.id : current === session.id ? null : current)

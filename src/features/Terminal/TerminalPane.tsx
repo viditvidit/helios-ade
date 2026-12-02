@@ -164,7 +164,7 @@ export default function TerminalPane({ activeRoot, activeAvailable, hide, tabs, 
             const name = projectName(cwd)
             const computer = shell.computer
             return <div key={shell.id} className="flex max-w-64 shrink-0 items-center rounded-full hover:bg-muted data-active:bg-accent data-active:text-accent-foreground" data-active={shell === active || undefined}>
-              <TabsTrigger className="min-w-0 flex-1 bg-transparent pe-1 focus-visible:underline focus-visible:underline-offset-[3px]"
+              <TabsTrigger className="min-w-0 flex-1 bg-transparent! pe-1 focus-visible:underline focus-visible:underline-offset-[3px]"
                 value={shell.id} aria-label={`${name} on ${computer}`} title={`${cwd} · ${computer}`} disabled={closing}>
                 <span className="truncate">{name}</span>
                 <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{computer}</span>
