@@ -7,6 +7,16 @@ export type GitHubRoute = { projectId: string; threadId: string; hostId: string;
 export type GitHubRead =
   | { kind: "item"; ref: GitHubRef }
   | { kind: "files"; repo: string; number: number; page: number }
+  | { kind: "pulse"; repo: string; number: number }
+  | { kind: "watch"; repo: string; number: number }
+
+/** What a PR watch looks at: the checks on the head commit, merge conflicts, and feedback from others. */
+export type GitHubPulse = {
+  state: "open" | "closed" | "merged"; sha: string; own: boolean; conflict: boolean; pending: number; failing: string[]
+  feedback: { id: string; author: string; body: string; path?: string; line?: number; url?: string }[]
+}
+/** A chat's watch on one pull request, kept by the coordinating hub. */
+export type GitHubWatch = { state: "watching" | "paused"; note?: string; wakes: number }
 
 export const gitHubReactions = { THUMBS_UP: "👍", THUMBS_DOWN: "👎", LAUGH: "😄", HOORAY: "🎉", CONFUSED: "😕", HEART: "❤️", ROCKET: "🚀", EYES: "👀" } as const
 export type GitHubReaction = keyof typeof gitHubReactions
@@ -18,6 +28,7 @@ export type GitHubWrite =
   | { kind: "reply"; repo: string; number: number; commentId: number; body: string }
   | { kind: "react"; subjectId: string; content: GitHubReaction; remove: boolean }
   | { kind: "resolve"; threadId: string; resolved: boolean }
+  | { kind: "watch"; repo: string; number: number; enabled: boolean }
 
 export type GitHubRequest = GitHubRoute & ({ read: GitHubRead; write?: never } | { write: GitHubWrite; read?: never }) & { refresh?: boolean }
 
