@@ -12,6 +12,7 @@
     "allow-browser-control",
     "allow-browser-pick",
     "allow-set-workspace-shortcuts",
+    "allow-composer-spelling",
     "allow-open-codex-thread",
     "allow-open-external-url",
     "allow-browser-external-preference",
