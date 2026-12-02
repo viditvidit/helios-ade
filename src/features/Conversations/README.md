@@ -64,4 +64,4 @@ The composer has a single mode selector. Codex lists Plan, Ask, Auto-review (whe
 
 With a composer focused, Command+Shift+M opens the model and account picker, Command+Shift+H opens the computer menu, and Command+Shift+A opens the mode selector. Find in conversation searches rendered messages and jumps between matches with Enter and Shift+Enter.
 
-To mention a hidden or Git-ignored file, type its exact project-relative path after `@` and press Enter. Quote paths containing spaces, for example `@"local notes/draft.md"`. Suggestions continue to show only visible, non-ignored files.
+To mention a hidden or Git-ignored file, type its filename or project-relative path after `@`. A unique typed match appears in the menu as you type. Quote paths containing spaces, for example `@"local notes/draft.md"`. The unfiltered mention menu shows visible, non-ignored files.
