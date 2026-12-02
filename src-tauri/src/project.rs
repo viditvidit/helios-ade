@@ -117,6 +117,8 @@ pub struct FileEntry {
 
 #[derive(Serialize)]
 pub struct FileList {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exact_match: Option<FileEntry>,
     entries: Vec<FileEntry>,
     truncated: bool,
 }
@@ -202,10 +204,18 @@ pub async fn project_files(
     directory: String,
     path: String,
     visible: Option<bool>,
+    exact: Option<bool>,
 ) -> Result<FileList, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
         let directory = within_project(&root, &path)?;
+        if exact == Some(true) {
+            let metadata = fs::metadata(&directory).map_err(|error| error.to_string())?;
+            let exact_match = directory.file_name().and_then(OsStr::to_str)
+                .filter(|_| !path.is_empty() && (metadata.is_file() || metadata.is_dir()))
+                .map(|name| FileEntry { name: name.into(), directory: metadata.is_dir(), ignored: false });
+            return Ok(FileList { exact_match, entries: Vec::new(), truncated: false });
+        }
         let mut entries = Vec::new();
         for entry in fs::read_dir(&directory).map_err(|error| error.to_string())? {
             let Ok(entry) = entry else { continue };
@@ -246,7 +256,7 @@ pub async fn project_files(
         for entry in &mut entries {
             entry.ignored = ignored.contains(&entry.name);
         }
-        Ok(FileList { entries, truncated })
+        Ok(FileList { exact_match: None, entries, truncated })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -378,7 +388,7 @@ fn visible_for_mentions(name: &str) -> bool {
     !name.starts_with('.') && !matches!(name, "node_modules" | "target" | "dist")
 }
 
-fn mention_search(root: &Path, query: &str) -> Result<ProjectSearch, String> {
+fn mention_search(root: &Path, query: &str, typed: bool) -> Result<ProjectSearch, String> {
     const WALK_LIMIT: usize = 16_000;
     let mut folders = vec![String::new()];
     let mut entries = Vec::new();
@@ -396,7 +406,13 @@ fn mention_search(root: &Path, query: &str) -> Result<ProjectSearch, String> {
                 let Ok(name) = child.file_name().into_string() else {
                     continue;
                 };
-                if !visible_for_mentions(&name) {
+                let browseable = if typed {
+                    !matches!(name.as_str(), ".git" | ".venv" | "node_modules" | "target" | "dist")
+                        && !(folder == ".claude" && name == "worktrees")
+                } else {
+                    visible_for_mentions(&name)
+                };
+                if !browseable {
                     continue;
                 }
                 let Ok(kind) = child.file_type() else {
@@ -416,15 +432,20 @@ fn mention_search(root: &Path, query: &str) -> Result<ProjectSearch, String> {
             }
         }
         visited += candidates.len();
-        let ignored = ignored_paths(
-            root,
-            candidates.iter().map(|(path, dir)| (path.as_str(), *dir)),
-        );
+        let ignored = if typed { HashSet::new() } else {
+            ignored_paths(root, candidates.iter().map(|(path, dir)| (path.as_str(), *dir)))
+        };
         for (path, directory) in candidates {
             if ignored.contains(&path) {
                 continue;
             }
-            if path.to_lowercase().contains(query) {
+            let matches = if typed {
+                let candidate = if query.contains('/') { path.as_str() } else { path.rsplit('/').next().unwrap_or("") };
+                candidate.to_lowercase().starts_with(query)
+            } else {
+                path.to_lowercase().contains(query)
+            };
+            if matches {
                 entries.push(SearchHit {
                     path: path.clone(),
                     directory: directory.then_some(true),
@@ -465,6 +486,7 @@ pub async fn project_search(
     contents: bool,
     paths: Option<Vec<String>>,
     directories: Option<bool>,
+    typed: Option<bool>,
 ) -> Result<ProjectSearch, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
@@ -478,7 +500,7 @@ pub async fn project_search(
         let scoped = paths.is_some();
         let include_directories = directories.unwrap_or(false) && !contents;
         if include_directories && !scoped {
-            return mention_search(&root, &query);
+            return mention_search(&root, &query, typed == Some(true));
         }
         // ponytail: bound local search by file count and reuse the text preview limit.
         let (mut paths, mut limited) = match paths {

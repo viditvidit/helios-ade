@@ -2,6 +2,7 @@ import type { ComponentProps, RefObject } from "react"
 import { MarkdownEditor, composerArrow } from "@/components/MarkdownEditor"
 import { PromptTokenLabel } from "./PromptTokenLabel"
 import { promptTokens } from "./promptTokens"
+import { useComposerSpelling } from "./useComposerSpelling"
 
 export { composerArrow }
 
@@ -24,10 +25,13 @@ const composerClass =
 
 export function PromptEditor({ skillNames, computerName, value, ...props }: Props) {
   const tokens = promptTokens(value, skillNames)
-  return <MarkdownEditor {...props} value={value} className={composerClass} plainInput
+  const nativeSpelling = useComposerSpelling(props.field, props.readOnly ? "" : value, skillNames)
+  return <MarkdownEditor {...props} value={value} className={composerClass} plainInput nativeSpelling={nativeSpelling}
     tokens={tokens} tokenDeps={skillNames}
     skipToken={(mention, caret) =>
-      mention.token.startsWith("/") && !mention.token.startsWith("/$") &&
-      caret === mention.start + mention.token.length && caret === value.length}
+      caret === mention.start + mention.token.length && (
+        mention.token.startsWith("/") && !mention.token.startsWith("/$") && caret === value.length ||
+        mention.token.startsWith("@file:") || mention.token.startsWith("@folder:")
+      )}
     renderToken={(mention) => <PromptTokenLabel mention={mention} computerName={computerName} />} />
 }

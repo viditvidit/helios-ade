@@ -4,6 +4,8 @@ mod preview_pick;
 mod project;
 mod terminal;
 #[cfg(target_os = "macos")]
+mod spelling;
+#[cfg(target_os = "macos")]
 mod workspace_menu;
 
 use tauri::Manager;
@@ -52,6 +54,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "macos")]
             workspace_menu::set_workspace_shortcuts,
+            #[cfg(target_os = "macos")]
+            spelling::composer_spelling,
             browser::browser_control,
             preview_pick::browser_pick,
             browser::open_codex_thread,

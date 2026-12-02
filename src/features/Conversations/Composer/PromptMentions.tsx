@@ -54,7 +54,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const [apps, setApps] = useState<{ load: typeof loadApps; entries: AppMention[] }>()
   const [scratchpads, setScratchpads] = useState<{ load: typeof loadScratchpads; entries: ScratchpadMention[]; error?: true }>()
   const prefix = caret === undefined || dismissed || props.readOnly ? undefined : value.slice(0, caret)
-  const mention = prefix === undefined ? null : /(?:^|\s)@((?:chat|scratchpad):[^{}\n@"]*)$/.exec(prefix) ?? /(?:^|\s)@((?:(?:file|folder|chat|scratchpad):)?"[^"\n]*|[^\s@"']*)$/.exec(prefix)
+  const mention = prefix === undefined ? null : /(?:^|\s)@((?:chat|scratchpad):[^{}\n@"]*)$/.exec(prefix) ?? /(?:^|\s)@((?:(?:file|folder|chat|scratchpad):)?"[^"\n]*"?|[^\s@"']*)$/.exec(prefix)
   const slash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
   const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
@@ -63,13 +63,17 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const query = mention?.[1] ?? ""
   const filter = /^(device|file|folder|chat|scratchpad|app):/.exec(query)?.[1]
   const wantSkills = Boolean(slash && loadSkills)
-  const quoted = query.slice(filter ? filter.length + 1 : 0).startsWith('"')
-  const term = query.slice((filter ? filter.length + 1 : 0) + Number(quoted))
+  const pathQuery = query.slice(filter ? filter.length + 1 : 0)
+  const quoted = pathQuery.startsWith('"')
+  const closedQuote = quoted && pathQuery.length > 1 && pathQuery.endsWith('"')
+  const term = quoted ? pathQuery.slice(1, closedQuote ? -1 : undefined) : pathQuery
   const needle = term.toLowerCase()
   const browsing = Boolean(mention && filter !== "device" && filter !== "chat" && filter !== "scratchpad" && filter !== "app")
   const folders = navigation && navigation.anchor === prefix ? navigation.folders : undefined
   const within = folders?.at(-1)
-  const { project, result, matches: found } = useMentionMatches({ directory, computerId: currentComputerId, projectId, term, browsing, within, recentFiles })
+  const { project, result, matches: found, typedMatch, typedPending } = useMentionMatches({
+    directory, computerId: currentComputerId, projectId, term, kind: filter, browsing, within, recentFiles,
+  })
   const showDevices = Boolean(mention && !within && (!filter || filter === "device") && computers)
   const listing = devices?.projectId === projectId ? devices : undefined
   const matchingDevices = showDevices ? (listing?.entries ?? []).filter(device =>
@@ -102,7 +106,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const exactDirectories = directoryMatches.filter(entry => matchLabel(entry).toLowerCase() === needle).length
   const matchingPaths = within ? matches : [...directoryMatches.slice(0, Math.max(12, exactDirectories)),
     ...matches.filter(entry => !entry.directory).slice(0, 12)]
-  const fileOptions: Option[] = (browsing ? matchingPaths : []).map(({ path, directory, root, change }) => ({
+  const fileOption = ({ path, directory, root, change }: MentionMatch): Option => ({
     label: matchLabel({ path, root, directory }), path, change,
     detail: root ? `${path ? projectName(root.directory) + " · " : ""}${project?.nameFor(root)}` : directory ? "Folder" : "File",
     title: root && `${project?.nameFor(root)} · ${root.directory}${path ? "/" + path : ""}`,
@@ -110,7 +114,9 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     folder: directory ? { path, root, directory } : undefined,
     token: root ? projectReferenceToken(directory ? "folder" : "file", { hostId: root.computerId, directory: root.directory, path })
       : (directory ? "@folder:" : "@file:") + (/[\s@"'\\]/.test(path) ? JSON.stringify(path) : path),
-  }))
+  })
+  const typedOption = typedMatch && fileOption(typedMatch)
+  const fileOptions = browsing ? matchingPaths.map(fileOption).filter(option => option.token !== typedOption?.token) : []
   const options: Option[] = [
     ...(slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline) &&
       command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
@@ -119,6 +125,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       token: (command.native ? "/$" : "/") + command.name, select: command.select,
       selectInline: commandSlash ? undefined : command.selectInline,
     })) : []),
+    ...(typedOption ? [typedOption] : []),
     ...fileOptions.filter(option => option.change),
     ...matchingApps.map(app => ({
       label: app.name, path: "", detail: `App · ${app.defaultAccount ?? app.accounts[0]}${app.accounts.length > 1 ? ` +${app.accounts.length - 1}` : ""}`, title: app.accounts.join(", "),
@@ -211,7 +218,9 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     setDismissed(true)
     setNavigation(undefined)
     const start = caret - trigger[1].length - 1
-    const suffix = value.slice(caret).replace(mention ? quoted ? /^[^"\n]*"?/ : /^[^\s@"']*/ : /^[\w.:-]*/, "")
+    const afterCaret = value.slice(caret)
+    const suffix = mention && closedQuote ? afterCaret
+      : afterCaret.replace(mention ? quoted ? /^[^"\n]*"?/ : /^[^\s@"']*/ : /^[\w.:-]*/, "")
     const before = value.slice(0, start)
     if (option.selectInline) {
       if (option.selectInline(before + suffix)) nextCaret.current = start
@@ -281,7 +290,8 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       {wantScratchpads && scratchpadList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load scratchpads. Close and reopen mentions to retry.</p>}
       {wantSkills && skillList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load skills. Close and reopen the list to retry.</p>}
       {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantScratchpads && scratchpadList?.error) && !(wantSkills && skillList?.error) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">
-        {(browsing && (!result || result.pending > 0)) || (showDevices && !listing) || (wantScratchpads && !scratchpadList) || (wantSkills && !skillList) ? "Searching…" : within ? "No visible files or folders" : "No matches"}
+        {(browsing && (!result || result.pending > 0 || typedPending)) || (showDevices && !listing) || (wantScratchpads && !scratchpadList) || (wantSkills && !skillList)
+          ? "Searching…" : within ? "No visible files or folders" : "No matches"}
       </p>}
     </div>}
     <PromptEditor {...props} skillNames={skillNames} field={field} nextCaret={nextCaret} value={value} change={change} track={track}

@@ -21,7 +21,7 @@ async function ignoredPaths(root, entries) {
   return new Set(stdout.split('\0').filter(path => path.startsWith('./')).map(path => path.slice(2).replace(/\/$/, '')))
 }
 
-async function mentionSearch(root, query, limit) {
+async function mentionSearch(root, query, limit, typed) {
   let folders = [''], visited = 0
   const matches = []
   while (folders.length && visited < limit) {
@@ -32,18 +32,22 @@ async function mentionSearch(root, query, limit) {
         return []
       })
       for (const entry of entries) {
-        if (!visible(entry.name) || !(entry.isFile() || entry.isDirectory())) continue
+        const browseable = typed ? !ignored.has(entry.name) && !(folder === '.claude' && entry.name === 'worktrees') : visible(entry.name)
+        if (!browseable || !(entry.isFile() || entry.isDirectory())) continue
         candidates.push({path: folder ? folder + '/' + entry.name : entry.name, directory: entry.isDirectory()})
         if (candidates.length + visited === limit) break level
       }
     }
     visited += candidates.length
     folders = []
-    const excluded = await ignoredPaths(root, candidates)
+    const excluded = typed ? new Set() : await ignoredPaths(root, candidates)
     for (const {path, directory} of candidates) {
       if (excluded.has(path)) continue
       if (directory) folders.push(path)
-      if (path.toLowerCase().includes(query)) matches.push({path, directory, line:null, excerpt:null})
+      const candidate = typed && !query.includes('/') ? path.split('/').at(-1) : path
+      if (typed ? candidate.toLowerCase().startsWith(query) : candidate.toLowerCase().includes(query)) {
+        matches.push({path, directory, line:null, excerpt:null})
+      }
     }
   }
   const name = entry => entry.path.split('/').at(-1).toLowerCase()
@@ -109,6 +113,15 @@ async function main() {
   }
   if(input.command==='context')return {directory:root,branch:(await git(['symbolic-ref','--quiet','--short','HEAD']).catch(()=> '')).trim() || undefined,head:(await git(['rev-parse','HEAD'])).trim(),status:(await git(['status','--porcelain'])).slice(0,5000),diff:(await git(['diff','--stat'])).slice(0,3000)}
   if(input.command==='project_files') {
+    if (input.exact === true) {
+      const parts = typeof input.path === 'string' && input.path.split('/')
+      if (!parts || parts.some(part => !part || part === '.' || part === '..' || part === '.git')) throw Error('Choose a path inside the project')
+      const path = await safe(input.path)
+      if (path !== join(root, input.path)) throw Error('The path cannot be a symbolic link')
+      const info = await stat(path)
+      if (!info.isFile() && !info.isDirectory()) throw Error('Choose a file or folder')
+      return {entries: [], truncated: false, exact_match: {name: parts.at(-1), directory: info.isDirectory()}}
+    }
     const directory = await safe(input.path)
     const contents = await readdir(directory, {withFileTypes:true})
     const entries = contents.filter(entry => input.visible === true
@@ -209,7 +222,7 @@ async function main() {
     const directories = input.directories === true && !input.contents
     const query=input.query.toLowerCase()
     if (directories && !input.paths) {
-      return query.trim() ? mentionSearch(root, query.trim(), limit) : {entries:[], limited:false}
+      return query.trim() ? mentionSearch(root, query.trim(), limit, input.typed === true) : {entries:[], limited:false}
     }
     const collected = input.paths ? { paths: input.paths, limited: false }
       : await git(['ls-files','-co','--exclude-standard','-z','--','.'])
