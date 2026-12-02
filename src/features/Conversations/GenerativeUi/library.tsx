@@ -59,11 +59,9 @@ function useWidth() {
   return [ref, width] as const
 }
 
+// A tag is a short colored label: no pill, dot or fill. It never wraps, so table columns widen instead.
 function Tag({ label, color, index = 0 }: { label: string; color?: Accent; index?: number }) {
-  return <span style={accent(color, index)} className={cn(tint, "inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium text-foreground")}>
-    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-(--gui-accent)" />
-    <span className="min-w-0 wrap-anywhere">{label}</span>
-  </span>
+  return <span style={accent(color, index)} className="inline-block max-w-full text-xs font-semibold whitespace-nowrap text-[color-mix(in_oklab,var(--gui-accent)_75%,var(--foreground))]">{label}</span>
 }
 
 // Top-level groups sit 16px apart and items within a group 8px apart.
@@ -99,12 +97,10 @@ function TabsView({ props, renderNode }: Props<typeof schemas.tabs>) {
 
 function CardView({ props, renderNode }: Props<typeof schemas.card>) {
   // 20px outer radius = 8px inner surface radius + 12px padding.
-  // A colored card tints its top edge and marks its title; the body keeps the neutral surface.
-  return <section data-gui-card style={props.color ? accent(props.color) : undefined} aria-label={props.title} className={cn("min-w-0 rounded-[20px] border border-border/30 bg-(--settings-surface) p-3 text-card-foreground",
-    props.color && "bg-[linear-gradient(to_bottom,color-mix(in_oklab,var(--gui-accent)_10%,transparent),transparent_6rem)]")}>
+  // A colored card colors its title; the surface stays flat.
+  return <section data-gui-card style={props.color ? accent(props.color) : undefined} aria-label={props.title} className={cn("min-w-0 rounded-[20px] border border-border/30 bg-(--settings-surface) p-3 text-card-foreground")}>
     <header className="mb-3 min-w-0 px-1">
-      <h3 className="flex items-center gap-2 text-sm font-semibold text-pretty">
-        {props.color && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-(--gui-accent)" />}{props.title}</h3>
+      <h3 className={cn("text-sm font-semibold text-pretty", props.color && "text-[color-mix(in_oklab,var(--gui-accent)_75%,var(--foreground))]")}>{props.title}</h3>
       {props.description && <p className="mt-0.5 text-xs text-muted-foreground text-pretty">{props.description}</p>}
     </header>
     <Children items={props.children ?? []} render={renderNode} />
