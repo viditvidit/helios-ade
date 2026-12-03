@@ -52,6 +52,9 @@ export type WorkbenchTab =
 
 export type Session = {
   history?: "complete" | "partial" | "none"
+  historyBefore?: string
+  /** Identifies the latest applied page while a history load is in flight. */
+  historyPageToken?: number
   summary?: ChatSummary
   temporary?: boolean
   /** The new chat's Local or New worktree choice. Unset follows the project default. */
@@ -87,7 +90,7 @@ export type SessionEdit = Partial<Session> | ((session: Session) => Partial<Sess
 
 const summaries = new WeakMap<Turn[], ChatSummary>()
 export function summaryOf(session: Session): ChatSummary {
-  if (session.history === "none" || session.history === "partial") return session.summary ?? summarizeThread(session)
+  if (session.history === "none") return session.summary ?? summarizeThread(session)
   let summary = summaries.get(session.turns)
   if (!summary) { summary = summarizeThread(session); summaries.set(session.turns, summary) }
   return summary
@@ -232,7 +235,7 @@ export function desktopForStorage(state: DesktopState, hubConnected = false, bro
       // Open plans can contain read-through transcript content, so keep their tabs in memory.
       const plans = new Set(session.workbenchTabs?.filter(tab => tab.kind === "plan").map(tab => tab.id))
       const history = session.workbenchHistory?.filter(id => !plans.has(id))
-      const { summary: _summary, history: _history, ...stored } = session
+      const { summary: _summary, history: _history, historyBefore: _historyBefore, historyPageToken: _historyPageToken, ...stored } = session
       return { ...stored, ...(hubConnected ? { turns: [], files: [] } : {}),
         workbenchTabs: storedTabs(session.workbenchTabs?.filter(tab => tab.kind !== "plan")),
         workbenchHistory: history,
