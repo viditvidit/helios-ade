@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
-import { gitHubRefsInText, type GitHubRef, type GitHubRequest, type GitHubRoute, type GitHubView } from "@/shared/github"
+import { type GitHubRef, type GitHubRequest, type GitHubRoute, type GitHubView } from "@/shared/github"
 import type { WorkspaceRunner } from "@/shared/runner"
-import type { FileRoot, Session } from "@/features/Sessions"
+import { summaryOf, type FileRoot, type Session } from "@/features/Sessions"
 
 export type ReadGitHub = NonNullable<WorkspaceRunner["readGitHub"]>
 type Entry = { promise: Promise<unknown>; value?: unknown; at: number }
@@ -69,17 +69,14 @@ export function useGitHubPrefetch(read: ReadGitHub | undefined, projectId: strin
   const items = useMemo(() => {
     const seen = new Set<string>()
     const found: { route: GitHubRoute; ref: GitHubRef }[] = []
-    for (const chat of chats) for (const turn of [...chat.turns].reverse()) {
-      const root = rootFor(chat.id, turn.id) ?? fallback
+    for (const chat of chats) for (const { runId, ref } of summaryOf(chat).githubRefs) {
+      const root = rootFor(chat.id, runId) ?? fallback
       if (!root) continue
-      const text = turn.parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n")
-      for (const ref of [...gitHubRefsInText(text, true), ...gitHubRefsInText(turn.prompt, false)]) {
-        const route = { projectId, threadId: chat.id, hostId: root.computerId, directory: root.directory }
-        const id = JSON.stringify([route.hostId, route.directory, ref])
-        if (seen.has(id) || found.length >= prefetchLimit) continue
-        seen.add(id)
-        found.push({ route, ref })
-      }
+      const route = { projectId, threadId: chat.id, hostId: root.computerId, directory: root.directory }
+      const id = JSON.stringify([route.hostId, route.directory, ref])
+      if (seen.has(id) || found.length >= prefetchLimit) continue
+      seen.add(id)
+      found.push({ route, ref })
     }
     return found
   }, [chats, projectId, fallback?.computerId, fallback?.directory]) // eslint-disable-line react-hooks/exhaustive-deps

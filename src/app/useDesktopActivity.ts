@@ -2,7 +2,7 @@ import { isTauri } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification"
 import { useEffect, useRef } from "react"
-import { projectKey, projectName, unreadReplyAt, type Project } from "@/features/Sessions"
+import { projectKey, projectName, unreadSummaryAt, summaryOf, type Project } from "@/features/Sessions"
 import type { ApprovalActivity } from "@/features/Hub"
 import type { Preferences } from "@/shared/PreferencesProvider"
 import { acpPermissionSummary, approvalFields, isAcpPermission } from "@/shared/approvalDetails"
@@ -16,7 +16,7 @@ export function pendingChatInput(projects: Project[], approvals: ReadonlyMap<str
   return [...approvals].flatMap(([id, request]) => {
     const owner = owners.get(id)
     return owner && !request.sending && !archived.includes(id) && !archived.includes(owner.chat.parentThreadId ?? "")
-      ? [{ ...owner, request: request.approval, startedAt: owner.chat.turns.find(turn => turn.id === request.approval.runId)?.startedAt ?? 0 }]
+      ? [{ ...owner, request: request.approval, startedAt: summaryOf(owner.chat).ancestry.find(turn => turn.id === request.approval.runId)?.startedAt ?? 0 }]
       : []
   }).sort((a, b) => a.startedAt - b.startedAt)
 }
@@ -42,7 +42,7 @@ export function useDesktopActivity(projects: Project[], pending: ReturnType<type
     const notices: { title: string; body: string }[] = []
     for (const { request, project, chat } of pending) {
       if (preferences.notifyForInput && previous && !previous.requests.has(request.id)) {
-        const turn = chat.turns.find(turn => turn.id === request.runId)
+        const turn = summaryOf(chat).ancestry.find(turn => turn.id === request.runId)
         const agent = participantLabel(request.participantName ?? turn?.participantName, request.providerKind ?? turn?.providerKind)
         const questions = request.questions
         const fields = approvalFields(request.details)
@@ -60,12 +60,12 @@ export function useDesktopActivity(projects: Project[], pending: ReturnType<type
         if (working.has(chat.id) || /^delegate-[0-9a-f]{40}$/.test(chat.id) || preferences.archivedChats.includes(chat.id) ||
           preferences.archivedChats.includes(chat.parentThreadId ?? "")) continue
         const key = JSON.stringify([projectKey(project), chat.id])
-        const turn = chat.turns.at(-1)
-        const finishedAt = unreadReplyAt(chat.id, turn, preferences)
+        const summary = summaryOf(chat)
+        const turn = summary.lastTurn
+        const finishedAt = unreadSummaryAt(chat.id, turn, preferences)
         if (!finishedAt || !turn) continue
         if (preferences.notifyForReply && previous && finishedAt > (replies.get(key) ?? 0)) {
-          const body = turn.parts.flatMap(part => part.type === "text" && !part.phase
-            ? [part.text.replace(/```(?:openui(?:-lang)?|mermaid)[\s\S]*?```/g, "").trim()] : []).filter(Boolean).at(-1)
+          const body = summary.notification
           notices.push({ title: `${projectName(project)} · ${participantLabel(turn.participantName, turn.providerKind)} finished`, body: preview(body || "Reply ready to review.") })
         }
         replies.set(key, finishedAt)

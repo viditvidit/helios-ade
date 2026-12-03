@@ -1,5 +1,4 @@
-import { pausedThisSession, unreadReplyAt, type ReplyReadState, recentSessions, workbenchParent, type Project, type Session, type Turn } from "@/features/Sessions"
-import { proseParagraph } from "./previewText"
+import { pausedThisSession, unreadSummaryAt, summaryOf, type ReplyReadState, recentSessions, workbenchParent, type Project, type Session } from "@/features/Sessions"
 import { cursorPlanRequest, type Approval, type QueuedRun } from "@/shared/runtime"
 import { delegationWait, parentPauseReason, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 
@@ -15,18 +14,6 @@ export type ActivityRow = {
   updatedAt: number
 }
 
-function messagePreview(turn: Turn | undefined) {
-  if (!turn) return ""
-  // Newest reply text first; fall back to the prompt when no reply has readable prose.
-  for (let index = turn.parts.length - 1; index >= 0; index--) {
-    const part = turn.parts[index]
-    if (part.type !== "text" || part.phase === "reasoning" || !part.text.trim()) continue
-    const paragraph = proseParagraph(part.text)
-    if (paragraph) return paragraph
-  }
-  return turn.prompt
-}
-
 export function activityGroups(projects: Project[], archived: Set<string>, running: ReadonlySet<string>,
   approvals: ReadonlyMap<string, { approval: Approval; sending: boolean }>, delegations: readonly DelegationView[], queue: readonly QueuedRun[], readState: ReplyReadState, shelf: (chat: Session) => "Temporary" | "Pinned" | undefined = () => undefined) {
   const rows: ActivityRow[] = []
@@ -36,10 +23,11 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
     const byRoot = new Map<string, ActivityRow>()
     for (const source of recentSessions(project.sessions)) {
       if (archived.has(source.id)) continue
-      const turn = source.turns.at(-1)
+      const summary = summaryOf(source)
+      const turn = summary.lastTurn
       const pending = approvals.get(source.id)
       const held = heldTasks.filter(task => task.parentThreadId === source.id)
-      const roots = held.length && turn ? responseTurnRoots(source.turns, delegations) : undefined
+      const roots = held.length && turn ? responseTurnRoots(summary.ancestry, delegations) : undefined
       const pausedTask = held.find(task => (task.continuation === "stopped" || task.continuationError === parentPauseReason) && roots && turn &&
         roots.get(task.parentRunId) === roots.get(turn.id))
       const blockedTask = held.find(task => task.state === "uncertain" || (task.continuation === "held" && task.continuationError !== parentPauseReason))
@@ -70,9 +58,9 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
         action = "Review held follow-up"
       } else {
         if (!turn && !source.importInfo) continue
-        status = unreadReplyAt(source.id, turn, readState) ? "Review" : "Completed"
-        const count = turn?.fileChanges?.length ?? 0
-        action = count ? `Review ${count} changed ${count === 1 ? "file" : "files"}` : messagePreview(turn)
+        status = unreadSummaryAt(source.id, turn, readState) ? "Review" : "Completed"
+        const count = turn?.changedFiles ?? 0
+        action = count ? `Review ${count} changed ${count === 1 ? "file" : "files"}` : summary.preview
       }
       const chat = workbenchParent(project, source, delegations) ?? source
       if (chat.parentThreadId || archived.has(chat.id)) continue

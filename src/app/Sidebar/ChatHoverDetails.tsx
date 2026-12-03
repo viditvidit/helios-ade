@@ -6,7 +6,7 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { Icon } from "@/components/ui/icon"
 import type { TerminalTabs } from "@/features/Terminal"
 import type { ActivityStatus } from "./activityGroups"
-import { SessionTime, sideChatParent, type Project, type Session } from "@/features/Sessions"
+import { SessionTime, sideChatParent, summaryOf, type Project, type Session } from "@/features/Sessions"
 import type { GitQuery } from "./useChatGitStatus"
 import { ChatGitRows, type OpenPullRequest } from "./ChatGitRows"
 import { chatGitQueries } from "./chatGitQueries"
@@ -42,8 +42,8 @@ export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, 
   const run = lastChatRun?.(session.id)
   const source = session.importInfo
   const device = run?.device ?? (source?.sourceHost === "local" ? "This computer" : source?.sourceHost)
-  const provider = run?.provider ?? session.turns.at(-1)?.providerKind ?? source?.providerKind ?? (source ? "codex" : undefined)
-  const lastTurn = session.turns.at(-1)
+  const lastTurn = summaryOf(session).lastTurn
+  const provider = run?.provider ?? lastTurn?.providerKind ?? source?.providerKind ?? (source ? "codex" : undefined)
   const indicatorQuery = useMemo(() => chatGitQueries(project, session, lastChatRun).indicator, [project, session, lastChatRun])
   const { queries, terminals } = useMemo(() => {
     const queries = new Map<string, GitQuery>()

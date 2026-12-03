@@ -175,7 +175,7 @@ export class OrchestrationStore {
   }
 
   writeThread(thread: Omit<SavedThread, "turns"> & { turns?: SavedTurn[] }, projectId: string) {
-    const { turns, ...shell } = thread
+    const { turns, summary: _summary, ...shell } = thread
     const before = this.db.prepare("SELECT project_id,data FROM threads WHERE id=?").get(thread.id)
     this.db.prepare(`INSERT INTO threads(id,project_id,data,title,updated_at,selected_model_id) VALUES (?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,data=excluded.data,title=excluded.title,
