@@ -82,6 +82,8 @@ export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateA
   const ensureHistory = useCallback((id: string) => page(id, false), [page])
   const loadOlder = useCallback((id: string) => page(id, true), [page])
   const getChat = useCallback((id: string) => findChat(current.current, id), [])
+  const isLoading = useCallback((id: string) => inflight.current.has(id) || completing.current.has(id) ||
+    [...waiting.current.values()].some(waiter => waiter.id === id), [])
   const loadComplete = useCallback((id: string) => {
     const existing = completing.current.get(id)
     if (existing) return existing
@@ -94,5 +96,5 @@ export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateA
     void request.finally(() => { if (completing.current.get(id) === request) completing.current.delete(id) }).catch(() => {})
     return request
   }, [ensureHistory, loadOlder])
-  return { ensureHistory, loadOlder, loadComplete, getChat }
+  return { ensureHistory, loadOlder, loadComplete, getChat, isLoading }
 }

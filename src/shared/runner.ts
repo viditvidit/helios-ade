@@ -45,6 +45,7 @@ export interface WorkspaceRunner {
   /** Pages of hub-owned turns, ordered from oldest to newest within each page. */
   readThreadPage?: (threadId: string, before?: string, signal?: AbortSignal) => Promise<{ turns: import("./hub.js").SavedTurn[]; before: string | null }>
   forgetThreadHistory?: (threadId: string) => void
+  canUnloadThreadHistory?: (threadId: string, turns: import("./hub.js").SavedTurn[]) => boolean
   writePullRequest?: (modelId: string, evidence: string) => Promise<{ title: string; body: string }>
   checkoutInUse?: (computerId: string, directory: string) => boolean
   usage?: import("./usage.js").UsageSource
