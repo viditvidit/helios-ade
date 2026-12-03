@@ -45,12 +45,16 @@ export function sameAgentSettings(a: AgentSettings, b: AgentSettings) {
     a.agentMode === b.agentMode && a.reasoningEffort === b.reasoningEffort && a.serviceTier === b.serviceTier
 }
 export type RunState = "starting" | "running" | "completed" | "interrupted" | "failed" | "uncertain"
-export type RunView = { projectDirectory?: string; modelId?: string; branch?: string; runtimeHostId?: string; hostId?: string; executionDirectory?: string; workspaceRoots?: string[]; assignmentId?: string; sideChat?: true; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; agentMode?: string; state: RunState; stoppedBeforeDispatch?: true; turn: SavedTurn; sequence: number }
+/** A run as the hub holds it, with its whole turn. */
+export type HubRunView = { projectDirectory?: string; modelId?: string; branch?: string; runtimeHostId?: string; hostId?: string; executionDirectory?: string; workspaceRoots?: string[]; assignmentId?: string; sideChat?: true; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; id: string; threadId: string; accountId: string; nativeThreadId?: string; nativeTurnId?: string; agentMode?: string; state: RunState; stoppedBeforeDispatch?: true; turn: SavedTurn; sequence: number }
+/** A run as the desktop receives it. A snapshot leaves out the turn of a settled run, since its transcript loads with the chat; unfinished runs and deltas keep it. The other fields carry what the desktop reads without the turn: `commands` only on the latest run of a native session, `fileChanges` only on completed runs. */
+export type RunView = Omit<HubRunView, "turn"> & { turn?: SavedTurn; providerKind?: ProviderKind; continuationOf?: string; finishedAt?: number; reasoningEffort?: string; fileChanges?: import("./runner.ts").TurnFileChange[]; commands?: AgentCommand[] }
 export type Approval = { participantId?: string; participantName?: string; id: string; runId: string; threadId: string; method: string; details: string; providerKind?: ProviderKind; options?: { id: string; label: string }[]; questions?: { id: string; question: string; isSecret?: boolean; multiple?: boolean; allowsOther?: boolean; options?: { id?: string; label: string; description?: string }[] | null }[] }
 export type QueuedRun = { id: string; threadId: string; prompt: string; attachments?: import("./chatAttachments.js").ChatAttachment[]; state: "waiting" | "ready" | "held"; reason?: string; steerRunId?: string }
 export type QueuedRunAction = { id: string; action: "resume" | "discard" } | { id: string; action: "edit"; prompt: string } | { id: string; action: "steer"; runId: string }
 /** A chat's own Git worktree, created from `checkout` on its first send. */
 export type ChatWorktreeView = { threadId: string; computerId: string; checkout: string; directory: string; branch: string; base: string; state: "preparing" | "ready" | "uncertain"; error?: string }
+export type HubRuntimeView = Omit<RuntimeView, "runs"> & { runs: HubRunView[] }
 export type RuntimeView = { runs: RunView[]; approvals: Approval[]; queued?: QueuedRun[]; delegations?: import("./delegation.js").DelegationView[]; delegationsVersion?: string; worktrees?: ChatWorktreeView[] }
 export type AgentLogin = { verificationUrl?: string; userCode?: string; needsCode?: boolean; loopback?: boolean }
 export type LoginStatus = { state: "pending" | "connected" | "ended" }

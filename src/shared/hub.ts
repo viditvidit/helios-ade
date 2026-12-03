@@ -2,7 +2,7 @@ import { chatPermissions, toolActionKinds, type Change, type ChatPermission, typ
 import { validateChatAttachments, type ChatAttachment } from "./chatAttachments.ts"
 
 export type SavedTurn = { nativeTitle?: string; skillNames?: string[]; replacesTurnId?: string; continuationOf?: string; implementationPlanId?: string; fileChanges?: import("./runner.ts").TurnFileChange[]; modelId?: string; reasoningEffort?: string; steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; startedAt?: number; finishedAt?: number; error?: string; stopped?: true }
-export type SavedThread = { titleRenamed?: true; agentMode?: string; permission?: ChatPermission; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
+export type SavedThread = { summary?: import("./chatSummary.js").ChatSummary; titleRenamed?: true; agentMode?: string; permission?: ChatPermission; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type ProjectFolder = { hostId: string; directory: string }
 export type ProjectFolderListing = { directory: string; folders: string[]; truncated: boolean }
 export const sameProjectFolder = (a: ProjectFolder, b: ProjectFolder) => a.hostId === b.hostId && a.directory === b.directory
@@ -39,10 +39,14 @@ export function projectVisible(project: ProjectPreferences) {
 }
 export type SavedProject = ProjectPreferences & { id: string; workspaceId: string; hostId: string; directory: string; sessions: SavedThread[] }
 export type HubSnapshot = { hubId: string; revision: number; projects: SavedProject[] }
-export type HubCommand = { id: string; expectedRevision: number; projects: SavedProject[] }
+export type WorkspaceThread = Omit<SavedThread, "turns"> & { turns?: SavedTurn[] }
+export type WorkspaceProject = Omit<SavedProject, "sessions"> & { sessions: WorkspaceThread[] }
+export type HubCommand = { id: string; expectedRevision: number; projects: WorkspaceProject[] }
 
 // Validate imported and network data before it becomes durable state.
-export function validateProjects(value: unknown): asserts value is SavedProject[] {
+export function validateProjects(value: unknown): asserts value is SavedProject[]
+export function validateProjects(value: unknown, options: { allowMissingTurns: true }): asserts value is WorkspaceProject[]
+export function validateProjects(value: unknown, options?: { allowMissingTurns?: boolean }): void {
   const ids = new Set<string>()
   // Delegated chats use their chat ID for the first run. Turn IDs are unique across turns.
   const turnIds = new Set<string>()
@@ -113,7 +117,7 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
       if (t.reasoningEffort !== undefined) string(t.reasoningEffort)
       if (t.fast !== undefined && typeof t.fast !== "boolean") throw new Error("Invalid Fast setting")
       if (t.participantId !== undefined) string(t.participantId)
-      for (const input of array(t.turns)) {
+      for (const input of t.turns === undefined && options?.allowMissingTurns ? [] : array(t.turns)) {
         const turn = object(input); id(turn.id, turnIds); string(turn.prompt); timestamp(turn.startedAt); timestamp(turn.finishedAt)
         if (turn.fileChanges !== undefined) for (const entry of array(turn.fileChanges)) {
           const file = object(entry)

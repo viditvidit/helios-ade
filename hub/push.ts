@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto"
 import type { Delegations } from "./delegations.ts"
 import type { DeviceService } from "./deviceService.ts"
 import type { Runtime } from "./runtime.ts"
+import { wireRuntime } from "./runtimeWire.ts"
 import type { WebSocketPeer } from "./webSocket.ts"
 
 // Pushes runtime changes over WebSocket, so clients never poll. The desktop subscribes to `runtime`; a coordinating hub subscribes to `device`
@@ -80,7 +81,7 @@ export class Push {
     if (!subscription) return
     const { runtime, delegations, device } = this.options
     if (subscription.channel === "runtime") {
-      const view = runtime.view(subscription.after)
+      const view = wireRuntime(runtime.view(subscription.after), () => delegations.list(), subscription.after)
       const version = delegations.version()
       const rest = JSON.stringify([view.approvals, view.queued, view.worktrees])
       const listChanged = version !== subscription.delegations

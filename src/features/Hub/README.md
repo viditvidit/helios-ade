@@ -1,5 +1,17 @@
 # Hub connection
 
+## Run views
+
+The hub client reads runs from `/runtime` and its WebSocket. `RunView.turn` is optional: a snapshot leaves it out for settled runs, whose transcripts load with the chat, and unfinished runs and deltas keep it. The client subscribes from its last observed sequence, so a reconnect gets one final update per run that settled meanwhile. Code that needs a settled run reads its metadata (`providerKind`, `continuationOf`, `finishedAt`, `reasoningEffort`, `fileChanges`, `commands`) or the loaded chat, never `run.turn`. The Desktop run merge skips runs without a turn.
+
+## Chat summaries
+
+The hub derives a compact summary from each chat's stored turns for snapshots and caches it until that thread changes. It includes the latest reply preview and status, turn ancestry, and GitHub and branch references. The renderer loads the newest page for opened and active chats, derives current information from loaded turns, and loads complete history before actions that need earlier turns. Older pages load when scrolling upward. Histories outside the active family and recent set can be released after changes are saved. Read markers remain local to the desktop.
+
+The workspace client sends changed complete chat turn arrays and omits arrays already acknowledged by the hub. It never sends a partial or unloaded array as a replacement. Startup restores metadata and summaries; local-only chats carry their full turns when first imported.
+
+The desktop keeps the active chat, its side chats and children, active or held work, loading chats, and the eight most recently viewed chats in memory. A page that overlaps an already loaded prefix out of order is rejected instead of rearranging turns.
+
 The client and desktop connection sit at the feature root. [Agents](Agents) owns account controls, [Approvals](Approvals) owns requests and questions, [Chats](Chats) owns side-chat and source-transcript views, and [Workspace](Workspace) owns local and device checkout access. Settings panels live with [Devices](Devices), [Imports](Imports), [Projects](Projects), and [Updates](Updates).
 
 [HubWorkspace](HubWorkspace.tsx) wraps the desktop shell and connects it to the loopback hub. The client implements the shared workspace runner and supplies snapshots, runs, source chats, and device operations. The runtime poll adds turns in hub admission order. Partial action replies can update existing live turns. The client tracks a parent response across provider runs using the delegation receipts and continuation IDs, including while the parent waits for a child. The packaged macOS app starts its bundled hub and connects over authenticated loopback. If the bundled hub does not start, the desktop shows the error with **Retry**. The desktop can open projects and save drafts before connecting.

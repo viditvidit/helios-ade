@@ -42,6 +42,10 @@ export type TranscriptPart =
 export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }
 
 export interface WorkspaceRunner {
+  /** Pages of hub-owned turns, ordered from oldest to newest within each page. */
+  readThreadPage?: (threadId: string, before?: string, signal?: AbortSignal) => Promise<{ turns: import("./hub.js").SavedTurn[]; before: string | null }>
+  forgetThreadHistory?: (threadId: string) => void
+  canUnloadThreadHistory?: (threadId: string, turns: import("./hub.js").SavedTurn[]) => boolean
   writePullRequest?: (modelId: string, evidence: string) => Promise<{ title: string; body: string }>
   checkoutInUse?: (computerId: string, directory: string) => boolean
   usage?: import("./usage.js").UsageSource
@@ -54,7 +58,7 @@ export interface WorkspaceRunner {
   previewRunRoot?: (chatId: string, runId: string) => { computerId: string; directory: string } | undefined
   /** Reads a PR, issue, or commit through the GitHub CLI login on the checkout's computer. */
   readGitHub?: (request: import("./github.js").GitHubRequest, signal?: AbortSignal) => Promise<import("./github.js").GitHubView | import("./github.js").GitHubPage<import("./github.js").GitHubFile>>
-  lastChatRun?: (id: string) => { hostId?: string; access?: import("./hosts.js").WorkspaceAccess; device: string; directory?: string; branch?: string; model?: string; provider?: import("./runtime.js").ProviderKind } | undefined
+  lastChatRun?: (id: string) => { hostId?: string; access?: import("./hosts.js").WorkspaceAccess; device: string; directory?: string; branch?: string; model?: string; reasoningEffort?: string; provider?: import("./runtime.js").ProviderKind } | undefined
   /** Whether the hub still records runs for this chat id, including chats that were deleted. */
   chatHasRuns?: (id: string) => boolean
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined

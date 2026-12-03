@@ -5,6 +5,7 @@ import { isAbsolute, join, relative } from "node:path"
 import { AcpAgent, isAcp } from "./acpAgent.ts"
 import { record, records, string } from "./acp.ts"
 import { CodexImporter } from "./codexImport.ts"
+import { annotateClaudeHistory } from "./claudeHistory.ts"
 import type { Runtime } from "./runtime.ts"
 import { Conflict } from "./store.ts"
 import type { Store } from "./store.ts"
@@ -98,7 +99,8 @@ export class ProviderHistory {
     let current: SavedTurn | undefined
     let userChunk = false
     try {
-      await agent.replayHistory(await realpath(cwd), nativeId, message => {
+      const directory = await realpath(cwd)
+      await agent.replayHistory(directory, nativeId, message => {
         if (message.method !== "session/update") return
         const params = record(message.params)
         if (params.sessionId !== nativeId) return
@@ -126,6 +128,7 @@ export class ProviderHistory {
         if (prompt || !shown.length) shown.push({ ...turn, prompt: prompt || "[Earlier prompt unavailable]" })
         else shown.at(-1)!.parts.push(...turn.parts)
       }
+      if (account.providerKind === "claude") await annotateClaudeHistory(shown, account.home, directory, nativeId)
       return { turns: shown, gaps: ["The provider transcript contains text messages. Native tool results and attachments remain with the source."] }
     } finally { await agent.close() }
   }
@@ -359,7 +362,14 @@ export class ProviderHistory {
     if (!row) throw new Error("This source chat is unavailable")
     const { host, home, native_id: nativeId } = row
     // After the chat is continued in Helios its source is the saved snapshot; the native session now holds Helios turns too.
-    if (row.archive) return { ...JSON.parse(this.store.artifact(String(row.archive)).toString()) as SourceChat, accountId: this.sourceAccount(row)?.id }
+    if (row.archive) {
+      const transcript = JSON.parse(this.store.artifact(String(row.archive)).toString()) as SourceChat
+      if (host === "local" && row.provider === "claude") {
+        const directory = String(row.source_directory ?? row.directory)
+        await annotateClaudeHistory(transcript.turns, String(home), directory, String(nativeId))
+      }
+      return { ...transcript, accountId: this.sourceAccount(row)?.id }
+    }
     try {
       const remote = host !== "local"
       const account = this.sourceAccount(row)

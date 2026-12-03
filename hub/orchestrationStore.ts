@@ -3,10 +3,10 @@ import type { DatabaseSync } from "./database.ts"
 import type { SavedThread, SavedTurn } from "../src/shared/hub.ts"
 import type { ContextPacket } from "../src/shared/participants.ts"
 import type { TranscriptPart } from "../src/shared/runner.ts"
-import type { Approval, NativeItem, RunRequest, RunView } from "../src/shared/runtime.ts"
+import type { Approval, NativeItem, RunRequest, HubRunView } from "../src/shared/runtime.ts"
 import type { ScratchpadImage } from "../src/shared/scratchpads.ts"
 
-export type StoredRun = RunView & {
+export type StoredRun = HubRunView & {
   chatReferences?: string[]
   steerChatReferences?: Record<string, string[]>
   scratchpadReferences?: string[]
@@ -174,13 +174,17 @@ export class OrchestrationStore {
     })
   }
 
-  writeThread(thread: SavedThread, projectId: string) {
-    const { turns, ...shell } = thread
+  writeThread(thread: Omit<SavedThread, "turns"> & { turns?: SavedTurn[] }, projectId: string) {
+    const { turns, summary: _summary, ...shell } = thread
     const before = this.db.prepare("SELECT project_id,data FROM threads WHERE id=?").get(thread.id)
     this.db.prepare(`INSERT INTO threads(id,project_id,data,title,updated_at,selected_model_id) VALUES (?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,data=excluded.data,title=excluded.title,
       updated_at=excluded.updated_at,selected_model_id=excluded.selected_model_id`)
       .run(thread.id, projectId, JSON.stringify(shell), thread.title, thread.updatedAt ?? null, thread.modelId ?? null)
+    if (!turns) {
+      if (before?.project_id !== projectId || before.data !== JSON.stringify(shell)) this.append(thread.id, null, "thread.projected", { projectId, shell, changes: [], removed: [] })
+      return
+    }
     const ids = new Set(turns.map(turn => turn.id))
     const removed: string[] = []
     for (const row of this.db.prepare("SELECT turn_id FROM orchestration_turns WHERE thread_id=? AND run_id IS NULL").all(thread.id)) {
@@ -210,6 +214,24 @@ export class OrchestrationStore {
       FROM orchestration_turns t ${managed ? "JOIN runs r ON r.id=t.run_id" : ""}
       WHERE t.thread_id=? AND t.run_id IS ${managed ? "NOT " : ""}NULL ORDER BY t.ordinal,t.turn_id`)
       .all(threadId).map(row => this.readTurn(row))
+  }
+
+  historyPage(threadId: string, imported: boolean, before: string | null, limit: number) {
+    const anchor = before === null ? undefined : this.db.prepare(`SELECT t.ordinal,(t.run_id IS NOT NULL) AS managed
+      FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
+      WHERE t.thread_id=? AND t.turn_id=? AND (?=0 OR t.run_id IS NOT NULL) AND (t.run_id IS NULL OR r.id IS NOT NULL)`)
+      .get(threadId, before, Number(imported))
+    if (before !== null && !anchor) throw new Error("Turn not found")
+    const rows = this.db.prepare(`SELECT t.*,json_extract(r.data,'$.request.modelId') AS model,json_extract(r.data,'$.request.reasoningEffort') AS effort
+      FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
+      WHERE t.thread_id=? AND (?=0 OR t.run_id IS NOT NULL) AND (t.run_id IS NULL OR r.id IS NOT NULL)
+        AND (?=0 OR (t.run_id IS NOT NULL,t.ordinal,t.turn_id)<(?,?,?))
+      ORDER BY (t.run_id IS NOT NULL) DESC,t.ordinal DESC,t.turn_id DESC LIMIT ?`)
+      .all(threadId, Number(imported), Number(before !== null), Number(anchor?.managed ?? 0), Number(anchor?.ordinal ?? 0), before ?? "", limit + 1)
+    const more = rows.length > limit
+    if (more) rows.pop()
+    rows.reverse()
+    return { turns: rows.map(row => this.readTurn(row)), before: more ? String(rows[0].turn_id) : null }
   }
 
   private readTurn(row: Record<string, unknown>): SavedTurn {

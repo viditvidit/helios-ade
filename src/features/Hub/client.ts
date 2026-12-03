@@ -10,7 +10,8 @@ import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView, Vi
 import { activeRun, CATALOG_VERSION, turnPermission } from "@/shared/runtime"
 import { modelTurnSettings, type Model, type WorkspaceRunner } from "@/shared/runner"
 import { desktopStartedAt, desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
-import type { HubSnapshot, ProjectFolderListing, SavedProject } from "@/shared/hub"
+import type { HubSnapshot, ProjectFolderListing, SavedProject, WorkspaceProject } from "@/shared/hub"
+import type { Turn } from "@/features/Sessions"
 import { projectVisible, sameProjectFolder, validateProjects } from "@/shared/hub"
 import { HubUsage } from "./usage"
 import { overlappingDirectories, projectRelativePath, type ProjectReference } from "@/shared/projectReference"
@@ -86,15 +87,15 @@ export class HubClient implements WorkspaceRunner {
     return run?.executionDirectory ?? run?.projectDirectory
   }
   recentFileChanges = (threadId: string): ProjectReference[] => this.runtime.runs
-    .filter(run => run.threadId === threadId && run.state === "completed" && run.turn.fileChanges?.length)
-    .sort((a, b) => (b.turn.finishedAt ?? 0) - (a.turn.finishedAt ?? 0))
+    .filter(run => run.threadId === threadId && run.state === "completed" && run.fileChanges?.length)
+    .sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))
     .slice(0, 5)
     .flatMap(run => {
       const directory = run.executionDirectory ?? run.projectDirectory
       if (!directory) return []
       const prefix = directory.endsWith("/") ? directory : directory + "/"
       const hostId = run.runtimeHostId ?? run.hostId ?? "local"
-      return (run.turn.fileChanges ?? []).flatMap(file => {
+      return (run.fileChanges ?? []).flatMap(file => {
         const path = file.path.startsWith(prefix) ? file.path.slice(prefix.length) : file.path
         return path && projectRelativePath(path) ? [{ hostId, directory, path }] : []
       })
@@ -127,7 +128,8 @@ export class HubClient implements WorkspaceRunner {
       access: run.runtimeHostId ? this.workspaceFor(id, run.participantId, run.modelId) :
         host && host !== "local" ? undefined : this.localWorkspace,
       model: model?.name ?? run.modelId?.slice(run.accountId.length + 1),
-      provider: run.turn.providerKind ?? model?.providerKind ?? "codex" as const,
+      reasoningEffort: run.reasoningEffort ?? run.turn?.reasoningEffort,
+      provider: run.providerKind ?? model?.providerKind ?? "codex" as const,
     }
   }
   remoteExecutionHost = (_directory: string, threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
@@ -153,7 +155,7 @@ export class HubClient implements WorkspaceRunner {
       (run.runtimeHostId ?? "local") === host && (run.executionDirectory ?? directory) === checkout).reverse()
     const latest = matches[0]
     return latest && matches.find(run => run.participantId === latest.participantId &&
-      run.nativeThreadId === latest.nativeThreadId && run.turn.commands !== undefined)?.turn.commands
+      run.nativeThreadId === latest.nativeThreadId && run.commands !== undefined)?.commands
   }
   computerFor: NonNullable<WorkspaceRunner["computerFor"]> = async (directory, threadId, participantId, modelId) => {
     const runs = this.runtime.runs.filter(run => run.threadId === threadId && !run.assignmentId)
@@ -161,7 +163,7 @@ export class HubClient implements WorkspaceRunner {
     const last = runs.filter(run => !participantId || run.participantId === participantId).at(-1)
     const account = modelId?.split("/")[0] ?? last?.accountId
     const recorded = current ?? runs.slice().reverse().find(run => run.accountId === account &&
-      (!participantId || run.participantId === participantId || (run.turn.providerKind ?? "codex") === "codex") &&
+      (!participantId || run.participantId === participantId || (run.providerKind ?? "codex") === "codex") &&
       (run.nativeTurnId || run.state === "completed")) ?? last
     const retiredHost = recorded && !recorded.runtimeHostId && recorded.hostId !== "local" &&
       account === recorded.accountId ? recorded.hostId : undefined
@@ -204,7 +206,7 @@ export class HubClient implements WorkspaceRunner {
     if (!computer && !hostId) {
       const recorded = this.runtime.runs.filter(run => run.threadId === threadId &&
         (!participantId || run.participantId === participantId) && (!modelId || run.accountId === modelId.split("/")[0]) &&
-        run.turn.runState !== "failed").at(-1)
+        run.state !== "failed").at(-1)
       const source = saved ? this.identities.get(saved)?.sources?.[threadId] : undefined
       localFolder = recorded && !recorded.hostId ? recorded.executionDirectory : source?.sourceHost === "local" ? source.sourceDirectory : undefined
     }
@@ -351,7 +353,7 @@ export class HubClient implements WorkspaceRunner {
       if (previous && previous.sequence >= run.sequence) continue
       runs.set(run.id, run)
       this.runsChanged = true
-      if (run.state === "completed" && previous?.state !== "completed" && run.turn.providerKind !== "cursor") {
+      if (run.state === "completed" && previous?.state !== "completed" && run.providerKind !== "cursor") {
         completedAccounts.add(run.accountId)
       }
     }
@@ -376,7 +378,7 @@ export class HubClient implements WorkspaceRunner {
         const message = JSON.parse(String(event.data))
         if (message.type === "hello") {
           this.socketDelay = 500
-          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", after: 0 }))
+          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", after: this.runtimeCursor }))
         } else if (message.type === "runtime") {
           this.socketUpdates++
           const update = message.view as RuntimeView
@@ -470,12 +472,12 @@ export class HubClient implements WorkspaceRunner {
         if (!run) return
         if (run.sequence !== lastSequence) {
           lastSequence = run.sequence
-          options.onUpdate({ type: "turn", turn: run.turn })
+          if (run.turn) options.onUpdate({ type: "turn", turn: run.turn })
         }
         if (!activeRun(run.state) || run.state === "uncertain") {
           if (delegatedResponseInProgress(run, runs, this.delegations.views())) return
           unsubscribe(); options.signal.removeEventListener("abort", stop)
-          if (run.turn.error) reject(new Error(run.turn.error)); else resolve()
+          if (run.turn?.error) reject(new Error(run.turn.error)); else resolve()
         }
       }
       const stop = () => { void this.stop(request.sessionId).catch(error => { this.connectionError = String(error) }) }
@@ -488,6 +490,8 @@ export class HubClient implements WorkspaceRunner {
 
   private revision = 0
   private previous = ""
+  private acknowledgedTurns = new Map<string, Turn[]>()
+  private pendingWorkspaceSaves = 0
   private historyEpoch = 0
   private historyAdds: { epoch: number; project: SavedProject }[] = []
 
@@ -556,7 +560,41 @@ export class HubClient implements WorkspaceRunner {
     if (!Number.isSafeInteger(result.revision) || result.revision < 0) throw new Error("Invalid hub revision")
     return result
   }
-  private projectData(state: DesktopState): SavedProject[] {
+  /** Reads managed turns in snapshot order, starting with the newest page. */
+  async readThreadPage(threadId: string, before?: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ limit: "50" })
+    if (before !== undefined) query.set("before", before)
+    const page = await this.api<{ turns: Turn[]; before: string | null }>(`/threads/${encodeURIComponent(threadId)}/turns?${query}`, undefined, signal)
+    if (!Array.isArray(page.turns) || !(page.before === null || typeof page.before === "string") ||
+      (page.before !== null && (!page.turns.length || page.before !== page.turns[0].id || page.before === before))) {
+      throw new Error("The hub returned an invalid transcript page.")
+    }
+    return page
+  }
+
+  /** Reads every page; callers must reconcile concurrent live updates before replacing renderer state. */
+  async readThreadHistory(threadId: string, signal?: AbortSignal) {
+    let before: string | undefined
+    let turns: Turn[] = []
+    const seen = new Set<string>()
+    do {
+      const page = await this.readThreadPage(threadId, before, signal)
+      for (const turn of page.turns) {
+        if (!turn || typeof turn.id !== "string" || seen.has(turn.id)) throw new Error("The transcript changed while loading. Try again.")
+        seen.add(turn.id)
+      }
+      turns = [...page.turns, ...turns]
+      before = page.before ?? undefined
+    } while (before !== undefined)
+    return turns
+  }
+  forgetThreadHistory(threadId: string) { this.acknowledgedTurns.delete(threadId) }
+  canUnloadThreadHistory(threadId: string, turns: Turn[]) {
+    return this.pendingWorkspaceSaves === 0 && this.acknowledgedTurns.get(threadId) === turns
+  }
+  private projectData(state: DesktopState): SavedProject[]
+  private projectData(state: DesktopState, delta: true): WorkspaceProject[]
+  private projectData(state: DesktopState, delta = false): WorkspaceProject[] {
     const runIds = new Set(this.runtime.runs.map(run => run.id))
     return state.projects.map(p => {
       const hostId = p.hostId ?? "local"
@@ -564,41 +602,45 @@ export class HubClient implements WorkspaceRunner {
       const id = p.id ?? identity?.id ?? crypto.randomUUID()
       const workspaceId = p.workspaceId ?? identity?.workspaceId ?? crypto.randomUUID()
       return { id, workspaceId, hostId, directory: p.directory, registration: p.registration, name: p.name, folders: p.folders, agentDefaults: p.agentDefaults, prWritingModelId: p.prWritingModelId, defaultMode: p.defaultMode, defaultWorktree: p.defaultWorktree, delegation: p.delegation, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !runIds.has(turn.id)), files: t.files, updatedAt: t.updatedAt,
+        id: t.id, title: t.title, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, ...(delta && (t.history === "none" || t.history === "partial" || this.acknowledgedTurns.get(t.id) === t.turns) ? {} : { turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !runIds.has(turn.id)) }), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
   }
   async connect(local: DesktopState): Promise<DesktopState> {
-    let snapshot = await this.request("/desktop/session", { startedAt: desktopStartedAt })
+    let snapshot = await this.request("/desktop/session", { startedAt: desktopStartedAt, history: false })
     this.revision = snapshot.revision
     for (const p of snapshot.projects) this.rememberProject(p)
     // Existing hub threads win. Local-only threads are imported once by identity.
     const importKey = `helios.imported.${snapshot.hubId}`
     const imported = localStorage.getItem(importKey) ? [] : this.projectData(local)
     const existingIds = new Set(snapshot.projects.flatMap(p => p.sessions.map(s => s.id)))
-    const projects = snapshot.projects.map(p => ({ ...p, sessions: [...p.sessions] }))
+    // Existing threads belong to the hub; only local-only threads carry turns during import.
+    const projects: WorkspaceProject[] = snapshot.projects.map(p => ({ ...p, sessions: p.sessions.map(({ turns: _turns, ...thread }) => thread) }))
+    let hasImports = false
     for (const p of imported) {
       const target = projects.find(candidate => candidate.id === p.id) ??
         (!local.projects.some(view => view.id === p.id) ? projects.find(candidate => sameProjectFolder(candidate, p)) : undefined)
       const sessions = p.sessions.filter(s => !existingIds.has(s.id))
-      if (target) target.sessions.push(...sessions)
-      else projects.push({ ...p, sessions })
+      if (target) {
+        if (sessions.length) { target.sessions.push(...sessions); hasImports = true }
+      } else { projects.push({ ...p, sessions }); hasImports = true }
     }
-    if (JSON.stringify(projects) !== JSON.stringify(snapshot.projects)) {
+    if (hasImports) {
       if (!localStorage.getItem("helios.workspace.pre-hub")) {
         localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(desktopForStorage(local)))
       }
       await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
-      snapshot = await this.request("/snapshot")
+      snapshot = await this.request("/snapshot?history=0")
       this.revision = snapshot.revision
     }
     await this.refreshHosts()
     this.runtime = await this.api<RuntimeView>("/runtime")
     this.runtimeCursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
     localStorage.setItem(importKey, "complete")
-    return this.restore(snapshot, local)
+    return this.restore(snapshot, local, true)
   }
-  private restore(snapshot: HubSnapshot, local: DesktopState) {
+  private restore(snapshot: HubSnapshot, local: DesktopState, metadataOnly = false) {
+    this.acknowledgedTurns.clear()
     for (const project of snapshot.projects) this.rememberProject(project)
     const keys = new Map<string, string>()
     const projects = snapshot.projects.map(p => {
@@ -606,7 +648,7 @@ export class HubClient implements WorkspaceRunner {
         sameProjectFolder({ hostId: v.hostId ?? "local", directory: v.directory }, p) && !keys.has(projectKey(v)))
       if (view) keys.set(projectKey(view), p.id)
       return { ...p, tabs: view?.tabs.filter(id => p.sessions.some(t => t.id === id)) ?? [], active: view?.active,
-        sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
+        sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, history: metadataOnly ? "none" as const : "complete" as const, historyBefore: undefined, historyPageToken: undefined, historyError: undefined, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
     })
     const selected = local.projectId && keys.get(local.projectId)
     const restored: DesktopState = { ...local, projects,
@@ -614,7 +656,11 @@ export class HubClient implements WorkspaceRunner {
       draftProjectId: local.draftProjectId ? keys.get(local.draftProjectId) : undefined,
       newDrafts: local.newDrafts && Object.fromEntries(Object.entries(local.newDrafts).map(([id, draft]) => [keys.get(id) ?? id, draft])),
     }
-    this.previous = JSON.stringify(this.projectData(restored))
+    // Restored turn arrays came from the hub itself, so they are already acknowledged.
+    // This also avoids posting a full history immediately after connecting.
+    for (const project of restored.projects) for (const thread of project.sessions) if (thread.history !== "none" && thread.history !== "partial") this.acknowledgedTurns.set(thread.id, thread.turns)
+    // The first save establishes the digest; do not retain a second copy of all transcripts.
+    this.previous = ""
     return restored
   }
   async importCodex(local: DesktopState, accountId: string, selections: import("@/shared/imports").ImportSelection[], automatic = false, reconcile = false) {
@@ -631,9 +677,13 @@ export class HubClient implements WorkspaceRunner {
     catch (error) { if (error instanceof ChatDeletionBusy) return false; throw error }
   }
   save(state: DesktopState, expiring?: string) {
+    this.pendingWorkspaceSaves++
     const captured = this.historyEpoch
-    const projects = this.projectData(state)
     const save = this.queue.then(async () => {
+      for (const project of state.projects) for (const thread of project.sessions) {
+        if (thread.history === "none" || thread.history === "partial") this.forgetThreadHistory(thread.id)
+      }
+      const projects = this.projectData(state, true)
       for (const { project, epoch } of this.historyAdds) {
         if (epoch <= captured) continue
         const target = projects.find(item => item.id === project.id)
@@ -646,18 +696,21 @@ export class HubClient implements WorkspaceRunner {
           .map(chat => chat.parentThreadId && removed(chat.parentThreadId) ? { ...chat, parentThreadId: undefined } : chat)
       }
       const encoded = JSON.stringify(projects)
-      if (encoded === this.previous) { if (expiring) this.expiredChats.add(expiring); return }
+      const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(encoded))), byte => byte.toString(16).padStart(2, "0")).join("")
+      if (digest === this.previous) { if (expiring) this.expiredChats.add(expiring); return }
       const snapshot = await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
       this.revision = snapshot.revision
       for (const project of snapshot.projects) this.rememberProject(project)
       if (expiring) this.expiredChats.add(expiring)
-      this.previous = encoded
+      this.previous = digest
+      this.acknowledgedTurns = new Map(state.projects.flatMap(project => project.sessions.filter(thread => !this.expiredChats.has(thread.id) && thread.history !== "none" && thread.history !== "partial").map(thread => [thread.id, thread.turns] as const)))
       this.historyAdds = this.historyAdds.filter(addition => addition.epoch > captured)
     })
     // Rejected folder duplicates and busy expirations leave the hub revision intact.
-    this.queue = save.catch(error => { if (!(error instanceof DuplicateProjectFolders || (expiring && error instanceof ChatDeletionBusy))) throw error })
+    const finished = save.finally(() => { this.pendingWorkspaceSaves-- })
+    this.queue = finished.catch(error => { if (!(error instanceof DuplicateProjectFolders || (expiring && error instanceof ChatDeletionBusy))) throw error })
     // The caller receives the save failure even when the queue can continue.
     void this.queue.catch(() => {})
-    return save
+    return finished
   }
 }

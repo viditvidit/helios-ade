@@ -34,6 +34,7 @@ import { Icon } from "@/components/ui/icon"
 import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectGroup, SelectItem } from "@/components/ui/select"
 import { TranscriptFind } from "./Transcript/TranscriptFind"
+import { replacesUnloadedTurn } from "@/shared/conversationHistory"
 import { ComposerSelectTrigger } from "./Composer/ComposerSelectTrigger"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
@@ -48,6 +49,7 @@ import type { ChatAttachment } from "@/shared/chatAttachments"
 import { UsageRing } from "@/features/Usage"
 import { QueuedFollowUps, type QueueControls } from "./Composer/QueuedFollowUps"
 import { attachmentAccept, useComposerAttachments } from "./Composer/useComposerAttachments"
+import { ChatHistoryContext } from "@/shared/chatHistoryContext"
 
 const unavailableSourceImage = async (): Promise<string> => { throw new Error("Source image unavailable") }
 
@@ -89,6 +91,7 @@ type Props = {
 }
 
 export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat }: Props) {
+  const history = useContext(ChatHistoryContext)
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
   function openPreviewLink(url: string, runId?: string) {
@@ -106,7 +109,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const approvalActivity = approvals.get(session.id)
   const waitingForApproval = approvalActivity && !approvalActivity.sending
   const { preferences, update: updatePreferences } = usePreferences()
-  const empty = session.turns.length === 0 && !session.importInfo
+  const historyPending = session.history === "none"
+  const empty = !historyPending && session.turns.length === 0 && !session.importInfo
   const [selector, setSelector] = useState<"mode" | "model">()
   const toggleSelector = (id: NonNullable<typeof selector>) => (open: boolean) => setSelector(current => open ? id : current === id ? undefined : current)
   const sourceOnly = session.importInfo?.continuation === "history-only"
@@ -120,6 +124,24 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events } = useChatScroll(session.id, empty, reply)
   const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const olderPending = useRef(false)
+  // A loaded edit or retry of an unloaded turn hides everything earlier, so there is nothing more to page in.
+  const hasEarlier = session.history === "partial" && !replacesUnloadedTurn(session.turns)
+  async function pageOlder() {
+    if (!history || !hasEarlier || olderPending.current || !scroller.current) return
+    olderPending.current = true
+    setLoadingOlder(true)
+    const element = scroller.current
+    const beforeHeight = element.scrollHeight
+    const beforeTop = element.scrollTop
+    pauseAutoFollow()
+    try {
+      await history.loadOlder(session.id)
+      requestAnimationFrame(() => { if (element.isConnected) element.scrollTop = beforeTop + element.scrollHeight - beforeHeight })
+    } catch (error) { setComposerNotice({ text: String(error), error: true }) }
+    finally { olderPending.current = false; setLoadingOlder(false) }
+  }
   const [changingDelegation, setChangingDelegation] = useState(false)
   const accountOf = (modelId?: string) => modelId?.split("/")[0]
   const account = accountOf(session.modelId)
@@ -181,7 +203,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const delegationStatus = childNeedsInput ? "Delegated agent needs your input." : pendingTask?.state === "uncertain" ? "Delegated work needs reconciliation." :
     !pendingTask || pendingTask.continuation === "ready" ? "Continuing with the delegated result…" :
     pendingTask.continuation === "held" ? "Pausing delegated work…" : parked ? "Waiting for delegated work. Follow-ups will queue." : "Delegated work in progress…"
-  const canRun = !!runner && (!childTask || session.turns.length > 0) && computer?.available !== false && participantReady && !running && !updatingFiles
+  const canRun = !!runner && !historyPending && (!childTask || session.turns.length > 0) && computer?.available !== false && participantReady && !running && !updatingFiles
   const sideChat = Boolean(isSideChat || session.parentThreadId)
   const commandModel = commandComputer?.available === false ? undefined :
     selectedModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId) : undefined)
@@ -303,6 +325,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     const id = crypto.randomUUID()
     setSendingFollowUp(true)
     try {
+      if (action === "steer" && (session.history === "partial" || session.history === "none")) {
+        if (!history) throw new Error("Connect to the hub to load this conversation.")
+        await history.loadComplete(session.id)
+      }
       await flushScratchpads?.(followUp)
       if (action === "steer") await runner!.steer!({ id, runId: lastTurn.id, prompt: followUp, attachments: files.length ? files : undefined })
       else await runner!.queueFollowUp!(id, queueRunId!, followUp, queueSettings, files.length ? files : undefined)
@@ -354,7 +380,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         {childNeedsInput || visibleTask.state === "uncertain" ? <Icon icon={HelpCircleIcon} className="shrink-0" size={16} /> : <HeliosMark cubesOnly size={16} decorative loading monochrome={sideChat} />}
         <DelegationPreview task={visibleTask} run={runner?.delegations?.run(visibleTask)} models={runner?.models} computerName={delegationComputerName ?? runner?.computerName} />
       </button>}
-      {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue} activeSteerRunId={activeSteerRunId}
+      {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue} change={async input => {
+        if (input.action === "steer" && (session.history === "partial" || session.history === "none")) {
+          if (!history) throw new Error("Connect to the hub to load this conversation.")
+          await history.loadComplete(session.id)
+        }
+        await hubQueue.change(input)
+      }} activeSteerRunId={activeSteerRunId}
         onEdit={item => restoreQueuedFollowUp(item.prompt, () => hubQueue.change({ id: item.id, action: "discard" }), item.attachments)} />}
     </div>
     <div className="relative flex flex-col rounded-[18px] border border-border/30 bg-card shadow-[0_8px_24px_rgb(0_0_0/.15)]">
@@ -485,20 +517,23 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const askContext = createSideChat && models.length ? { models, defaultModelId: memberModel, ask: createSideChat } : undefined
   return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
     <div className="relative flex min-h-0 flex-1 data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade" data-fade-top={!atTop || undefined}>
-    <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} />
-    <div data-workspace-focus data-focus-default className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-none scroll-pt-6 scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events}>
+    <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} loadFull={session.history === "partial" && history ? () => history.loadComplete(session.id) : undefined} />
+    <div data-workspace-focus data-focus-default className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-none scroll-pt-6 scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={() => { events.onScroll(); if ((scroller.current?.scrollTop ?? 1) <= 1) void pageOlder() }}>
       <div className="mx-auto w-[min(100%,calc(max(var(--thread-fill),var(--thread-width))+var(--thread-gutter)*2))] px-(--thread-gutter) pt-6 pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]" ref={transcript}>
+        {loadingOlder && <p role="status" className="text-xs text-muted-foreground">Loading earlier messages…</p>}
+        {hasEarlier && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}
         <StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
-          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
+          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
           reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />}
           planDecision={inlinePlan ? () => <div tabIndex={-1} data-approval-id={inlinePlan.id}>{runtimeRequests?.planActions(inlinePlan)}</div> : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></StableChatContexts>
-        {sourceLoading && !session.turns.length && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+        {(historyPending || sourceLoading && !session.turns.length) && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />
-          <span>Loading linked conversation…</span>
+          <span>{historyPending ? "Loading conversation…" : "Loading linked conversation…"}</span>
+          {historyPending && session.historyError && history && <Button size="xs" variant="outline" onClick={() => { void history.ensureHistory(session.id).catch(() => {}) }}>Retry</Button>}
         </div>}
         {sourceError && <Message className={session.turns.length ? "mt-5" : undefined}><MessageContent>
           <Alert variant="destructive">

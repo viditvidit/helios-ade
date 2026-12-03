@@ -1,5 +1,5 @@
 import { createContext } from "react"
-import { projectKey, projectName, sideChatParent, type Project } from "@/features/Sessions"
+import { projectKey, projectName, sideChatParent, summaryOf, type Project } from "@/features/Sessions"
 
 type ChatChoice = { id: string; title: string; detail: string; currentProject: boolean; updatedAt: number; open: () => void }
 
@@ -14,7 +14,7 @@ function listChats(projects: Project[], currentProjectId: string | undefined, se
   const chats = new Map<string, ChatChoice>()
   for (const project of projects) {
     for (const chat of project.sessions) {
-      if (!chat.turns.length && !chat.importInfo && !chat.participantId) continue
+      if (!summaryOf(chat).hasHistory && !chat.importInfo && !chat.participantId) continue
       const parent = sideChatParent(project, chat)
       chats.set(chat.id, {
         id: chat.id, title: chat.title, currentProject: projectKey(project) === currentProjectId, updatedAt: chat.updatedAt ?? 0,
