@@ -251,10 +251,17 @@ async function main() {
       return (await request).stdout
     }
     let pushedHead = ''
+    async function pushRemote(name) {
+      const remotes = (await git(['remote'])).trim().split('\n').filter(Boolean)
+      const configured = (await git(['config', '--get', 'branch.' + name + '.remote']).catch(() => '')).trim()
+      const remote = remotes.includes(configured) ? configured : remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : null
+      if (!remote) throw Error('Configure a Git remote before pushing')
+      return { remote, configured }
+    }
     async function pushBranch() {
-      const branch=(await git(['symbolic-ref','--quiet','HEAD'])).trim(),name=branch.replace(/^refs\/heads\//,''),remotes=(await git(['remote'])).trim().split('\n').filter(Boolean)
-      const configured=(await git(['config','--get',`branch.${name}.remote`]).catch(()=>'' )).trim(),remote=remotes.includes(configured)?configured:remotes.includes('origin')?'origin':remotes.length===1?remotes[0]:null
-      if(!remote)throw Error('Configure a Git remote before pushing')
+      const branch = (await git(['symbolic-ref', '--quiet', 'HEAD'])).trim()
+      const name = branch.replace(/^refs\/heads\//, '')
+      const { remote, configured } = await pushRemote(name)
       const merge=(await git(['config','--get',`branch.${name}.merge`]).catch(()=>'' )).trim(),destination=remote===configured&&merge.startsWith('refs/heads/')?merge:branch
       await git(['check-ref-format',destination])
       const refspec = `${branch}:${destination}`
@@ -305,7 +312,7 @@ async function main() {
     else if(a.kind==='fetch')args=localGit?['fetch','--all']:['fetch']
     else if(a.kind==='pull')args=localGit?['pull','--ff-only','--no-rebase','--no-autostash','--no-recurse-submodules']:['pull','--ff-only']
     else if(a.kind==='push') return pushBranch()
-    else if (a.kind === 'createPr') {
+    else if (a.kind === 'createPr' || a.kind === 'prContext') {
       const branch = (await git(['symbolic-ref','--quiet','--short','HEAD']).catch(() => '')).trim()
       if (!branch) throw Error('Switch to a branch before creating a pull request.')
       const protectedNames = ['main','master']
@@ -315,18 +322,34 @@ async function main() {
         if (prefix && target?.startsWith(prefix)) protectedNames.push(target.slice(prefix.length))
       }
       if (protectedNames.includes(branch)) throw Error(branch + ' is a default branch. Create a feature branch first.')
+      const head = (await git(['rev-parse', '--verify', 'HEAD'])).trim()
+      if (a.kind === 'prContext') {
+        const { remote } = await pushRemote(branch)
+        const prefix = 'refs/remotes/' + remote + '/'
+        const candidates = ['HEAD', 'main', 'master']
+        const configured = (await git(['config', '--get', 'branch.' + branch + '.gh-merge-base']).catch(() => '')).trim()
+        if (configured) candidates.splice(0, candidates.length, configured)
+        let base = ''
+        for (const candidate of candidates) {
+          base = (await git(['rev-parse', '--verify', '--quiet', prefix + candidate + '^{commit}']).catch(() => '')).trim()
+          if (base) break
+        }
+        if (!base) throw Error('Fetch the default or configured base branch before creating a pull request.')
+        const commits = await git(['log', '--max-count=30', '--format=%h %s%n%b', base + '..' + head])
+        if (!commits.trim()) throw Error('This branch has no commits to open as a pull request.')
+        const range = base + '...' + head
+        const stat = await git(['diff', '--no-ext-diff', '--stat', range])
+        const patch = await git(['diff', '--no-ext-diff', '--no-textconv', range]).catch(error => {
+          if (error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error
+          return '[Patch exceeds the Git output limit.]'
+        })
+        return JSON.stringify({ branch, head, evidence: ['Branch: ' + branch, 'Commits:\n' + commits.slice(0, 8000), 'Diff stat:\n' + stat.slice(0, 6000), 'Patch (excerpt):\n' + patch.slice(0, 55000)].join('\n\n') })
+      }
+      if (a.expectedBranch !== branch || a.expectedHead !== head) throw Error('The branch or its commits changed while the pull request was being written. Try again.')
+      if (typeof a.title !== 'string' || !a.title.trim() || a.title.length > 256 || /[\r\n\0]/.test(a.title) ||
+          typeof a.body !== 'string' || !a.body.trim() || a.body.length > 20000 || a.body.includes('\0')) throw Error('A written pull request title and body are required.')
       try { await pushBranch() } catch (error) { throw Object.assign(error, {stderr: 'Pull request not created. ' + (error.stderr || error.message)}) }
-      const args = ['pr','create','--head',pushedHead || branch]
-      let base = ''
-      for (const candidate of ['origin/HEAD','origin/main','origin/master']) if (!base && await git(['rev-parse','--verify','--quiet',candidate]).then(() => true, () => false)) base = candidate
-      const commits = base ? (await git(['log','--reverse','--format=%s%x1f%b%x1e',base + '..HEAD']).catch(() => '')).split('\x1e').map(entry => entry.trim().split('\x1f').map(part => part.trim())).filter(([subject]) => subject) : []
-      if (commits.length) {
-        const [[subject, message]] = commits
-        const title = commits.length === 1 ? subject : (branch.split('/').pop() || branch).replace(/[-_]/g, ' ').trim().replace(/^./, letter => letter.toUpperCase())
-        const summary = commits.length === 1 && message ? message : commits.slice(0, 20).map(([line]) => '- ' + line).join('\n')
-        const stat = (await git(['diff','--shortstat',base + '...HEAD']).catch(() => '')).trim()
-        args.push('--title', title, '--body', (summary + '\n\n' + stat).trim())
-      } else args.push('--fill')
+      const args = ['pr','create','--head',pushedHead || branch,'--title',a.title,'--body',a.body]
       if (a.draft === true) args.push('--draft')
       const path = [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(':')
       try {

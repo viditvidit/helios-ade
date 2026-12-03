@@ -34,6 +34,7 @@ type WorkspaceProps = {
   directory: string
   projectFolders?: ProjectFolder[]
   projectId: string
+  prWritingModelId?: string
   projectComputers?: import("@/shared/hosts").WorkspaceComputer[]
   projectSelector?: ReactNode
   routeControls?: ReactNode
@@ -86,7 +87,7 @@ function FloatingComposer({ chatId, hidden, native, slot }: { chatId: string; hi
   </div>
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, sideChatAction, isChatWorking, createSideChat, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, sideChatAction, isChatWorking, createSideChat, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
@@ -199,7 +200,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
             }} />
             <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : undefined} panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize="75%" groupResizeBehavior="preserve-pixel-size">
               <aside className="relative flex h-full min-h-0 min-w-0 flex-col bg-background" aria-label="Right sidebar">
-                <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={() => setFullscreen(open => !open)} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
+                <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={() => setFullscreen(open => !open)} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
                 {fullView && <FloatingComposer chatId={session.id} hidden={sideChatActive} native={browserActive} slot={setComposerSlot} />}
               </aside>
             </ResizablePanel>

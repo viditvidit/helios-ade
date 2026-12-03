@@ -42,6 +42,7 @@ export type TranscriptPart =
 export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] } | { type: "turn"; turn: import("./hub.js").SavedTurn }
 
 export interface WorkspaceRunner {
+  writePullRequest?: (modelId: string, evidence: string) => Promise<{ title: string; body: string }>
   checkoutInUse?: (computerId: string, directory: string) => boolean
   usage?: import("./usage.js").UsageSource
   lastCheckout?: (threadId: string, computerId: string, folders: readonly string[]) => string | undefined
