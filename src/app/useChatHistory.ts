@@ -68,10 +68,11 @@ export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateA
 
   const ensureHistory = useCallback((id: string) => page(id, false), [page])
   const loadOlder = useCallback((id: string) => page(id, true), [page])
+  const getChat = useCallback((id: string) => findChat(current.current, id), [])
   const loadComplete = useCallback(async (id: string) => {
     let chat = await ensureHistory(id)
     while (chat.history === "partial") chat = await loadOlder(id)
     return chat
   }, [ensureHistory, loadOlder])
-  return { ensureHistory, loadOlder, loadComplete }
+  return { ensureHistory, loadOlder, loadComplete, getChat }
 }
