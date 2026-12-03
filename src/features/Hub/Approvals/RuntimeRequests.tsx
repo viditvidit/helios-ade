@@ -40,7 +40,7 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
   usePublishNotices(`requests:${threadId}`, [
     ...client.connectionError ? [{ id: "hub-connection", tone: "error", text: client.connectionError } satisfies ChatNotice] : [],
     ...uncertain.flatMap((run): ChatNotice[] => [{
-      id: `uncertain:${run.id}`, tone: "error", text: `${run.participantName ?? "Codex"}: ${run.turn.error}`,
+      id: `uncertain:${run.id}`, tone: "error", text: `${run.participantName ?? "Codex"}: ${run.turn?.error}`,
       action: { label: "Reconcile", disabled: busy, run: async () => {
         setBusy(true)
         setReconcileError(undefined)

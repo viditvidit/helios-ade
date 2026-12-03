@@ -87,15 +87,15 @@ export class HubClient implements WorkspaceRunner {
     return run?.executionDirectory ?? run?.projectDirectory
   }
   recentFileChanges = (threadId: string): ProjectReference[] => this.runtime.runs
-    .filter(run => run.threadId === threadId && run.state === "completed" && run.turn.fileChanges?.length)
-    .sort((a, b) => (b.turn.finishedAt ?? 0) - (a.turn.finishedAt ?? 0))
+    .filter(run => run.threadId === threadId && run.state === "completed" && run.fileChanges?.length)
+    .sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))
     .slice(0, 5)
     .flatMap(run => {
       const directory = run.executionDirectory ?? run.projectDirectory
       if (!directory) return []
       const prefix = directory.endsWith("/") ? directory : directory + "/"
       const hostId = run.runtimeHostId ?? run.hostId ?? "local"
-      return (run.turn.fileChanges ?? []).flatMap(file => {
+      return (run.fileChanges ?? []).flatMap(file => {
         const path = file.path.startsWith(prefix) ? file.path.slice(prefix.length) : file.path
         return path && projectRelativePath(path) ? [{ hostId, directory, path }] : []
       })
@@ -128,7 +128,7 @@ export class HubClient implements WorkspaceRunner {
       access: run.runtimeHostId ? this.workspaceFor(id, run.participantId, run.modelId) :
         host && host !== "local" ? undefined : this.localWorkspace,
       model: model?.name ?? run.modelId?.slice(run.accountId.length + 1),
-      provider: run.turn.providerKind ?? model?.providerKind ?? "codex" as const,
+      provider: run.providerKind ?? model?.providerKind ?? "codex" as const,
     }
   }
   remoteExecutionHost = (_directory: string, threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
@@ -154,7 +154,7 @@ export class HubClient implements WorkspaceRunner {
       (run.runtimeHostId ?? "local") === host && (run.executionDirectory ?? directory) === checkout).reverse()
     const latest = matches[0]
     return latest && matches.find(run => run.participantId === latest.participantId &&
-      run.nativeThreadId === latest.nativeThreadId && run.turn.commands !== undefined)?.turn.commands
+      run.nativeThreadId === latest.nativeThreadId && run.commands !== undefined)?.commands
   }
   computerFor: NonNullable<WorkspaceRunner["computerFor"]> = async (directory, threadId, participantId, modelId) => {
     const runs = this.runtime.runs.filter(run => run.threadId === threadId && !run.assignmentId)
@@ -162,7 +162,7 @@ export class HubClient implements WorkspaceRunner {
     const last = runs.filter(run => !participantId || run.participantId === participantId).at(-1)
     const account = modelId?.split("/")[0] ?? last?.accountId
     const recorded = current ?? runs.slice().reverse().find(run => run.accountId === account &&
-      (!participantId || run.participantId === participantId || (run.turn.providerKind ?? "codex") === "codex") &&
+      (!participantId || run.participantId === participantId || (run.providerKind ?? "codex") === "codex") &&
       (run.nativeTurnId || run.state === "completed")) ?? last
     const retiredHost = recorded && !recorded.runtimeHostId && recorded.hostId !== "local" &&
       account === recorded.accountId ? recorded.hostId : undefined
@@ -205,7 +205,7 @@ export class HubClient implements WorkspaceRunner {
     if (!computer && !hostId) {
       const recorded = this.runtime.runs.filter(run => run.threadId === threadId &&
         (!participantId || run.participantId === participantId) && (!modelId || run.accountId === modelId.split("/")[0]) &&
-        run.turn.runState !== "failed").at(-1)
+        run.state !== "failed").at(-1)
       const source = saved ? this.identities.get(saved)?.sources?.[threadId] : undefined
       localFolder = recorded && !recorded.hostId ? recorded.executionDirectory : source?.sourceHost === "local" ? source.sourceDirectory : undefined
     }
@@ -352,7 +352,7 @@ export class HubClient implements WorkspaceRunner {
       if (previous && previous.sequence >= run.sequence) continue
       runs.set(run.id, run)
       this.runsChanged = true
-      if (run.state === "completed" && previous?.state !== "completed" && run.turn.providerKind !== "cursor") {
+      if (run.state === "completed" && previous?.state !== "completed" && run.providerKind !== "cursor") {
         completedAccounts.add(run.accountId)
       }
     }
@@ -377,7 +377,7 @@ export class HubClient implements WorkspaceRunner {
         const message = JSON.parse(String(event.data))
         if (message.type === "hello") {
           this.socketDelay = 500
-          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", after: 0 }))
+          socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", after: this.runtimeCursor }))
         } else if (message.type === "runtime") {
           this.socketUpdates++
           const update = message.view as RuntimeView
@@ -471,12 +471,12 @@ export class HubClient implements WorkspaceRunner {
         if (!run) return
         if (run.sequence !== lastSequence) {
           lastSequence = run.sequence
-          options.onUpdate({ type: "turn", turn: run.turn })
+          if (run.turn) options.onUpdate({ type: "turn", turn: run.turn })
         }
         if (!activeRun(run.state) || run.state === "uncertain") {
           if (delegatedResponseInProgress(run, runs, this.delegations.views())) return
           unsubscribe(); options.signal.removeEventListener("abort", stop)
-          if (run.turn.error) reject(new Error(run.turn.error)); else resolve()
+          if (run.turn?.error) reject(new Error(run.turn.error)); else resolve()
         }
       }
       const stop = () => { void this.stop(request.sessionId).catch(error => { this.connectionError = String(error) }) }

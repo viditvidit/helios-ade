@@ -12,7 +12,7 @@ import type { DelegationAccess, DelegationAction, DelegationView } from "@/share
 import type { WorkspaceRunner } from "@/shared/runner"
 import { participantLabel } from "@/shared/runtime"
 import { ElapsedTime } from "./ElapsedTime"
-import { TurnChangeCounts } from "./TurnFiles"
+import { TurnDiffTotals } from "@/features/Workbench"
 
 const policyModes = { suggest: "Ask first", "read-only": "Reviews and investigation", auto: "Automatic" }
 
@@ -41,11 +41,11 @@ export function DelegationCard({ access, task, open, models, computerName }: {
     finally { setBusy(false) }
   }
   const run = access.run(task)
-  const modelId = run?.turn.modelId ?? task.child.modelId
+  const modelId = run?.modelId ?? task.child.modelId
   const model = models?.find(entry => entry.id === modelId)
-  const agent = run?.turn.providerKind ?? model?.providerKind
-  const effort = run?.turn.reasoningEffort ?? task.child.reasoningEffort
-  const message = task.prompt ?? run?.turn.prompt ?? task.child.title
+  const agent = run?.providerKind ?? model?.providerKind
+  const effort = run?.reasoningEffort ?? task.child.reasoningEffort
+  const message = task.prompt ?? task.child.title
   const computer = computerName?.(task.computerId) ?? (task.computerId === "local" ? "This computer" : task.computerId)
   const canStop = ["queued", "starting", "running"].includes(task.state)
   const request = pendingApprovals.get(task.child.id)
@@ -73,7 +73,7 @@ export function DelegationCard({ access, task, open, models, computerName }: {
               : <span className={task.state === "failed" ? "capitalize text-destructive" : "capitalize"}>{task.state}</span>}
           </span>
           <Elapsed task={task} />
-          {run?.state === "completed" && <TurnChangeCounts turn={run.turn} checkout={task.directory} />}
+          {run?.state === "completed" && <TurnDiffTotals files={run.fileChanges ?? []} />}
           <Icon icon={ArrowUpRight01Icon} size={14} className="shrink-0" />
         </span>
       </button>

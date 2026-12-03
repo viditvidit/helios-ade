@@ -62,7 +62,7 @@ export function delegatedResponseInProgress(run: RunView, runs: readonly RunView
   const tasks = delegations.filter(task => task.parentThreadId === run.threadId)
   if (!tasks.length) return false
   const chatRuns = runs.filter(other => other.threadId === run.threadId && !other.assignmentId)
-  const roots = responseTurnRoots(chatRuns.map(other => other.turn), tasks)
+  const roots = responseTurnRoots(chatRuns, tasks)
   const root = roots.get(run.id)
   return tasks.some(task => roots.get(task.parentRunId) === root && (task.state === "uncertain" || delegationWait(task) === "waiting")) ||
     chatRuns.some(other => roots.get(other.id) === root && (other.state === "starting" || other.state === "running"))
