@@ -111,9 +111,10 @@ export class WorkingTree {
       this.refresh()
     }
   }
-  async createPullRequest(draft: boolean, write: (evidence: string) => Promise<{ title: string; body: string }>) {
+  /** `branch` names the branch an action just switched to, before the status read catches up. */
+  async createPullRequest(draft: boolean, write: (evidence: string) => Promise<{ title: string; body: string }>, branch?: string) {
     if (this.busy) return false
-    const expectedBranch = this.data?.branch
+    const expectedBranch = branch ?? this.data?.branch
     this.exclusiveBusy = true
     this.actionError = undefined
     this.actionResult = undefined

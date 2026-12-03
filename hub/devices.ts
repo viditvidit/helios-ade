@@ -47,6 +47,8 @@ export class Devices {
   }
   async check(hostId?: string) {
     const known = new Set(this.hosts.hosts().map(host => host.id))
+    // Let an in-flight handshake or update settle so callers act on the device's real state.
+    await Promise.allSettled([...this.connecting].filter(([id]) => !hostId || id === hostId).map(([, pending]) => pending))
     await Promise.allSettled(this.connections().filter(device => (!hostId || device.hostId === hostId) && known.has(device.hostId) && !this.connecting.has(device.hostId))
       .map(async device => {
         try {

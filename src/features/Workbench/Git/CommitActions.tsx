@@ -13,6 +13,15 @@ import { useProjectRead } from "../useProjectRead"
 import { commitMessage } from "./commitMessage"
 import type { GitBranches, WorkingTree } from "./projectGit"
 
+// A pull request needs a feature branch, so committing for one on a default branch starts `helios/<subject>` from it.
+function featureBranch(message: string, taken: string[]) {
+  const slug = message.split("\n")[0].toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40).replace(/-$/, "") || "changes"
+  const names = new Set(taken.map(name => name.replace(/^[^/]+\//, "")).concat(taken))
+  let name = `helios/${slug}`
+  for (let n = 2; names.has(name); n++) name = `helios/${slug}-${n}`
+  return name
+}
+
 const createPr = { label: "Create Pull Request", commit: false, branch: false, push: false, pr: true, draft: false }
 const actions = [
   { label: "Commit", commit: true, branch: false, push: false, pr: false, draft: false },
@@ -36,7 +45,7 @@ export function CommitActions({ tree, locked, threadId, runner, modelId }: { tre
   const [name, setName] = useState("")
   const [feedback, setFeedback] = useState("")
   const branch = tree.data?.branch ?? undefined
-  const remotes = useProjectRead<GitBranches>("project_branches", (action.push || action.pr) ? tree.root.directory : undefined, "", undefined, tree.revision, tree.access)
+  const remotes = useProjectRead<GitBranches>("project_branches", tree.root.directory, "", undefined, tree.revision, tree.access)
   const branchChanged = openedBranch !== branch
   const pushes = action.push || action.pr
   // Without a branch name to ask for, choosing the action runs it: changes are staged if none are, and the message is written from the files.
@@ -46,12 +55,12 @@ export function CommitActions({ tree, locked, threadId, runner, modelId }: { tre
     || (chosen.commit && !tree.data?.entries.length) || (chosen.branch && !name.trim()) || ((chosen.push || chosen.pr) && tree.data?.detached && !chosen.branch)
   const disabled = blocked(action)
 
-  async function createPullRequest(draft: boolean) {
+  async function createPullRequest(draft: boolean, newBranch?: string) {
     if (tree.busy || locked) return
     setFeedback("")
     setPrUrl(undefined)
     if (!writer || !modelId) { setFeedback("Select a chat model or set a PR writing model under Project → Agents."); return false }
-    const success = await tree.createPullRequest(draft, evidence => writer(modelId, evidence))
+    const success = await tree.createPullRequest(draft, evidence => writer(modelId, evidence), newBranch)
     if (success) { setPrUrl(tree.actionResult); setFeedback("Pull request created.") }
     return success
   }
@@ -61,17 +70,22 @@ export function CommitActions({ tree, locked, threadId, runner, modelId }: { tre
     const expectedBranch = chosen.branch ? openedBranch : branch
     if (blocked(chosen) || !expectedBranch) return
     if (chosen.pr && (!writer || !modelId)) { setFeedback("Select a chat model or set a PR writing model under Project → Agents."); return }
+    // Committing for a pull request needs the branch list to tell whether this is a default branch.
+    if (chosen.pr && chosen.commit && !remotes.data) { setFeedback("Checking branches. Try again in a moment."); return }
     setFeedback("")
     setPrUrl(undefined)
     const staged = !!tree.data?.has_staged
     const message = chosen.commit ? commitMessage(tree.data?.entries ?? [], staged) : ""
     if (chosen.commit && !staged && !await tree.stageAll()) return
+    const branches = remotes.data
+    const onDefault = chosen.pr && !chosen.branch && branches?.protected_branches.some(item => item.toLowerCase() === expectedBranch.toLowerCase())
+    const newBranch = chosen.branch ? name.trim() : onDefault && branches ? featureBranch(message, [...branches.local, ...branches.remote]) : undefined
     const first = chosen.commit
-      ? { kind: "commitChanges" as const, message, expectedBranch, newBranch: chosen.branch ? name.trim() : undefined, push: chosen.push && !chosen.pr }
+      ? { kind: "commitChanges" as const, message, expectedBranch, newBranch, push: chosen.push && !chosen.pr }
       : chosen.branch ? { kind: "createBranch" as const, name: name.trim() } : undefined
     if (first && !await tree.act(first)) return
     if (chosen.pr) {
-      const success = await createPullRequest(chosen.draft)
+      const success = await createPullRequest(chosen.draft, chosen.commit ? newBranch : undefined)
       if (!success && first) {
         // The commit is done, so a retry should only create the pull request.
         setAction(createPr)
