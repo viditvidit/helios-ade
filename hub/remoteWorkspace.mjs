@@ -12,6 +12,16 @@ const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,m
 let git = (args) => run('git',['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',...args],input.directory)
 const ignored = new Set(['.git','node_modules','target','.venv','dist'])
 const visible = name => !name.startsWith('.') && !ignored.has(name)
+// main, master, and each remote's HEAD target, matching the desktop's protected_branch_names.
+async function protectedBranches(git) {
+  const names = ['main', 'master']
+  for (const line of (await git(['for-each-ref', '--format=%(refname)%00%(symref)', 'refs/remotes']).catch(() => '')).split('\n')) {
+    const [ref, target] = line.split('\0')
+    const prefix = ref?.endsWith('/HEAD') && ref.slice(0, -4)
+    if (prefix && target?.startsWith(prefix)) names.push(target.slice(prefix.length))
+  }
+  return names
+}
 async function ignoredPaths(root, entries) {
   if (!entries.length) return new Set()
   const request = execute('git', ['check-ignore', '-z', '--stdin'], {cwd:root, timeout:5000, maxBuffer:8*1024*1024})
@@ -215,7 +225,7 @@ async function main() {
     return run('gh', ['pr', 'list', '--repo', 'github.com/' + repo, '--state', 'all', '--limit', '500', ...(input.path ? ['--head', input.path] : []),
       '--json', fields, '--jq', '.[] | select(.isCrossRepository == false) | ' + row], root)
   }
-  if(input.command==='project_branches'){const [refs,remotes]=await Promise.all([git(['for-each-ref','--format=%(refname:short)%00%(refname)','refs/heads','refs/remotes']),git(['remote'])]);const local=[],remote=[];for(const line of refs.split('\n')){const [name,ref]=line.split('\0');if(!ref)continue;(ref.startsWith('refs/heads/')?local:remote).push(name)}return {local,remote,protected_branches:['main','master'],has_remote:!!remotes.trim()}}
+  if(input.command==='project_branches'){const [refs,remotes]=await Promise.all([git(['for-each-ref','--format=%(refname:short)%00%(refname)','refs/heads','refs/remotes']),git(['remote'])]);const local=[],remote=[];for(const line of refs.split('\n')){const [name,ref]=line.split('\0');if(!ref)continue;(ref.startsWith('refs/heads/')?local:remote).push(name)}return {local,remote,protected_branches:await protectedBranches(git),has_remote:!!remotes.trim()}}
   if(input.command==='project_search') {
     if(typeof input.query!=='string'||input.query.length>1000)throw Error('Invalid search')
     const limit = input.contents ? 2000 : 16000
@@ -315,12 +325,7 @@ async function main() {
     else if (a.kind === 'createPr' || a.kind === 'prContext') {
       const branch = (await git(['symbolic-ref','--quiet','--short','HEAD']).catch(() => '')).trim()
       if (!branch) throw Error('Switch to a branch before creating a pull request.')
-      const protectedNames = ['main','master']
-      for (const line of (await git(['for-each-ref','--format=%(refname)%00%(symref)','refs/remotes']).catch(() => '')).split('\n')) {
-        const [ref, target] = line.split('\0')
-        const prefix = ref?.endsWith('/HEAD') && ref.slice(0, -4)
-        if (prefix && target?.startsWith(prefix)) protectedNames.push(target.slice(prefix.length))
-      }
+      const protectedNames = await protectedBranches(git)
       if (protectedNames.includes(branch)) throw Error(branch + ' is a default branch. Create a feature branch first.')
       const head = (await git(['rev-parse', '--verify', 'HEAD'])).trim()
       if (a.kind === 'prContext') {
