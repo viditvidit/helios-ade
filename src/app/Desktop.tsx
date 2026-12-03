@@ -131,8 +131,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
   const [runThreads, setRunThreads] = useState<ReadonlySet<string>>(new Set())
   const pendingApprovals = useContext(PendingApprovals)
-  const { ensureHistory, loadOlder, loadComplete, getChat } = useChatHistory(desktop, setDesktop, runner)
+  const { ensureHistory, loadOlder, loadComplete, getChat, isLoading } = useChatHistory(desktop, setDesktop, runner)
   const historyControls = useMemo(() => ({ ensureHistory, loadOlder, loadComplete }), [ensureHistory, loadOlder, loadComplete])
+  const recentHistory = useRef<string[]>([])
   const runtimeSnapshot = useRef<import("@/shared/runtime").RunView[]>([])
   const runtimeReceiver = useRef<(runs: import("@/shared/runtime").RunView[]) => void>(undefined)
   const runHistoryRequests = useRef(new Set<string>())
@@ -342,10 +343,42 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     for (const id of ids) if (getChat(id)?.history === "none" && !getChat(id)?.historyError) requestRunHistory(id)
   }, [desktop.projects, running, delegations, getChat, requestRunHistory])
   useEffect(() => {
-    for (const chat of [selectedSession, paneChat]) if (chat?.history === "none") {
+    for (const chat of [selectedSession, ...relatedChats, paneChat]) if (chat?.history === "none" && !chat.historyError) {
       void ensureHistory(chat.id).catch(error => setStorageError(String(error)))
     }
-  }, [selectedSession?.id, selectedSession?.history, paneChat?.id, paneChat?.history, ensureHistory])
+  }, [selectedSession, relatedChats, paneChat, ensureHistory])
+  useEffect(() => {
+    if (!runner?.readThreadPage || !runner.forgetThreadHistory) return
+    for (const id of [activeId, paneChat?.id]) if (id) recentHistory.current = [id, ...recentHistory.current.filter(item => item !== id)].slice(0, 8)
+    const keep = new Set([...recentHistory.current, ...relatedChats.map(chat => chat.id), ...running])
+    if (activeId) keep.add(activeId)
+    for (const item of queuedRuns) keep.add(item.threadId)
+    for (const task of delegations) if (delegationWait(task)) { keep.add(task.parentThreadId); keep.add(task.child.id) }
+    const candidates = new Map(desktop.projects.flatMap(project => project.sessions.flatMap(chat => {
+      if (chat.history === "none" || keep.has(chat.id) || chat.queued || inflight.current.has(chat.id) || isLoading(chat.id) || chat.turns.some(turn => turn.pendingAdmission)) return []
+      // Partial histories contain only hub pages and run updates; local sends first load the complete history.
+      if (chat.history !== "partial" && !runner?.canUnloadThreadHistory?.(chat.id, chat.turns)) return []
+      return [[chat.id, chat.turns] as const]
+    })))
+    if (!candidates.size) return
+    for (const id of candidates.keys()) runner.forgetThreadHistory(id)
+    setDesktop(state => {
+      const project = state.projects.find(project => projectKey(project) === state.projectId)
+      const tasks = runner.delegations?.views() ?? []
+      const selected = project?.sessions.find(chat => chat.id === project.active)
+      const current = workbenchParent(project, selected, tasks) ?? selected
+      const family = new Set(project?.sessions.filter(chat => chat.id === current?.id || workbenchParent(project, chat, tasks)?.id === current?.id).map(chat => chat.id) ?? [])
+      const live = new Set(runtimeSnapshot.current.filter(run => activeRun(run.state)).map(run => run.threadId))
+      for (const task of tasks) if (delegationWait(task)) { live.add(task.parentThreadId); live.add(task.child.id) }
+      return { ...state, projects: state.projects.map(project => ({ ...project, sessions: project.sessions.map(chat => {
+        if (candidates.get(chat.id) !== chat.turns || family.has(chat.id) || chat.queued || live.has(chat.id) || inflight.current.has(chat.id) || isLoading(chat.id)) return chat
+        const run = runner.lastChatRun?.(chat.id)
+        return { ...chat, summary: { ...summaryOf(chat), computerId: run?.hostId ?? chat.summary?.computerId,
+          directory: run?.directory ?? chat.summary?.directory, runBranch: run?.branch ?? chat.summary?.runBranch },
+          turns: [], history: "none" as const, historyBefore: undefined, historyPageToken: undefined, historyError: undefined }
+      }) })) }
+    })
+  }, [activeId, paneChat?.id, desktop.projects, running, queuedRuns, relatedChats, delegations, runner, isLoading])
   useEffect(() => {
     for (const chat of [selectedSession, paneChat]) if (chat?.importInfo && (chat.history === "none" || chat.history === "partial")) {
       void loadComplete(chat.id).catch(error => setStorageError(String(error)))

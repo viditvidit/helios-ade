@@ -490,6 +490,7 @@ export class HubClient implements WorkspaceRunner {
   private revision = 0
   private previous = ""
   private acknowledgedTurns = new Map<string, Turn[]>()
+  private pendingWorkspaceSaves = 0
   private historyEpoch = 0
   private historyAdds: { epoch: number; project: SavedProject }[] = []
 
@@ -587,6 +588,9 @@ export class HubClient implements WorkspaceRunner {
     return turns
   }
   forgetThreadHistory(threadId: string) { this.acknowledgedTurns.delete(threadId) }
+  canUnloadThreadHistory(threadId: string, turns: Turn[]) {
+    return this.pendingWorkspaceSaves === 0 && this.acknowledgedTurns.get(threadId) === turns
+  }
   private projectData(state: DesktopState): SavedProject[]
   private projectData(state: DesktopState, delta: true): WorkspaceProject[]
   private projectData(state: DesktopState, delta = false): WorkspaceProject[] {
@@ -602,7 +606,7 @@ export class HubClient implements WorkspaceRunner {
     })
   }
   async connect(local: DesktopState): Promise<DesktopState> {
-    let snapshot = await this.request("/desktop/session", { startedAt: desktopStartedAt })
+    let snapshot = await this.request("/desktop/session", { startedAt: desktopStartedAt, history: false })
     this.revision = snapshot.revision
     for (const p of snapshot.projects) this.rememberProject(p)
     // Existing hub threads win. Local-only threads are imported once by identity.
@@ -625,16 +629,16 @@ export class HubClient implements WorkspaceRunner {
         localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(desktopForStorage(local)))
       }
       await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
-      snapshot = await this.request("/snapshot")
+      snapshot = await this.request("/snapshot?history=0")
       this.revision = snapshot.revision
     }
     await this.refreshHosts()
     this.runtime = await this.api<RuntimeView>("/runtime")
     this.runtimeCursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
     localStorage.setItem(importKey, "complete")
-    return this.restore(snapshot, local)
+    return this.restore(snapshot, local, true)
   }
-  private restore(snapshot: HubSnapshot, local: DesktopState) {
+  private restore(snapshot: HubSnapshot, local: DesktopState, metadataOnly = false) {
     this.acknowledgedTurns.clear()
     for (const project of snapshot.projects) this.rememberProject(project)
     const keys = new Map<string, string>()
@@ -643,7 +647,7 @@ export class HubClient implements WorkspaceRunner {
         sameProjectFolder({ hostId: v.hostId ?? "local", directory: v.directory }, p) && !keys.has(projectKey(v)))
       if (view) keys.set(projectKey(view), p.id)
       return { ...p, tabs: view?.tabs.filter(id => p.sessions.some(t => t.id === id)) ?? [], active: view?.active,
-        sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, history: "complete" as const, historyBefore: undefined, historyPageToken: undefined, historyError: undefined, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
+        sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, history: metadataOnly ? "none" as const : "complete" as const, historyBefore: undefined, historyPageToken: undefined, historyError: undefined, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
     })
     const selected = local.projectId && keys.get(local.projectId)
     const restored: DesktopState = { ...local, projects,
@@ -672,6 +676,7 @@ export class HubClient implements WorkspaceRunner {
     catch (error) { if (error instanceof ChatDeletionBusy) return false; throw error }
   }
   save(state: DesktopState, expiring?: string) {
+    this.pendingWorkspaceSaves++
     const captured = this.historyEpoch
     const save = this.queue.then(async () => {
       for (const project of state.projects) for (const thread of project.sessions) {
@@ -701,9 +706,10 @@ export class HubClient implements WorkspaceRunner {
       this.historyAdds = this.historyAdds.filter(addition => addition.epoch > captured)
     })
     // Rejected folder duplicates and busy expirations leave the hub revision intact.
-    this.queue = save.catch(error => { if (!(error instanceof DuplicateProjectFolders || (expiring && error instanceof ChatDeletionBusy))) throw error })
+    const finished = save.finally(() => { this.pendingWorkspaceSaves-- })
+    this.queue = finished.catch(error => { if (!(error instanceof DuplicateProjectFolders || (expiring && error instanceof ChatDeletionBusy))) throw error })
     // The caller receives the save failure even when the queue can continue.
     void this.queue.catch(() => {})
-    return save
+    return finished
   }
 }
