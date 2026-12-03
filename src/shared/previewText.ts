@@ -22,11 +22,11 @@ function blockText(node: BlockNode): string {
   }
 }
 
-export function previewText(markdown: string) {
-  return parseMarkdown(markdown, { frontmatter: false }).children.map(blockText).join(" ").replace(/\s+/g, " ").trim()
-}
-
 const wrapperTags = /<\/?(?:proposed_plan|plan)>/gi
+
+export function previewText(markdown: string) {
+  return parseMarkdown(markdown.replace(wrapperTags, "\n\n"), { frontmatter: false }).children.map(blockText).join(" ").replace(/\s+/g, " ").trim()
+}
 
 /**
  * One readable paragraph of a reply for a sidebar row. Code, diagrams, generated UI and tables are skipped; the last prose
