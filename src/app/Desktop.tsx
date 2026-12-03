@@ -162,6 +162,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         needsHistory.add(task.parentThreadId)
         needsHistory.add(task.child.id)
       }
+      const heldRuns = new Set(tasks.filter(task => delegationWait(task) === "held").flatMap(task => [task.id, task.parentRunId]))
       for (const id of needsHistory) if (getChat(id)?.history === "none" && !getChat(id)?.historyError) requestRunHistory(id)
       setDesktop(state => {
         let changed = false
@@ -176,12 +177,23 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           return { ...project, sessions: sessions.map(session => {
             const updates = byThread.get(session.id)
             if (!updates || session.history === "none") return session
-            const ids = new Set(updates.map(r => r.id))
-            const turns = [...session.turns.filter(t => !ids.has(t.id)), ...updates.map(r => r.turn)]
-            const latest = updates.at(-1)
+            const turns = [...session.turns]
+            const positions = new Map(turns.map((turn, index) => [turn.id, index]))
+            const lastStarted = turns.at(-1)?.startedAt
+            const added: typeof updates = []
+            const applied: typeof updates = []
+            for (const run of updates) {
+              const index = positions.get(run.id)
+              if (index !== undefined) { turns[index] = run.turn; applied.push(run); continue }
+              const newer = run.turn.startedAt !== undefined && (lastStarted === undefined ? !turns.length || session.history !== "partial" : run.turn.startedAt > lastStarted)
+              if (activeRun(run.state) || heldRuns.has(run.id) || newer) added.push(run)
+            }
+            added.sort((a, b) => a.sequence - b.sequence)
+            for (const run of added) { turns.push(run.turn); applied.push(run) }
+            const latest = applied.at(-1)
             const planId = latest?.turn.implementationPlanId
             const lastTurn: Turn | undefined = session.turns.at(-1)
-            const enterAgent = planId && latest.modelId === session.modelId && (!session.agentMode || session.agentMode === "plan") &&
+            const enterAgent = planId && latest?.modelId === session.modelId && (!session.agentMode || session.agentMode === "plan") &&
               !lastTurn?.pendingAdmission && session.turns.find(turn => turn.id === latest.id)?.implementationPlanId !== planId
             // Run turns keep their object identity until the hub reports a newer sequence, so a reference check replaces serializing every transcript.
             if (!enterAgent && turns.length === session.turns.length && turns.every((turn, index) => turn === session.turns[index])) return session
