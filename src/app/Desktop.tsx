@@ -46,7 +46,7 @@ import { Workspace } from "./Workspace"
 import { chatMentionCatalog, ChatMentionCatalog, FindReferencedThread, FlushScratchpads, ScratchpadMentionCatalog, type RuntimeComposerPanels } from "@/features/Conversations"
 import {
   closeSession, closeWorkbenchTab, deleteSession, editProject, editSession, loadDesktop,
-  openSession, projectKey, saveDesktop, setSessionPause, SessionSearch, sideChatParent, uid, workbenchTabs,
+  openSession, projectKey, saveDesktop, setSessionPause, SessionSearch, sideChatParent, summaryOf, uid, workbenchTabs,
 } from "@/features/Sessions"
 import { projectName, type FileRoot, type Project, type Session, type ThreadAction, type Turn, type TurnReview, type WorkbenchTab } from "@/features/Sessions"
 import { gitHubRefFromUrl } from "@/shared/github"
@@ -66,7 +66,7 @@ function openChat(project: Project, id: string, delegations: readonly Delegation
 }
 
 function chatVisible(chat: Session) {
-  return !chat.importInfo || chat.importInfo.shown || chat.turns.some(turn => !turn.id.startsWith("import-"))
+  return !chat.importInfo || chat.importInfo.shown || summaryOf(chat).ancestry.some(turn => !turn.id.startsWith("import-"))
 }
 
 type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promise<void>
@@ -194,7 +194,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   // The hub continues whatever chat owns an id, so a saved draft whose id already belongs to a chat or its recorded runs (even a deleted one) needs a new id.
   const draftIdTaken = Boolean(savedDraft && (runThreads.has(savedDraft.id) || desktop.projects.some(item => item.sessions.some(chat => chat.id === savedDraft.id))))
   const follow = Boolean(visibleSelection && !drafting && runner?.computerFor && (activeSelection ? !chosen :
-    visibleSelection.participantId || visibleSelection.turns.at(-1)?.participantId || visibleSelection.importInfo))
+    visibleSelection.participantId || summaryOf(visibleSelection).lastTurn?.participantId || visibleSelection.importInfo))
   const preferredModel = (drafting ? savedDraft?.modelId : visibleSelection?.modelId) ?? defaultModel
   const preferredHost = preferredModel ? accountDevice(preferredModel.split("/")[0])?.hostId ?? "local" : undefined
   const foldersForSelection = useMemo(() => [
@@ -313,9 +313,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const childRoute = mainDelegation && delegatedComputer?.id === mainDelegation.id && delegatedComputer.directory === mainDelegation.directory ? delegatedComputer : undefined
   const childComputer = childRoute?.computer
   const computer: WorkspaceComputer | undefined = mainDelegation ? childComputer : checkoutComputer
-  const parentParticipant = session?.participantId ?? session?.turns.at(-1)?.participantId
+  const parentParticipant = session?.participantId ?? (session && summaryOf(session).lastTurn?.participantId)
   const followedHost = directory && session ? runner?.remoteExecutionHost?.(directory, session.id, parentParticipant, session.modelId) : undefined
-  const followKey = JSON.stringify([projectId, session?.id, parentParticipant, session?.modelId, session?.turns.at(-1)?.id, followedHost])
+  const followKey = JSON.stringify([projectId, session?.id, parentParticipant, session?.modelId, (session && summaryOf(session).lastTurn?.id), followedHost])
   useEffect(() => {
     if (computer) { setFollowingComputer(undefined); return }
     if (!directory || !selectedSession?.id || !runner?.computerFor) return
@@ -804,7 +804,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   /** Like a new main chat, a side chat is kept only once something has been sent or typed in it. */
   function discardEmptySideChat(id: string) {
     const chat = relatedChats.find(item => item.id === id)
-    if (!chat || !chatProject || chat.turns.length || chat.draft.trim() || chat.draftAttachments?.length || chat.queued || chat.participantId || chat.importInfo
+    if (!chat || !chatProject || summaryOf(chat).hasHistory || chat.draft.trim() || chat.draftAttachments?.length || chat.queued || chat.participantId || chat.importInfo
       || running.has(id) || runner?.delegations?.views().some(task => task.child.id === id)) return
     removeChat(projectKey(chatProject), id)
   }
@@ -1043,7 +1043,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const modelId = binding?.modelId ?? session.modelId
       const permission = mode === "build" && !operation ? session.permission : undefined
       const participantId = binding?.participantId ?? session.participantId
-      const executionComputer = target ?? await runner.computerFor?.(directory, id, participantId ?? session.turns.at(-1)?.participantId, modelId)
+      const executionComputer = target ?? await runner.computerFor?.(directory, id, participantId ?? summaryOf(session).lastTurn?.participantId, modelId)
       if (controller.signal.aborted) return
       if (executionComputer?.available === false) throw new Error(`${executionComputer.name} is unavailable. Reconnect it to continue.`)
       const computerId = executionComputer?.id ?? (modelId ? accountDevice(modelId.split("/")[0])?.hostId ?? "local" : session.importInfo?.sourceHost === "local" ? "local" : undefined)
@@ -1216,7 +1216,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           {sidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
               <ProjectSidebar delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
-                remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !chat.turns.length ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
+                remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !summaryOf(chat).hasHistory ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
                 connected={Boolean(runner)} running={workingChats}
                 onProjectAction={(project, action, trigger) => {
                   if (action === "settings") {

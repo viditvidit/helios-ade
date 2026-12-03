@@ -2,6 +2,7 @@ import { visibleConversationTurns } from "@/shared/conversationHistory"
 import type { Change, ChatPermission, Mode, TranscriptPart } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { sameGitHubRef, type GitHubItemStatus } from "@/shared/github"
+import { summarizeThread, type ChatSummary } from "@/shared/chatSummary"
 
 export type Turn = {
   nativeTitle?: string
@@ -50,6 +51,8 @@ export type WorkbenchTab =
   | { id: string; kind: "github"; ref: import("@/shared/github").GitHubRef; root: FileRoot; threadId: string; title?: string; pull?: boolean; status?: GitHubItemStatus }
 
 export type Session = {
+  history?: "complete" | "partial" | "none"
+  summary?: ChatSummary
   temporary?: boolean
   /** The new chat's Local or New worktree choice. Unset follows the project default. */
   worktree?: boolean
@@ -82,9 +85,17 @@ export type Session = {
 
 export type SessionEdit = Partial<Session> | ((session: Session) => Partial<Session>)
 
+const summaries = new WeakMap<Turn[], ChatSummary>()
+export function summaryOf(session: Session): ChatSummary {
+  if (session.history === "none" || session.history === "partial") return session.summary ?? summarizeThread(session)
+  let summary = summaries.get(session.turns)
+  if (!summary) { summary = summarizeThread(session); summaries.set(session.turns, summary) }
+  return summary
+}
+
 export function sessionStatus(session: Session, running: boolean) {
   if (running) return { label: "Running", tone: "running" }
-  const turn = session.turns.at(-1)
+  const turn = summaryOf(session).lastTurn
   if (session.importInfo && (!turn || turn.id.startsWith("import-"))) return { label: session.importInfo.providerKind === "cursor" ? "Cursor chat" : session.importInfo.providerKind === "antigravity" ? "Antigravity chat" : session.importInfo.providerKind === "claude" ? "Claude Code chat" : "Codex chat", tone: "neutral" }
   if (!turn) return { label: "Draft", tone: "neutral" }
   if (turn.error) return { label: "Failed", tone: "error" }
@@ -94,7 +105,7 @@ export function sessionStatus(session: Session, running: boolean) {
 }
 
 export function recentSessions(sessions: Session[]) {
-  return sessions.filter(session => session.title !== "New session" || session.turns.length || session.draft || session.importInfo || session.participantId)
+  return sessions.filter(session => session.title !== "New session" || summaryOf(session).hasHistory || session.draft || session.importInfo || session.participantId)
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
 }
 
@@ -221,7 +232,8 @@ export function desktopForStorage(state: DesktopState, hubConnected = false, bro
       // Open plans can contain read-through transcript content, so keep their tabs in memory.
       const plans = new Set(session.workbenchTabs?.filter(tab => tab.kind === "plan").map(tab => tab.id))
       const history = session.workbenchHistory?.filter(id => !plans.has(id))
-      return { ...session, ...(hubConnected ? { turns: [], files: [] } : {}),
+      const { summary: _summary, history: _history, ...stored } = session
+      return { ...stored, ...(hubConnected ? { turns: [], files: [] } : {}),
         workbenchTabs: storedTabs(session.workbenchTabs?.filter(tab => tab.kind !== "plan")),
         workbenchHistory: history,
         activeWorkbenchTab: plans.has(session.activeWorkbenchTab ?? "") ? history?.[0] ?? "" : session.activeWorkbenchTab,

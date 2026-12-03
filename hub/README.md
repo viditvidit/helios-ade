@@ -47,7 +47,7 @@ The [legacy upgrade](../docs/operations/hub-and-recovery.md#upgrade-a-legacy-wor
 
 The orchestration store separates thread metadata, turns, messages, activity, native provider bindings, runtime requests, and queued follow-ups. App events and command receipts commit alongside their projections. Workspace revisions remain separate from streaming run events.
 
-Saving the workspace reads current state without rebuilding transcripts. The desktop omits an unchanged chat's turns after the hub acknowledges them; the hub then updates only its metadata and retains its stored turns. A changed turn array is sent in full, preserving locally created history. Save replies carry no turn history; `/desktop/session` returns the full history. Workspace and import events record only project IDs, which is all the one-time project classification reads. While a run streams, the store remembers each active turn's last persisted parts and diffs against them. It reads the parts back if the event that recorded them is missing or after a restart. Run lookups for save and context use the recorded runs directly rather than building the public runtime view.
+Saving the workspace reads current state without rebuilding transcripts. The desktop omits an unchanged chat's turns after the hub acknowledges them; the hub then updates only its metadata and retains its stored turns. A changed turn array is sent in full, preserving locally created history. Snapshots include cached per-chat summaries; save acknowledgements contain thread shells, and `/desktop/session` still returns the full history. Workspace and import events record only project IDs, which is all the one-time project classification reads. While a run streams, the store remembers each active turn's last persisted parts and diffs against them. It reads the parts back if the event that recorded them is missing or after a restart. Run lookups for save and context use the recorded runs directly rather than building the public runtime view.
 
 Authenticated `GET /threads/<id>/turns` reads a page of the stored transcript, ordered like the full snapshot. `limit` defaults to 50 (maximum 200); pass the response's `before` value to read the preceding page. Imported source history remains with its provider and is not part of this route.
 
@@ -175,7 +175,7 @@ Ask the current agent to involve another agent. A computer mention in the messag
 
 See [Work on a project across computers](../docs/device-workspaces.md) for setup.
 
-[Hub service packaging](remotePackage.ts) is shared by the SSH installer and the macOS build. The release includes the JavaScript hub, its shared modules, and the `diff` runtime dependency and license. Devices load the shipped files using their own Node installation.
+[Hub service packaging](remotePackage.ts) is shared by the SSH installer and the macOS build. The release includes the JavaScript hub, its shared modules, and the runtime dependencies used for diffs, summaries, and provider authorization. Devices load the shipped files using their own Node installation.
 
 [Device GitHub sign-in](deviceGithub.ts) uses the saved SSH connection to run GitHub CLI under the device’s SSH user. The hub returns the account name or one-time verification code to Settings. GitHub CLI stores credentials and configures HTTPS Git on the device.
 

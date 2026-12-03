@@ -18,7 +18,7 @@ import { FileTypeIcon, fileName } from "./Files/FileTypeIcon"
 import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { ProjectFile, ProjectFiles } from "./Files/ProjectFiles"
-import { activeWorkbenchTab, appendToChatDraft, projectName, SessionTime, ThreadMenu, uid, workbenchTabs } from "@/features/Sessions"
+import { activeWorkbenchTab, appendToChatDraft, projectName, SessionTime, summaryOf, ThreadMenu, uid, workbenchTabs } from "@/features/Sessions"
 import type { Session, SessionEdit, WorkbenchTab } from "@/features/Sessions"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import type { WorkspaceAccess } from "@/shared/hosts"
@@ -301,7 +301,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
           <Button className="w-full min-w-0 flex-1 justify-start gap-3 px-[9px] font-normal hover:bg-transparent" variant="ghost" size="sm" title={chat.title}
             onClick={event => launch({ id: `side-chat:${chat.id}`, kind: "side-chat", chatId: chat.id }, event)}>
             <span className="min-w-0 flex-1 truncate text-left">{chat.title}</span>
-            <SessionTime timestamp={chat.updatedAt ?? chat.turns.at(-1)?.startedAt} />
+            <SessionTime timestamp={chat.updatedAt ?? summaryOf(chat).lastTurn?.startedAt} />
           </Button>
           </ThreadMenu>
         </li>)}

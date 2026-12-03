@@ -12,7 +12,7 @@ import type { WorkingTree } from "@/features/Workbench"
 import { TitlebarBrand } from "@/components/Brand/HeliosMark"
 import { IconButton } from "@/components/IconButton"
 import { FadingText } from "@/components/FadingText"
-import { projectName, SessionTime } from "@/features/Sessions"
+import { projectName, SessionTime, summaryOf } from "@/features/Sessions"
 import type { Project, Session } from "@/features/Sessions"
 
 type TitlebarProps = {
@@ -35,7 +35,7 @@ type TitlebarProps = {
 }
 
 export function Titlebar({ newSession, project, session, temporary, trees, processing, loading, sidebar, nativeOverlay, sidePane, sideChats, visibleSideChatId, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef }: TitlebarProps) {
-  const chat = session && (session.importInfo || session.turns.length || session.title !== "New session") ? session : undefined
+  const chat = session && (session.importInfo || summaryOf(session).hasHistory || session.title !== "New session") ? session : undefined
   const title = chat?.title ?? (session ? "New session" : project ? "Sessions" : "Workspace")
 
   const notices = useChatNotices()
@@ -85,7 +85,7 @@ export function Titlebar({ newSession, project, session, temporary, trees, proce
               {sideChats.map(chat => <DropdownMenu.RadioItem key={chat.id} value={chat.id} textValue={chat.title}>
                 <span className="min-w-0 flex-1 truncate" title={chat.title}>{chat.title}</span>
                 <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
-                <SessionTime timestamp={chat.updatedAt ?? chat.turns.at(-1)?.startedAt} />
+                <SessionTime timestamp={chat.updatedAt ?? summaryOf(chat).lastTurn?.startedAt} />
               </DropdownMenu.RadioItem>)}
             </DropdownMenu.RadioGroup>
           </WorkspaceMenu>
