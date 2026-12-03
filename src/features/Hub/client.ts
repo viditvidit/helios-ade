@@ -558,6 +558,35 @@ export class HubClient implements WorkspaceRunner {
     if (!Number.isSafeInteger(result.revision) || result.revision < 0) throw new Error("Invalid hub revision")
     return result
   }
+  /** Reads managed turns in snapshot order, starting with the newest page. */
+  async readThreadPage(threadId: string, before?: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ limit: "50" })
+    if (before !== undefined) query.set("before", before)
+    const page = await this.api<{ turns: Turn[]; before: string | null }>(`/threads/${encodeURIComponent(threadId)}/turns?${query}`, undefined, signal)
+    if (!Array.isArray(page.turns) || !(page.before === null || typeof page.before === "string") ||
+      (page.before !== null && (!page.turns.length || page.before !== page.turns[0].id || page.before === before))) {
+      throw new Error("The hub returned an invalid transcript page.")
+    }
+    return page
+  }
+
+  /** Reads every page; callers must reconcile concurrent live updates before replacing renderer state. */
+  async readThreadHistory(threadId: string, signal?: AbortSignal) {
+    let before: string | undefined
+    let turns: Turn[] = []
+    const seen = new Set<string>()
+    do {
+      const page = await this.readThreadPage(threadId, before, signal)
+      for (const turn of page.turns) {
+        if (!turn || typeof turn.id !== "string" || seen.has(turn.id)) throw new Error("The transcript changed while loading. Try again.")
+        seen.add(turn.id)
+      }
+      turns = [...page.turns, ...turns]
+      before = page.before ?? undefined
+    } while (before !== undefined)
+    return turns
+  }
+  forgetThreadHistory(threadId: string) { this.acknowledgedTurns.delete(threadId) }
   private projectData(state: DesktopState): SavedProject[]
   private projectData(state: DesktopState, delta: true): WorkspaceProject[]
   private projectData(state: DesktopState, delta = false): WorkspaceProject[] {
@@ -568,7 +597,7 @@ export class HubClient implements WorkspaceRunner {
       const id = p.id ?? identity?.id ?? crypto.randomUUID()
       const workspaceId = p.workspaceId ?? identity?.workspaceId ?? crypto.randomUUID()
       return { id, workspaceId, hostId, directory: p.directory, registration: p.registration, name: p.name, folders: p.folders, agentDefaults: p.agentDefaults, prWritingModelId: p.prWritingModelId, defaultMode: p.defaultMode, defaultWorktree: p.defaultWorktree, delegation: p.delegation, sessions: p.sessions.map(t => ({
-        id: t.id, title: t.title, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, ...(delta && this.acknowledgedTurns.get(t.id) === t.turns ? {} : { turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !runIds.has(turn.id)) }), files: t.files, updatedAt: t.updatedAt,
+        id: t.id, title: t.title, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, participantId: t.participantId, mode: t.mode, modelId: t.modelId, agentMode: t.agentMode, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, ...(delta && (t.history === "none" || t.history === "partial" || this.acknowledgedTurns.get(t.id) === t.turns) ? {} : { turns: t.importInfo ? [] : t.turns.filter(turn => !turn.pendingAdmission && !runIds.has(turn.id)) }), files: t.files, updatedAt: t.updatedAt,
       })) }
     })
   }
@@ -621,7 +650,7 @@ export class HubClient implements WorkspaceRunner {
     }
     // Restored turn arrays came from the hub itself, so they are already acknowledged.
     // This also avoids posting a full history immediately after connecting.
-    for (const project of restored.projects) for (const thread of project.sessions) this.acknowledgedTurns.set(thread.id, thread.turns)
+    for (const project of restored.projects) for (const thread of project.sessions) if (thread.history !== "none" && thread.history !== "partial") this.acknowledgedTurns.set(thread.id, thread.turns)
     // The first save establishes the digest; do not retain a second copy of all transcripts.
     this.previous = ""
     return restored
@@ -642,6 +671,9 @@ export class HubClient implements WorkspaceRunner {
   save(state: DesktopState, expiring?: string) {
     const captured = this.historyEpoch
     const save = this.queue.then(async () => {
+      for (const project of state.projects) for (const thread of project.sessions) {
+        if (thread.history === "none" || thread.history === "partial") this.forgetThreadHistory(thread.id)
+      }
       const projects = this.projectData(state, true)
       for (const { project, epoch } of this.historyAdds) {
         if (epoch <= captured) continue
@@ -662,7 +694,7 @@ export class HubClient implements WorkspaceRunner {
       for (const project of snapshot.projects) this.rememberProject(project)
       if (expiring) this.expiredChats.add(expiring)
       this.previous = digest
-      this.acknowledgedTurns = new Map(state.projects.flatMap(project => project.sessions.filter(thread => !this.expiredChats.has(thread.id)).map(thread => [thread.id, thread.turns] as const)))
+      this.acknowledgedTurns = new Map(state.projects.flatMap(project => project.sessions.filter(thread => !this.expiredChats.has(thread.id) && thread.history !== "none" && thread.history !== "partial").map(thread => [thread.id, thread.turns] as const)))
       this.historyAdds = this.historyAdds.filter(addition => addition.epoch > captured)
     })
     // Rejected folder duplicates and busy expirations leave the hub revision intact.

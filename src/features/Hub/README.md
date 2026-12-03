@@ -4,7 +4,7 @@
 
 The hub derives a compact summary from each chat's stored turns for snapshots and caches it until that thread changes. It includes the latest reply preview and status, turn ancestry, and GitHub and branch references. The renderer derives the same information from loaded turns so live activity stays current. Startup still loads full histories; transcript rendering, edits, retry, resume, steering, and run merging continue to use those turns. Read markers remain local to the desktop.
 
-The workspace client sends changed chat turn arrays and omits arrays already acknowledged by the hub. It starts from the turn arrays received in a restored snapshot, and sends full arrays for new or locally changed history.
+The workspace client sends changed complete chat turn arrays and omits arrays already acknowledged by the hub. It never sends a partial or unloaded array as a replacement. It starts from the turn arrays received in a restored snapshot, and sends full arrays for new or locally changed history. The client can read individual pages or all managed turns through the hub; startup still loads full histories.
 
 The client and desktop connection sit at the feature root. [Agents](Agents) owns account controls, [Approvals](Approvals) owns requests and questions, [Chats](Chats) owns side-chat and source-transcript views, and [Workspace](Workspace) owns local and device checkout access. Settings panels live with [Devices](Devices), [Imports](Imports), [Projects](Projects), and [Updates](Updates).
 

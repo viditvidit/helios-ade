@@ -217,14 +217,21 @@ export class OrchestrationStore {
   }
 
   historyPage(threadId: string, imported: boolean, before: string | null, limit: number) {
+    const anchor = before === null ? undefined : this.db.prepare(`SELECT t.ordinal,(t.run_id IS NOT NULL) AS managed
+      FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
+      WHERE t.thread_id=? AND t.turn_id=? AND (?=0 OR t.run_id IS NOT NULL) AND (t.run_id IS NULL OR r.id IS NOT NULL)`)
+      .get(threadId, before, Number(imported))
+    if (before !== null && !anchor) throw new Error("Turn not found")
     const rows = this.db.prepare(`SELECT t.*,json_extract(r.data,'$.request.modelId') AS model,json_extract(r.data,'$.request.reasoningEffort') AS effort
       FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
       WHERE t.thread_id=? AND (?=0 OR t.run_id IS NOT NULL) AND (t.run_id IS NULL OR r.id IS NOT NULL)
-      ORDER BY (t.run_id IS NOT NULL),t.ordinal,t.turn_id`).all(threadId, Number(imported))
-    const end = before === null ? rows.length : rows.findIndex(row => row.turn_id === before)
-    if (end < 0) throw new Error("Turn not found")
-    const start = Math.max(0, end - limit)
-    return { turns: rows.slice(start, end).map(row => this.readTurn(row)), before: start ? String(rows[start].turn_id) : null }
+        AND (?=0 OR (t.run_id IS NOT NULL,t.ordinal,t.turn_id)<(?,?,?))
+      ORDER BY (t.run_id IS NOT NULL) DESC,t.ordinal DESC,t.turn_id DESC LIMIT ?`)
+      .all(threadId, Number(imported), Number(before !== null), Number(anchor?.managed ?? 0), Number(anchor?.ordinal ?? 0), before ?? "", limit + 1)
+    const more = rows.length > limit
+    if (more) rows.pop()
+    rows.reverse()
+    return { turns: rows.map(row => this.readTurn(row)), before: more ? String(rows[0].turn_id) : null }
   }
 
   private readTurn(row: Record<string, unknown>): SavedTurn {
