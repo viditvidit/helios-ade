@@ -24,6 +24,7 @@ import { Switch } from "@/components/ui/switch"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
 import { eventShortcut, macMenuShortcut, shortcutKey, shortcutLabel, workspaceShortcutIds, workspaceShortcuts, type WorkspaceShortcut } from "@/shared/workspaceShortcuts"
 import { pendingChatInput, useDesktopActivity } from "./useDesktopActivity"
+import { useChatHistory } from "./useChatHistory"
 import { useUsageAlerts } from "./useUsageAlerts"
 import { cycleWorkspaceFocus, findInWorkspace, openWorkspacePicker, rememberWorkspaceFocus } from "./workspaceFocus"
 import { WorkspaceDivider } from "./WorkspaceDivider"
@@ -128,46 +129,65 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
   const [runThreads, setRunThreads] = useState<ReadonlySet<string>>(new Set())
   const pendingApprovals = useContext(PendingApprovals)
+  const { ensureHistory, loadComplete, getChat } = useChatHistory(desktop, setDesktop, runner)
 
-  useEffect(() => runner?.subscribe?.(runs => {
-    const byThread = new Map<string, typeof runs>()
-    for (const run of runs) {
-      const group = byThread.get(run.threadId)
-      if (group) group.push(run); else byThread.set(run.threadId, [run])
-    }
-    const nextRunning = new Set(runs.filter(r => !r.assignmentId && activeRun(r.state)).map(r => r.threadId))
-    setRunning(current => current.size === nextRunning.size && [...nextRunning].every(id => current.has(id)) ? current : nextRunning)
-    setRunThreads(current => current.size === byThread.size && [...byThread.keys()].every(id => current.has(id)) ? current : new Set(byThread.keys()))
-    const tasks = runner.delegations?.views() ?? []
-    setDesktop(state => {
-      let changed = false
-      const projects = state.projects.map(project => {
-        const sessions = [...project.sessions]
-        for (const task of tasks) {
-          if (project.sessions.some(chat => chat.id === task.parentThreadId) && !sessions.some(chat => chat.id === task.child.id)) {
-            sessions.push({ ...task.child, draft: "" })
-            changed = true
+  useEffect(() => {
+    let live = true
+    let latestRuns: import("@/shared/runtime").RunView[] = []
+    const requesting = new Set<string>()
+    const receive = (runs: import("@/shared/runtime").RunView[]) => {
+      latestRuns = runs
+      const byThread = new Map<string, typeof runs>()
+      for (const run of runs) {
+        const group = byThread.get(run.threadId)
+        if (group) group.push(run); else byThread.set(run.threadId, [run])
+      }
+      const nextRunning = new Set(runs.filter(r => !r.assignmentId && activeRun(r.state)).map(r => r.threadId))
+      setRunning(current => current.size === nextRunning.size && [...nextRunning].every(id => current.has(id)) ? current : nextRunning)
+      setRunThreads(current => current.size === byThread.size && [...byThread.keys()].every(id => current.has(id)) ? current : new Set(byThread.keys()))
+      const tasks = runner?.delegations?.views() ?? []
+      const needsHistory = new Set(runs.filter(run => activeRun(run.state)).map(run => run.threadId))
+      for (const task of tasks) if (delegationWait(task) === "held") {
+        needsHistory.add(task.parentThreadId)
+        needsHistory.add(task.child.id)
+      }
+      for (const id of needsHistory) if (getChat(id)?.history === "none" && !requesting.has(id)) {
+        requesting.add(id)
+        void ensureHistory(id).then(() => { requesting.delete(id); if (live) receive(latestRuns) })
+          .catch(error => { requesting.delete(id); if (live) setStorageError(String(error)) })
+      }
+      setDesktop(state => {
+        let changed = false
+        const projects = state.projects.map(project => {
+          const sessions = [...project.sessions]
+          for (const task of tasks) {
+            if (project.sessions.some(chat => chat.id === task.parentThreadId) && !sessions.some(chat => chat.id === task.child.id)) {
+              sessions.push({ ...task.child, draft: "" })
+              changed = true
+            }
           }
-        }
-        return { ...project, sessions: sessions.map(session => {
-          const updates = byThread.get(session.id)
-          if (!updates) return session
-          const ids = new Set(updates.map(r => r.id))
-          const turns = [...session.turns.filter(t => !ids.has(t.id)), ...updates.map(r => r.turn)]
-          const latest = updates.at(-1)
-          const planId = latest?.turn.implementationPlanId
-          const lastTurn: Turn | undefined = session.turns.at(-1)
-          const enterAgent = planId && latest.modelId === session.modelId && (!session.agentMode || session.agentMode === "plan") &&
-            !lastTurn?.pendingAdmission && session.turns.find(turn => turn.id === latest.id)?.implementationPlanId !== planId
-          // Run turns keep their object identity until the hub reports a newer sequence, so a reference check replaces serializing every transcript.
-          if (!enterAgent && turns.length === session.turns.length && turns.every((turn, index) => turn === session.turns[index])) return session
-          changed = true
-          return withNativeTitle(enterAgent ? { ...session, turns, mode: "build" as const, agentMode: "agent" } : { ...session, turns }, session.turns)
-        }) }
+          return { ...project, sessions: sessions.map(session => {
+            const updates = byThread.get(session.id)
+            if (!updates || session.history === "none") return session
+            const ids = new Set(updates.map(r => r.id))
+            const turns = [...session.turns.filter(t => !ids.has(t.id)), ...updates.map(r => r.turn)]
+            const latest = updates.at(-1)
+            const planId = latest?.turn.implementationPlanId
+            const lastTurn: Turn | undefined = session.turns.at(-1)
+            const enterAgent = planId && latest.modelId === session.modelId && (!session.agentMode || session.agentMode === "plan") &&
+              !lastTurn?.pendingAdmission && session.turns.find(turn => turn.id === latest.id)?.implementationPlanId !== planId
+            // Run turns keep their object identity until the hub reports a newer sequence, so a reference check replaces serializing every transcript.
+            if (!enterAgent && turns.length === session.turns.length && turns.every((turn, index) => turn === session.turns[index])) return session
+            changed = true
+            return withNativeTitle(enterAgent ? { ...session, turns, mode: "build" as const, agentMode: "agent" } : { ...session, turns }, session.turns)
+          }) }
+        })
+        return changed ? { ...state, projects } : state
       })
-      return changed ? { ...state, projects } : state
-    })
-  }), [runner])
+    }
+    const unsubscribe = runner?.subscribe?.(receive)
+    return () => { live = false; unsubscribe?.() }
+  }, [runner, ensureHistory, getChat])
 
   const [followingComputer, setFollowingComputer] = useState<{ key: string; target?: WorkspaceComputer; error?: string }>()
   const registeredProjects = desktop.projects.filter(projectVisible)
@@ -296,6 +316,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const changesTab = activeView?.kind === "panel" && activeView.id === "changes" ? activeView : undefined
   const paneChat = sidePane ? relatedChats.find(chat => chat.id === visibleSideChatId ||
     chat.id === changesTab?.chatId) : undefined
+  useEffect(() => {
+    for (const chat of [selectedSession, paneChat]) if (chat?.history === "none") {
+      void ensureHistory(chat.id).catch(error => setStorageError(String(error)))
+    }
+  }, [selectedSession?.id, selectedSession?.history, paneChat?.id, paneChat?.history, ensureHistory])
   const paneDelegation = paneChat && delegationByChild.get(paneChat.id)
   const paneHost = paneChat && preferences.sideChatComputers?.[paneChat.id]
   const paneRoute = useSideChatRoute({ chat: paneChat, runner, projectId, directory, projectFolders,
@@ -937,12 +962,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 
 
   async function editFrom(chat: Session, turnId: string, prompt: string, target: WorkspaceComputer | null | undefined) {
+    if (chat.history === "none" || chat.history === "partial") chat = await loadComplete(chat.id)
     const turn = visibleConversationTurns(chat.turns).find(turn => turn.id === turnId)
     if (!turn || chat.importInfo || chat.queued) throw new Error("This message can no longer be resent.")
     await run(chat, prompt, undefined, target, undefined, true, turn.attachments, turnId)
   }
 
   async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ChatOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string, resumeOf?: string, temporary = session.temporary) {
+    if ((replacesTurnId || resumeOf || operation?.kind === "compact") && (session.history === "none" || session.history === "partial")) session = await loadComplete(session.id)
     const executionTrees = session.id === activeId ? trees : session.id === paneChat?.id ? paneTrees : []
     if (!projectId || !directory || !runner || executionTrees.some(tree => tree.updatingFiles) || inflight.current.has(session.id) || running.has(session.id)) {
       if (replacesTurnId) throw new Error("Wait for the chat and checkout to finish their current work.")
