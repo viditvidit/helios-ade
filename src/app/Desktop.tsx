@@ -25,6 +25,7 @@ import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
 import { eventShortcut, macMenuShortcut, shortcutKey, shortcutLabel, workspaceShortcutIds, workspaceShortcuts, type WorkspaceShortcut } from "@/shared/workspaceShortcuts"
 import { pendingChatInput, useDesktopActivity } from "./useDesktopActivity"
 import { useChatHistory } from "./useChatHistory"
+import { ChatHistoryContext } from "@/shared/chatHistoryContext"
 import { useUsageAlerts } from "./useUsageAlerts"
 import { cycleWorkspaceFocus, findInWorkspace, openWorkspacePicker, rememberWorkspaceFocus } from "./workspaceFocus"
 import { WorkspaceDivider } from "./WorkspaceDivider"
@@ -124,19 +125,29 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [folderError, setFolderError] = useState("")
   const [storageError, setStorageError] = useState("")
   const [cleanupError, setCleanupError] = useState(false)
+  const [loadingReview, setLoadingReview] = useState(false)
   const expiringChats = useRef(new Set<string>())
   const inflight = useRef(new Map<string, AbortController>())
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
   const [runThreads, setRunThreads] = useState<ReadonlySet<string>>(new Set())
   const pendingApprovals = useContext(PendingApprovals)
-  const { ensureHistory, loadComplete, getChat } = useChatHistory(desktop, setDesktop, runner)
+  const { ensureHistory, loadOlder, loadComplete, getChat } = useChatHistory(desktop, setDesktop, runner)
+  const historyControls = useMemo(() => ({ ensureHistory, loadOlder, loadComplete }), [ensureHistory, loadOlder, loadComplete])
+  const runtimeSnapshot = useRef<import("@/shared/runtime").RunView[]>([])
+  const runtimeReceiver = useRef<(runs: import("@/shared/runtime").RunView[]) => void>(undefined)
+  const runHistoryRequests = useRef(new Set<string>())
+  const requestRunHistory = useCallback((id: string) => {
+    if (runHistoryRequests.current.has(id)) return
+    runHistoryRequests.current.add(id)
+    void ensureHistory(id).then(() => {
+      runHistoryRequests.current.delete(id)
+      runtimeReceiver.current?.(runtimeSnapshot.current)
+    }).catch(error => { runHistoryRequests.current.delete(id); setStorageError(String(error)) })
+  }, [ensureHistory])
 
   useEffect(() => {
-    let live = true
-    let latestRuns: import("@/shared/runtime").RunView[] = []
-    const requesting = new Set<string>()
     const receive = (runs: import("@/shared/runtime").RunView[]) => {
-      latestRuns = runs
+      runtimeSnapshot.current = runs
       const byThread = new Map<string, typeof runs>()
       for (const run of runs) {
         const group = byThread.get(run.threadId)
@@ -151,11 +162,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         needsHistory.add(task.parentThreadId)
         needsHistory.add(task.child.id)
       }
-      for (const id of needsHistory) if (getChat(id)?.history === "none" && !requesting.has(id)) {
-        requesting.add(id)
-        void ensureHistory(id).then(() => { requesting.delete(id); if (live) receive(latestRuns) })
-          .catch(error => { requesting.delete(id); if (live) setStorageError(String(error)) })
-      }
+      for (const id of needsHistory) if (getChat(id)?.history === "none" && !getChat(id)?.historyError) requestRunHistory(id)
       setDesktop(state => {
         let changed = false
         const projects = state.projects.map(project => {
@@ -185,9 +192,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         return changed ? { ...state, projects } : state
       })
     }
+    runtimeReceiver.current = receive
     const unsubscribe = runner?.subscribe?.(receive)
-    return () => { live = false; unsubscribe?.() }
-  }, [runner, ensureHistory, getChat])
+    return () => { runtimeReceiver.current = undefined; unsubscribe?.() }
+  }, [runner, requestRunHistory, getChat])
 
   const [followingComputer, setFollowingComputer] = useState<{ key: string; target?: WorkspaceComputer; error?: string }>()
   const registeredProjects = desktop.projects.filter(projectVisible)
@@ -279,7 +287,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       return /^delegate-[0-9a-f]{40}$/.test(chat.id) ? [] : [chat]
     }),
   }))
-  const source = useSourceChat(selectedSession, readSource, !settingsOpen)
+  const source = useSourceChat(selectedSession, readSource, !settingsOpen && selectedSession?.history !== "none" && selectedSession?.history !== "partial")
   const session = source.session ?? draft
   const relatedChats = useMemo(() => session?.id ? chatProject?.sessions.filter(item => workbenchParent(chatProject, item, delegations)?.id === session.id) ?? [] : [], [chatProject, session?.id, delegations])
   const activeId = session?.id
@@ -317,10 +325,20 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const paneChat = sidePane ? relatedChats.find(chat => chat.id === visibleSideChatId ||
     chat.id === changesTab?.chatId) : undefined
   useEffect(() => {
+    const ids = new Set(running)
+    for (const task of delegations) if (delegationWait(task) === "held") { ids.add(task.parentThreadId); ids.add(task.child.id) }
+    for (const id of ids) if (getChat(id)?.history === "none" && !getChat(id)?.historyError) requestRunHistory(id)
+  }, [desktop.projects, running, delegations, getChat, requestRunHistory])
+  useEffect(() => {
     for (const chat of [selectedSession, paneChat]) if (chat?.history === "none") {
       void ensureHistory(chat.id).catch(error => setStorageError(String(error)))
     }
   }, [selectedSession?.id, selectedSession?.history, paneChat?.id, paneChat?.history, ensureHistory])
+  useEffect(() => {
+    for (const chat of [selectedSession, paneChat]) if (chat?.importInfo && (chat.history === "none" || chat.history === "partial")) {
+      void loadComplete(chat.id).catch(error => setStorageError(String(error)))
+    }
+  }, [selectedSession?.id, selectedSession?.history, paneChat?.id, paneChat?.history, loadComplete])
   const paneDelegation = paneChat && delegationByChild.get(paneChat.id)
   const paneHost = paneChat && preferences.sideChatComputers?.[paneChat.id]
   const paneRoute = useSideChatRoute({ chat: paneChat, runner, projectId, directory, projectFolders,
@@ -386,7 +404,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const trees = workingTrees.slice(0, checkouts.length)
   const treeByRoot = new Map(workingTrees.map(tree => [fileRootKey(tree.root), tree]))
   const paneTrees = paneRoute.checkouts.map(checkout => treeByRoot.get(fileRootKey(checkout.root))!)
-  const paneSource = useSourceChat(paneChat, readSource, !settingsOpen)
+  const paneSource = useSourceChat(paneChat, readSource, !settingsOpen && paneChat?.history !== "none" && paneChat?.history !== "partial")
   const reviewChat = changesTab ? paneSource.session : undefined
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "helios:projects", panelIds: sidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
@@ -969,7 +987,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ChatOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string, resumeOf?: string, temporary = session.temporary) {
-    if ((replacesTurnId || resumeOf || operation?.kind === "compact") && (session.history === "none" || session.history === "partial")) session = await loadComplete(session.id)
+    if (session.history === "none" || session.history === "partial") session = await loadComplete(session.id)
     const executionTrees = session.id === activeId ? trees : session.id === paneChat?.id ? paneTrees : []
     if (!projectId || !directory || !runner || executionTrees.some(tree => tree.updatingFiles) || inflight.current.has(session.id) || running.has(session.id)) {
       if (replacesTurnId) throw new Error("Wait for the chat and checkout to finish their current work.")
@@ -1121,8 +1139,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         onChange: worktree => editCurrent({ worktree }) } : undefined} />}
   </>
   function showChanges(review?: TurnReview, chatId?: string) {
-    setWorkbenchVisible(true)
-    editCurrent(current => openWorkbenchTab(current, { kind: "panel", id: "changes", chatId, review }))
+    const open = () => {
+      setWorkbenchVisible(true)
+      editCurrent(current => openWorkbenchTab(current, { kind: "panel", id: "changes", chatId, review }))
+    }
+    const target = chatId ?? session?.id
+    const chat = target && getChat(target)
+    if (!review || !target || !chat || (chat.history !== "none" && chat.history !== "partial")) return open()
+    setLoadingReview(true)
+    void loadComplete(target).then(open).catch(error => setStorageError(String(error))).finally(() => setLoadingReview(false))
   }
 
   const paneControls = paneChat && !paneDelegation && <>
@@ -1221,7 +1246,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   </>
 
   return (
-    <WorkspaceAccessContext.Provider value={workspace}><div className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" onDrop={event => {
+    <ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><div className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" onDrop={event => {
       if (event.dataTransfer.types.includes("Files")) event.preventDefault()
     }} onDragOver={event => {
       if (!event.defaultPrevented && event.dataTransfer.types.includes("Files")) {
@@ -1273,7 +1298,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       openAgentSettings={() => { setSettingsSection("agent"); setSettingsOpen(true) }} openUsageSettings={() => { setSettingsSection("usage"); setSettingsOpen(true) }}
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session, hiddenDelegations.filter(task => task.parentThreadId !== visibleSideChatId))}
-                      loading={connecting || opening || source.loading}
+                      loading={connecting || opening || source.loading || loadingReview}
                       sidePane={sidePane} terminal={terminal} terminalTabs={terminalTabs ?? {}} editTerminalTabs={editTerminalTabs} trees={trees}
                       reviewChat={reviewChat} reviewTrees={reviewChat ? paneTrees : undefined}
                       sideChats={relatedChats} sideChatAction={(id, action, trigger) => chatAction(id, action, trigger, chatProject)} isChatWorking={isChatWorking}
@@ -1419,6 +1444,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           </form>
         </DialogContent>
       </Dialog>
-    </div></WorkspaceAccessContext.Provider>
+    </div></WorkspaceAccessContext.Provider></ChatHistoryContext.Provider>
   )
 }

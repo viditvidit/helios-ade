@@ -643,7 +643,7 @@ export class HubClient implements WorkspaceRunner {
         sameProjectFolder({ hostId: v.hostId ?? "local", directory: v.directory }, p) && !keys.has(projectKey(v)))
       if (view) keys.set(projectKey(view), p.id)
       return { ...p, tabs: view?.tabs.filter(id => p.sessions.some(t => t.id === id)) ?? [], active: view?.active,
-        sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
+        sessions: p.sessions.map(t => ({ ...view?.sessions.find(s => s.id === t.id), ...t, history: "complete" as const, historyBefore: undefined, historyPageToken: undefined, historyError: undefined, titleRenamed: t.titleRenamed, parentThreadId: t.parentThreadId, permission: t.permission, reasoningEffort: t.reasoningEffort, fast: t.fast, draft: view?.sessions.find(s => s.id === t.id)?.draft ?? "" })) }
     })
     const selected = local.projectId && keys.get(local.projectId)
     const restored: DesktopState = { ...local, projects,

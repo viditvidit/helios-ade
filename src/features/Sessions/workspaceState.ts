@@ -55,6 +55,7 @@ export type Session = {
   historyBefore?: string
   /** Identifies the latest applied page while a history load is in flight. */
   historyPageToken?: number
+  historyError?: string
   summary?: ChatSummary
   temporary?: boolean
   /** The new chat's Local or New worktree choice. Unset follows the project default. */
@@ -92,7 +93,19 @@ const summaries = new WeakMap<Turn[], ChatSummary>()
 export function summaryOf(session: Session): ChatSummary {
   if (session.history === "none") return session.summary ?? summarizeThread(session)
   let summary = summaries.get(session.turns)
-  if (!summary) { summary = summarizeThread(session); summaries.set(session.turns, summary) }
+  if (!summary) {
+    summary = summarizeThread(session)
+    if (session.history === "partial" && session.summary) {
+      const previous = session.summary
+      const loaded = new Set(session.turns.map(turn => turn.id))
+      summary = { ...summary, hasHistory: summary.hasHistory || previous.hasHistory,
+        ancestry: [...previous.ancestry.filter(turn => !loaded.has(turn.id)), ...summary.ancestry],
+        githubRefs: [...summary.githubRefs, ...previous.githubRefs.filter(ref => !loaded.has(ref.runId))],
+        pullRequests: [...new Set([...previous.pullRequests, ...summary.pullRequests])],
+        branch: summary.branch ?? previous.branch, branchTurn: summary.branchTurn ?? previous.branchTurn }
+    }
+    summaries.set(session.turns, summary)
+  }
   return summary
 }
 
@@ -235,7 +248,7 @@ export function desktopForStorage(state: DesktopState, hubConnected = false, bro
       // Open plans can contain read-through transcript content, so keep their tabs in memory.
       const plans = new Set(session.workbenchTabs?.filter(tab => tab.kind === "plan").map(tab => tab.id))
       const history = session.workbenchHistory?.filter(id => !plans.has(id))
-      const { summary: _summary, history: _history, historyBefore: _historyBefore, historyPageToken: _historyPageToken, ...stored } = session
+      const { summary: _summary, history: _history, historyBefore: _historyBefore, historyPageToken: _historyPageToken, historyError: _historyError, ...stored } = session
       return { ...stored, ...(hubConnected ? { turns: [], files: [] } : {}),
         workbenchTabs: storedTabs(session.workbenchTabs?.filter(tab => tab.kind !== "plan")),
         workbenchHistory: history,
@@ -286,7 +299,7 @@ export function withNativeTitle(session: Session, previous: readonly Turn[]): Se
 }
 
 export function newSessionDraft(id: string, defaults: Pick<Session, "mode" | "modelId">): Session {
-  return { id, title: "New session", draft: "", ...defaults, turns: [], files: [] }
+  return { id, title: "New session", draft: "", ...defaults, history: "complete", turns: [], files: [] }
 }
 
 export function addSession(project: Project, id: string, defaults: Pick<Session, "mode" | "modelId">): Project {
