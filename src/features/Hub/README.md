@@ -1,5 +1,7 @@
 # Hub connection
 
+The workspace client sends changed chat turn arrays and omits arrays already acknowledged by the hub. It starts from the turn arrays received in a restored snapshot, and sends full arrays for new or locally changed history.
+
 The client and desktop connection sit at the feature root. [Agents](Agents) owns account controls, [Approvals](Approvals) owns requests and questions, [Chats](Chats) owns side-chat and source-transcript views, and [Workspace](Workspace) owns local and device checkout access. Settings panels live with [Devices](Devices), [Imports](Imports), [Projects](Projects), and [Updates](Updates).
 
 [HubWorkspace](HubWorkspace.tsx) wraps the desktop shell and connects it to the loopback hub. The client implements the shared workspace runner and supplies snapshots, runs, source chats, and device operations. The runtime poll adds turns in hub admission order. Partial action replies can update existing live turns. The client tracks a parent response across provider runs using the delegation receipts and continuation IDs, including while the parent waits for a child. The packaged macOS app starts its bundled hub and connects over authenticated loopback. If the bundled hub does not start, the desktop shows the error with **Retry**. The desktop can open projects and save drafts before connecting.
