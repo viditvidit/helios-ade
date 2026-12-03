@@ -1,4 +1,4 @@
-import { proseParagraph } from "./previewText.ts"
+import { previewText, proseParagraph } from "./previewText.ts"
 import { gitHubRefsInText, type GitHubRef } from "./github.ts"
 import { visibleConversationTurns } from "./conversationHistory.ts"
 import type { SavedTurn } from "./hub.ts"
@@ -70,6 +70,7 @@ export function summarizeThread(thread: { turns: readonly SummaryTurn[] }, runs:
     const { parts, prompt: _prompt, fileChanges, images: _images, attachments: _attachments, steers: _steers, commands: _commands, ...metadata } = last
     return { ...metadata, hasReply: parts.some(part => part.type === "text" && part.phase !== "reasoning" && Boolean(part.text.trim())), changedFiles: fileChanges?.length ?? 0 }
   })()
-  const notification = (last?.parts.flatMap(part => part.type === "text" && !part.phase ? [part.text.replace(/```(?:openui(?:-lang)?|mermaid)[\s\S]*?```/g, "").trim()] : []).filter(Boolean).at(-1) ?? "").replace(/\s+/g, " ").trim().slice(0, 300)
+  // Plain text, so the system notification shows no Markdown, links' paths, or plan tags.
+  const notification = previewText(last?.parts.flatMap(part => part.type === "text" && !part.phase ? [part.text.replace(/```(?:openui(?:-lang)?|mermaid)[\s\S]*?```/g, "").trim()] : []).filter(Boolean).at(-1) ?? "").slice(0, 300)
   return { hasHistory: turns.length > 0, lastTurn, preview: preview.slice(0, 2048), notification, ancestry: turns.map(({ id, continuationOf, startedAt, participantName, providerKind }) => ({ id, continuationOf, startedAt, participantName, providerKind })), branch, branchTurn, pullRequests: [...pullRequests], githubRefs, computerId: run?.hostId, directory: run?.executionDirectory ?? run?.projectDirectory, runBranch: run?.branch }
 }
