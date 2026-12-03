@@ -286,6 +286,9 @@ const server = createServer(async (request, response) => {
         result = patch
       }
     }
+    else if (request.method === "GET" && /^\/threads\/[a-zA-Z0-9_-]+\/turns$/.test(url.pathname)) {
+      result = store.threadTurns(url.pathname.split("/")[2], url.searchParams.get("before"), Number(url.searchParams.get("limit") ?? 50))
+    }
     else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {

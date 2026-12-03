@@ -39,10 +39,14 @@ export function projectVisible(project: ProjectPreferences) {
 }
 export type SavedProject = ProjectPreferences & { id: string; workspaceId: string; hostId: string; directory: string; sessions: SavedThread[] }
 export type HubSnapshot = { hubId: string; revision: number; projects: SavedProject[] }
-export type HubCommand = { id: string; expectedRevision: number; projects: SavedProject[] }
+export type WorkspaceThread = Omit<SavedThread, "turns"> & { turns?: SavedTurn[] }
+export type WorkspaceProject = Omit<SavedProject, "sessions"> & { sessions: WorkspaceThread[] }
+export type HubCommand = { id: string; expectedRevision: number; projects: WorkspaceProject[] }
 
 // Validate imported and network data before it becomes durable state.
-export function validateProjects(value: unknown): asserts value is SavedProject[] {
+export function validateProjects(value: unknown): asserts value is SavedProject[]
+export function validateProjects(value: unknown, options: { allowMissingTurns: true }): asserts value is WorkspaceProject[]
+export function validateProjects(value: unknown, options?: { allowMissingTurns?: boolean }): void {
   const ids = new Set<string>()
   // Delegated chats use their chat ID for the first run. Turn IDs are unique across turns.
   const turnIds = new Set<string>()
@@ -113,7 +117,7 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
       if (t.reasoningEffort !== undefined) string(t.reasoningEffort)
       if (t.fast !== undefined && typeof t.fast !== "boolean") throw new Error("Invalid Fast setting")
       if (t.participantId !== undefined) string(t.participantId)
-      for (const input of array(t.turns)) {
+      for (const input of t.turns === undefined && options?.allowMissingTurns ? [] : array(t.turns)) {
         const turn = object(input); id(turn.id, turnIds); string(turn.prompt); timestamp(turn.startedAt); timestamp(turn.finishedAt)
         if (turn.fileChanges !== undefined) for (const entry of array(turn.fileChanges)) {
           const file = object(entry)

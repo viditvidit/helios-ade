@@ -174,13 +174,17 @@ export class OrchestrationStore {
     })
   }
 
-  writeThread(thread: SavedThread, projectId: string) {
+  writeThread(thread: Omit<SavedThread, "turns"> & { turns?: SavedTurn[] }, projectId: string) {
     const { turns, ...shell } = thread
     const before = this.db.prepare("SELECT project_id,data FROM threads WHERE id=?").get(thread.id)
     this.db.prepare(`INSERT INTO threads(id,project_id,data,title,updated_at,selected_model_id) VALUES (?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,data=excluded.data,title=excluded.title,
       updated_at=excluded.updated_at,selected_model_id=excluded.selected_model_id`)
       .run(thread.id, projectId, JSON.stringify(shell), thread.title, thread.updatedAt ?? null, thread.modelId ?? null)
+    if (!turns) {
+      if (before?.project_id !== projectId || before.data !== JSON.stringify(shell)) this.append(thread.id, null, "thread.projected", { projectId, shell, changes: [], removed: [] })
+      return
+    }
     const ids = new Set(turns.map(turn => turn.id))
     const removed: string[] = []
     for (const row of this.db.prepare("SELECT turn_id FROM orchestration_turns WHERE thread_id=? AND run_id IS NULL").all(thread.id)) {
@@ -210,6 +214,17 @@ export class OrchestrationStore {
       FROM orchestration_turns t ${managed ? "JOIN runs r ON r.id=t.run_id" : ""}
       WHERE t.thread_id=? AND t.run_id IS ${managed ? "NOT " : ""}NULL ORDER BY t.ordinal,t.turn_id`)
       .all(threadId).map(row => this.readTurn(row))
+  }
+
+  historyPage(threadId: string, imported: boolean, before: string | null, limit: number) {
+    const rows = this.db.prepare(`SELECT t.*,json_extract(r.data,'$.request.modelId') AS model,json_extract(r.data,'$.request.reasoningEffort') AS effort
+      FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
+      WHERE t.thread_id=? AND (?=0 OR t.run_id IS NOT NULL) AND (t.run_id IS NULL OR r.id IS NOT NULL)
+      ORDER BY (t.run_id IS NOT NULL),t.ordinal,t.turn_id`).all(threadId, Number(imported))
+    const end = before === null ? rows.length : rows.findIndex(row => row.turn_id === before)
+    if (end < 0) throw new Error("Turn not found")
+    const start = Math.max(0, end - limit)
+    return { turns: rows.slice(start, end).map(row => this.readTurn(row)), before: start ? String(rows[start].turn_id) : null }
   }
 
   private readTurn(row: Record<string, unknown>): SavedTurn {

@@ -90,6 +90,13 @@ export class Store {
   /** Event payload: the migration only needs project identities, so the saved workspace is not copied into every event. */
   projectIdsPayload() { return JSON.stringify(this.db.prepare("SELECT id FROM projects ORDER BY rowid").all().map(row => ({ id: String(row.id) }))) }
 
+  threadTurns(id: string, before: string | null, limit: number) {
+    if (!/^[a-zA-Z0-9_-]{1,120}$/.test(id) || !this.db.prepare("SELECT 1 FROM threads WHERE id=?").get(id)) throw new Error("Chat not found")
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error("Invalid page size")
+    const imported = Boolean(this.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(id))
+    return this.orchestration.historyPage(id, imported, before, limit)
+  }
+
   /** Without history, sessions carry no turns; saves use this to avoid rebuilding every transcript. */
   snapshot(history = true): HubSnapshot {
     this.classifyProjects()
@@ -182,7 +189,7 @@ export class Store {
 
   save(command: HubCommand): HubSnapshot {
     if (!command || typeof command.id !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(command.id) || !Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) throw new Error("Invalid command")
-    validateProjects(command.projects)
+    validateProjects(command.projects, { allowMissingTurns: true })
     const digest = createHash("sha256").update(JSON.stringify(command)).digest("hex")
     this.db.exec("BEGIN IMMEDIATE")
     try {
@@ -195,7 +202,7 @@ export class Store {
       }
       const current = this.snapshot(false)
       if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
-      const key = (project: SavedProject) => projectFolderSetKey([project, ...project.folders ?? [], ...this.mappedProjectFolders(project.id)])
+      const key = (project: Pick<SavedProject, "id" | "hostId" | "directory" | "folders">) => projectFolderSetKey([project, ...project.folders ?? [], ...this.mappedProjectFolders(project.id)])
       const previousKeys = new Map(current.projects.filter(projectVisible).map(project => [project.id, key(project)]))
       const visibleProjects = command.projects.filter(projectVisible)
       const nextKeys = visibleProjects.map(key)
@@ -224,7 +231,10 @@ export class Store {
       for (const project of projects) {
         const incoming = new Set(project.sessions.map(thread => thread.id))
         for (const thread of current.projects.find(item => item.id === project.id)?.sessions ?? []) {
-          if (this.retainChild(thread.id) && !incoming.has(thread.id)) project.sessions.push({ ...thread, turns: [] })
+          if (this.retainChild(thread.id) && !incoming.has(thread.id)) {
+            const { turns: _turns, ...shell } = thread
+            project.sessions.push(shell)
+          }
         }
       }
       const keep = new Set(projects.flatMap(project => project.sessions.map(thread => thread.id)))
@@ -241,10 +251,11 @@ export class Store {
         const prWritingModelId = p.prWritingModelId === undefined ? previous?.prWritingModelId : p.prWritingModelId
         project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? previous?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null, p.name ?? null, p.folders?.length ? JSON.stringify(p.folders) : null, p.defaultMode ?? null, p.defaultWorktree === undefined ? null : Number(p.defaultWorktree), p.delegation ? JSON.stringify(p.delegation) : null, prWritingModelId ?? null)
         for (const t of p.sessions) {
-          const thread = { ...t, turns: t.turns.filter(turn => !runIds.has(turn.id)) }
+          const thread = { ...t, turns: t.turns?.filter(turn => !runIds.has(turn.id)) }
           const signature = createHash("sha1").update(JSON.stringify([p.id, thread])).digest("hex")
           const { turns: _turns, ...shell } = thread
           const stored = this.db.prepare("SELECT project_id,data FROM threads WHERE id=?").get(thread.id)
+          if (!stored && !thread.turns) throw new Error("New chats must include their turns")
           if (this.savedChats.get(thread.id) !== signature || stored?.project_id !== p.id || stored.data !== JSON.stringify(shell)) {
             this.orchestration.writeThread(thread, p.id)
           }

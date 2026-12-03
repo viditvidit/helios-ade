@@ -47,7 +47,9 @@ The [legacy upgrade](../docs/operations/hub-and-recovery.md#upgrade-a-legacy-wor
 
 The orchestration store separates thread metadata, turns, messages, activity, native provider bindings, runtime requests, and queued follow-ups. App events and command receipts commit alongside their projections. Workspace revisions remain separate from streaming run events.
 
-Saving the workspace reads current state without rebuilding transcripts, writes only chats whose saved data changed, and replies with sessions that carry no turn history; `/desktop/session` returns the full history. Workspace and import events record only project IDs, which is all the one-time project classification reads. While a run streams, the store remembers each active turn's last persisted parts and diffs against them. It reads the parts back if the event that recorded them is missing or after a restart. Run lookups for save and context use the recorded runs directly rather than building the public runtime view.
+Saving the workspace reads current state without rebuilding transcripts. The desktop omits an unchanged chat's turns after the hub acknowledges them; the hub then updates only its metadata and retains its stored turns. A changed turn array is sent in full, preserving locally created history. Save replies carry no turn history; `/desktop/session` returns the full history. Workspace and import events record only project IDs, which is all the one-time project classification reads. While a run streams, the store remembers each active turn's last persisted parts and diffs against them. It reads the parts back if the event that recorded them is missing or after a restart. Run lookups for save and context use the recorded runs directly rather than building the public runtime view.
+
+Authenticated `GET /threads/<id>/turns` reads a page of the stored transcript, ordered like the full snapshot. `limit` defaults to 50 (maximum 200); pass the response's `before` value to read the preceding page. Imported source history remains with its provider and is not part of this route.
 
 ### Reclaiming space
 
