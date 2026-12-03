@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, type PointerEvent
 import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Icon } from "@/components/ui/icon"
+import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
 import type { TerminalTabs } from "@/features/Terminal"
 import type { ActivityStatus } from "./activityGroups"
 import { SessionTime, sideChatParent, summaryOf, type Project, type Session } from "@/features/Sessions"
@@ -11,15 +12,18 @@ import type { GitQuery } from "./useChatGitStatus"
 import { ChatGitRows, type OpenPullRequest } from "./ChatGitRows"
 import { chatGitQueries } from "./chatGitQueries"
 import { participantLabel } from "@/shared/runtime"
+import { recordedModelName } from "@/shared/recordedModel"
+import type { ReadSourceChat } from "@/shared/imports"
 import type { WorkspaceRunner } from "@/shared/runner"
 
-export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, workspaceFor, chatTerminals, activity, open, onOpenChange, openPullRequest, children }: {
+export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, readSource, workspaceFor, chatTerminals, activity, open, onOpenChange, openPullRequest, children }: {
   chatTerminals: Record<string, TerminalTabs>
   open: boolean; onOpenChange: (open: boolean) => void
   openPullRequest?: OpenPullRequest
   activity?: ActivityStatus
   children: (indicator?: ReactElement) => ReactElement; project: Project; session: Session; terminalChat: Session; lastChatRun?: WorkspaceRunner["lastChatRun"]
   workspaceFor?: WorkspaceRunner["workspaceFor"]
+  readSource?: ReadSourceChat
 }) {
   const row = useRef<HTMLAnchorElement>(null)
   const card = useRef<HTMLDivElement>(null)
@@ -44,6 +48,22 @@ export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, 
   const device = run?.device ?? (source?.sourceHost === "local" ? "This computer" : source?.sourceHost)
   const lastTurn = summaryOf(session).lastTurn
   const provider = run?.provider ?? lastTurn?.providerKind ?? source?.providerKind ?? (source ? "codex" : undefined)
+  const sourceId = open && !run && !lastTurn && source?.providerKind === "claude" ? session.id : undefined
+  const sourceUpdatedAt = session.updatedAt
+  const [sourceModel, setSourceModel] = useState<{ updatedAt?: number; modelId?: string; reasoningEffort?: string }>()
+  const imported = sourceModel?.updatedAt === sourceUpdatedAt ? sourceModel : undefined
+  useEffect(() => {
+    if (!sourceId || !readSource || imported) return
+    const controller = new AbortController()
+    void readSource(sourceId, controller.signal).then(({ turns }) => {
+      const turn = turns.at(-1)
+      if (!controller.signal.aborted) setSourceModel({ updatedAt: sourceUpdatedAt, modelId: turn?.modelId, reasoningEffort: turn?.reasoningEffort })
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [sourceId, sourceUpdatedAt, readSource, imported])
+  const model = run?.model ?? recordedModelName(lastTurn?.modelId ?? imported?.modelId)
+  const effort = run ? run.reasoningEffort : lastTurn?.reasoningEffort ?? imported?.reasoningEffort
+  const modelLabel = model && effort ? `${model} ${effortLabel(effort)}` : model
   const indicatorQuery = useMemo(() => chatGitQueries(project, session, lastChatRun).indicator, [project, session, lastChatRun])
   const { queries, terminals } = useMemo(() => {
     const queries = new Map<string, GitQuery>()
@@ -132,7 +152,7 @@ export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, 
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-muted-foreground">
           {(provider || device) && <div className="flex min-w-0 items-center gap-2">
             {provider && <AgentIcon agent={provider} size={16} />}
-            <span className="truncate">{[run?.model ?? (provider && participantLabel(undefined, provider)), device].filter(Boolean).join(" · ")}</span>
+            <span className="truncate">{[modelLabel ?? (provider && participantLabel(undefined, provider)), device].filter(Boolean).join(" · ")}</span>
           </div>}
           {Array.from(terminalDevices, ([id, name]) => <div key={id} className="flex min-w-0 items-center gap-2">
             <Icon icon={ComputerTerminal01Icon} className="shrink-0" />

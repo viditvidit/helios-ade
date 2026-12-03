@@ -128,6 +128,7 @@ export class HubClient implements WorkspaceRunner {
       access: run.runtimeHostId ? this.workspaceFor(id, run.participantId, run.modelId) :
         host && host !== "local" ? undefined : this.localWorkspace,
       model: model?.name ?? run.modelId?.slice(run.accountId.length + 1),
+      reasoningEffort: run.reasoningEffort ?? run.turn?.reasoningEffort,
       provider: run.providerKind ?? model?.providerKind ?? "codex" as const,
     }
   }

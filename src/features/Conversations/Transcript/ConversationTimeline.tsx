@@ -4,6 +4,7 @@ import { PreviewLinkRun } from "@/shared/previewLinks"
 import { orderedResponseParts, type ResponsePart } from "./orderedResponseParts"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
+import { recordedModelName } from "@/shared/recordedModel"
 import { participantLabel } from "@/shared/runtime"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 import { Fragment, memo, useContext, useId, useMemo, useState } from "react"
@@ -220,7 +221,7 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
   returnedTask, groupTasks, headerTasks, sourceChat, monochrome, agent, readAttachment, canEdit, editFrom, reviewChanges, renderDelegation, planDecision }: GroupProps) {
   const turn = segments[0]
   const response = segments.at(-1)!
-  const model = (models?.find(entry => entry.id === turn.modelId)?.name ?? turn.modelId?.replace(/^[^/]+\//, ""))?.replace(/(?:\[[\w.-]+=[^\]\n]+\])+$/, "")
+  const model = recordedModelName(turn.modelId, models?.find(entry => entry.id === turn.modelId)?.name)
   const effort = turn.reasoningEffort ? effortLabel(turn.reasoningEffort) : turn.id === delegatedTurnId && (turn.providerKind ?? agent) === "codex" ? "Provider default" : undefined
   const recorded = segments.flatMap(({ startedAt, finishedAt }) => startedAt !== undefined && finishedAt !== undefined ? [Math.max(0, finishedAt - startedAt)] : [])
   const durationMs = recorded.length ? recorded.reduce((total, ms) => total + ms, 0) : undefined
