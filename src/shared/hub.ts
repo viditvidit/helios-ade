@@ -32,6 +32,7 @@ export type ProjectPreferences = {
   defaultWorktree?: boolean
   delegation?: DelegationPolicy
   agentDefaults?: Record<string, string>
+  prWritingModelId?: string | null
 }
 export function projectVisible(project: ProjectPreferences) {
   return project.registration === undefined || project.registration === "added"
@@ -96,6 +97,8 @@ export function validateProjects(value: unknown): asserts value is SavedProject[
       }))) throw new Error("Invalid delegation computer notes")
       if (policy.worktree !== undefined && typeof policy.worktree !== "boolean") throw new Error("Invalid delegation worktree setting")
     }
+    if (p.prWritingModelId != null && (typeof p.prWritingModelId !== "string" ||
+      !/^[\w:-]+\/.+$/.test(p.prWritingModelId) || p.prWritingModelId.length > 8192)) throw new Error("Invalid project PR writing model")
     if (p.agentDefaults !== undefined) for (const [computer, model] of Object.entries(object(p.agentDefaults))) {
       if (!/^[\w-]{1,120}$/.test(computer) || typeof model !== "string" || !/^[\w:-]+\/.+$/.test(model) || model.length > 8192) throw new Error("Invalid project agent default")
     }

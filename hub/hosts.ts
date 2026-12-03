@@ -121,7 +121,7 @@ export class Hosts {
   async at(location: {hostId: string; directory: string}, input: {id?:string;directory:string;command:string;[key:string]:unknown}, checkGit?: () => void) {
     if(!["project_file","project_files","project_search","project_changes","project_history","project_branches","project_branch_prs","project_diff","project_git_action","chat_image"].includes(input.command))throw new Error("Unsupported workspace operation")
     const request = { ...input, directory: location.directory }
-    if (input.command === "project_git_action") {
+    if (input.command === "project_git_action" && (input.action as { kind?: string } | undefined)?.kind !== "prContext") {
       return this.write(location, input, () => this.remoteReply<string | null>(this.host(location.hostId), request), checkGit)
     }
     return this.call(location.hostId, request)
@@ -136,14 +136,16 @@ export class Hosts {
     const directory = await realpath(input.directory)
     const checkout = await realpath((await git(directory, ["rev-parse", "--show-toplevel"])).replace(/\n$/, ""))
     const request = { id: input.id, directory, command: "project_git_action", action: input.action }
-    return this.write({ hostId: "local", directory: checkout }, request, async () => {
+    const call = async (): Promise<GitReply> => {
       const env = { ...process.env }
       delete env.HELIOS_HUB_TOKEN
       const path = fileURLToPath(new URL("./remoteWorkspace.mjs", import.meta.url))
       const { stdout } = await execute(process.execPath, [path, Buffer.from(JSON.stringify(request)).toString("base64"), "--local-git"],
         { env, maxBuffer: 8 * 1024 * 1024 })
       return JSON.parse(stdout)
-    }, () => check(checkout))
+    }
+    if ((input.action as { kind?: string } | undefined)?.kind === "prContext") return gitOutcome(await call())
+    return this.write({ hostId: "local", directory: checkout }, request, call, () => check(checkout))
   }
   private async write(location: { hostId: string; directory: string }, input: { id?: string },
     call: () => Promise<GitReply>, check?: () => void) {

@@ -28,6 +28,7 @@ type Props = {
   disabled?: boolean
   choose: (model?: string) => void
   label?: string
+  inheritLabel?: string
   computerName?: string
   inline?: boolean
   expanded?: boolean
@@ -39,7 +40,7 @@ type Props = {
   iconOnly?: boolean
 }
 
-export function ModelPicker({ usage, models, model, disabled, choose, label = "Model", inline = false, computerName, effort, fast, onAgentSettings, expanded, onExpandedChange, iconOnly = false }: Props) {
+export function ModelPicker({ usage, models, model, disabled, choose, label = "Model", inheritLabel = "Inherit default", inline = false, computerName, effort, fast, onAgentSettings, expanded, onExpandedChange, iconOnly = false }: Props) {
   const [localOpen, setLocalOpen] = useState(false)
   const open = expanded ?? localOpen
   const setOpen = onExpandedChange ?? setLocalOpen
@@ -120,7 +121,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
             <CommandInput placeholder="Search models…" aria-label="Search models" />
             <CommandList className="max-h-48 overscroll-contain">
               <CommandEmpty>{activeTab.models.length ? "No matching models." : `No ${agents[activeTab.agent]} models on this computer.`}</CommandEmpty>
-              {!inline && <CommandGroup><CommandItem value="inherit default" data-checked={!model} onSelect={() => select()}>Inherit default</CommandItem></CommandGroup>}
+              {!inline && <CommandGroup><CommandItem value={inheritLabel} data-checked={!model} onSelect={() => select()}>{inheritLabel}</CommandItem></CommandGroup>}
               {activeTab.models.length > 0 && <CommandGroup key={activeTab.key} heading={activeTab.name}>
                 {activeTab.models.map(item =>
                   <CommandItem value={item.id} keywords={[item.name, activeTab.name]} key={item.id} data-checked={model === item.id} onSelect={() => select(item.id)}>

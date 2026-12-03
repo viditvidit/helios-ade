@@ -1,3 +1,5 @@
+import { ModelPicker } from "@/components/Models/ModelPicker"
+import { SettingRow } from "@/features/Settings/components/SettingRow"
 import { ArtificialIntelligence04Icon, ComputerIcon, DashboardSquare01Icon, Folder01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Icon } from "@/components/ui/icon"
@@ -95,6 +97,13 @@ export function ProjectSettings({ client, project, hostId, update }: {
         mode={project.defaultMode} saveMode={defaultMode => perform(() => update({ defaultMode }))}
         worktree={project.defaultWorktree} saveWorktree={defaultWorktree => perform(() => update({ defaultWorktree }))}
         models={client.models} defaults={project.agentDefaults} busy={busy} save={agentDefaults => perform(() => update({ agentDefaults }))} />
+        <div className="rounded-lg border bg-(--settings-surface)">
+          <SettingRow title="PR writing model" description="Defaults to the chat model. The selected account receives committed branch changes to write the title and description.">
+            <ModelPicker models={client.models} usage={client.usage} model={project.prWritingModelId ?? undefined} disabled={busy}
+              label={project.prWritingModelId ? "Model unavailable" : "Current chat model"} inheritLabel="Current chat model"
+              choose={model => void perform(() => update({ prWritingModelId: model ?? null }))} />
+          </SettingRow>
+        </div>
         <ProjectDelegation computers={computers.filter(row => row.directory)} models={client.models} policy={project.delegation} busy={busy}
           save={delegation => perform(() => update({ delegation }))} /></div>
         : <p className="rounded-lg border bg-(--settings-surface) p-4 text-muted-foreground">Connect your hub to set project agent defaults.</p>}
