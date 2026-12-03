@@ -16,7 +16,8 @@ type GitAction =
   | { kind: "deleteBranch"; name: string }
   | { kind: "commitChanges"; message: string; expectedBranch: string; newBranch?: string; push: boolean }
   | { kind: "commit"; message: string }
-  | { kind: "createPr"; draft: boolean }
+  | { kind: "createPr"; draft: boolean; expectedBranch: string; expectedHead: string; title: string; body: string }
+  | { kind: "prContext" }
   | { kind: "fetch" | "pull" | "push" }
 export type Checkout = { root: FileRoot; access: WorkspaceAccess }
 type IndexMove = { action: IndexAction; refreshAt?: number }
@@ -107,6 +108,28 @@ export class WorkingTree {
     } finally {
       this.exclusiveBusy = false
       this.updatingFiles = false
+      this.refresh()
+    }
+  }
+  async createPullRequest(draft: boolean, write: (evidence: string) => Promise<{ title: string; body: string }>) {
+    if (this.busy) return false
+    const expectedBranch = this.data?.branch
+    this.exclusiveBusy = true
+    this.actionError = undefined
+    this.actionResult = undefined
+    this.changed()
+    try {
+      if (!await this.write({ kind: "prContext" })) return false
+      const context = JSON.parse(this.actionResult ?? "null") as { branch: string; head: string; evidence: string } | null
+      this.actionResult = undefined
+      if (!context || context.branch !== expectedBranch) throw new Error("The branch changed. Try again from the current branch.")
+      const copy = await write(context.evidence)
+      return await this.write({ kind: "createPr", draft, expectedBranch: context.branch, expectedHead: context.head, ...copy })
+    } catch (error) {
+      this.actionError = error instanceof Error ? error.message : String(error)
+      return false
+    } finally {
+      this.exclusiveBusy = false
       this.refresh()
     }
   }
