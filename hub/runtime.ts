@@ -613,7 +613,7 @@ export class Runtime {
       let answer: string
       if (isAcp(account)) {
         const { binary, env } = await this.agentSetup.prepare(account)
-        answer = await writeWithAcp(account, binary, env, cwd, model, prompt)
+        answer = await writeWithAcp(account, binary, env, cwd, model, prompt, this.agentSetup.authMethod(account))
       } else {
         const { binary, version } = await this.resolveCodex()
         answer = await writeWithCodex(binary, version, account.home, cwd, model, prompt)
