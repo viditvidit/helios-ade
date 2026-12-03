@@ -40,7 +40,7 @@ export function SourcePrompt({ text, previousParts, skillNames }: { text: string
     {replies.map((reply, index) => <Answer key={index} {...reply} />)}
   </div>
 
-  const plan = text.match(/^\s*PLEASE IMPLEMENT THIS PLAN:[ \t]*\r?\n\s*(#[ \t]+\S[\s\S]*)$/)?.[1].trim()
+  const plan = text.match(/^\s*PLEASE IMPLEMENT THIS PLAN:[ \t]*\r?\n([\s\S]*)$/)?.[1].trim()
   if (plan) {
     const alreadyShown = previousParts?.some(part => part.type === "text" && !part.phase && proposedPlans(part.text).includes(plan))
     return <div className="flex flex-wrap items-center gap-2">
