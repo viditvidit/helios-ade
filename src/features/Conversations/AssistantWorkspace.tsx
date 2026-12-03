@@ -34,6 +34,7 @@ import { Icon } from "@/components/ui/icon"
 import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectGroup, SelectItem } from "@/components/ui/select"
 import { TranscriptFind } from "./Transcript/TranscriptFind"
+import { replacesUnloadedTurn } from "@/shared/conversationHistory"
 import { ComposerSelectTrigger } from "./Composer/ComposerSelectTrigger"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
@@ -125,8 +126,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
   const [loadingOlder, setLoadingOlder] = useState(false)
   const olderPending = useRef(false)
+  // A loaded edit or retry of an unloaded turn hides everything earlier, so there is nothing more to page in.
+  const hasEarlier = session.history === "partial" && !replacesUnloadedTurn(session.turns)
   async function pageOlder() {
-    if (!history || session.history !== "partial" || olderPending.current || !scroller.current) return
+    if (!history || !hasEarlier || olderPending.current || !scroller.current) return
     olderPending.current = true
     setLoadingOlder(true)
     const element = scroller.current
@@ -518,9 +521,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <div data-workspace-focus data-focus-default className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-none scroll-pt-6 scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]" role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={() => { events.onScroll(); if ((scroller.current?.scrollTop ?? 1) <= 1) void pageOlder() }}>
       <div className="mx-auto w-[min(100%,calc(max(var(--thread-fill),var(--thread-width))+var(--thread-gutter)*2))] px-(--thread-gutter) pt-6 pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]" ref={transcript}>
         {loadingOlder && <p role="status" className="text-xs text-muted-foreground">Loading earlier messages…</p>}
-        {session.history === "partial" && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}
+        {hasEarlier && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}
         <StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
-          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
+          openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
           reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />}
           planDecision={inlinePlan ? () => <div tabIndex={-1} data-approval-id={inlinePlan.id}>{runtimeRequests?.planActions(inlinePlan)}</div> : canDecide ? plan => <PlanDecision key={lastTurn.id} disabled={!participantReady || updatingFiles}

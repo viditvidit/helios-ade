@@ -37,8 +37,8 @@ export function ChangesReview({ session, prWritingModelId, review, runner, trees
   activeRoot?: FileRoot
 } & Pick<ComponentProps<typeof Changes>, "trees" | "openFile">) {
   const [choice, setChoice] = useState<{ review?: TurnReview; source: Source }>()
-  const last = useMemo(() => visibleConversationTurns(session?.turns ?? []).reverse().find(turn =>
-    !turn.pendingAdmission && !turn.error && !turn.stopped && (!turn.runState || turn.runState === "completed")), [session?.turns])
+  const last = useMemo(() => visibleConversationTurns(session?.turns ?? [], session?.history === "partial").reverse().find(turn =>
+    !turn.pendingAdmission && !turn.error && !turn.stopped && (!turn.runState || turn.runState === "completed")), [session?.turns, session?.history])
   const selected = review ? session?.turns.find(turn => turn.id === review.turnId) : last
   const turnFiles = useMemo(() => selected ? turnFileChanges(selected) : [], [selected])
   const [repositoryKey, setRepositoryKey] = useState<string>()
