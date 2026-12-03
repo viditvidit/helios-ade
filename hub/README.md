@@ -51,6 +51,8 @@ Saving the workspace reads current state without rebuilding transcripts. The des
 
 Authenticated `GET /threads/<id>/turns` reads a page of the stored transcript, ordered like the full snapshot. `limit` defaults to 50 (maximum 200); pass the response's `before` value to read the preceding page. Imported source history remains with its provider and is not part of this route.
 
+`GET /snapshot?history=0` and `POST /desktop/session` with `history: false` return thread metadata and summaries without turns. The desktop currently requests full history; these options support a later on-demand loader.
+
 ### Reclaiming space
 
 Older hubs stored the full workspace in every `events` row and a full snapshot in every `receipts` row, so `state-v2.sqlite` can be far larger than its content. Nothing runs this automatically. Quit Helios, copy the database file (and its `-wal` and `-shm` files) somewhere safe, then:
