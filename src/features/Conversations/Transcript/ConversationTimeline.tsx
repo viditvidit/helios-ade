@@ -247,8 +247,7 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
         {headerTasks.map(task => <Fragment key={task.id}>{renderDelegation?.(task)}</Fragment>)}
         <ResponseParts parts={parts} responseId={response.id} readAttachment={readAttachment} renderDelegation={renderDelegation} delegationStatus={delegationStatus} activeRunId={active ? response.id : undefined} status={status} needsInput={waiting} loading={active || waitingForChild || sending}
           monochrome={monochrome} durationMs={durationMs} runningSince={active && !response.finishedAt ? response.startedAt : undefined} planDecision={latest && !delegationStatus ? planDecision : undefined} />
-        {!delegationStatus && !active && segments.map(segment => !segment.error && !segment.stopped && (!segment.runState || segment.runState === "completed") &&
-          <TurnFiles key={segment.id} turn={segment} reviewChanges={reviewChanges} />)}
+        {!delegationStatus && !active && <TurnFiles segments={segments} reviewChanges={reviewChanges} />}
         {complete && responseText && <div className={`${messageActions} group-hover/response:opacity-100 group-focus-within/response:opacity-100`}>
           {copyText && <CopyButton text={copyText} content="message" />}
           <SessionTime timestamp={response.finishedAt ?? response.startedAt} absolute />
