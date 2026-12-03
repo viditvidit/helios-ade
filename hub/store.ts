@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "
 import { join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
 import { activeRun } from "../src/shared/runtime.ts"
-import type { RunView } from "../src/shared/runtime.ts"
+import type { HubRunView } from "../src/shared/runtime.ts"
 import { projectFolderSetKey, projectVisible, validateProjects } from "../src/shared/hub.ts"
 import { summarizeThread, type ChatSummary } from "../src/shared/chatSummary.ts"
 import type { DelegationPolicy, HubCommand, HubSnapshot, ProjectFolder, SavedProject } from "../src/shared/hub.ts"
@@ -19,7 +19,7 @@ export class DuplicateProjectFolders extends Conflict {
 }
 
 export class Store {
-  runtimeTurns: () => RunView[] = () => []
+  runtimeTurns: () => HubRunView[] = () => []
   /** Called after a workspace save, which can add or remove the chats that delegations belong to. */
   onSaved: () => void = () => {}
   /** Signature of each chat's saved transcript as last written, so an unchanged chat costs no database reads on save. */

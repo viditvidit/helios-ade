@@ -176,8 +176,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             }
           }
           return { ...project, sessions: sessions.map(session => {
-            const updates = byThread.get(session.id)
-            if (!updates || session.history === "none") return session
+            // A settled run without its turn is already in the chat history.
+            const updates = byThread.get(session.id)?.filter((run): run is typeof run & { turn: NonNullable<typeof run.turn> } => run.turn !== undefined)
+            if (!updates?.length || session.history === "none") return session
             const turns = [...session.turns]
             const positions = new Map(turns.map((turn, index) => [turn.id, index]))
             const lastStarted = turns.at(-1)?.startedAt

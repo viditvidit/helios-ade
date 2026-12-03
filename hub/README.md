@@ -53,6 +53,8 @@ Authenticated `GET /threads/<id>/turns` reads a page of the stored transcript, o
 
 `GET /snapshot?history=0` and `POST /desktop/session` with `history: false` return thread metadata and summaries without turns. The desktop uses these options, then reads managed turns on demand.
 
+`GET /runtime`, its WebSocket pushes, and the runtime returned by actions go through [runtime wire shaping](runtimeWire.ts). A full snapshot (`after=0`) omits `turn` from every run that is completed, failed, or interrupted, since its transcript is in the chat history. It keeps `turn` for starting, running, and uncertain runs, runs with an unanswered approval or question, and the parent and child runs of a delegation that is waiting or held. A delta (`after` above 0) keeps `turn`, so a run that settles while the desktop is connected sends one final update with its turn. Every run carries `providerKind`, `continuationOf`, `finishedAt`, and `reasoningEffort`. Completed runs add light `fileChanges` without patch bodies, and the latest run of a native session adds `commands`. Device routes (`/device/*`) keep whole turns for the coordinating hub.
+
 ### Reclaiming space
 
 Older hubs stored the full workspace in every `events` row and a full snapshot in every `receipts` row, so `state-v2.sqlite` can be far larger than its content. Nothing runs this automatically. Quit Helios, copy the database file (and its `-wal` and `-shm` files) somewhere safe, then:

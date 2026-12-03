@@ -3,10 +3,10 @@ import type { DatabaseSync } from "./database.ts"
 import type { SavedThread, SavedTurn } from "../src/shared/hub.ts"
 import type { ContextPacket } from "../src/shared/participants.ts"
 import type { TranscriptPart } from "../src/shared/runner.ts"
-import type { Approval, NativeItem, RunRequest, RunView } from "../src/shared/runtime.ts"
+import type { Approval, NativeItem, RunRequest, HubRunView } from "../src/shared/runtime.ts"
 import type { ScratchpadImage } from "../src/shared/scratchpads.ts"
 
-export type StoredRun = RunView & {
+export type StoredRun = HubRunView & {
   chatReferences?: string[]
   steerChatReferences?: Record<string, string[]>
   scratchpadReferences?: string[]

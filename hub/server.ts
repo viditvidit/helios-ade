@@ -45,6 +45,7 @@ import { DelegationApprovals } from "./delegationApproval.ts"
 import { PluginSkills } from "./pluginSkills.ts"
 import { delegationGuidance } from "./delegationPolicy.ts"
 import { ScratchpadsStore } from "./scratchpads.ts"
+import { wireRuntime } from "./runtimeWire.ts"
 import { scratchpadAgentDocument } from "../src/shared/scratchpads.ts"
 
 const directoryFlag = process.argv.indexOf("--data-dir")
@@ -252,7 +253,7 @@ const server = createServer(async (request, response) => {
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
       // The delegation list is large and rarely changes, so send it only when its version differs from the client's.
       const version = delegations.version()
-      result = { ...runtime.view(after), ...(url.searchParams.get("delegations") === version ? {} : { delegations: delegations.list() }), delegationsVersion: version }
+      result = { ...wireRuntime(runtime.view(after), () => delegations.list(), after), ...(url.searchParams.get("delegations") === version ? {} : { delegations: delegations.list() }), delegationsVersion: version }
     }
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")
@@ -495,6 +496,8 @@ const server = createServer(async (request, response) => {
         }
       }
     } else { response.writeHead(404); response.end(); return }
+    // Runtime views returned by actions go to the desktop, so they are shaped like a snapshot. Device routes keep whole turns for the coordinating hub.
+    if (request.method === "POST" && !url.pathname.startsWith("/device/")) result = wireRuntime(result, () => delegations.list())
     response.writeHead(200, { "Content-Type": "application/json" }); response.end(JSON.stringify(result))
   } catch (error) {
     response.writeHead(error instanceof Conflict ? 409 : 400, { "Content-Type": "application/json" })

@@ -1,0 +1,33 @@
+import { delegationWait, type DelegationView } from "../src/shared/delegation.ts"
+import { activeRun, type HubRunView, type HubRuntimeView, type RunView, type RuntimeView } from "../src/shared/runtime.ts"
+import { turnFileChanges } from "../src/shared/turnFileChanges.ts"
+
+/**
+ * Shapes a runtime view for the desktop. Every run gets the few turn fields the desktop reads outside the transcript.
+ * A full snapshot (`after` 0) leaves out the turn of settled runs, since their transcripts load with the chat history.
+ * Deltas keep it, so a run that settles while the desktop is connected still reaches its open chat once.
+ * The turn stays for unfinished runs, runs with an unanswered approval or question, and runs a delegation is still waiting on.
+ */
+export function wireRuntime<T>(value: T, delegations: () => DelegationView[], after = 0): T {
+  const view = value as unknown as Partial<HubRuntimeView> | null
+  if (!view || !Array.isArray(view.runs) || !Array.isArray(view.approvals)) return value
+  const snapshot = after === 0
+  const settled = (run: HubRunView) => !activeRun(run.state) && !view.approvals!.some(approval => approval.runId === run.id)
+  const waiting = snapshot && view.runs.some(settled)
+    ? new Set(delegations().filter(task => delegationWait(task)).flatMap(task => [task.id, task.parentRunId])) : new Set<string>()
+  // Slash commands are read from the latest run of a native session, so only that run carries them.
+  const commands = new Map<string, string>()
+  for (const run of view.runs) if (run.turn.commands !== undefined) commands.set(`${run.threadId}|${run.participantId}|${run.nativeThreadId}`, run.id)
+  const runs = view.runs.map((run): RunView => {
+    const { turn, ...rest } = run
+    const fileChanges = run.state === "completed"
+      ? turnFileChanges(turn, run.executionDirectory ?? run.projectDirectory).map(({ patches: _patches, ...file }) => file) : []
+    const meta = {
+      providerKind: turn.providerKind, continuationOf: turn.continuationOf, finishedAt: turn.finishedAt, reasoningEffort: turn.reasoningEffort,
+      ...(fileChanges.length ? { fileChanges } : {}),
+      ...(commands.get(`${run.threadId}|${run.participantId}|${run.nativeThreadId}`) === run.id ? { commands: turn.commands } : {}),
+    }
+    return snapshot && settled(run) && !waiting.has(run.id) ? { ...rest, ...meta } : { ...run, ...meta }
+  })
+  return { ...view, runs } as RuntimeView as T
+}

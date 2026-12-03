@@ -55,7 +55,7 @@ import { activeRun, antigravityPlanCommand, itemParts, steerPosition, CATALOG_VE
 import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
-import type { AccountView, Approval, ApprovalAnswer, Catalog, ChatWorktreeView, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, RunView, RuntimeView, SteerRequest } from "../src/shared/runtime.ts"
+import type { AccountView, Approval, ApprovalAnswer, Catalog, ChatWorktreeView, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, HubRunView, HubRuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
 function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
@@ -320,7 +320,7 @@ export class Runtime {
       })) : [])
   }
 
-  view(after = 0): RuntimeView { return { worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
+  view(after = 0): HubRuntimeView { return { worktrees: this.chatWorktrees(), queued: this.followUps.view(this.runs.values()), runs: [...this.runs.values()].filter(run => run.sequence > after).map(({ request, chatReferences: _refs, steerChatReferences: _steerRefs, scratchpadReferences: _padRefs, steerScratchpadReferences: _steerPadRefs, scratchpadImages: _padImages, resumeInput: _resumeInput, acpOutcome: _acpOutcome, items: _items, workspaceRoots, runtimePid: _pid, dispatched, context, injectedContext: _injected, deviceSequence: _remoteSequence, goalStatus: _goalStatus, goalTurnActive: _goalTurnActive, stopRequested: _stopRequested, projectScope: _projectScope, projectHostId: _projectHostId, ...run }) => ({
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
@@ -1223,7 +1223,7 @@ export class Runtime {
         scratchpadAttachmentData: run.scratchpadImages?.map(file => readChatAttachment(this.store, file).toString("base64")),
         request: { ...request, prompt: request.resumeOf ? resumePrompt : request.prompt, replacesTurnId: undefined, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)
-      const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/runs", input)
+      const result = await this.devices!.call<HubRuntimeView>(run.runtimeHostId, "/device/runs", input)
       this.acceptDevice(run.runtimeHostId, result)
       return
     }
@@ -1678,7 +1678,7 @@ export class Runtime {
     }
     const owner = accountDevice(approval.accountId)
     if (owner) {
-      const result = await this.devices!.call<RuntimeView>(owner.hostId, "/device/control", { id: approval.runId, action: "answer", approval: { ...input, id: approval.rpcId } })
+      const result = await this.devices!.call<HubRuntimeView>(owner.hostId, "/device/control", { id: approval.runId, action: "answer", approval: { ...input, id: approval.rpcId } })
       this.acceptDevice(owner.hostId, result)
       if (!approval.questions && input.decision) this.persist(run, { method: "approval/answered" }, input)
       return this.view()
@@ -1749,7 +1749,7 @@ export class Runtime {
     })()
     if (run.runtimeHostId) {
       try {
-        const result = await this.devices!.call<RuntimeView>(run.runtimeHostId, "/device/control", { id: run.id, action: "steer", steer: input, steerContext: resolvedPadContext || undefined,
+        const result = await this.devices!.call<HubRuntimeView>(run.runtimeHostId, "/device/control", { id: run.id, action: "steer", steer: input, steerContext: resolvedPadContext || undefined,
           steerData: input.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")) })
         if (consumeQueued && !result.runs?.some(remote => remote.id === run.id && remote.turn.steers?.some(item => item.id === steer.id))) {
           throw new Error("The computer did not confirm the live follow-up.")
@@ -1830,7 +1830,7 @@ export class Runtime {
     if (!run.stopRequested) { run.stopRequested = true; this.persist(run) }
     if (run.runtimeHostId) {
       if (!run.dispatched) { run.state = "interrupted"; run.turn.stopped = true; this.persist(run); return this.view() }
-      const result = await this.devices!.call<RuntimeView & { missing?: boolean }>(run.runtimeHostId, "/device/control", { id: run.id, action: "stop" })
+      const result = await this.devices!.call<HubRuntimeView & { missing?: boolean }>(run.runtimeHostId, "/device/control", { id: run.id, action: "stop" })
       if (result.missing) { run.state = "interrupted"; run.turn.stopped = true; run.stoppedBeforeDispatch = true; this.persist(run) }
       else this.acceptDevice(run.runtimeHostId, result)
       return this.view()
@@ -1853,7 +1853,7 @@ export class Runtime {
     const run = this.runs.get(id)
     if (!run || run.state !== "uncertain") throw new Error("Run is not awaiting reconciliation")
     if (run.runtimeHostId) {
-      const result = await this.devices!.call<RuntimeView & { missing?: boolean; runtime?: RuntimeView }>(run.runtimeHostId, "/device/control", { id, action: "reconcile" })
+      const result = await this.devices!.call<HubRuntimeView & { missing?: boolean; runtime?: HubRuntimeView }>(run.runtimeHostId, "/device/control", { id, action: "reconcile" })
       if (result.missing) { run.state = "failed"; run.turn.error = "Device receipt confirms no native run was dispatched. Start a new turn when ready."; this.persist(run) }
       else this.acceptDevice(run.runtimeHostId, result)
       return this.view()
@@ -1888,7 +1888,7 @@ export class Runtime {
       run.state = "uncertain"; run.turn.error = message; this.clearApprovals(run.id); this.persist(run)
     }
   }
-  acceptDevice(hostId: string, update: RuntimeView) {
+  acceptDevice(hostId: string, update: HubRuntimeView) {
     const affected = new Set<string>()
     const staleApprovals = new Set<string>()
     for (const [id, approval] of this.approvals) if (approval.method !== "helios/projectCommand" && accountDevice(approval.accountId)?.hostId === hostId) {

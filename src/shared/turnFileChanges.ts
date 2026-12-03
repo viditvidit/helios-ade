@@ -1,7 +1,7 @@
 import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff"
-import type { SavedTurn } from "@/shared/hub"
-import { isAcpKind } from "@/shared/runtime"
-import type { TurnFileChange } from "@/shared/runner"
+import type { SavedTurn } from "./hub.ts"
+import { isAcpKind } from "./runtime.ts"
+import type { TurnFileChange } from "./runner.ts"
 
 type Edit = { path: string; before?: string; after?: string; patch?: string }
 export type FileChanges = TurnFileChange & { patches?: string[] }
