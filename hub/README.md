@@ -8,6 +8,10 @@ Desktop → Hub → Codex app-server
               → device-owned hub over SSH
 ```
 
+## Pull request writing
+
+**Project settings → Agents → PR writing model** stores an optional model and account override for the project. **Current chat model** clears the override. The workbench reads the branch’s commit messages, diff summary, and a bounded patch excerpt from the selected checkout. The hub sends that evidence to a separate writing session on the selected account’s computer, using its Codex home or its configured ACP authentication. The session starts in a temporary directory and the hub validates its title and Markdown description. The workbench then rechecks the branch and commit before pushing and creating the PR through GitHub CLI on the checkout’s computer.
+
 ## GitHub watch
 
 A chat can **watch** an open pull request that its GitHub login opened (the Watch toggle in the workbench GitHub tab). The coordinating hub reads a compact pulse through the checkout computer’s GitHub CLI login every 30 seconds: head-commit check runs, `mergeable_state`, and review, inline, and issue comments from other users. Reads send `If-None-Match`, so an unchanged PR costs no rate limit. Nothing runs while the agent is working or has queued follow-ups. When the chat is idle and CI has finished failing, the branch has a conflict, or there is feedback that was not there when the watch started, the hub queues one follow-up with a stable ID on the chat’s latest participant turn, so it runs on the saved account, computer, and checkout like any queued message. Each CI failure or conflict is delivered once per head commit, and each comment once. Quoted GitHub text is data. The agent is told to fix, check, commit, and push without force-pushing or merging. A watch ends when the PR is closed or merged, pauses after eight wake-ups or an unreachable GitHub, and is removed with its chat. Devices must run a release that knows the `pulse` read; an older device reports the error on the toggle.

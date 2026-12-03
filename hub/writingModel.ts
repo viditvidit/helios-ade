@@ -44,7 +44,7 @@ export async function writeWithCodex(binary: string, version: string, home: stri
   }
 }
 
-export async function writeWithAcp(account: AcpAccount, binary: string, env: NodeJS.ProcessEnv, cwd: string, model: string, prompt: string) {
+export async function writeWithAcp(account: AcpAccount, binary: string, env: NodeJS.ProcessEnv, cwd: string, model: string, prompt: string, authMethod?: string) {
   let answer = ""
   let timer: ReturnType<typeof setTimeout> | undefined
   const agent = new AcpAgent(account, binary, cwd, env, message => {
@@ -54,7 +54,7 @@ export async function writeWithAcp(account: AcpAccount, binary: string, env: Nod
     if (update.sessionUpdate === "agent_message_chunk" && typeof content.text === "string") answer += content.text
   })
   try {
-    await agent.open(cwd, [])
+    await agent.open(cwd, [], undefined, authMethod)
     await agent.configure(model, undefined, agent.capabilities.modes.find(mode => mode.id === "plan")?.id, "ask")
     await Promise.race([
       agent.prompt([{ type: "text", text: prompt }]),
