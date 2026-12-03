@@ -2,7 +2,7 @@ import { isTauri } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification"
 import { useEffect, useRef } from "react"
-import { projectKey, projectName, unreadSummaryAt, summaryOf, type Project } from "@/features/Sessions"
+import { projectKey, unreadSummaryAt, summaryOf, type Project } from "@/features/Sessions"
 import type { ApprovalActivity } from "@/features/Hub"
 import type { Preferences } from "@/shared/PreferencesProvider"
 import { acpPermissionSummary, approvalFields, isAcpPermission } from "@/shared/approvalDetails"
@@ -40,7 +40,7 @@ export function useDesktopActivity(projects: Project[], pending: ReturnType<type
     const requests = new Set(pending.map(({ request }) => request.id))
     const replies = new Map(previous?.replies)
     const notices: { title: string; body: string }[] = []
-    for (const { request, project, chat } of pending) {
+    for (const { request, chat } of pending) {
       if (preferences.notifyForInput && previous && !previous.requests.has(request.id)) {
         const turn = summaryOf(chat).ancestry.find(turn => turn.id === request.runId)
         const agent = participantLabel(request.participantName ?? turn?.participantName, request.providerKind ?? turn?.providerKind)
@@ -52,7 +52,7 @@ export function useDesktopActivity(projects: Project[], pending: ReturnType<type
         const plan = request.method === cursorPlanRequest ? request.details.match(/^#\s+(.+)$/m)?.[1] ?? request.details : undefined
         const body = questions?.length ? `${questions[0].question}${questions.length > 1 ? ` (+${questions.length - 1} more)` : ""}` :
           plan ?? details ?? "Open Helios to review the request."
-        notices.push({ title: `${projectName(project)} · ${agent} ${questions?.length ? "asked a question" : "needs approval"}`, body: preview(body) })
+        notices.push({ title: `Helios · ${agent} ${questions?.length ? "asked a question" : "needs approval"}`, body: preview(body) })
       }
     }
     for (const project of projects) {
@@ -66,7 +66,7 @@ export function useDesktopActivity(projects: Project[], pending: ReturnType<type
         if (!finishedAt || !turn) continue
         if (preferences.notifyForReply && previous && finishedAt > (replies.get(key) ?? 0)) {
           const body = summary.notification
-          notices.push({ title: `${projectName(project)} · ${participantLabel(turn.participantName, turn.providerKind)} finished`, body: preview(body || "Reply ready to review.") })
+          notices.push({ title: `Helios · ${participantLabel(turn.participantName, turn.providerKind)}`, body: preview(body || "Reply ready to review.") })
         }
         replies.set(key, finishedAt)
       }
