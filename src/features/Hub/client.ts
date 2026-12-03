@@ -609,15 +609,18 @@ export class HubClient implements WorkspaceRunner {
     const importKey = `helios.imported.${snapshot.hubId}`
     const imported = localStorage.getItem(importKey) ? [] : this.projectData(local)
     const existingIds = new Set(snapshot.projects.flatMap(p => p.sessions.map(s => s.id)))
-    const projects = snapshot.projects.map(p => ({ ...p, sessions: [...p.sessions] }))
+    // Existing threads belong to the hub; only local-only threads carry turns during import.
+    const projects: WorkspaceProject[] = snapshot.projects.map(p => ({ ...p, sessions: p.sessions.map(({ turns: _turns, ...thread }) => thread) }))
+    let hasImports = false
     for (const p of imported) {
       const target = projects.find(candidate => candidate.id === p.id) ??
         (!local.projects.some(view => view.id === p.id) ? projects.find(candidate => sameProjectFolder(candidate, p)) : undefined)
       const sessions = p.sessions.filter(s => !existingIds.has(s.id))
-      if (target) target.sessions.push(...sessions)
-      else projects.push({ ...p, sessions })
+      if (target) {
+        if (sessions.length) { target.sessions.push(...sessions); hasImports = true }
+      } else { projects.push({ ...p, sessions }); hasImports = true }
     }
-    if (JSON.stringify(projects) !== JSON.stringify(snapshot.projects)) {
+    if (hasImports) {
       if (!localStorage.getItem("helios.workspace.pre-hub")) {
         localStorage.setItem("helios.workspace.pre-hub", JSON.stringify(desktopForStorage(local)))
       }

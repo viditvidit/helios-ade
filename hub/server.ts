@@ -289,7 +289,11 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && /^\/threads\/[a-zA-Z0-9_-]+\/turns$/.test(url.pathname)) {
       result = store.threadTurns(url.pathname.split("/")[2], url.searchParams.get("before"), Number(url.searchParams.get("limit") ?? 50))
     }
-    else if (request.method === "GET" && url.pathname === "/snapshot") result = store.snapshot()
+    else if (request.method === "GET" && url.pathname === "/snapshot") {
+      const history = url.searchParams.get("history")
+      if (history !== null && history !== "0" && history !== "1") throw new Error("Invalid history option")
+      result = store.snapshot(history !== "0")
+    }
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
@@ -432,7 +436,8 @@ const server = createServer(async (request, response) => {
           }
           case "/desktop/session":
             delegations.openDesktop(input.startedAt)
-            result = store.snapshot()
+            if (input.history !== undefined && typeof input.history !== "boolean") throw new Error("Invalid history option")
+            result = store.snapshot(input.history !== false)
             break
           case "/workspace": result = store.save(input); break
           case "/accounts": result = await runtime.addAccount(input.name, input.kind, input.hostId, input.key, input.home); break
