@@ -2,7 +2,7 @@
 
 Completed, non-latest responses use browser content visibility to defer offscreen layout and painting while keeping their transcript in the document.
 
-Managed chats open at their newest page. Scrolling to the top loads earlier turns while keeping the scroll position, and Find offers **Load full history** when older turns remain. Editing, retrying, resuming, steering, and sending load the complete managed history first. Linked source chats still read their provider-owned history separately.
+Managed chats open at their newest page. Scrolling to the top loads earlier turns while keeping the scroll position, and Find offers **Load full history** when older turns remain. A loaded edit or retry of a turn on an unloaded page hides every loaded turn before it, and no earlier page is offered, so superseded replies never reappear. Editing, retrying, resuming, steering, and sending load the complete managed history first. Linked source chats still read their provider-owned history separately.
 
 Find prompt editing, mentions, and queues in [Composer](Composer), message rendering and turn details in [Transcript](Transcript), attachment previews in [Attachments](Attachments), and plan presentation in [Plans](Plans).
 
