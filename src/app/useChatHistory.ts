@@ -14,6 +14,7 @@ function findChat(state: DesktopState, id: string) {
 export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateAction<DesktopState>>, runner?: WorkspaceRunner) {
   const current = useRef(state)
   const inflight = useRef(new Map<string, Promise<Session>>())
+  const completing = useRef(new Map<string, Promise<Session>>())
   const waiting = useRef(new Map<number, Waiter>())
   const sequence = useRef(0)
   const mounted = useRef(false)
@@ -23,7 +24,8 @@ export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateA
       const chat = findChat(state, waiter.id)
       if (!chat || (chat.historyPageToken ?? 0) >= token) {
         waiting.current.delete(token)
-        if (chat) waiter.resolve(chat)
+        if (chat?.historyError) waiter.reject(new Error(chat.historyError))
+        else if (chat) waiter.resolve(chat)
         else waiter.reject(new Error("The chat was closed while its history was loading."))
       }
     }
@@ -37,17 +39,22 @@ export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateA
     }
   }, [])
 
-  const applyPage = useCallback((id: string, page: Page) => new Promise<Session>((resolve, reject) => {
+  const applyPage = useCallback((id: string, page: Page, expected: { history: Session["history"]; before?: string }) => new Promise<Session>((resolve, reject) => {
     if (!mounted.current) { reject(new Error("The workspace closed while history was loading.")); return }
     const token = ++sequence.current
     waiting.current.set(token, { id, resolve, reject })
     setState(previous => ({ ...previous, projects: previous.projects.map(project => ({
       ...project, sessions: project.sessions.map(chat => {
         if (chat.id !== id) return chat
+        if (chat.history !== expected.history || chat.historyBefore !== expected.before) return { ...chat, historyPageToken: token, historyError: undefined }
         const ids = new Set(page.turns.map(turn => turn.id))
+        const overlap = chat.turns.findIndex(turn => ids.has(turn.id))
+        if (overlap > 0 && chat.turns.slice(0, overlap).some(turn => !ids.has(turn.id))) {
+          return { ...chat, historyPageToken: token, historyError: "The loaded turns overlap out of order. Reload the conversation before continuing." }
+        }
         return { ...chat, turns: [...page.turns, ...chat.turns.filter(turn => !ids.has(turn.id))],
           history: page.before === null ? "complete" as const : "partial" as const,
-          historyBefore: page.before ?? undefined, historyPageToken: token }
+          historyBefore: page.before ?? undefined, historyPageToken: token, historyError: undefined }
       }),
     })) }))
   }), [setState])
@@ -60,19 +67,32 @@ export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateA
     if (chat.history !== "none" && (!older || chat.history !== "partial")) return Promise.resolve(chat)
     if (!runner?.readThreadPage) return Promise.reject(new Error("Connect to the hub to load this conversation."))
     if (older && !chat.historyBefore) return Promise.reject(new Error("The transcript page cursor is missing."))
-    const request = runner.readThreadPage(id, older ? chat.historyBefore : undefined).then(result => applyPage(id, result))
+    const request = runner.readThreadPage(id, older ? chat.historyBefore : undefined)
+      .then(result => applyPage(id, result, { history: chat.history, before: chat.historyBefore }))
+      .catch(error => {
+        if (mounted.current) setState(state => ({ ...state, projects: state.projects.map(project => ({ ...project,
+          sessions: project.sessions.map(chat => chat.id === id ? { ...chat, historyError: String(error) } : chat) })) }))
+        throw error
+      })
     inflight.current.set(id, request)
     void request.finally(() => { if (inflight.current.get(id) === request) inflight.current.delete(id) }).catch(() => {})
     return request
-  }, [runner, applyPage])
+  }, [runner, applyPage, setState])
 
   const ensureHistory = useCallback((id: string) => page(id, false), [page])
   const loadOlder = useCallback((id: string) => page(id, true), [page])
   const getChat = useCallback((id: string) => findChat(current.current, id), [])
-  const loadComplete = useCallback(async (id: string) => {
-    let chat = await ensureHistory(id)
-    while (chat.history === "partial") chat = await loadOlder(id)
-    return chat
+  const loadComplete = useCallback((id: string) => {
+    const existing = completing.current.get(id)
+    if (existing) return existing
+    const request = (async () => {
+      let chat = await ensureHistory(id)
+      while (chat.history === "none" || chat.history === "partial") chat = chat.history === "none" ? await ensureHistory(id) : await loadOlder(id)
+      return chat
+    })()
+    completing.current.set(id, request)
+    void request.finally(() => { if (completing.current.get(id) === request) completing.current.delete(id) }).catch(() => {})
+    return request
   }, [ensureHistory, loadOlder])
   return { ensureHistory, loadOlder, loadComplete, getChat }
 }

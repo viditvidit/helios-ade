@@ -3,12 +3,15 @@ import { FileFind, type SourceMatch } from "@/features/Workbench"
 
 const highlightName = "helios-transcript-match"
 
-export function TranscriptFind({ transcript, revision, pauseAutoFollow }: {
+export function TranscriptFind({ transcript, revision, pauseAutoFollow, loadFull }: {
   transcript: RefObject<HTMLDivElement | null>
   revision: unknown
   pauseAutoFollow: () => void
+  loadFull?: () => Promise<unknown>
 }) {
   const [open, setOpen] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
   const [index, setIndex] = useState<{ text: string; nodes: { node: Text; start: number }[] }>({ text: "", nodes: [] })
   useLayoutEffect(() => {
     if (!open || !transcript.current) return
@@ -49,6 +52,12 @@ export function TranscriptFind({ transcript, revision, pauseAutoFollow }: {
   useLayoutEffect(() => () => { if (open) CSS.highlights?.delete(highlightName) }, [open])
 
   return <div className="absolute end-3 top-2 z-3 rounded-md bg-background">
-    <FileFind label="Find in conversation" text={open ? index.text : ""} open={open} onOpenChange={setOpen} onMatch={showMatch} />
+    <FileFind label="Find in conversation" text={open ? index.text : ""} open={open} onOpenChange={setOpen} onMatch={showMatch} footer={loadFull && <div>
+      <button type="button" className="rounded px-2 py-1 text-xs hover:bg-accent" disabled={loading} onClick={() => {
+        setLoading(true); setError("")
+        void loadFull().catch(error => setError(String(error))).finally(() => setLoading(false))
+      }}>{loading ? "Loading history…" : "Load full history"}</button>
+      {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
+    </div>} />
   </div>
 }
