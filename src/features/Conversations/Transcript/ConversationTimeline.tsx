@@ -4,6 +4,7 @@ import { PreviewLinkRun } from "@/shared/previewLinks"
 import { orderedResponseParts, type ResponsePart } from "./orderedResponseParts"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
+import { recordedModelName } from "@/shared/recordedModel"
 import { participantLabel } from "@/shared/runtime"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 import { Fragment, memo, useContext, useId, useMemo, useState } from "react"
@@ -220,7 +221,7 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
   returnedTask, groupTasks, headerTasks, sourceChat, monochrome, agent, readAttachment, canEdit, editFrom, reviewChanges, renderDelegation, planDecision }: GroupProps) {
   const turn = segments[0]
   const response = segments.at(-1)!
-  const model = (models?.find(entry => entry.id === turn.modelId)?.name ?? turn.modelId?.replace(/^[^/]+\//, ""))?.replace(/(?:\[[\w.-]+=[^\]\n]+\])+$/, "")
+  const model = recordedModelName(turn.modelId, models?.find(entry => entry.id === turn.modelId)?.name)
   const effort = turn.reasoningEffort ? effortLabel(turn.reasoningEffort) : turn.id === delegatedTurnId && (turn.providerKind ?? agent) === "codex" ? "Provider default" : undefined
   const recorded = segments.flatMap(({ startedAt, finishedAt }) => startedAt !== undefined && finishedAt !== undefined ? [Math.max(0, finishedAt - startedAt)] : [])
   const durationMs = recorded.length ? recorded.reduce((total, ms) => total + ms, 0) : undefined
@@ -247,8 +248,7 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
         {headerTasks.map(task => <Fragment key={task.id}>{renderDelegation?.(task)}</Fragment>)}
         <ResponseParts parts={parts} responseId={response.id} readAttachment={readAttachment} renderDelegation={renderDelegation} delegationStatus={delegationStatus} activeRunId={active ? response.id : undefined} status={status} needsInput={waiting} loading={active || waitingForChild || sending}
           monochrome={monochrome} durationMs={durationMs} runningSince={active && !response.finishedAt ? response.startedAt : undefined} planDecision={latest && !delegationStatus ? planDecision : undefined} />
-        {!delegationStatus && !active && segments.map(segment => !segment.error && !segment.stopped && (!segment.runState || segment.runState === "completed") &&
-          <TurnFiles key={segment.id} turn={segment} reviewChanges={reviewChanges} />)}
+        {!delegationStatus && !active && <TurnFiles segments={segments} reviewChanges={reviewChanges} />}
         {complete && responseText && <div className={`${messageActions} group-hover/response:opacity-100 group-focus-within/response:opacity-100`}>
           {copyText && <CopyButton text={copyText} content="message" />}
           <SessionTime timestamp={response.finishedAt ?? response.startedAt} absolute />
@@ -264,10 +264,10 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
   </>
 }, sameGroupProps)
 
-export function ConversationTimeline({ turns, delegatedTurnId, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, reviewChanges, delegations = [], renderDelegation, agent = "codex", monochrome = false }: { turns: Turn[]; delegatedTurnId?: string; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string, prompt: string) => Promise<void>; readAttachment?: WorkspaceRunner["readAttachment"]; reviewChanges?: (review: TurnReview) => void; delegations?: DelegationView[]; renderDelegation?: (task: DelegationView) => ReactNode; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
+export function ConversationTimeline({ turns, delegatedTurnId, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, reviewChanges, delegations = [], renderDelegation, agent = "codex", monochrome = false, partial = false }: { turns: Turn[]; partial?: boolean; delegatedTurnId?: string; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string, prompt: string) => Promise<void>; readAttachment?: WorkspaceRunner["readAttachment"]; reviewChanges?: (review: TurnReview) => void; delegations?: DelegationView[]; renderDelegation?: (task: DelegationView) => ReactNode; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
   const stableEdit = useStableFn(editFrom)
   const stableReview = useStableFn(reviewChanges)
-  turns = visibleConversationTurns(turns.filter(turn => !turn.replacesTurnId || !turn.pendingAdmission))
+  turns = visibleConversationTurns(turns.filter(turn => !turn.replacesTurnId || !turn.pendingAdmission), partial)
   const roots = responseTurnRoots(turns, delegations)
   const groups = conversationTurns(turns, roots)
   const lastGroup = new Map(groups.map(group => [roots.get(group[0].id), group]))
@@ -297,11 +297,11 @@ export function ConversationTimeline({ turns, delegatedTurnId, models, running, 
         const headerTasks = returnedTask || turn.continuationOf ? [] : delegations.filter(task => task.parentRunId === turn.id &&
           (task.parentPosition?.steerCount ?? turn.steers?.length ?? 0) === 0)
         const groupTasks = delegations.filter(task => segments.some(segment => segment.id === task.parentRunId))
-        return <TimelineGroup key={turn.id} segments={segments} previousParts={groups[index - 1]?.at(-1)?.parts} previousProvider={index > 0 ? groups[index - 1][0].providerKind : undefined}
+        return <div key={turn.id} className={complete && !latest ? "[content-visibility:auto] [contain-intrinsic-size:auto_300px]" : undefined}><TimelineGroup segments={segments} previousParts={groups[index - 1]?.at(-1)?.parts} previousProvider={index > 0 ? groups[index - 1][0].providerKind : undefined}
           models={models} delegatedTurnId={delegatedTurnId} active={active} latest={latest} waiting={waiting} waitingForChild={waitingForChild} sending={Boolean(request?.sending)} complete={complete}
           status={status} delegationStatus={delegationStatus} returnedTask={returnedTask} groupTasks={groupTasks} headerTasks={headerTasks} sourceChat={sourceChat} monochrome={monochrome}
           agent={agent} readAttachment={readAttachment} canEdit={Boolean(editFrom)} editFrom={stableEdit} reviewChanges={stableReview}
-          renderDelegation={groupTasks.length ? renderDelegation : undefined} planDecision={latest ? planDecision : undefined} />
+          renderDelegation={groupTasks.length ? renderDelegation : undefined} planDecision={latest ? planDecision : undefined} /></div>
       })}
     </section>
   )

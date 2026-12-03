@@ -15,6 +15,11 @@ export function hubServiceFiles() {
   const paths = ['hub', 'src/shared'].flatMap(folder => readdirSync(new URL(`../${folder}/`, import.meta.url)).sort()
     .filter(name => /\.(ts|js|mjs|py)$/.test(name)).map(name => `${folder}/${name}`))
   const files = { 'package.json': '{"type":"module"}', ...remoteFiles(paths) } as Record<string, string>
+  const markdown = new URL('../', import.meta.resolve('@tanstack/markdown'))
+  const markdownFiles = readdirSync(new URL('dist/', markdown), { recursive: true, encoding: 'utf8' }).filter(path => path.endsWith('.js'))
+  for (const path of ['package.json', 'README.md', ...markdownFiles.map(path => `dist/${path}`)]) {
+    files[`node_modules/@tanstack/markdown/${path}`] = readFileSync(new URL(path, markdown), 'utf8')
+  }
   const diff = new URL('.', import.meta.resolve('diff/package.json'))
   const esm = readdirSync(new URL('libesm/', diff), { recursive: true, encoding: 'utf8' })
     .filter(name => name.endsWith('.js')).sort()

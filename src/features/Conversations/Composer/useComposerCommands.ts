@@ -1,5 +1,5 @@
 import type { Model, SendPrompt } from "@/shared/runner"
-import type { Session } from "@/features/Sessions"
+import { summaryOf, type Session } from "@/features/Sessions"
 
 const commands = [
   { name: "fast", description: "Toggle Fast mode" },
@@ -35,7 +35,7 @@ export function useComposerCommands({ session, model, canRun, nativeCommands, ru
     if (name === "goal" || name === "compact" || name === "review") {
       if (!nativeCommands) return "Use local execution or a device-owned account."
       if (!canRun) return "Select an available agent and wait for workspace operations to finish."
-      if (name === "compact" && !session.turns.length && !session.importInfo) return "Send a message before compacting context."
+      if (name === "compact" && !summaryOf(session).hasHistory && !session.importInfo) return "Send a message before compacting context."
     }
   }
 

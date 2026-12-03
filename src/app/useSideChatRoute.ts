@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useState } from "react"
 import { checkoutAccess } from "@/features/Hub"
-import type { Session } from "@/features/Sessions"
+import { summaryOf, type Session } from "@/features/Sessions"
 import type { ProjectFolder } from "@/shared/hub"
 import type { WorkspaceComputer } from "@/shared/hosts"
 import type { WorkspaceRunner } from "@/shared/runner"
@@ -19,9 +19,9 @@ export function useSideChatRoute({ chat, runner, projectId, directory, projectFo
   const explicitHost = delegatedDirectory ? undefined : selectedHost
   const follow = explicitHost === undefined
   const chatId = chat?.id
-  const participant = chat?.participantId ?? chat?.turns.at(-1)?.participantId
+  const participant = chat?.participantId ?? (chat && summaryOf(chat).lastTurn?.participantId)
   const key = JSON.stringify([projectId, directory, projectFolders, chatId, explicitHost, delegatedDirectory, attempt,
-    follow && [participant, chat?.modelId, chat?.turns.at(-1)?.id]])
+    follow && [participant, chat?.modelId, (chat && summaryOf(chat).lastTurn?.id)]])
 
   const resolve = useEffectEvent(async () => {
     if (!chatId || !directory || !projectId) return

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { WorkspaceAccessContext } from "@/features/Hub"
-import type { FileRoot, Session, TurnReview } from "@/features/Sessions"
+import { summaryOf, type FileRoot, type Session, type TurnReview } from "@/features/Sessions"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { turnFileChanges } from "@/shared/turnFileChanges"
@@ -37,8 +37,8 @@ export function ChangesReview({ session, prWritingModelId, review, runner, trees
   activeRoot?: FileRoot
 } & Pick<ComponentProps<typeof Changes>, "trees" | "openFile">) {
   const [choice, setChoice] = useState<{ review?: TurnReview; source: Source }>()
-  const last = useMemo(() => visibleConversationTurns(session?.turns ?? []).reverse().find(turn =>
-    !turn.pendingAdmission && !turn.error && !turn.stopped && (!turn.runState || turn.runState === "completed")), [session?.turns])
+  const last = useMemo(() => visibleConversationTurns(session?.turns ?? [], session?.history === "partial").reverse().find(turn =>
+    !turn.pendingAdmission && !turn.error && !turn.stopped && (!turn.runState || turn.runState === "completed")), [session?.turns, session?.history])
   const selected = review ? session?.turns.find(turn => turn.id === review.turnId) : last
   const turnFiles = useMemo(() => selected ? turnFileChanges(selected) : [], [selected])
   const [repositoryKey, setRepositoryKey] = useState<string>()
@@ -107,7 +107,7 @@ export function ChangesReview({ session, prWritingModelId, review, runner, trees
         {find.control}
         <IconButton size="icon-xs" label="Wrap lines" title="Wrap lines" aria-pressed={wrap} className="aria-pressed:bg-accent" onClick={() => setWrap(!wrap)}><Icon icon={TextWrapIcon} /></IconButton>
         <IconButton size="icon-xs" disabled={find.active} label={expanded ? "Collapse all diffs" : "Expand all diffs"} title={expanded ? "Collapse all diffs" : "Expand all diffs"} onClick={() => setBulk({ source, review, expanded: !expanded })}><Icon icon={expanded ? ArrowShrink01Icon : ArrowExpand01Icon} /></IconButton>
-        {repository && <CommitActions key={fileRootKey(repository.root)} tree={repository} threadId={session?.id} runner={runner} modelId={prWritingModelId ?? session?.modelId ?? session?.turns.at(-1)?.modelId} locked={!!runner?.checkoutInUse?.(repository.root.computerId, repository.root.directory)} />}
+        {repository && <CommitActions key={fileRootKey(repository.root)} tree={repository} threadId={session?.id} runner={runner} modelId={prWritingModelId ?? session?.modelId ?? (session && summaryOf(session).lastTurn?.modelId)} locked={!!runner?.checkoutInUse?.(repository.root.computerId, repository.root.directory)} />}
       </div>
     </header>
     {source === "turn" ? <ReviewFileList key={selected?.id + String(expanded) + JSON.stringify(review)} expanded={expanded} finding={find.active} files={turnFiles} review={review}

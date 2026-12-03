@@ -7,8 +7,9 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "
 import { join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
 import { activeRun } from "../src/shared/runtime.ts"
-import type { RunView } from "../src/shared/runtime.ts"
+import type { HubRunView } from "../src/shared/runtime.ts"
 import { projectFolderSetKey, projectVisible, validateProjects } from "../src/shared/hub.ts"
+import { summarizeThread, type ChatSummary } from "../src/shared/chatSummary.ts"
 import type { DelegationPolicy, HubCommand, HubSnapshot, ProjectFolder, SavedProject } from "../src/shared/hub.ts"
 
 export class Conflict extends Error {}
@@ -18,11 +19,12 @@ export class DuplicateProjectFolders extends Conflict {
 }
 
 export class Store {
-  runtimeTurns: () => RunView[] = () => []
+  runtimeTurns: () => HubRunView[] = () => []
   /** Called after a workspace save, which can add or remove the chats that delegations belong to. */
   onSaved: () => void = () => {}
   /** Signature of each chat's saved transcript as last written, so an unchanged chat costs no database reads on save. */
   private savedChats = new Map<string, string>()
+  private summaries = new Map<string, { event: string; summary: ChatSummary }>()
   retainChild: (id: string) => boolean = () => false
   threadBusy: (id: string) => boolean = () => false
   private owner: DatabaseSync
@@ -90,8 +92,15 @@ export class Store {
   /** Event payload: the migration only needs project identities, so the saved workspace is not copied into every event. */
   projectIdsPayload() { return JSON.stringify(this.db.prepare("SELECT id FROM projects ORDER BY rowid").all().map(row => ({ id: String(row.id) }))) }
 
+  threadTurns(id: string, before: string | null, limit: number) {
+    if (!/^[a-zA-Z0-9_-]{1,120}$/.test(id) || !this.db.prepare("SELECT 1 FROM threads WHERE id=?").get(id)) throw new Error("Chat not found")
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error("Invalid page size")
+    const imported = Boolean(this.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(id))
+    return this.orchestration.historyPage(id, imported, before, limit)
+  }
+
   /** Without history, sessions carry no turns; saves use this to avoid rebuilding every transcript. */
-  snapshot(history = true): HubSnapshot {
+  snapshot(history = true, summaries = true): HubSnapshot {
     this.classifyProjects()
     const revision = Number((this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS revision FROM events").get()!).revision)
     const projects = this.db.prepare("SELECT * FROM projects ORDER BY rowid").all().map(row => ({
@@ -113,7 +122,28 @@ export class Store {
         if (imported.host !== "local") { const host = this.db.prepare("SELECT data FROM hosts WHERE id=?").get(imported.host); thread.importInfo.sourceName = host ? JSON.parse(String(host.data)).name : "Unavailable source" }
         thread.turns = []
       }
-      thread.turns = !history ? [] : [...(imported ? [] : this.orchestration.history(thread.id)), ...this.orchestration.history(thread.id, true)]
+      // Workspace save checks and acknowledgements only need thread shells. Avoid re-reading
+      // an active transcript for every save while its run is streaming.
+      if (!history && !summaries) { thread.turns = []; continue }
+      const event = String(this.db.prepare("SELECT event_id FROM orchestration_events WHERE thread_id=? ORDER BY sequence DESC LIMIT 1").get(thread.id)?.event_id ?? "")
+      let cached = this.summaries.get(thread.id)
+      if (!cached || cached.event !== event || history) {
+        const turns = [...(imported ? [] : this.orchestration.history(thread.id)), ...this.orchestration.history(thread.id, true)]
+        if (!cached || cached.event !== event) {
+          const rows = this.db.prepare(`SELECT id, json_extract(data,'$.hostId') AS hostId,
+            json_extract(data,'$.executionDirectory') AS executionDirectory,
+            json_extract(data,'$.request.directory') AS projectDirectory, json_extract(data,'$.context.branch') AS branch
+            FROM runs WHERE id=? AND thread_id=?`).all(turns.at(-1)?.id ?? "", thread.id)
+          const runs = rows.map(row => ({ id: String(row.id), hostId: typeof row.hostId === "string" ? row.hostId : undefined,
+            executionDirectory: typeof row.executionDirectory === "string" ? row.executionDirectory : undefined,
+            projectDirectory: typeof row.projectDirectory === "string" ? row.projectDirectory : undefined,
+            branch: typeof row.branch === "string" ? row.branch : undefined }))
+          cached = { event, summary: summarizeThread({ turns }, runs) }
+          this.summaries.set(thread.id, cached)
+        }
+        thread.turns = history ? turns : []
+      } else thread.turns = []
+      thread.summary = cached.summary
     }
     return { hubId: this.hubId, revision, projects }
   }
@@ -182,7 +212,7 @@ export class Store {
 
   save(command: HubCommand): HubSnapshot {
     if (!command || typeof command.id !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(command.id) || !Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) throw new Error("Invalid command")
-    validateProjects(command.projects)
+    validateProjects(command.projects, { allowMissingTurns: true })
     const digest = createHash("sha256").update(JSON.stringify(command)).digest("hex")
     this.db.exec("BEGIN IMMEDIATE")
     try {
@@ -191,11 +221,11 @@ export class Store {
         if (previous.digest !== digest) throw new Conflict("Command identity was reused with different content")
         this.db.exec("COMMIT")
         // A retry gets the current state. Older receipts kept the whole snapshot, which grew the database by tens of megabytes per save.
-        return String(previous.response) ? JSON.parse(String(previous.response)) : this.snapshot(false)
+        return String(previous.response) ? JSON.parse(String(previous.response)) : this.snapshot(false, false)
       }
-      const current = this.snapshot(false)
+      const current = this.snapshot(false, false)
       if (current.revision !== command.expectedRevision) throw new Conflict("The hub changed on another client. Reload before saving; your local recovery copy is retained.")
-      const key = (project: SavedProject) => projectFolderSetKey([project, ...project.folders ?? [], ...this.mappedProjectFolders(project.id)])
+      const key = (project: Pick<SavedProject, "id" | "hostId" | "directory" | "folders">) => projectFolderSetKey([project, ...project.folders ?? [], ...this.mappedProjectFolders(project.id)])
       const previousKeys = new Map(current.projects.filter(projectVisible).map(project => [project.id, key(project)]))
       const visibleProjects = command.projects.filter(projectVisible)
       const nextKeys = visibleProjects.map(key)
@@ -224,7 +254,10 @@ export class Store {
       for (const project of projects) {
         const incoming = new Set(project.sessions.map(thread => thread.id))
         for (const thread of current.projects.find(item => item.id === project.id)?.sessions ?? []) {
-          if (this.retainChild(thread.id) && !incoming.has(thread.id)) project.sessions.push({ ...thread, turns: [] })
+          if (this.retainChild(thread.id) && !incoming.has(thread.id)) {
+            const { turns: _turns, ...shell } = thread
+            project.sessions.push(shell)
+          }
         }
       }
       const keep = new Set(projects.flatMap(project => project.sessions.map(thread => thread.id)))
@@ -241,10 +274,11 @@ export class Store {
         const prWritingModelId = p.prWritingModelId === undefined ? previous?.prWritingModelId : p.prWritingModelId
         project.run(p.id, p.workspaceId, p.hostId, p.directory, p.registration ?? previous?.registration ?? "added", p.agentDefaults ? JSON.stringify(p.agentDefaults) : null, p.name ?? null, p.folders?.length ? JSON.stringify(p.folders) : null, p.defaultMode ?? null, p.defaultWorktree === undefined ? null : Number(p.defaultWorktree), p.delegation ? JSON.stringify(p.delegation) : null, prWritingModelId ?? null)
         for (const t of p.sessions) {
-          const thread = { ...t, turns: t.turns.filter(turn => !runIds.has(turn.id)) }
+          const thread = { ...t, turns: t.turns?.filter(turn => !runIds.has(turn.id)) }
           const signature = createHash("sha1").update(JSON.stringify([p.id, thread])).digest("hex")
-          const { turns: _turns, ...shell } = thread
+          const { turns: _turns, summary: _summary, ...shell } = thread
           const stored = this.db.prepare("SELECT project_id,data FROM threads WHERE id=?").get(thread.id)
+          if (!stored && !thread.turns) throw new Error("New chats must include their turns")
           if (this.savedChats.get(thread.id) !== signature || stored?.project_id !== p.id || stored.data !== JSON.stringify(shell)) {
             this.orchestration.writeThread(thread, p.id)
           }
@@ -252,7 +286,7 @@ export class Store {
         }
       }
       this.db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(command.id, "workspace.saved", this.projectIdsPayload(), Date.now())
-      const result = this.snapshot(false)
+      const result = this.snapshot(false, false)
       this.db.prepare("INSERT INTO receipts VALUES (?,?,?)").run(command.id, digest, "")
       this.db.exec("COMMIT")
       for (const [id, signature] of written) this.savedChats.set(id, signature)
