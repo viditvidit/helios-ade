@@ -49,18 +49,7 @@ export function promptTokens(value: string, skillNames?: readonly string[]): Pro
 }
 
 export function nativeCommandPrompt(value: string) {
-  if (!value.includes("/$")) return value
-  const leadingCommand = /^\s*\/[\w-]+(?=\s|$)/.test(value)
-  let command = ""
-  let prompt = ""
-  let offset = 0
-  for (const { start, token, name } of promptTokens(value)) {
-    if (!token.startsWith("/$") || !/^[\w-]+$/.test(name)) continue
-    prompt += value.slice(offset, start)
-    if (leadingCommand || command) prompt += "/" + name
-    else command = "/" + name
-    offset = start + token.length
-  }
-  prompt += value.slice(offset)
-  return command ? [command, prompt.trim()].filter(Boolean).join(" ") : prompt
+  const prompt = value.trimStart()
+  const command = /^\/\$[\w-]+(?=\s|$)/.exec(prompt)
+  return command ? "/" + prompt.slice(2) : value
 }

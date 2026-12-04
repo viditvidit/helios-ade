@@ -301,7 +301,7 @@ export function ConversationTimeline({ turns, delegatedTurnId, models, running, 
         const headerTasks = returnedTask || turn.continuationOf ? [] : delegations.filter(task => task.parentRunId === turn.id &&
           (task.parentPosition?.steerCount ?? turn.steers?.length ?? 0) === 0)
         const groupTasks = delegations.filter(task => segments.some(segment => segment.id === task.parentRunId))
-        return <div key={turn.id} className={complete && !latest ? "[content-visibility:auto] [contain-intrinsic-size:auto_300px]" : undefined}><TimelineGroup segments={segments} previousParts={groups[index - 1]?.at(-1)?.parts} previousProvider={index > 0 ? groups[index - 1][0].providerKind : undefined}
+        return <div key={turn.id}><TimelineGroup segments={segments} previousParts={groups[index - 1]?.at(-1)?.parts} previousProvider={index > 0 ? groups[index - 1][0].providerKind : undefined}
           models={models} delegatedTurnId={delegatedTurnId} active={active} latest={latest} waiting={waiting} waitingForChild={waitingForChild} sending={Boolean(request?.sending)} complete={complete}
           status={status} delegationStatus={delegationStatus} returnedTask={returnedTask} groupTasks={groupTasks} headerTasks={headerTasks} sourceChat={sourceChat} monochrome={monochrome}
           agent={agent} readAttachment={readAttachment} canEdit={Boolean(editFrom)} editFrom={stableEdit} reviewChanges={stableReview}

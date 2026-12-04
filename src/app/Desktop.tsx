@@ -10,7 +10,6 @@ import { Alert02Icon, ArrowExpand01Icon, ArtificialIntelligence04Icon, BubbleCha
 import { useDefaultLayout } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { useSourceChat } from "@/features/Hub"
 import { PendingApprovals } from "@/features/Hub"
@@ -30,6 +29,7 @@ import { useUsageAlerts } from "./useUsageAlerts"
 import { cycleWorkspaceFocus, findInWorkspace, openWorkspacePicker, rememberWorkspaceFocus } from "./workspaceFocus"
 import { WorkspaceDivider } from "./WorkspaceDivider"
 import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePublishNotices } from "@/shared/ChatNotices"
 import { SettingsPage, ThemeSheet, type SettingsPanels } from "@/features/Settings"
 import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
@@ -38,7 +38,6 @@ import type { Dispatch, ReactNode, SetStateAction } from "react"
 import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberEditor, usePreferredEditor, useComputerWorkingTrees, useProjectScratchpads, type EditorId } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
-import { activityRoot } from "./Sidebar/activityGroups"
 import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
 import { ComputerSelector } from "./ComputerSelector"
 import { useSideChatRoute } from "./useSideChatRoute"
@@ -127,6 +126,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [folderError, setFolderError] = useState("")
   const [storageError, setStorageError] = useState("")
   const [cleanupError, setCleanupError] = useState(false)
+  usePublishNotices("desktop-workspace", [
+    ...folderError ? [{ id: "workspace-project", tone: "error" as const, text: `Couldn’t open the project. ${folderError}`, dismiss: () => setFolderError("") }] : [],
+    ...storageError ? [{ id: "workspace-storage", tone: "error" as const, text: storageError, dismiss: () => setStorageError("") }] : [],
+    ...cleanupError ? [{
+      id: "workspace-cleanup", tone: "warning" as const,
+      text: "Couldn’t close a workspace pane. Restart Helios to close any remaining preview or terminal.",
+      dismiss: () => setCleanupError(false),
+    }] : [],
+  ])
   const [loadingReview, setLoadingReview] = useState(false)
   const expiringChats = useRef(new Set<string>())
   const inflight = useRef(new Map<string, AbortController>())
@@ -317,27 +325,21 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
   const pendingInput = pendingChatInput(sidebarProjects, pendingApprovals, preferences.archivedChats)
-  const inputRoots = new Set(pendingInput.map(({ project, chat }) => activityRoot(project, chat, delegations).id))
-  const activeRoots = new Set(workingChats)
   const planDecisions = new Set<string>()
   const planModels = new Set(runner?.models?.filter(model => model.capabilities?.readOnlyPlan).map(model => model.id))
   for (const owner of sidebarProjects) {
     for (const chat of owner.sessions) {
       if (preferences.archivedChats.includes(chat.id)) continue
-      if (workingChats.has(chat.id)) {
-        if (chat.parentThreadId) activeRoots.add(activityRoot(owner, chat, delegations).id)
-        continue
-      }
+      if (workingChats.has(chat.id)) continue
       const turn = summaryOf(chat).lastTurn
       if (turn?.hasProposedPlan && (!turn.providerKind || turn.providerKind === "codex") &&
         !turn.stopped && !turn.error && turn.id !== chat.dismissedPlanTurnId &&
         planModels.has(chat.modelId ?? turn.modelId ?? "")) {
         planDecisions.add(chat.id)
-        inputRoots.add(activityRoot(owner, chat, delegations).id)
       }
     }
   }
-  const { lifecycle, markCompleted } = useChatLifecycle(sidebarProjects, runner, activeRoots, inputRoots, queuedRuns)
+  const { lifecycle, markCompleted } = useChatLifecycle(sidebarProjects)
   useDesktopActivity(sidebarProjects, pendingInput, preferences, workingChats, connecting, mac)
   useEffect(() => {
     const open = (event: Event) => { const section = (event as CustomEvent<SettingsSection>).detail; setSettingsSection(section); setSettingsOpen(true) }
@@ -1201,7 +1203,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (turnId) setSessionPause(turnId, true)
     if (runner?.stop && (session.participantId || session.importInfo?.continuation !== "history-only")) void runner.stop(session.id).catch(error => {
       if (turnId) setSessionPause(turnId, false)
-      setStorageError(String(error))
+      setStorageError(`Couldn’t pause the turn. ${error instanceof Error ? error.message : String(error)}`)
     })
     else inflight.current.get(session.id)?.abort()
   }
@@ -1311,18 +1313,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }] : [],
   ]
 
-  const workspaceAlerts = <>
-    {(folderError || storageError) && <Alert variant="destructive" className="mx-3 my-2 w-auto">
-      <Icon icon={Alert02Icon} /><AlertTitle>{folderError ? "Couldn’t open the project" : "Couldn’t save the workspace"}</AlertTitle>
-      <AlertDescription>{folderError || storageError}</AlertDescription>
-    </Alert>}
-    {cleanupError && <Alert variant="warning" className="mx-3 my-2 w-auto">
-      <Icon icon={Alert02Icon} /><AlertTitle>Couldn’t close a workspace pane</AlertTitle>
-      <AlertDescription>Restart Helios to close any remaining preview or terminal.</AlertDescription>
-      <Button variant="ghost" size="xs" className="w-fit" onClick={() => setCleanupError(false)}>Dismiss</Button>
-    </Alert>}
-  </>
-
   return (
     <ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><div className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" onDrop={event => {
       if (event.dataTransfer.types.includes("Files")) event.preventDefault()
@@ -1362,7 +1352,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           <ResizablePanel id="main">
             <div className="flex h-full min-w-0 flex-col">
               <main ref={settingsOpen ? undefined : mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-                {!settingsOpen && workspaceAlerts}
                 {settingsOpen ? null : showingPlugins ? pluginsPage : session && projectId && directory
                   ? <ChatMentionCatalog.Provider value={chatMentionCatalog(sidebarProjects, projectId, selectSession)}><ScratchpadMentionCatalog.Provider value={() => scratchpadCatalog}><FlushScratchpads.Provider value={prompt => scratchpads.flushForPrompt(projectId, prompt)}><FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} prWritingModelId={project?.prWritingModelId ?? undefined} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
@@ -1433,7 +1422,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           </ResizablePanel>
         </ResizableGroup>
         {settingsOpen && <main ref={mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          {workspaceAlerts}
           <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" ? settingsTerminalTabs() : [])} />
         </main>}
       </div>

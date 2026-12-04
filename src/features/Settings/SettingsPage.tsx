@@ -6,6 +6,7 @@ import { WorkspaceShortcuts } from "./components/WorkspaceShortcuts"
 import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
 import { SettingsHeading } from "./components/SettingsHeading"
 import { TitleBar } from "@/components/TitleBar"
+import { TitlebarNotices } from "@/components/TitlebarNotices"
 import { OpenUpdatesContext } from "./OpenUpdates"
 import { settingsSections, type SettingsSection } from "./sections"
 import { useEffect, useRef, useState } from "react"
@@ -132,6 +133,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
           <h1 className="text-[length:14px] font-semibold outline-none" ref={heading}>Settings</h1>
         </>}>
         <TitlebarBrand nativeOverlay={nativeOverlay} loading={connecting} />
+        <div className="flex min-w-0 justify-end"><TitlebarNotices /></div>
       </TitleBar>
       <TabsList data-workspace-focus tabIndex={-1} aria-label="Settings sections" className="flex w-full shrink-0 flex-wrap justify-center gap-2 px-4 pt-4 pb-2.5 @max-[440px]:gap-1" variant="navigation">
         {settingsSections.map(({ id, title }, index) => (
