@@ -1028,9 +1028,12 @@ export class Runtime {
     const sideChatRootId = deviceChat?.rootId ?? parentThreadId ?? input.threadId
     const source = this.store.db.prepare("SELECT archive,native_id,host,home,source_directory FROM imports WHERE thread_id=?").get(input.threadId)
     const chatRuns = [...this.runs.values()].filter(run => run.threadId === input.threadId)
+    const visibleHistory = () => visibleConversationTurns(
+      [...this.store.orchestration.history(input.threadId), ...chatRuns.map(run => run.turn)]
+        .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0)))
     let resumeInput: StoredRun["resumeInput"]
     if (resumeOf && !deviceChat) {
-      const history = visibleConversationTurns([...this.store.orchestration.history(input.threadId), ...chatRuns.map(run => run.turn)])
+      const history = visibleHistory()
       const lastTurn = history.at(-1)
       if (lastTurn?.id !== resumeOf || !lastTurn.stopped) throw new Error("Only the latest interrupted response can be resumed")
       continuationOf = resumeOf
@@ -1048,10 +1051,10 @@ export class Runtime {
     if (input.replacesTurnId !== undefined) {
       if (!allowFolderSwitch || operation || source || typeof input.replacesTurnId !== "string") throw new Error("Only managed chat messages can be replaced")
       if (this.store.threadBusy(input.threadId) || this.followUps.view().some(queued => queued.threadId === input.threadId) ||
-        [...this.runs.values()].some(run => activeRun(run.state) && (run.sideChatRootId ?? run.threadId) === sideChatRootId)) {
+        chatRuns.some(run => activeRun(run.state))) {
         throw new AdmissionBusyError("Finish active and queued work before resending a message")
       }
-      const history = visibleConversationTurns([...this.store.orchestration.history(input.threadId), ...chatRuns.map(run => run.turn)])
+      const history = visibleHistory()
       const original = history.find(turn => turn.id === input.replacesTurnId)
       if (!original || original.continuationOf || original.senderName || (!original.prompt && !original.attachments?.length)) throw new Error("This message can no longer be resent")
       if (original.prompt === input.prompt) userReferences = this.runs.get(original.id)?.chatReferences
@@ -1092,28 +1095,21 @@ export class Runtime {
     const preparations = workspaceRoots.map(root => this.delegationPreparation(root, hostId))
     if (preparations.includes("uncertain")) throw new UncertainWorkError("Reconcile the worktree preparation before starting another turn")
     if (preparations.includes("preparing")) throw new AdmissionBusyError("A worktree is being prepared for this checkout")
-    const conflicts = [...this.runs.values()].filter(run => {
-      if (!activeRun(run.state)) return false
-      if ((!run.assignmentId && run.threadId === input.threadId) || (input.participantId && run.participantId === input.participantId)) return true
-      if (run.state !== "uncertain") {
-        const sameProject = projectScope && run.projectScope?.[0] === projectScope[0] && run.projectScope[1] === projectScope[1]
-        const parentAndSideChat = sideChat !== Boolean(run.sideChat) && sideChatRootId === (run.sideChatRootId ?? run.threadId)
-        const parent = this.context.delegatedParent(input.threadId)
-        const runParent = this.context.delegatedParent(run.threadId)
-        const relatedDelegation = parent ? run.threadId === parent || runParent === parent : runParent === input.threadId
-        if (!run.assignmentId && (sameProject || parentAndSideChat || relatedDelegation)) return false
-        if (input.mode === "plan" && run.request.mode === "plan" && (sideChat || run.sideChat || injectedContext)) return false
-      }
-      return (run.hostId ?? "local") === (execution?.hostId ?? "local") &&
-        workspaceRoots.some(root => runOverlaps(run, root))
-    })
+    const activeRuns = [...this.runs.values()].filter(run => activeRun(run.state))
+    const chatConflicts = activeRuns.filter(run => (!run.assignmentId && run.threadId === input.threadId) ||
+      (input.participantId && run.participantId === input.participantId))
+    const uncertainCheckout = activeRuns.some(run => run.state === "uncertain" &&
+      (run.hostId ?? "local") === hostId && workspaceRoots.some(root => runOverlaps(run, root)))
     const locks = [
       thread.host_id === "local" ? this.workspaceLockState(input.directory) : undefined,
       ...(!execution ? workspaceRoots.map(root => this.workspaceLockState(root)) : []),
     ]
-    if (locks.includes("uncertain") || conflicts.some(run => run.state === "uncertain")) throw new UncertainWorkError("This workspace has uncertain work; reconcile it first")
+    if (locks.includes("uncertain") || uncertainCheckout || chatConflicts.some(run => run.state === "uncertain")) {
+      throw new UncertainWorkError("This workspace has uncertain work; reconcile it first")
+    }
     for (const root of workspaceRoots) this.requireProjectWorkspaceIdle(root, hostId)
-    if (locks.includes("busy") || conflicts.length) throw new AdmissionBusyError("This workspace has active work; wait for it to finish")
+    if (chatConflicts.length) throw new AdmissionBusyError("This chat has active work; wait for it to finish")
+    if (locks.includes("busy")) throw new AdmissionBusyError("A workspace operation is running; wait for it to finish")
     if (this.logins.has(accountId)) throw new Error("Finish signing in to this account before starting work")
     if (isAcp(account) && input.permission && input.permission !== "workspace-auto" && input.permission !== "ask") throw new Error("Choose a permission mode supported by this agent")
     if (isAcp(account) && /^\/logout(?:\s|$)/i.test(input.prompt)) throw new Error("Manage this account in Settings → Agents")

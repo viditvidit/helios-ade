@@ -149,8 +149,21 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
     }
   }
 
-  const rows = activityGroups(projects, archived, running, pendingApprovals, planDecisions, delegations, queue, preferences, lifecycle,
-    chat => isTemporary(chat) ? "Temporary" : pins.has(chat.id) ? "Pinned" : undefined)
+  const [clockRevision, refreshClock] = useState(0)
+  const { rows, nextDeadline } = activityGroups(projects, archived, running, pendingApprovals, planDecisions, delegations, queue, preferences, lifecycle,
+    chat => isTemporary(chat) ? "Temporary" : pins.has(chat.id) ? "Pinned" : undefined, Date.now())
+  useEffect(() => {
+    const refresh = () => refreshClock(revision => revision + 1)
+    const timer = nextDeadline === undefined ? undefined
+      : window.setTimeout(refresh, Math.min(2_147_483_647, Math.max(0, nextDeadline - Date.now())))
+    window.addEventListener("focus", refresh)
+    document.addEventListener("visibilitychange", refresh)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener("focus", refresh)
+      document.removeEventListener("visibilitychange", refresh)
+    }
+  }, [nextDeadline, clockRevision])
   const rowsByChat = new Map(rows.map(row => [row.chat.id, row]))
   const activityRows = sidebarView === "activity" ? rows : undefined
   const selectedCompletable = [...selection.selected].filter(id => rowsByChat.get(id)?.canComplete)
