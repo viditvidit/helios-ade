@@ -2,15 +2,17 @@ import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { useRef, useState } from "react"
 import type { ReactElement } from "react"
 import { DropdownMenu } from "radix-ui"
-import { Archive02Icon, ArchiveRestoreIcon, Cancel01Icon, Delete02Icon, Edit03Icon, PinIcon } from "@hugeicons/core-free-icons"
+import { Archive02Icon, ArchiveRestoreIcon, Cancel01Icon, Delete02Icon, Edit03Icon, PinIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 
-export type ThreadAction = "rename" | "delete" | "close" | "archive"
+export type ThreadAction = "rename" | "delete" | "close" | "archive" | "complete"
 
-export function ThreadMenu({ children, closeable, pin, archived, deletable = true, onAction }: {
+export function ThreadMenu({ children, closeable, pin, archived, completable, bulkCompletion, deletable = true, onAction }: {
   children: ReactElement
   archived?: boolean
   closeable: boolean
+  completable?: boolean
+  bulkCompletion?: { count: number; clear: () => void }
   deletable?: boolean
   pin?: { pinned: boolean; toggle: () => void }
   onAction: (action: ThreadAction, trigger: HTMLElement) => void
@@ -37,11 +39,17 @@ export function ThreadMenu({ children, closeable, pin, archived, deletable = tru
     <DropdownMenu.Portal>
       <WorkspaceMenu variant="thread" side="right" align="start" sideOffset={5}
         onCloseAutoFocus={event => { event.preventDefault(); row.current?.querySelector("button")?.focus({ preventScroll: true }) }}>
-        {pin && <DropdownMenu.Item onSelect={pin.toggle}><Icon icon={PinIcon} className={pin.pinned ? "fill-current text-muted-foreground" : undefined} />{pin.pinned ? "Unpin chat" : "Pin chat"}</DropdownMenu.Item>}
+        {bulkCompletion ? <>
+          <DropdownMenu.Item disabled={!bulkCompletion.count} onSelect={() => choose("complete")}><Icon icon={Tick02Icon} />Mark as completed{bulkCompletion.count > 0 && ` (${bulkCompletion.count})`}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={bulkCompletion.clear}>Clear selection</DropdownMenu.Item>
+        </> : <>
+        {pin && <DropdownMenu.Item onSelect={pin.toggle}><Icon icon={PinIcon} className={pin.pinned ? "fill-current text-muted-foreground" : undefined} />{pin.pinned ? "Unpin" : "Pin"}</DropdownMenu.Item>}
         <DropdownMenu.Item onSelect={() => choose("rename")}><Icon icon={Edit03Icon} />Rename</DropdownMenu.Item>
-        {pin && <DropdownMenu.Item onSelect={() => choose("archive")}><Icon icon={archived ? ArchiveRestoreIcon : Archive02Icon} />{archived ? "Unarchive chat" : "Archive chat"}</DropdownMenu.Item>}
+        {completable && <DropdownMenu.Item onSelect={() => choose("complete")}><Icon icon={Tick02Icon} />Mark as completed</DropdownMenu.Item>}
+        {pin && <DropdownMenu.Item onSelect={() => choose("archive")}><Icon icon={archived ? ArchiveRestoreIcon : Archive02Icon} />{archived ? "Unarchive" : "Archive"}</DropdownMenu.Item>}
         {closeable && <DropdownMenu.Item onSelect={() => choose("close")}><Icon icon={Cancel01Icon} />Close session</DropdownMenu.Item>}
-        {deletable && <DropdownMenu.Item onSelect={() => choose("delete")} className="text-destructive"><Icon icon={Delete02Icon} />Delete session…</DropdownMenu.Item>}
+        {deletable && <DropdownMenu.Item onSelect={() => choose("delete")} className="text-destructive"><Icon icon={Delete02Icon} />Delete…</DropdownMenu.Item>}
+        </>}
       </WorkspaceMenu>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>

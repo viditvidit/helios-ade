@@ -15,6 +15,8 @@ import { participantLabel } from "@/shared/runtime"
 import { recordedModelName } from "@/shared/recordedModel"
 import type { ReadSourceChat } from "@/shared/imports"
 import type { WorkspaceRunner } from "@/shared/runner"
+import { chatTitleText } from "@/shared/previewText"
+import { usePreferences } from "@/shared/PreferencesProvider"
 
 export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, readSource, workspaceFor, chatTerminals, activity, open, onOpenChange, openPullRequest, children }: {
   chatTerminals: Record<string, TerminalTabs>
@@ -26,6 +28,7 @@ export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, 
   readSource?: ReadSourceChat
 }) {
   const row = useRef<HTMLAnchorElement>(null)
+  const { preferences: { chatGitWork } } = usePreferences()
   const card = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
   const closePreview = useEffectEvent(() => {
@@ -64,7 +67,7 @@ export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, 
   const model = run?.model ?? recordedModelName(lastTurn?.modelId ?? imported?.modelId)
   const effort = run ? run.reasoningEffort : lastTurn?.reasoningEffort ?? imported?.reasoningEffort
   const modelLabel = model && effort ? `${model} ${effortLabel(effort)}` : model
-  const indicatorQuery = useMemo(() => chatGitQueries(project, session, lastChatRun).indicator, [project, session, lastChatRun])
+  const indicatorQuery = chatGitQueries(project, session, lastChatRun, chatGitWork[session.id], workspaceFor).indicator
   const { queries, terminals } = useMemo(() => {
     const queries = new Map<string, GitQuery>()
     const terminals: { chatId: string; shell: NonNullable<TerminalTabs["shells"]>[number] }[] = []
@@ -82,14 +85,14 @@ export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, 
       }
     }
     for (const chat of family(session)) {
-      const own = chatGitQueries(project, chat, lastChatRun).queries
+      const own = chatGitQueries(project, chat, lastChatRun, chatGitWork[chat.id], workspaceFor).queries
       for (const [key, query] of own) {
         // Only the hovered chat lists its linked pull requests.
         if (chat.id === session.id || !key.startsWith("https://")) queries.set(key, query)
       }
     }
     return { queries, terminals }
-  }, [project, session, terminalChat, lastChatRun, chatTerminals, visible, open])
+  }, [project, session, terminalChat, lastChatRun, chatGitWork, workspaceFor, chatTerminals, visible, open])
 
   const terminalKey = JSON.stringify(terminals)
   const terminalRequests = useMemo(() => JSON.parse(terminalKey) as typeof terminals, [terminalKey])
@@ -145,7 +148,7 @@ export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, 
       side="right" align="start" sideOffset={8} className="before:pointer-events-auto before:absolute before:inset-y-0 before:w-2.5 before:content-[''] data-[side=right]:before:right-full data-[side=left]:before:left-full in-[body:has([data-slot=thread-menu][data-state=open])]:invisible z-50 w-80 max-w-[var(--radix-hover-card-content-available-width)] rounded-xl border border-border/30 bg-popover px-2.5 py-2 text-[13px]/[18px] text-popover-foreground shadow-lg">
       <div className="grid max-h-[min(24rem,var(--radix-hover-card-content-available-height))] min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] min-w-0 flex-1 overflow-hidden whitespace-nowrap">{session.title}</span>
+          <span className="[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] min-w-0 flex-1 overflow-hidden whitespace-nowrap">{session.titleRenamed ? session.title : chatTitleText(session.title)}</span>
           {device && <span title={device} aria-label={device} role="img"><DeviceIcon computerId={run?.hostId ?? source?.sourceHost} kind={device === "This computer" ? "laptop" : "computer"} /></span>}
           {(!activity || activity === "Completed") && <SessionTime timestamp={session.updatedAt ?? lastTurn?.startedAt} />}
         </div>

@@ -1,74 +1,100 @@
-import { useEffect, useReducer } from "react"
+import { useEffect, useEffectEvent, useReducer } from "react"
 import type { WorkspaceAccess } from "@/shared/hosts"
 
 export type GitQuery = { directory: string; access?: WorkspaceAccess; path: string; computerId?: string }
+type Read = { query: GitQuery; after?: number }
+type Entry = {
+  id: number
+  data?: string
+  nextRead: number
+  checkedAt: number
+  pending?: boolean
+  listeners: Set<() => void>
+}
 
-type Entry = { data?: string; nextRead: number; pending?: Promise<void> }
 const cache = new WeakMap<WorkspaceAccess, Map<string, Entry>>()
 const interval = 60_000
+const waiting: (() => Promise<void>)[] = []
+let active = 0
+let nextId = 0
 
-function entryFor({ access, directory, path }: GitQuery) {
+export function chatGitStatus({ access, directory, path }: GitQuery) {
   if (!access) return
   let entries = cache.get(access)
   if (!entries) cache.set(access, entries = new Map())
   const key = JSON.stringify([directory, path])
-  const entry = entries.get(key) ?? { nextRead: 0 }
-  entries.set(key, entry)
+  let entry = entries.get(key)
+  if (!entry) entries.set(key, entry = { id: nextId++, nextRead: 0, checkedAt: 0, listeners: new Set() })
   return entry
 }
 
-function read(entry: Entry, { access, directory, path }: GitQuery) {
-  entry.pending = access!.invoke<string>("project_branch_prs", { directory, path }).then(data => {
-    entry.data = data
-    const states = data.trim().split("\n").map(line => line.split("\t")[1])
-    const settled = states.every(state => state === "closed" || state === "merged")
-    entry.nextRead = settled ? Infinity : Date.now() + interval
-  }, () => { entry.nextRead = Date.now() + interval }).finally(() => { entry.pending = undefined })
+function drain() {
+  while (active < 2 && waiting.length) {
+    const run = waiting.shift()!
+    active++
+    void run().finally(() => {
+      active--
+      drain()
+    })
+  }
 }
 
-// Reads statuses for rows that are not on screen yet, so opening a group shows its icons immediately.
-export function preloadChatGitStatus(queries: GitQuery[]) {
-  const waiting = queries.slice()
-  let cancelled = false
-  async function work() {
-    for (let query = waiting.shift(); query && !cancelled; query = waiting.shift()) {
-      const entry = entryFor(query)
-      if (!entry || entry.pending || Date.now() < entry.nextRead) continue
-      read(entry, query)
-      await entry.pending
+function refresh({ query, after = 0 }: Read, entry: Entry) {
+  const { access, directory, path } = query
+  if (!access || entry.pending || (Date.now() < entry.nextRead && entry.checkedAt >= after)) return
+  const explicit = path.startsWith("https://github.com/")
+  entry.pending = true
+  waiting.push(async () => {
+    if (!entry.listeners.size || document.hidden) {
+      entry.pending = false
+      return
     }
+    const checkedAt = Date.now()
+    let data: string | undefined
+    try {
+      data = await access.invoke<string>("project_branch_prs", { directory, path, mergeStatus: !explicit })
+    } catch {
+      // Leave the status unknown until the owning computer can answer.
+    }
+    entry.data = data
+    entry.checkedAt = checkedAt
+    entry.nextRead = explicit && data?.split("\t")[1] === "merged" ? Infinity : checkedAt + interval
+    entry.pending = false
+    for (const notify of entry.listeners) notify()
+  })
+  drain()
+}
+
+export function useChatGitReads(reads: Read[]) {
+  const [, redraw] = useReducer(value => value + 1, 0)
+  const entries = new Map<Entry, Read>()
+  for (const read of reads) {
+    const entry = chatGitStatus(read.query)
+    if (entry && (!entries.has(entry) || (read.after ?? 0) > (entries.get(entry)?.after ?? 0))) entries.set(entry, read)
   }
-  const timer = window.setTimeout(() => { void work(); void work() }, 400)
-  return () => { cancelled = true; window.clearTimeout(timer) }
+  const key = [...entries].sort(([a], [b]) => a.id - b.id).map(([entry, read]) => `${entry.id}:${read.after ?? 0}`).join(",")
+  const observe = useEffectEvent(() => {
+    if (!entries.size) return
+    let redrawTimer: number | undefined
+    const notify = () => { redrawTimer ??= window.setTimeout(() => { redrawTimer = undefined; redraw() }, 50) }
+    const poll = () => {
+      if (!document.hidden) for (const [entry, read] of entries) refresh(read, entry)
+    }
+    for (const entry of entries.keys()) entry.listeners.add(notify)
+    poll()
+    const timer = window.setInterval(poll, interval)
+    document.addEventListener("visibilitychange", poll)
+    return () => {
+      window.clearTimeout(redrawTimer)
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", poll)
+      for (const entry of entries.keys()) entry.listeners.delete(notify)
+    }
+  })
+  useEffect(() => observe(), [key])
 }
 
 export function useChatGitStatus(query: GitQuery) {
-  const { access, directory, path } = query
-  const entry = entryFor(query)
-  const [, redraw] = useReducer(value => value + 1, 0)
-  useEffect(() => {
-    if (!access || !entry) return
-    let mounted = true
-    let timer: number
-    async function refresh() {
-      if (!mounted || !entry || !access || document.hidden) return
-      window.clearTimeout(timer)
-      if (!entry.pending && Date.now() >= entry.nextRead) {
-        read(entry, { access, directory, path })
-      }
-      await entry.pending
-      if (!mounted) return
-      redraw()
-      window.clearTimeout(timer)
-      if (Number.isFinite(entry.nextRead)) timer = window.setTimeout(refresh, Math.max(0, entry.nextRead - Date.now()))
-    }
-    void refresh()
-    document.addEventListener("visibilitychange", refresh)
-    return () => {
-      mounted = false
-      window.clearTimeout(timer)
-      document.removeEventListener("visibilitychange", refresh)
-    }
-  }, [access, directory, path, entry])
-  return entry
+  useChatGitReads([{ query }])
+  return chatGitStatus(query)
 }

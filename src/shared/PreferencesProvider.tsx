@@ -6,6 +6,15 @@ import type { ShortcutOverrides } from "./workspaceShortcuts"
 import type { VisualReplies } from "./runtime"
 import { applyAppearance, type ColorThemeId, type UiFont } from "./colorThemes"
 
+export type ChatLifecycle = {
+  state: "completed" | "reopened"
+  at: number
+  manual?: boolean
+  mergedHead?: string
+  branchHead?: string
+}
+export type ChatGitWork = { url?: string; branch: string; directory: string; computerId: string; createdAt: number }
+
 export type Preferences = {
   theme: "system" | "light" | "dark" | "auto"
   /** Hours of the day when Auto mode switches to light and to dark. */
@@ -26,6 +35,8 @@ export type Preferences = {
   expiresAt: Record<string, number>
   archivedChats: string[]
   pinnedChats: string[]
+  chatLifecycle: Record<string, ChatLifecycle>
+  chatGitWork: Record<string, ChatGitWork>
   chatContextVisible?: Record<string, boolean>
   sideChatComputers?: Record<string, string>
   contextVisible: boolean
@@ -73,6 +84,8 @@ const defaults: Preferences = {
   expandedProjects: [],
   temporaryHours: "1", expiresAt: {}, archivedChats: [],
   pinnedChats: [],
+  chatLifecycle: {},
+  chatGitWork: {},
   contextVisible: true,
   sendOn: "ctrlEnter",
   runningMessageAction: "queue",
