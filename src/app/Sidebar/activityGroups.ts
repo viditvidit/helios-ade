@@ -1,9 +1,9 @@
 import { pausedThisSession, unreadSummaryAt, summaryOf, type ReplyReadState, recentSessions, workbenchParent, type Project, type Session } from "@/features/Sessions"
-import type { ChatLifecycle, Preferences } from "@/shared/PreferencesProvider"
+import type { ChatLifecycle } from "@/shared/PreferencesProvider"
 import { cursorPlanRequest, type Approval, type QueuedRun } from "@/shared/runtime"
 import { delegationWait, parentPauseReason, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 
-export const activityStatuses = ["Temporary", "Pinned", "Needs Attention", "Review", "Working", "Reopened", "Completed"] as const
+export const activityStatuses = ["Temporary", "Pinned", "Needs Attention", "Review", "Working", "Completed"] as const
 export type ActivityStatus = typeof activityStatuses[number]
 export type ActivityRow = {
   project: Project
@@ -33,10 +33,13 @@ function priority(row: ActivityRow) {
   return 3
 }
 
+const idleCompletionMs = 48 * 60 * 60 * 1000
+
 export function activityGroups(projects: Project[], archived: Set<string>, running: ReadonlySet<string>,
   approvals: ReadonlyMap<string, { approval: Approval; sending: boolean }>, planDecisions: ReadonlySet<string>, delegations: readonly DelegationView[], queue: readonly QueuedRun[],
-  readState: ReplyReadState & Pick<Preferences, "chatGitWork">, lifecycle: ReadonlyMap<string, ChatLifecycle>, shelf: (chat: Session) => "Temporary" | "Pinned" | undefined) {
+  readState: ReplyReadState, lifecycle: ReadonlyMap<string, ChatLifecycle>, shelf: (chat: Session) => "Temporary" | "Pinned" | undefined, now: number) {
   const rows: ActivityRow[] = []
+  let nextDeadline: number | undefined
   const heldTasks = delegations.filter(task => delegationWait(task) === "held" || task.continuation === "stopped")
   const childIds = new Set(delegations.map(task => task.child.id))
   const heldQueue = new Set(queue.filter(item => item.state === "held").map(item => item.threadId))
@@ -44,14 +47,17 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
   for (const project of projects) {
     const byRoot = new Map<string, ActivityRow>()
     const chats = recentSessions(project.sessions).map(source => ({ source, chat: activityRoot(project, source, delegations) }))
-    const rootsWithWork = new Set(chats.flatMap(({ source, chat }) => {
+    const activityByRoot = new Map<string, number>()
+    const busyRoots = new Set<string>()
+    const visibleChats = chats.filter(({ source, chat }) => !archived.has(source.id) && !archived.has(chat.id) && !chat.parentThreadId)
+    for (const { source, chat } of visibleChats) {
       const summary = summaryOf(source)
-      return summary.hasFileChanges || summary.lastTurn?.changedFiles || summary.pullRequests.length || source.files.length ||
-        readState.chatGitWork[source.id] ? [chat.id] : []
-    }))
-    for (const { source, chat } of chats) {
-      if (archived.has(source.id)) continue
-      if (chat.parentThreadId || archived.has(chat.id)) continue
+      const turn = summary.lastTurn
+      const activity = Math.max(source.updatedAt ?? 0, summary.lastAcceptedPromptAt ?? 0, turn?.startedAt ?? 0, turn?.finishedAt ?? 0)
+      activityByRoot.set(chat.id, Math.max(activityByRoot.get(chat.id) ?? 0, activity))
+      if (running.has(source.id) || turn?.pendingAdmission || source.queued || queued.has(source.id)) busyRoots.add(chat.id)
+    }
+    for (const { source, chat } of visibleChats) {
       const state = lifecycle.get(chat.id)
       const manual = state?.state === "completed" && state.manual
       const summary = summaryOf(source)
@@ -59,8 +65,7 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
       const request = approvals.get(source.id)
       const pending = !request?.sending ? request?.approval : undefined
       const planDecision = planDecisions.has(source.id)
-      const active = !manual && running.has(source.id) && turn?.runState !== "uncertain" &&
-        !(state?.state === "completed" && turn?.pendingAdmission)
+      const active = !manual && running.has(source.id) && turn?.runState !== "uncertain"
       const unread = Boolean(unreadSummaryAt(source.id, turn, readState))
       const own = chat === source
 
@@ -74,16 +79,18 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
       const uncertain = turn?.runState === "uncertain" || blockedTask?.state === "uncertain"
       const failed = turn?.error || turn?.runState === "failed"
       const heldFollowUp = source.queued?.held || heldQueue.has(source.id)
-      const conversationDone = own && !rootsWithWork.has(chat.id) && !running.has(source.id) && !turn?.pendingAdmission &&
-        !turn?.error && !stopped && !blockedTask && !source.queued && !queued.has(source.id) &&
-        (turn?.runState === "completed" || (!turn?.runState && turn?.hasReply))
-      const status: ActivityStatus = manual ? "Completed" : pending || planDecision || uncertain ? "Needs Attention"
-        : active ? "Working" : paused ? "Needs Attention" : stopped ? "Completed"
-        : failed || blockedTask || heldFollowUp ? "Needs Attention" : unread ? "Review"
-        : state?.state === "completed" ? "Completed" : state?.state === "reopened" ? "Reopened" : conversationDone ? "Completed" : "Working"
+      const group = shelf(chat)
+      const activityAt = activityByRoot.get(chat.id) ?? 0
+      const deadline = !group && !busyRoots.has(chat.id) && activityAt ? activityAt + idleCompletionMs : undefined
+      const status: ActivityStatus = manual ? "Completed"
+        : pending || planDecision || uncertain || paused || failed || blockedTask || heldFollowUp ? "Needs Attention"
+        : active ? "Working" : deadline !== undefined && deadline <= now ? "Completed" : unread ? "Review" : "Working"
       const showChild = status === "Needs Attention" || (status === "Working" && active) || (status === "Review" && !childIds.has(source.id))
       if (!own && !showChild) continue
       if (own && !turn && !source.importInfo && !active && !state && status !== "Needs Attention") continue
+      if (deadline !== undefined && deadline > now && (status === "Working" || status === "Review")) {
+        nextDeadline = Math.min(nextDeadline ?? deadline, deadline)
+      }
       const count = turn?.changedFiles ?? 0
       const action = pending ? pending.questions ? "Answer question" : pending.method === cursorPlanRequest ? "Review plan" : "Review permission"
         : planDecision ? "Review plan"
@@ -96,15 +103,15 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
         : count ? `Review ${count} changed ${count === 1 ? "file" : "files"}` : summary.preview
       const updatedAt = Math.max(source.updatedAt ?? turn?.finishedAt ?? turn?.startedAt ?? 0, manual ? state.at : 0)
       const row = { chat, source, project, status, active, stopped: stopped && !paused, action, updatedAt,
-        canComplete: status === "Working" || status === "Needs Attention" || status === "Reopened" }
+        canComplete: status === "Working" || status === "Needs Attention" }
       const previous = byRoot.get(chat.id)
       if (previous && (priority(previous) < priority(row) || (priority(previous) === priority(row) && previous.updatedAt >= updatedAt))) continue
       byRoot.set(chat.id, row)
     }
     for (const row of byRoot.values()) {
-      const group = row.status === "Needs Attention" || lifecycle.get(row.chat.id)?.state === "reopened" ? undefined : shelf(row.chat)
+      const group = row.status === "Needs Attention" || (row.status === "Completed" && lifecycle.has(row.chat.id)) ? undefined : shelf(row.chat)
       rows.push(group ? { ...row, status: group } : row)
     }
   }
-  return rows.sort((a, b) => b.updatedAt - a.updatedAt)
+  return { rows: rows.sort((a, b) => b.updatedAt - a.updatedAt), nextDeadline }
 }
