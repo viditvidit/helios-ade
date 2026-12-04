@@ -81,10 +81,13 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
       const heldFollowUp = source.queued?.held || heldQueue.has(source.id)
       const group = shelf(chat)
       const activityAt = activityByRoot.get(chat.id) ?? 0
-      const deadline = !group && !busyRoots.has(chat.id) && activityAt ? activityAt + idleCompletionMs : undefined
+      const busy = busyRoots.has(chat.id)
+      const settledStop = stopped && !busy && turn?.runState !== "failed"
+      const deadline = !group && !busy && activityAt ? activityAt + idleCompletionMs : undefined
       const status: ActivityStatus = manual ? "Completed"
-        : pending || planDecision || uncertain || paused || failed || blockedTask || heldFollowUp ? "Needs Attention"
-        : active ? "Working" : deadline !== undefined && deadline <= now ? "Completed" : unread ? "Review" : "Working"
+        : pending || planDecision || uncertain || paused || blockedTask || heldFollowUp || (failed && !settledStop) ? "Needs Attention"
+        : active ? "Working" : settledStop || (deadline !== undefined && deadline <= now) ? "Completed"
+        : unread ? "Review" : "Working"
       const showChild = status === "Needs Attention" || (status === "Working" && active) || (status === "Review" && !childIds.has(source.id))
       if (!own && !showChild) continue
       if (own && !turn && !source.importInfo && !active && !state && status !== "Needs Attention") continue
