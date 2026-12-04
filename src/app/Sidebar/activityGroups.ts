@@ -63,8 +63,6 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
         !(state?.state === "completed" && turn?.pendingAdmission)
       const unread = Boolean(unreadSummaryAt(source.id, turn, readState))
       const own = chat === source
-      if (!own && (manual || (!pending && !planDecision && !active && (!unread || childIds.has(source.id))))) continue
-      if (own && !turn && !source.importInfo && !pending && !active && !state) continue
 
       const held = heldTasks.filter(task => task.parentThreadId === source.id)
       const roots = held.length && turn ? responseTurnRoots(summary.ancestry, delegations) : undefined
@@ -73,20 +71,28 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
       const blockedTask = held.find(task => task.state === "uncertain" || (task.continuation === "held" && task.continuationError !== parentPauseReason))
       const stopped = Boolean(turn?.stopped || turn?.runState === "interrupted" || pausedTask)
       const paused = stopped && pausedTask?.continuation !== "stopped" && (pausedThisSession(turn?.id) || pausedThisSession(pausedTask?.id))
+      const uncertain = turn?.runState === "uncertain" || blockedTask?.state === "uncertain"
+      const failed = turn?.error || turn?.runState === "failed"
+      const heldFollowUp = source.queued?.held || heldQueue.has(source.id)
       const conversationDone = own && !rootsWithWork.has(chat.id) && !running.has(source.id) && !turn?.pendingAdmission &&
         !turn?.error && !stopped && !blockedTask && !source.queued && !queued.has(source.id) &&
         (turn?.runState === "completed" || (!turn?.runState && turn?.hasReply))
-      const status: ActivityStatus = manual ? "Completed" : pending || planDecision ? "Needs Attention" : active ? "Working" : unread ? "Review"
+      const status: ActivityStatus = manual ? "Completed" : pending || planDecision || uncertain ? "Needs Attention"
+        : active ? "Working" : paused ? "Needs Attention" : stopped ? "Completed"
+        : failed || blockedTask || heldFollowUp ? "Needs Attention" : unread ? "Review"
         : state?.state === "completed" ? "Completed" : state?.state === "reopened" ? "Reopened" : conversationDone ? "Completed" : "Working"
+      const showChild = status === "Needs Attention" || (status === "Working" && active) || (status === "Review" && !childIds.has(source.id))
+      if (!own && !showChild) continue
+      if (own && !turn && !source.importInfo && !active && !state && status !== "Needs Attention") continue
       const count = turn?.changedFiles ?? 0
       const action = pending ? pending.questions ? "Answer question" : pending.method === cursorPlanRequest ? "Review plan" : "Review permission"
         : planDecision ? "Review plan"
-        : turn?.runState === "uncertain" || blockedTask?.state === "uncertain" ? "Check run status"
+        : uncertain ? "Check run status"
         : active ? "View progress"
         : stopped ? paused ? "Review paused turn" : "Stopped"
-        : turn?.error || turn?.runState === "failed" ? "Review error"
+        : failed ? "Review error"
         : blockedTask ? "Review held delegation"
-        : source.queued?.held || heldQueue.has(source.id) ? "Review held follow-up"
+        : heldFollowUp ? "Review held follow-up"
         : count ? `Review ${count} changed ${count === 1 ? "file" : "files"}` : summary.preview
       const updatedAt = Math.max(source.updatedAt ?? turn?.finishedAt ?? turn?.startedAt ?? 0, manual ? state.at : 0)
       const row = { chat, source, project, status, active, stopped: stopped && !paused, action, updatedAt,
