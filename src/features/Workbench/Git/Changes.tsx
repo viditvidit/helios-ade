@@ -69,7 +69,7 @@ function ExpandedDiff({ wrap, group, order, id, directory, entry, refreshKey }: 
 }) {
   // The whole diff shows in place, like the Last turn review; the list itself scrolls.
   return <div id={id} className="border-t border-border/30 bg-background" role="region" aria-label={"Diff for " + entry.path}>
-    <ReviewDiff group={group} order={order} wrap={wrap} key={refreshKey} directory={directory} path={entry.path} revision={entry.revision} />
+    <ReviewDiff group={group} order={order} wrap={wrap} refreshKey={refreshKey} directory={directory} path={entry.path} revision={entry.revision} />
   </div>
 }
 
@@ -158,8 +158,18 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stag
   workingTree: WorkingTree; viewKey: string; reported: Change[]; query: string
   openFile: (path: string, revision: FileRevision) => void
 }) {
-  const { data, error, actionError, revision, staging } = workingTree
+  const { data, error, actionError, diffRevision, staging } = workingTree
   const directory = workingTree.root.directory
+  useEffect(() => {
+    const poll = () => { if (!document.hidden) workingTree.poll() }
+    poll()
+    const timer = window.setInterval(poll, workingTree.access.remote(directory) ? 3_000 : 1_500)
+    document.addEventListener("visibilitychange", poll)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", poll)
+    }
+  }, [workingTree, directory])
   const [expanded, setExpanded] = useWorkbenchViewState<ReadonlySet<string>>(viewKey + ":expanded", new Set())
   const [collapsed, setCollapsed] = useWorkbenchViewState<ReadonlySet<ChangeStage>>(viewKey + ":collapsed", new Set())
   const groupId = useId()
@@ -179,7 +189,7 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stag
   const paths = useMemo(() => [...new Set(savedEntries.filter((entry) => !entry.deleted).map((entry) => entry.path))], [savedEntries])
   const { term, scope } = parseProjectSearch(query)
   const nameTerm = term.toLowerCase()
-  const search = useProjectSearch(directory, scope === "contents" ? term : "", scope, revision, paths)
+  const search = useProjectSearch(directory, scope === "contents" ? term : "", scope, diffRevision, paths)
   const contentMatches = new Set(search.data?.entries.map(({ path }) => path))
   const visible = !term ? entries : entries.filter((entry) => scope === "names"
     ? entry.path.toLowerCase().includes(nameTerm) || entry.revision.previousPath?.toLowerCase().includes(nameTerm)
@@ -210,7 +220,7 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stag
           <ul id={group} hidden={!groupOpen}>
             {files.map((entry, order) => {
               const key = entryKey(entry)
-              return <ChangeRow group={checkoutIndex * 2 + Number(stage === "unstaged")} order={order} wrap={wrap} key={key} directory={directory} entry={entry} refreshKey={revision} expanded={finding || expanded.has(key)}
+              return <ChangeRow group={checkoutIndex * 2 + Number(stage === "unstaged")} order={order} wrap={wrap} key={key} directory={directory} entry={entry} refreshKey={diffRevision} expanded={finding || expanded.has(key)}
                 toggle={() => setExpanded((current) => {
                   const next = new Set(current)
                   if (next.has(key)) next.delete(key)

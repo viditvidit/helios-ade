@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "r
 import type { Change } from "@/shared/runner"
 
 export type Counts = { additions?: number | null; deletions?: number | null }
-export type GitChange = { path: string; previous_path?: string | null; index: string; worktree: string; deleted: boolean; staged_counts: Counts | null; unstaged_counts: Counts | null }
+export type GitChange = { path: string; previous_path?: string | null; index: string; worktree: string; deleted: boolean; staged_counts: Counts | null; unstaged_counts: Counts | null; worktree_stamp?: string }
 export type GitChanges = { repository: boolean; branch: string | null; detached: boolean; has_staged: boolean; entries: GitChange[]; total_files: number; truncated: boolean; totals: Counts | null }
 export type GitBranches = { local: string[]; remote: string[]; protected_branches: string[]; has_remote: boolean }
 export type IndexAction = { kind: "stage" | "unstage"; path: string; previousPath?: string }
@@ -40,6 +40,8 @@ export class WorkingTree {
   private moves: IndexMove[] = []
   private tail = Promise.resolve()
   private listeners = new Set<() => void>()
+  private reading = false
+  private refreshQueued = false
   version = 0
   data?: GitChanges
   error?: string
@@ -47,6 +49,7 @@ export class WorkingTree {
   /** What the last successful action returned, such as the link of a pull request it created. */
   actionResult?: string
   revision = 0
+  diffRevision = 0
   filesRevision = 0
   exclusiveBusy = false
   updatingFiles = false
@@ -66,22 +69,40 @@ export class WorkingTree {
     this.listeners.forEach(listener => listener())
   }
   refresh = () => {
-    const directory = this.root.directory
-    if (!directory) return
-    const revision = ++this.revision
+    if (!this.root.directory) return
+    this.revision++
     this.changed()
-    void this.access.invoke<GitChanges>("project_changes", { directory }).then(data => {
+    if (this.reading) this.refreshQueued = true
+    else this.readChanges(false)
+  }
+  poll = () => {
+    if (this.root.directory && !this.reading && !this.busy) this.readChanges(true)
+  }
+  private readChanges(live: boolean) {
+    const revision = this.revision
+    this.reading = true
+    void this.access.invoke<GitChanges>("project_changes", { directory: this.root.directory, includeStamp: true }).then(data => {
       if (revision !== this.revision) return
+      if (live && !this.error && JSON.stringify(this.data) === JSON.stringify(data)) return
+      if (live && (data.branch !== this.data?.branch || data.repository !== this.data?.repository || data.detached !== this.data?.detached)) this.revision++
       this.data = data
       this.error = undefined
       this.moves = this.moves.filter(move => move.refreshAt === undefined || move.refreshAt > revision)
+      this.diffRevision++
       this.changed()
     }, error => {
       if (revision !== this.revision) return
-      this.error = String(error)
+      const message = String(error)
+      if (live && this.error === message) return
+      this.error = message
       this.data = undefined
       this.moves = this.moves.filter(move => move.refreshAt === undefined)
       this.changed()
+    }).finally(() => {
+      this.reading = false
+      if (!this.refreshQueued) return
+      this.refreshQueued = false
+      this.readChanges(false)
     })
   }
   private async write(action: GitAction | IndexAction) {

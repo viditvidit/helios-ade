@@ -32,16 +32,19 @@ function Answer({ question, answer }: QuestionReply) {
   </div>
 }
 
-export function SourcePrompt({ text, previousParts, skillNames }: { text: string; previousParts?: TranscriptPart[]; skillNames?: readonly string[] }) {
+export function SourcePrompt({ text, previousParts, skillNames, preview }: { text: string; previousParts?: TranscriptPart[]; skillNames?: readonly string[]; preview?: boolean }) {
   const openPlan = useContext(OpenPlan)
   const openedPlans = useContext(OpenedPlans)
   const replies = questionReplies(text)
   if (replies) return <div className="flex flex-col gap-3 divide-y divide-border [&>div+div]:pt-3">
-    {replies.map((reply, index) => <Answer key={index} {...reply} />)}
+    {replies.map((reply, index) => preview
+      ? <div key={index} className="whitespace-pre-wrap"><p className="text-muted-foreground">{reply.question}</p><p>{reply.answer}</p></div>
+      : <Answer key={index} {...reply} />)}
   </div>
 
   const plan = text.match(/^\s*PLEASE IMPLEMENT THIS PLAN:[ \t]*\r?\n([\s\S]*)$/)?.[1].trim()
   if (plan) {
+    if (preview) return <span>Yes, implement this plan</span>
     const alreadyShown = previousParts?.some(part => part.type === "text" && !part.phase && proposedPlans(part.text).includes(plan))
     return <div className="flex flex-wrap items-center gap-2">
       <span>Yes, implement this plan</span>
@@ -50,5 +53,5 @@ export function SourcePrompt({ text, previousParts, skillNames }: { text: string
         : <details><summary className="cursor-pointer focus-visible:bg-accent">View plan</summary><MessageText text={plan} /></details>)}
     </div>
   }
-  return <MessageText text={text} inBubble skillNames={skillNames} />
+  return <MessageText text={text} inBubble skillNames={skillNames} preview={preview} />
 }

@@ -5,8 +5,7 @@ import { useEffect, useRef } from "react"
 import { projectKey, unreadSummaryAt, summaryOf, type Project } from "@/features/Sessions"
 import type { ApprovalActivity } from "@/features/Hub"
 import type { Preferences } from "@/shared/PreferencesProvider"
-import { acpPermissionSummary, approvalFields, isAcpPermission } from "@/shared/approvalDetails"
-import { cursorPlanRequest, participantLabel } from "@/shared/runtime"
+import { participantLabel } from "@/shared/runtime"
 
 const notificationAsked = "helios:notification-permission-asked"
 const preview = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 300)
@@ -45,14 +44,12 @@ export function useDesktopActivity(projects: Project[], pending: ReturnType<type
         const turn = summaryOf(chat).ancestry.find(turn => turn.id === request.runId)
         const agent = participantLabel(request.participantName ?? turn?.participantName, request.providerKind ?? turn?.providerKind)
         const questions = request.questions
-        const fields = approvalFields(request.details)
-        const summary = isAcpPermission(request) ? acpPermissionSummary(request, fields) : undefined
-        const details = summary?.command ?? summary?.action ?? (typeof fields.command === "string" ? fields.command : undefined) ??
-          (typeof fields.reason === "string" ? fields.reason : undefined)
-        const plan = request.method === cursorPlanRequest ? request.details.match(/^#\s+(.+)$/m)?.[1] ?? request.details : undefined
-        const body = questions?.length ? `${questions[0].question}${questions.length > 1 ? ` (+${questions.length - 1} more)` : ""}` :
-          plan ?? details ?? "Open Helios to review the request."
-        notices.push({ title: `Helios · ${agent} ${questions?.length ? "asked a question" : "needs approval"}`, body: preview(body) })
+        if (questions?.length) {
+          const body = `${questions[0].question}${questions.length > 1 ? ` (+${questions.length - 1} more)` : ""}`
+          notices.push({ title: `Helios · ${agent} asked a question`, body: preview(body) })
+        } else {
+          notices.push({ title: `Helios · ${agent}`, body: "Needs approval" })
+        }
       }
     }
     for (const project of projects) {
