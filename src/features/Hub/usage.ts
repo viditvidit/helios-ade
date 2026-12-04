@@ -64,9 +64,9 @@ export class HubUsage implements UsageSource {
     this.flush()
   }
 
-  refreshAccount = (id: string) => { this.afterResponses(new Set([id])) }
+  refreshAccount = (id: string) => { this.refreshAccounts(new Set([id])) }
 
-  afterResponses(accounts: ReadonlySet<string>) {
+  refreshAccounts(accounts: ReadonlySet<string>) {
     for (const id of accounts) if (!this.profilesReady || this.profiles.has(id)) this.queued.add(id)
     this.flush()
   }
