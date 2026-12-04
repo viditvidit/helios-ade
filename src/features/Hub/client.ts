@@ -344,7 +344,7 @@ export class HubClient implements WorkspaceRunner {
   private notifyNext = false
   private applyRuntime(update: Pick<RuntimeView, "runs"> & Partial<RuntimeView>, snapshot = false) {
     const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
-    const completedAccounts = new Set<string>()
+    const usageAccounts = new Set<string>()
     for (const run of update.runs) {
       const previous = runs.get(run.id)
       // Only the poll can insert unseen runs in admission order with their delegation receipts.
@@ -353,12 +353,14 @@ export class HubClient implements WorkspaceRunner {
       if (previous && previous.sequence >= run.sequence) continue
       runs.set(run.id, run)
       this.runsChanged = true
-      if (run.state === "completed" && previous?.state !== "completed" && run.providerKind !== "cursor") {
-        completedAccounts.add(run.accountId)
-      }
+      const dispatched = !!run.modelId && !previous?.modelId
+      const settled = !!run.modelId && !activeRun(run.state) && (!previous || activeRun(previous.state))
+      const steered = run.turn?.steers?.some(steer => steer.state === "accepted" &&
+        !previous?.turn?.steers?.some(prior => prior.id === steer.id && prior.state === "accepted"))
+      if (dispatched || settled || steered) usageAccounts.add(run.accountId)
     }
     this.runtime = { ...this.runtime, ...update, runs: [...runs.values()] }
-    if (completedAccounts.size) this.usage.afterResponses(completedAccounts)
+    if (usageAccounts.size) this.usage.refreshAccounts(usageAccounts)
   }
   private notifyRuntimeListeners() {
     this.notifyNext = false
