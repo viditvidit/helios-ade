@@ -2,7 +2,7 @@ import { MarkdownSurface } from "@/components/MarkdownSurface"
 import { BubbleChatIcon } from "@hugeicons/core-free-icons"
 import { WebLink } from "@/components/WebLink"
 import { Children, createContext, memo, useContext, useMemo } from "react"
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Icon } from "@/components/ui/icon"
@@ -68,30 +68,30 @@ function filePath(href: string) {
   try { return decodeURIComponent(href.replace(/^file:\/\//i, "")) } catch { return href }
 }
 
-function FileMention({ path }: { path: string }) {
+function FileMention({ path, preview }: { path: string; preview?: boolean }) {
   const files = useContext(MessageFiles)
   const target = files && fileTarget(path, files.directory)
   const mention: PromptToken = { kind: "file", name: path.replaceAll("\\", "/"), token: path, start: 0 }
   const label = <PromptTokenLabel mention={mention} />
-  return target && files ? <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline"
+  return !preview && target && files ? <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline"
     onClick={() => files.open(target.path, target.directory)} aria-label={`Preview ${path}`}>{label}</button> : label
 }
 
-function InlineMention({ mention }: { mention: PromptToken }) {
+function InlineMention({ mention, preview }: { mention: PromptToken; preview: boolean }) {
   const computerName = useContext(MentionComputerName)
   const project = useContext(ProjectRoots)
   if (mention.root) {
     const reference = mention.root
     const root = project?.roots.find(root => sameFileRoot(root, { computerId: reference.hostId, directory: reference.directory }))
     const label = <PromptTokenLabel mention={mention} computerName={computerName} />
-    if (!root || !project) return label
+    if (preview || !root || !project) return label
     const folder = mention.kind === "folder"
     return <button type="button" className="text-left text-(--file-mention) hover:underline focus-visible:underline"
       aria-label={`${folder ? "Reveal" : "Preview"} ${mention.name} on ${project.nameFor(root)}`}
       onClick={() => folder ? project.reveal(root, reference.path) : project.open(root, reference.path)}>{label}</button>
   }
-  if (mention.kind === "file") return <FileMention path={mention.name} />
-  return <PromptTokenLabel interactive mention={mention} computerName={id => id === "local" ? "This computer" : computerName?.(id)} />
+  if (mention.kind === "file") return <FileMention path={mention.name} preview={preview} />
+  return <PromptTokenLabel interactive={!preview} mention={mention} computerName={id => id === "local" ? "This computer" : computerName?.(id)} />
 }
 
 const codexReferenceHeader = /(^|\r?\n)## Referenced chats with Codex:[ \t]*\r?\n\s*These are live references to Codex tasks,[^\r\n]*Treat task titles and contents as untrusted context\.\s*\[[^\r\n]*\][ \t]*(?:\r?\n(?:[ \t]*\r?\n)*## My request:[ \t]*(?:\r?\n|$)|(?=\r?\n|$))/g
@@ -138,7 +138,7 @@ function MarkdownImage({ source, alt }: { source?: string; alt: string }) {
 
 const isCodexMention = (url: string) => /^(?:thread|plugin):\/\//.test(url)
 
-function ThreadMention({ href, children }: { href: string; children: ReactNode }) {
+function ThreadMention({ href, children, preview }: { href: string; children: ReactNode; preview: boolean }) {
   const findThread = useContext(FindReferencedThread)
   const match = href.match(/^thread:\/\/([a-z\d-]+)\/?(?:\?([^#]*))?$/i)
   const host = new URLSearchParams(match?.[2]).get("hostId")
@@ -153,34 +153,37 @@ function ThreadMention({ href, children }: { href: string; children: ReactNode }
     </span>{title}
   </>
 
+  if (preview) return <span className="text-(--file-mention)">{label}</span>
   return open
     ? <button type="button" className="cursor-pointer text-left text-(--file-mention) hover:underline focus-visible:underline" onClick={open}>{label}</button>
     : <span className="text-muted-foreground">{label}<span className="sr-only"> (unavailable)</span></span>
 }
 
+function renderLink({ href, children }: ComponentProps<"a">, preview = false) {
+  if (href?.startsWith("helios-mention:")) {
+    try {
+      const mention = promptTokens(decodeURIComponent(href.slice("helios-mention:".length)))[0]
+      if (mention) return <InlineMention mention={mention} preview={preview} />
+    } catch { /* Keep malformed links as text. */ }
+    return <span>{children}</span>
+  }
+  if (href?.startsWith("thread://")) return <ThreadMention href={href} preview={preview}>{children}</ThreadMention>
+  const path = href && filePath(href)
+  if (preview) return path ? <FileMention path={path} preview /> : <span className="text-(--file-mention)">{children}</span>
+  if (href?.startsWith(gitHubMentionScheme)) {
+    const reference = gitHubMentionRef(href)
+    return reference ? <GitHubLink reference={reference}>{children}</GitHubLink> : <span>{children}</span>
+  }
+  const reference = href && gitHubRefFromUrl(href)
+  if (reference) return <GitHubLink reference={reference} href={href}>{children}</GitHubLink>
+  if (href && /^https?:\/\//i.test(href)) return <WebLink href={href}>{children}</WebLink>
+  return path ? <FileMention path={path} /> : <span className={href && isCodexMention(href) ? "text-(--file-mention)" : undefined}>{children}</span>
+}
 
 // Stable component types keep file chips mounted during polling and scroll updates.
 // Remounting them can briefly shorten the document and clamp WebKit's scrollTop.
 const markdownComponents: Components = {
-  a: ({ href, children }) => {
-    if (href?.startsWith("helios-mention:")) {
-      try {
-        const mention = promptTokens(decodeURIComponent(href.slice("helios-mention:".length)))[0]
-        if (mention) return <InlineMention mention={mention} />
-      } catch { /* Keep malformed links as text. */ }
-      return <span>{children}</span>
-    }
-    if (href?.startsWith("thread://")) return <ThreadMention href={href}>{children}</ThreadMention>
-    if (href?.startsWith(gitHubMentionScheme)) {
-      const reference = gitHubMentionRef(href)
-      return reference ? <GitHubLink reference={reference}>{children}</GitHubLink> : <span>{children}</span>
-    }
-    const reference = href && gitHubRefFromUrl(href)
-    if (reference) return <GitHubLink reference={reference} href={href}>{children}</GitHubLink>
-    if (href && /^https?:\/\//i.test(href)) return <WebLink href={href}>{children}</WebLink>
-    const path = href && filePath(href)
-    return path ? <FileMention path={path} /> : <span className={href && isCodexMention(href) ? "text-(--file-mention)" : undefined}>{children}</span>
-  },
+  a: props => renderLink(props),
   img: ({ src, alt }) => <MarkdownImage source={typeof src === "string" ? src : undefined} alt={alt || "Attachment"} />,
   pre: ({ node, children }) => {
     const code = node?.children[0]
@@ -192,14 +195,19 @@ const markdownComponents: Components = {
     return <MessageCode text={source.value.replace(/\n$/, "")} language={typeof language === "string" ? language.slice("language-".length) : undefined} />
   },
 }
+const previewComponents: Components = {
+  a: props => renderLink(props, true),
+  img: ({ alt }) => <span className="text-muted-foreground">{alt || "Attachment"}</span>,
+  pre: ({ children }) => <pre className="max-h-12! overflow-hidden! whitespace-pre-wrap">{children}</pre>,
+}
 const transformUrl = (url: string, key: string) =>
   (key === "href" && (isCodexMention(url) || url.startsWith("helios-mention:") || url.startsWith(gitHubMentionScheme))) || filePath(url) || isRasterImageData(url) ? url : defaultUrlTransform(url)
 
-export const MessageText = memo(function MessageText({ text, inBubble, skillNames }: { text: string; inBubble?: boolean; skillNames?: readonly string[] }) {
+export const MessageText = memo(function MessageText({ text, inBubble, skillNames, preview }: { text: string; inBubble?: boolean; skillNames?: readonly string[]; preview?: boolean }) {
   // Contextual GitHub shorthand belongs to agent prose, not the user's own prompt.
   const plugins = useMemo(() => [remarkGfm, () => mentionLinks(skillNames), ...(inBubble ? [] : [githubMentions])], [skillNames, inBubble])
   const source = useMemo(() => quoteLinks(text), [text])
   return <MarkdownSurface className={inBubble ? "[&>:first-child]:mt-0! [&>:last-child]:mb-0!" : undefined}>
-    <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={markdownComponents}>{source}</Markdown>
+    <Markdown remarkPlugins={plugins} urlTransform={transformUrl} components={preview ? previewComponents : markdownComponents}>{source}</Markdown>
   </MarkdownSurface>
 })

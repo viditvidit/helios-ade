@@ -39,6 +39,10 @@ import type { RunSteer } from "@/shared/runtime"
 const messageActions = "flex items-center gap-0.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:has-[[data-copy-state]]:opacity-100"
 const promptBubbleWidth = "data-[align=end]:max-w-[90%]"
 
+export function visibleTimelineTurns(turns: readonly Turn[], partial: boolean) {
+  return visibleConversationTurns(turns.filter(turn => !turn.replacesTurnId || !turn.pendingAdmission), partial)
+}
+
 function startupStatus({ contextStatus, parts, providerKind, runState }: Turn) {
   if (parts.length) return undefined
   if (contextStatus === "preparing") return "Preparing shared context…"
@@ -105,7 +109,7 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
 }
 
 const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceChat = false, readAttachment, resend, delivery }: {
-  turn: Pick<Turn, "prompt" | "images" | "attachments" | "startedAt" | "skillNames" | "providerKind"> & { parts?: TranscriptPart[] }
+  turn: Pick<Turn, "id" | "prompt" | "images" | "attachments" | "startedAt" | "skillNames" | "providerKind"> & { parts?: TranscriptPart[] }
   previousParts?: TranscriptPart[]
   sourceChat?: boolean
   readAttachment?: WorkspaceRunner["readAttachment"]
@@ -145,7 +149,7 @@ const PromptMessage = memo(function PromptMessage({ turn, previousParts, sourceC
   }
 
   const editing = (resend || saving) && revision !== undefined
-  return <Message align="end" className="group/prompt">
+  return <Message align="end" className="group/prompt" data-chat-prompt-id={turn.id} tabIndex={-1}>
     <MessageContent className="gap-1">
       {turn.attachments && <ChatAttachments files={turn.attachments} read={readAttachment} onImageOpen={index => {
         const file = turn.attachments?.[index]
@@ -267,7 +271,7 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
 export function ConversationTimeline({ turns, delegatedTurnId, models, running, approvalActivity, sourceChat, planDecision, editFrom, readAttachment, reviewChanges, delegations = [], renderDelegation, agent = "codex", monochrome = false, partial = false }: { turns: Turn[]; partial?: boolean; delegatedTurnId?: string; models?: WorkspaceRunner["models"]; running: boolean; approvalActivity?: ApprovalActivity; sourceChat: boolean; planDecision?: PlanAction; editFrom?: (turnId: string, prompt: string) => Promise<void>; readAttachment?: WorkspaceRunner["readAttachment"]; reviewChanges?: (review: TurnReview) => void; delegations?: DelegationView[]; renderDelegation?: (task: DelegationView) => ReactNode; agent?: ComponentProps<typeof AgentIcon>["agent"] | null; monochrome?: boolean }) {
   const stableEdit = useStableFn(editFrom)
   const stableReview = useStableFn(reviewChanges)
-  turns = visibleConversationTurns(turns.filter(turn => !turn.replacesTurnId || !turn.pendingAdmission), partial)
+  turns = visibleTimelineTurns(turns, partial)
   const roots = responseTurnRoots(turns, delegations)
   const groups = conversationTurns(turns, roots)
   const lastGroup = new Map(groups.map(group => [roots.get(group[0].id), group]))
