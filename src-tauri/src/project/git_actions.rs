@@ -69,30 +69,91 @@ pub struct Branches {
 }
 
 #[tauri::command]
-pub async fn project_branch_prs(directory: String, path: Option<String>) -> Result<String, String> {
+pub async fn project_branch_prs(directory: String, path: Option<String>, merge_status: Option<bool>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
         let mut command = gh_command(&root);
-        let fields = "headRefName,state,isDraft,isCrossRepository,url";
-        let row = r#"[.headRefName, (if .state == "OPEN" and .isDraft then "draft" else (.state | ascii_downcase) end), .url] | @tsv"#;
+        let fields = "headRefName,state,isDraft,isCrossRepository,url,headRefOid,mergedAt";
+        let row = r#"[.headRefName, (if .state == "OPEN" and .isDraft then "draft" else (.state | ascii_downcase) end), .url, .headRefOid, .mergedAt] | @tsv"#;
+        let mut branch_status = String::new();
         if let Some(url) = path.as_deref().filter(|p| p.starts_with("https://github.com/")) {
             command.args(["pr", "view", url, "--json", fields, "--jq", row]);
         } else {
-            let origin = git_text(&root, &["remote", "get-url", "origin"])?;
+            if let Some(branch) = path.as_deref().filter(|name| !name.is_empty() && merge_status == Some(true)) {
+                branch_status = branch_merge_status(&root, branch);
+            }
+            let origin = match git_text(&root, &["remote", "get-url", "origin"]) {
+                Ok(origin) => origin,
+                Err(_) if !branch_status.is_empty() => return Ok(branch_status),
+                Err(error) => return Err(error),
+            };
             let Some(repo) = ["https://github.com/", "git@github.com:", "ssh://git@github.com/"]
                 .iter().find_map(|prefix| origin.trim().strip_prefix(prefix)) else {
-                return Ok(String::new());
+                return Ok(branch_status);
             };
             let repo = repo.trim_end_matches('/').trim_end_matches(".git");
             command.args(["pr", "list", "--repo", &format!("github.com/{repo}"), "--state", "all", "--limit", "500"]);
             if let Some(branch) = path.filter(|name| !name.is_empty()) { command.arg("--head").arg(branch); }
             command.args(["--json", fields, "--jq", &format!(".[] | select(.isCrossRepository == false) | {row}")]);
         }
-        let result = command
-            .output().map_err(|e| e.to_string())?;
-        if !result.status.success() { return Err("Pull request status unavailable".into()); }
-        String::from_utf8(result.stdout).map_err(|e| e.to_string())
+        match command.output() {
+            Ok(result) if result.status.success() => String::from_utf8(result.stdout)
+                .map(|rows| branch_status + &rows).map_err(|e| e.to_string()),
+            _ if !branch_status.is_empty() => Ok(branch_status),
+            _ => Err("Pull request status unavailable".into()),
+        }
     }).await.map_err(|error| error.to_string())?
+}
+
+/// The sidebar consumes this optional metadata row alongside the existing PR rows.
+fn branch_merge_status(root: &Path, branch: &str) -> String {
+    let read = |args: &[&str]| git_text(root, args).unwrap_or_default().trim().to_owned();
+    let ancestor = |older: &str, newer: &str| !older.is_empty() && !newer.is_empty() &&
+        git_text(root, &["merge-base", "--is-ancestor", older, newer]).is_ok();
+    let commit = |reference: &str| read(&["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")]);
+    let metadata = |head: &str, state: &str| format!("@branch\t{head}\t{state}\n");
+    let reference = format!("refs/heads/{branch}");
+    if git_text(root, &["check-ref-format", &reference]).is_err() ||
+        read(&["rev-parse", "--is-inside-work-tree"]) != "true" { return metadata("", "unknown"); }
+    let remotes = read(&["remote"]);
+    let remote = if remotes.lines().any(|name| name == "origin") { "origin" }
+        else if remotes.lines().count() == 1 { remotes.as_str() } else { "" };
+    let remote_prefix = format!("refs/remotes/{remote}/");
+    let remote_head = if remote.is_empty() { String::new() }
+        else { read(&["symbolic-ref", "--quiet", &format!("{remote_prefix}HEAD")]) };
+    let mut head = commit(&reference);
+    let remote_tip = if remote.is_empty() { String::new() } else { commit(&format!("{remote_prefix}{branch}")) };
+    if head.is_empty() || ancestor(&head, &remote_tip) { head = remote_tip; }
+    else if !remote_tip.is_empty() && !ancestor(&remote_tip, &head) { return metadata("", "unknown"); }
+    if head.is_empty() { return metadata("", "missing"); }
+    if read(&["symbolic-ref", "--quiet", "HEAD"]) == reference {
+        match git_text(root, &["status", "--porcelain"]) {
+            Ok(status) if status.is_empty() => {}
+            Ok(_) => return metadata(&head, "dirty"),
+            Err(_) => return metadata("", "unknown"),
+        }
+    }
+    let base = if let Some(name) = remote_head.strip_prefix(&remote_prefix) { name }
+        else {
+            let prefix = if remote.is_empty() { "refs/heads/" } else { &remote_prefix };
+            match ["main", "master"].into_iter().filter(|name| !commit(&format!("{prefix}{name}")).is_empty()).collect::<Vec<_>>().as_slice() {
+                [name] if remotes.is_empty() || !remote.is_empty() => *name,
+                _ => return metadata(&head, "unknown"),
+            }
+        };
+    if branch == base { return metadata(&head, "default"); }
+    let local_base = commit(&format!("refs/heads/{base}"));
+    let remote_base = if remote.is_empty() { String::new() } else { commit(&format!("{remote_prefix}{base}")) };
+    let base = if remote_base.is_empty() || ancestor(&remote_base, &local_base) { local_base } else { remote_base };
+    if base.is_empty() { return metadata(&head, "unknown"); }
+    if !ancestor(&head, &base) { return metadata(&head, "open"); }
+    let range = format!("{head}..{base}");
+    let merged = read(&["log", "--first-parent", "--ancestry-path", "--merges", "--format=%P", &range])
+        .lines().any(|parents| parents.split_ascii_whitespace().skip(1).any(|parent| parent == head));
+    // A fast-forward has no merge commit. Use the branch's earlier tip to distinguish it from a branch just created at the base.
+    let reflog = read(&["reflog", "show", "--format=%H", &reference]);
+    let advanced = reflog.lines().last().is_some_and(|start| start != head && ancestor(start, &head));
+    metadata(&head, if merged || advanced { "merged" } else { "unknown" })
 }
 
 #[tauri::command]

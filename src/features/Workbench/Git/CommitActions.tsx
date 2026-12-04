@@ -9,6 +9,7 @@ import { WebLink } from "@/components/WebLink"
 import { gitHubRefFromUrl } from "@/shared/github"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { GitHubLinks } from "@/shared/githubLinks"
+import { usePreferences } from "@/shared/PreferencesProvider"
 import { useProjectRead } from "../useProjectRead"
 import { commitMessage } from "./commitMessage"
 import type { GitBranches, WorkingTree } from "./projectGit"
@@ -36,6 +37,7 @@ const actions = [
 
 export function CommitActions({ tree, locked, threadId, runner, modelId }: { tree: WorkingTree; locked: boolean; threadId?: string; runner?: WorkspaceRunner; modelId?: string }) {
   const writer = runner?.writePullRequest
+  const { update: updatePreferences } = usePreferences()
   const openGitHub = useContext(GitHubLinks)
   const [prUrl, setPrUrl] = useState<string>()
   const [action, setAction] = useState(actions[0])
@@ -55,13 +57,28 @@ export function CommitActions({ tree, locked, threadId, runner, modelId }: { tre
     || (chosen.commit && !tree.data?.entries.length) || (chosen.branch && !name.trim()) || ((chosen.push || chosen.pr) && tree.data?.detached && !chosen.branch)
   const disabled = blocked(action)
 
+  function recordChatWork(branch: string | undefined, url?: string) {
+    if (!threadId || !branch) return
+    const { directory, computerId } = tree.root
+    updatePreferences(current => ({
+      chatGitWork: { ...current.chatGitWork, [threadId]: { url, branch, directory, computerId, createdAt: Date.now() } },
+    }))
+  }
+
   async function createPullRequest(draft: boolean, newBranch?: string) {
     if (tree.busy || locked) return
     setFeedback("")
     setPrUrl(undefined)
     if (!writer || !modelId) { setFeedback("Select a chat model or set a PR writing model under Project → Agents."); return false }
     const success = await tree.createPullRequest(draft, evidence => writer(modelId, evidence), newBranch)
-    if (success) { setPrUrl(tree.actionResult); setFeedback("Pull request created.") }
+    if (success) {
+      const url = tree.actionResult
+      setPrUrl(url)
+      setFeedback("Pull request created.")
+      if (url && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url)) {
+        recordChatWork(newBranch ?? branch, url)
+      }
+    }
     return success
   }
 
@@ -84,6 +101,7 @@ export function CommitActions({ tree, locked, threadId, runner, modelId }: { tre
       ? { kind: "commitChanges" as const, message, expectedBranch, newBranch, push: chosen.push && !chosen.pr }
       : chosen.branch ? { kind: "createBranch" as const, name: name.trim() } : undefined
     if (first && !await tree.act(first)) return
+    if (newBranch) recordChatWork(newBranch)
     if (chosen.pr) {
       const success = await createPullRequest(chosen.draft, chosen.commit ? newBranch : undefined)
       if (!success && first) {

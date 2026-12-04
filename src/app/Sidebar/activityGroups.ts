@@ -1,82 +1,104 @@
 import { pausedThisSession, unreadSummaryAt, summaryOf, type ReplyReadState, recentSessions, workbenchParent, type Project, type Session } from "@/features/Sessions"
+import type { ChatLifecycle, Preferences } from "@/shared/PreferencesProvider"
 import { cursorPlanRequest, type Approval, type QueuedRun } from "@/shared/runtime"
 import { delegationWait, parentPauseReason, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 
-export const activityStatuses = ["Temporary", "Pinned", "Needs Attention", "Review", "Working", "Completed"] as const
+export const activityStatuses = ["Temporary", "Pinned", "Needs Attention", "Review", "Working", "Reopened", "Completed"] as const
 export type ActivityStatus = typeof activityStatuses[number]
 export type ActivityRow = {
   project: Project
   chat: Session
   source: Session
   status: ActivityStatus
+  canComplete: boolean
+  active: boolean
   stopped: boolean
   action: string
   updatedAt: number
 }
 
+export function activityRoot(project: Project, chat: Session, delegations: readonly DelegationView[]) {
+  const seen = new Set([chat.id])
+  for (let parent = workbenchParent(project, chat, delegations); parent && !seen.has(parent.id); parent = workbenchParent(project, parent, delegations)) {
+    chat = parent
+    seen.add(chat.id)
+  }
+  return chat
+}
+
+function priority(row: ActivityRow) {
+  if (row.status === "Needs Attention") return 0
+  if (row.active) return 1
+  if (row.status === "Review") return 2
+  return 3
+}
+
 export function activityGroups(projects: Project[], archived: Set<string>, running: ReadonlySet<string>,
-  approvals: ReadonlyMap<string, { approval: Approval; sending: boolean }>, delegations: readonly DelegationView[], queue: readonly QueuedRun[], readState: ReplyReadState, shelf: (chat: Session) => "Temporary" | "Pinned" | undefined = () => undefined) {
+  approvals: ReadonlyMap<string, { approval: Approval; sending: boolean }>, planDecisions: ReadonlySet<string>, delegations: readonly DelegationView[], queue: readonly QueuedRun[],
+  readState: ReplyReadState & Pick<Preferences, "chatGitWork">, lifecycle: ReadonlyMap<string, ChatLifecycle>, shelf: (chat: Session) => "Temporary" | "Pinned" | undefined) {
   const rows: ActivityRow[] = []
   const heldTasks = delegations.filter(task => delegationWait(task) === "held" || task.continuation === "stopped")
+  const childIds = new Set(delegations.map(task => task.child.id))
   const heldQueue = new Set(queue.filter(item => item.state === "held").map(item => item.threadId))
+  const queued = new Set(queue.map(item => item.threadId))
   for (const project of projects) {
     const byRoot = new Map<string, ActivityRow>()
-    for (const source of recentSessions(project.sessions)) {
+    const chats = recentSessions(project.sessions).map(source => ({ source, chat: activityRoot(project, source, delegations) }))
+    const rootsWithWork = new Set(chats.flatMap(({ source, chat }) => {
+      const summary = summaryOf(source)
+      return summary.hasFileChanges || summary.lastTurn?.changedFiles || summary.pullRequests.length || source.files.length ||
+        readState.chatGitWork[source.id] ? [chat.id] : []
+    }))
+    for (const { source, chat } of chats) {
       if (archived.has(source.id)) continue
+      if (chat.parentThreadId || archived.has(chat.id)) continue
+      const state = lifecycle.get(chat.id)
+      const manual = state?.state === "completed" && state.manual
       const summary = summaryOf(source)
       const turn = summary.lastTurn
-      const pending = approvals.get(source.id)
+      const request = approvals.get(source.id)
+      const pending = !request?.sending ? request?.approval : undefined
+      const planDecision = planDecisions.has(source.id)
+      const active = !manual && running.has(source.id) && turn?.runState !== "uncertain" &&
+        !(state?.state === "completed" && turn?.pendingAdmission)
+      const unread = Boolean(unreadSummaryAt(source.id, turn, readState))
+      const own = chat === source
+      if (!own && (manual || (!pending && !planDecision && !active && (!unread || childIds.has(source.id))))) continue
+      if (own && !turn && !source.importInfo && !pending && !active && !state) continue
+
       const held = heldTasks.filter(task => task.parentThreadId === source.id)
       const roots = held.length && turn ? responseTurnRoots(summary.ancestry, delegations) : undefined
       const pausedTask = held.find(task => (task.continuation === "stopped" || task.continuationError === parentPauseReason) && roots && turn &&
         roots.get(task.parentRunId) === roots.get(turn.id))
       const blockedTask = held.find(task => task.state === "uncertain" || (task.continuation === "held" && task.continuationError !== parentPauseReason))
-      let status: ActivityStatus, action: string
-      let stopped = false
-      if (pending && !pending.sending) {
-        status = "Needs Attention"
-        action = pending.approval.questions ? "Answer question" : pending.approval.method === cursorPlanRequest ? "Review plan" : "Review permission"
-      } else if (turn?.runState === "uncertain" || blockedTask?.state === "uncertain") {
-        status = "Needs Attention"
-        action = "Check run status"
-      } else if (running.has(source.id)) {
-        status = "Working"
-        action = "View progress"
-      } else if (turn?.stopped || turn?.runState === "interrupted" || pausedTask) {
-        const paused = pausedTask?.continuation !== "stopped" && (pausedThisSession(turn?.id) || pausedThisSession(pausedTask?.id))
-        status = paused ? "Needs Attention" : "Completed"
-        stopped = !paused
-        action = paused ? "Review paused turn" : "Stopped"
-      } else if (turn?.error || turn?.runState === "failed") {
-        status = "Needs Attention"
-        action = "Review error"
-      } else if (blockedTask) {
-        status = "Needs Attention"
-        action = "Review held delegation"
-      } else if (source.queued?.held || heldQueue.has(source.id)) {
-        status = "Needs Attention"
-        action = "Review held follow-up"
-      } else {
-        if (!turn && !source.importInfo) continue
-        status = unreadSummaryAt(source.id, turn, readState) ? "Review" : "Completed"
-        const count = turn?.changedFiles ?? 0
-        action = count ? `Review ${count} changed ${count === 1 ? "file" : "files"}` : summary.preview
-      }
-      const chat = workbenchParent(project, source, delegations) ?? source
-      if (chat.parentThreadId || archived.has(chat.id)) continue
-      // Finished side chats remain reachable from the parent without replacing its last reply.
-      if (chat !== source && (status === "Completed" || (status === "Review" && delegations.some(task => task.child.id === source.id)))) continue
-      const updatedAt = source.updatedAt ?? turn?.finishedAt ?? turn?.startedAt ?? 0
+      const stopped = Boolean(turn?.stopped || turn?.runState === "interrupted" || pausedTask)
+      const paused = stopped && pausedTask?.continuation !== "stopped" && (pausedThisSession(turn?.id) || pausedThisSession(pausedTask?.id))
+      const conversationDone = own && !rootsWithWork.has(chat.id) && !running.has(source.id) && !turn?.pendingAdmission &&
+        !turn?.error && !stopped && !blockedTask && !source.queued && !queued.has(source.id) &&
+        (turn?.runState === "completed" || (!turn?.runState && turn?.hasReply))
+      const status: ActivityStatus = manual ? "Completed" : pending || planDecision ? "Needs Attention" : active ? "Working" : unread ? "Review"
+        : state?.state === "completed" ? "Completed" : state?.state === "reopened" ? "Reopened" : conversationDone ? "Completed" : "Working"
+      const count = turn?.changedFiles ?? 0
+      const action = pending ? pending.questions ? "Answer question" : pending.method === cursorPlanRequest ? "Review plan" : "Review permission"
+        : planDecision ? "Review plan"
+        : turn?.runState === "uncertain" || blockedTask?.state === "uncertain" ? "Check run status"
+        : active ? "View progress"
+        : stopped ? paused ? "Review paused turn" : "Stopped"
+        : turn?.error || turn?.runState === "failed" ? "Review error"
+        : blockedTask ? "Review held delegation"
+        : source.queued?.held || heldQueue.has(source.id) ? "Review held follow-up"
+        : count ? `Review ${count} changed ${count === 1 ? "file" : "files"}` : summary.preview
+      const updatedAt = Math.max(source.updatedAt ?? turn?.finishedAt ?? turn?.startedAt ?? 0, manual ? state.at : 0)
+      const row = { chat, source, project, status, active, stopped: stopped && !paused, action, updatedAt,
+        canComplete: status === "Working" || status === "Needs Attention" || status === "Reopened" }
       const previous = byRoot.get(chat.id)
-      if (previous && (activityStatuses.indexOf(previous.status) < activityStatuses.indexOf(status) ||
-        (previous.status === status && previous.updatedAt >= updatedAt))) continue
-      byRoot.set(chat.id, { chat, source, project, status, stopped, action, updatedAt })
+      if (previous && (priority(previous) < priority(row) || (priority(previous) === priority(row) && previous.updatedAt >= updatedAt))) continue
+      byRoot.set(chat.id, row)
     }
-    // Temporary and pinned chats have their own groups; one that needs an answer still surfaces under Needs Attention.
-    rows.push(...[...byRoot.values()].map(row => {
-      const group = row.status === "Needs Attention" ? undefined : shelf(row.chat)
-      return group ? { ...row, status: group } : row
-    }))
+    for (const row of byRoot.values()) {
+      const group = row.status === "Needs Attention" || lifecycle.get(row.chat.id)?.state === "reopened" ? undefined : shelf(row.chat)
+      rows.push(group ? { ...row, status: group } : row)
+    }
   }
   return rows.sort((a, b) => b.updatedAt - a.updatedAt)
 }

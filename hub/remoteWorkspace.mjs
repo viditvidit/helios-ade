@@ -22,6 +22,50 @@ async function protectedBranches(git) {
   }
   return names
 }
+
+async function branchMergeStatus(git, branch) {
+  const read = async args => (await git(args).catch(() => '')).trim()
+  const ancestor = async (older, newer) => Boolean(older && newer) &&
+    git(['merge-base', '--is-ancestor', older, newer]).then(() => true, () => false)
+  const commit = ref => read(['rev-parse', '--verify', '--quiet', ref + '^{commit}'])
+  const row = (head, state) => `@branch\t${head}\t${state}\n`
+  const ref = 'refs/heads/' + branch
+  if (!(await git(['check-ref-format', ref]).then(() => true, () => false)) ||
+    await read(['rev-parse', '--is-inside-work-tree']) !== 'true') return row('', 'unknown')
+  const remotes = (await read(['remote'])).split('\n').filter(Boolean)
+  const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : ''
+  const prefix = `refs/remotes/${remote}/`
+  const remoteHead = remote ? await read(['symbolic-ref', '--quiet', prefix + 'HEAD']) : ''
+  let head = await commit(ref)
+  const remoteTip = remote ? await commit(prefix + branch) : ''
+  if (!head || await ancestor(head, remoteTip)) head = remoteTip
+  else if (remoteTip && !(await ancestor(remoteTip, head))) return row('', 'unknown')
+  if (!head) return row('', 'missing')
+  if (await read(['symbolic-ref', '--quiet', 'HEAD']) === ref) {
+    const status = await git(['status', '--porcelain']).catch(() => null)
+    if (status === null) return row('', 'unknown')
+    if (status) return row(head, 'dirty')
+  }
+  let base = remoteHead.startsWith(prefix) ? remoteHead.slice(prefix.length) : ''
+  if (!base) {
+    if (remotes.length && !remote) return row(head, 'unknown')
+    const basePrefix = remote ? prefix : 'refs/heads/'
+    const candidates = await Promise.all(['main', 'master'].map(name => commit(basePrefix + name)))
+    if (candidates.filter(Boolean).length !== 1) return row(head, 'unknown')
+    base = candidates[0] ? 'main' : 'master'
+  }
+  if (branch === base) return row(head, 'default')
+  let baseHead = remote ? await commit(prefix + base) : ''
+  const localBase = await commit('refs/heads/' + base)
+  if (!baseHead || await ancestor(baseHead, localBase)) baseHead = localBase
+  if (!baseHead) return row(head, 'unknown')
+  if (!(await ancestor(head, baseHead))) return row(head, 'open')
+  const parents = await read(['log', '--first-parent', '--ancestry-path', '--merges', '--format=%P', head + '..' + baseHead])
+  const merged = parents.split('\n').some(line => line.split(' ').slice(1).includes(head))
+  // A fast-forward needs evidence that the branch advanced from its initial tip.
+  const start = (await read(['reflog', 'show', '--format=%H', ref])).split('\n').at(-1)
+  return row(head, merged || (start !== head && await ancestor(start, head)) ? 'merged' : 'unknown')
+}
 async function ignoredPaths(root, entries) {
   if (!entries.length) return new Set()
   const request = execute('git', ['check-ignore', '-z', '--stdin'], {cwd:root, timeout:5000, maxBuffer:8*1024*1024})
@@ -219,15 +263,18 @@ async function main() {
       has_staged:entries.some(e => ![' ','?'].includes(e.index)), entries:visibleEntries, total_files:entries.length, truncated:entries.length>2000, totals}
   }
   if (input.command === 'project_branch_prs') {
-    const fields = 'headRefName,state,isDraft,isCrossRepository,url'
-    const row = '[.headRefName, (if .state == "OPEN" and .isDraft then "draft" else (.state | ascii_downcase) end), .url] | @tsv'
+    const fields = 'headRefName,state,isDraft,isCrossRepository,url,headRefOid,mergedAt'
+    const row = '[.headRefName, (if .state == "OPEN" and .isDraft then "draft" else (.state | ascii_downcase) end), .url, .headRefOid, .mergedAt] | @tsv'
     if (input.path?.startsWith('https://github.com/')) return run('gh', ['pr', 'view', input.path, '--json', fields, '--jq', row], root)
-    const origin = (await git(['remote', 'get-url', 'origin'])).trim()
+    const status = input.mergeStatus === true && input.path ? await branchMergeStatus(git, input.path) : ''
+    const origin = (await git(['remote', 'get-url', 'origin']).catch(error => { if (status) return ''; throw error })).trim()
     const prefix = ['https://github.com/', 'git@github.com:', 'ssh://git@github.com/'].find(prefix => origin.startsWith(prefix))
-    if (!prefix) return ''
+    if (!prefix) return status
     const repo = origin.slice(prefix.length).replace(/\/$/, '').replace(/\.git$/, '')
-    return run('gh', ['pr', 'list', '--repo', 'github.com/' + repo, '--state', 'all', '--limit', '500', ...(input.path ? ['--head', input.path] : []),
+    const prs = await run('gh', ['pr', 'list', '--repo', 'github.com/' + repo, '--state', 'all', '--limit', '500', ...(input.path ? ['--head', input.path] : []),
       '--json', fields, '--jq', '.[] | select(.isCrossRepository == false) | ' + row], root)
+      .catch(error => { if (status) return ''; throw error })
+    return status + prs
   }
   if(input.command==='project_branches'){const [refs,remotes]=await Promise.all([git(['for-each-ref','--format=%(refname:short)%00%(refname)','refs/heads','refs/remotes']),git(['remote'])]);const local=[],remote=[];for(const line of refs.split('\n')){const [name,ref]=line.split('\0');if(!ref)continue;(ref.startsWith('refs/heads/')?local:remote).push(name)}return {local,remote,protected_branches:await protectedBranches(git),has_remote:!!remotes.trim()}}
   if(input.command==='project_search') {

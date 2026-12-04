@@ -3,6 +3,7 @@ import type { Change, ChatPermission, Mode, TranscriptPart } from "@/shared/runn
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { sameGitHubRef, type GitHubItemStatus } from "@/shared/github"
 import { summarizeThread, type ChatSummary } from "@/shared/chatSummary"
+import { chatTitleText } from "@/shared/previewText"
 
 export type Turn = {
   nativeTitle?: string
@@ -99,6 +100,8 @@ export function summaryOf(session: Session): ChatSummary {
       const previous = session.summary
       const loaded = new Set(session.turns.map(turn => turn.id))
       summary = { ...summary, hasHistory: summary.hasHistory || previous.hasHistory,
+        hasFileChanges: summary.hasFileChanges || previous.hasFileChanges || (previous.lastTurn?.changedFiles ? true : undefined),
+        lastAcceptedPromptAt: Math.max(summary.lastAcceptedPromptAt ?? 0, previous.lastAcceptedPromptAt ?? 0) || undefined,
         ancestry: [...previous.ancestry.filter(turn => !loaded.has(turn.id)), ...summary.ancestry],
         githubRefs: [...summary.githubRefs, ...previous.githubRefs.filter(ref => !loaded.has(ref.runId))],
         pullRequests: [...new Set([...previous.pullRequests, ...summary.pullRequests])],
@@ -283,9 +286,9 @@ export function editProject(state: DesktopState, id: string, edit: (project: Pro
   return { ...state, projects: state.projects.map(project => projectKey(project) === id ? edit(project) : project) }
 }
 
-/** The raw title taken from a chat's first message until its agent names the chat. */
+/** A readable title from the chat's first message until its agent names the chat. */
 export function promptTitle(prompt: string, attachmentName: string | undefined, fallback: string) {
-  return (prompt || attachmentName || fallback).replace(/\s+/g, " ").slice(0, 80)
+  return (prompt.trim() ? chatTitleText(prompt, attachmentName || fallback) : attachmentName || fallback).replace(/\s+/g, " ").slice(0, 80)
 }
 
 /** Adopts the latest agent-given title until the user renames the chat. */
@@ -294,6 +297,7 @@ export function withNativeTitle(session: Session, previous: readonly Turn[]): Se
   const first = previous[0]
   if (session.titleRenamed || !title || title === session.title || !first) return session
   const unchanged = session.title === promptTitle(first.prompt, first.attachments?.[0]?.name, session.title) ||
+    session.title === (first.prompt || first.attachments?.[0]?.name || session.title).replace(/\s+/g, " ").slice(0, 80) ||
     previous.some(turn => turn.nativeTitle === session.title)
   return unchanged ? { ...session, title } : session
 }
