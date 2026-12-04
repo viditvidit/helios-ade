@@ -1,12 +1,11 @@
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { TitleBar } from "@/components/TitleBar"
 import {
-  Alert02Icon, ArrowRight01Icon, Clock01Icon, MessageMultiple01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
+  ArrowRight01Icon, Clock01Icon, MessageMultiple01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
 import type { Ref } from "react"
-import { DropdownMenu, Popover } from "radix-ui"
-import { Button } from "@/components/ui/button"
-import { useChatNotices } from "@/shared/ChatNotices"
+import { DropdownMenu } from "radix-ui"
+import { TitlebarNotices } from "@/components/TitlebarNotices"
 import { Icon } from "@/components/ui/icon"
 import type { WorkingTree } from "@/features/Workbench"
 import { TitlebarBrand } from "@/components/Brand/HeliosMark"
@@ -38,8 +37,6 @@ export function Titlebar({ newSession, project, session, temporary, trees, proce
   const chat = session && (session.importInfo || summaryOf(session).hasHistory || session.title !== "New session") ? session : undefined
   const title = chat?.title ?? (session ? "New session" : project ? "Sessions" : "Workspace")
 
-  const notices = useChatNotices()
-
   return <TitleBar nativeOverlay={nativeOverlay} start={<>
       <IconButton className="shrink-0 rounded-md" label={sidebar ? "Hide project sidebar" : "Show project sidebar"} onClick={toggleSidebar}>
         <Icon icon={SidebarLeftIcon} />
@@ -55,25 +52,7 @@ export function Titlebar({ newSession, project, session, temporary, trees, proce
     </>}>
     <TitlebarBrand nativeOverlay={nativeOverlay} loading={loading || processing || trees.some(tree => tree.busy)} />
     <div className="flex min-w-0 items-center justify-end gap-1">
-      {notices.length > 0 && <Popover.Root>
-        <Popover.Trigger asChild>
-          <IconButton className="relative shrink-0 rounded-md text-destructive focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" label={`Notices (${notices.length})`} title="Notices">
-            <Icon icon={Alert02Icon} />
-            {notices.length > 1 && <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 grid min-w-3.5 place-items-center rounded-full bg-destructive px-1 text-[9px] leading-[14px] font-medium text-white">{notices.length}</span>}
-          </IconButton>
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content align="end" sideOffset={5} aria-label="Notices" className="z-50 max-h-(--radix-popover-content-available-height) w-[min(360px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl border border-border/30 bg-popover p-1.5 text-popover-foreground shadow-md">
-            <ul className="flex flex-col gap-1">
-              {notices.map(notice => <li key={notice.id} role={notice.tone === "error" ? "alert" : "status"} className="flex flex-wrap items-start gap-2 rounded-xl px-2.5 py-2 text-[length:13px]">
-                <span className={`min-w-0 flex-1 wrap-anywhere ${notice.tone === "error" ? "text-destructive" : "text-muted-foreground"}`}>{notice.text}</span>
-                {notice.action && <Button size="xs" variant="outline" disabled={notice.action.disabled} onClick={() => void notice.action!.run()}>{notice.action.label}</Button>}
-                {notice.dismiss && <Button size="xs" variant="ghost" onClick={notice.dismiss}>Dismiss</Button>}
-              </li>)}
-            </ul>
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>}
+      <TitlebarNotices />
       {sideChats.length > 0 && <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild>
           <IconButton className="shrink-0 rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" label="Side chats" title="Side chats"><Icon icon={MessageMultiple01Icon} /></IconButton>
