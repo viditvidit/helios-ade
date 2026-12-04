@@ -1,5 +1,5 @@
 // Executed over SSH using the selected remote Node. Only a fixed operation vocabulary is accepted.
-import { realpath, readdir, readFile, stat, open } from 'node:fs/promises'
+import { realpath, readdir, readFile, stat, lstat, open } from 'node:fs/promises'
 import { join, resolve, relative, dirname, isAbsolute, sep } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -183,6 +183,10 @@ async function main() {
       entries.push({path,previous_path,index,worktree,deleted:index==='D'||worktree==='D',staged_counts:null,unstaged_counts:null})
     }
     const visibleEntries = entries.slice(0, 2000)
+    if (input.includeStamp === true) await Promise.all(visibleEntries.map(async entry => {
+      const info = await lstat(join(root, entry.path), { bigint: true }).catch(() => undefined)
+      if (info) entry.worktree_stamp = `${info.mtimeNs}:${info.size}`
+    }))
     const byPath = new Map(visibleEntries.map(entry => [entry.path, entry]))
     for (const staged of [true, false]) {
       if (!visibleEntries.some(entry => ![' ', '?'].includes(staged ? entry.index : entry.worktree))) continue

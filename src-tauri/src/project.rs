@@ -612,6 +612,8 @@ pub struct GitChange {
     deleted: bool,
     staged_counts: Option<LineTotals>,
     unstaged_counts: Option<LineTotals>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worktree_stamp: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -701,7 +703,7 @@ fn untracked_line_counts(root: &Path, path: &str) -> Option<LineTotals> {
 }
 
 #[tauri::command]
-pub async fn project_changes(directory: String) -> Result<GitChanges, String> {
+pub async fn project_changes(directory: String, include_stamp: Option<bool>) -> Result<GitChanges, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
         let location = git(&root)
@@ -777,15 +779,21 @@ pub async fn project_changes(directory: String) -> Result<GitChanges, String> {
             if entries.len() == LIST_LIMIT {
                 continue;
             }
-            let deleted = row[..2].contains(&b'D')
-                && fs::symlink_metadata(root.join(path))
-                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+            let metadata = (include_stamp == Some(true) || row[..2].contains(&b'D'))
+                .then(|| fs::symlink_metadata(root.join(path)));
+            let deleted = row[..2].contains(&b'D') && metadata.as_ref().is_some_and(|result|
+                result.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound));
+            let worktree_stamp = metadata.and_then(Result::ok).and_then(|metadata| {
+                let modified = metadata.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+                Some(format!("{}:{}", modified.as_nanos(), metadata.len()))
+            });
             entries.push(GitChange {
                 path: path.into(),
                 previous_path,
                 index: row[0].into(),
                 worktree: row[1].into(),
                 deleted,
+                worktree_stamp,
                 staged_counts: if row[0] == b'?' {
                     None
                 } else {
