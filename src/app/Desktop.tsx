@@ -38,6 +38,8 @@ import type { Dispatch, ReactNode, SetStateAction } from "react"
 import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberEditor, usePreferredEditor, useComputerWorkingTrees, useProjectScratchpads, type EditorId } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
+import { activityRoot } from "./Sidebar/activityGroups"
+import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
 import { ComputerSelector } from "./ComputerSelector"
 import { useSideChatRoute } from "./useSideChatRoute"
 import type { WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
@@ -315,6 +317,27 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const mac = navigator.platform.startsWith("Mac")
   const nativeOverlay = isTauri() && mac
   const pendingInput = pendingChatInput(sidebarProjects, pendingApprovals, preferences.archivedChats)
+  const inputRoots = new Set(pendingInput.map(({ project, chat }) => activityRoot(project, chat, delegations).id))
+  const activeRoots = new Set(workingChats)
+  const planDecisions = new Set<string>()
+  const planModels = new Set(runner?.models?.filter(model => model.capabilities?.readOnlyPlan).map(model => model.id))
+  for (const owner of sidebarProjects) {
+    for (const chat of owner.sessions) {
+      if (preferences.archivedChats.includes(chat.id)) continue
+      if (workingChats.has(chat.id)) {
+        if (chat.parentThreadId) activeRoots.add(activityRoot(owner, chat, delegations).id)
+        continue
+      }
+      const turn = summaryOf(chat).lastTurn
+      if (turn?.hasProposedPlan && (!turn.providerKind || turn.providerKind === "codex") &&
+        !turn.stopped && !turn.error && turn.id !== chat.dismissedPlanTurnId &&
+        planModels.has(chat.modelId ?? turn.modelId ?? "")) {
+        planDecisions.add(chat.id)
+        inputRoots.add(activityRoot(owner, chat, delegations).id)
+      }
+    }
+  }
+  const { lifecycle, markCompleted } = useChatLifecycle(sidebarProjects, runner, activeRoots, inputRoots, queuedRuns)
   useDesktopActivity(sidebarProjects, pendingInput, preferences, workingChats, connecting, mac)
   useEffect(() => {
     const open = (event: Event) => { const section = (event as CustomEvent<SettingsSection>).detail; setSettingsSection(section); setSettingsOpen(true) }
@@ -919,6 +942,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   function chatAction(id: string, kind: ThreadAction, trigger: HTMLElement, owner = project) {
     const target = owner?.sessions.find(chat => chat.id === id)
     if (!owner || !target) return
+    if (kind === "complete") {
+      markCompleted([id])
+      return
+    }
     if (kind === "archive") {
       const archived = preferences.archivedChats
       updatePreferences({ archivedChats: archived.includes(id) ? archived.filter(chat => chat !== id) : [...archived, id] })
@@ -976,6 +1003,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     inflight.current.delete(id)
     forgetTerminals(id)
     if (preferences.sideChatComputers?.[id]) selectSideComputer(id)
+    if (preferences.chatLifecycle[id] || preferences.chatGitWork[id]) updatePreferences(current => {
+      const { [id]: _lifecycle, ...chatLifecycle } = current.chatLifecycle
+      const { [id]: _pr, ...chatGitWork } = current.chatGitWork
+      return { chatLifecycle, chatGitWork }
+    })
     setDesktop(state => editProject(state, ownerId, current => deleteSession(current, id)))
 
     if (isTauri()) {
@@ -1313,7 +1345,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           className={settingsOpen ? "absolute inset-0 invisible" : undefined} inert={settingsOpen}>
           {sidebar && <>
             <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
-              <ProjectSidebar delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
+              <ProjectSidebar lifecycle={lifecycle} planDecisions={planDecisions} delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
                 remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !summaryOf(chat).hasHistory ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
                 connected={Boolean(runner)} running={workingChats}
                 onProjectAction={(project, action, trigger) => {
@@ -1322,7 +1354,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                     setSettingsProjectId(projectKey(project))
                   } else setProjectDialog({ action, projectId: projectKey(project), trigger })
                 }}
-                selectSession={selectSession} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setPluginsOpen(false); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} openSettings={() => openSettings()}
+                selectSession={selectSession} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setPluginsOpen(false); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} markCompleted={markCompleted} openSettings={() => openSettings()}
                 pluginsOpen={showingPlugins} openPlugins={pluginsPage ? () => setPluginsOpen(true) : undefined} />
             </ResizablePanel>
             <WorkspaceDivider aria-label="Resize project sidebar" />

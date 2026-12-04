@@ -2,13 +2,15 @@ import { previewText, proseParagraph } from "./previewText.ts"
 import { gitHubRefsInText, type GitHubRef } from "./github.ts"
 import { visibleConversationTurns } from "./conversationHistory.ts"
 import type { SavedTurn } from "./hub.ts"
-import type { RunView } from "./runtime.ts"
+import { proposedPlanTag, type RunView } from "./runtime.ts"
 
 type SummaryTurn = SavedTurn & { pendingAdmission?: true }
 export type ChatSummary = {
   hasHistory: boolean
-  lastTurn?: Omit<SummaryTurn, "parts" | "prompt" | "fileChanges" | "images" | "attachments" | "steers" | "commands"> & { hasReply: boolean; changedFiles: number }
+  hasFileChanges?: boolean
+  lastTurn?: Omit<SummaryTurn, "parts" | "prompt" | "fileChanges" | "images" | "attachments" | "steers" | "commands"> & { hasReply: boolean; changedFiles: number; hasProposedPlan?: boolean }
   preview: string
+  lastAcceptedPromptAt?: number
   notification: string
   ancestry: Pick<SavedTurn, "id" | "continuationOf" | "startedAt" | "participantName" | "providerKind">[]
   branch?: string
@@ -68,9 +70,19 @@ export function summarizeThread(thread: { turns: readonly SummaryTurn[] }, runs:
   const run = [...runs].reverse().find(run => run.id === last?.id)
   const lastTurn = last && (() => {
     const { parts, prompt: _prompt, fileChanges, images: _images, attachments: _attachments, steers: _steers, commands: _commands, ...metadata } = last
-    return { ...metadata, hasReply: parts.some(part => part.type === "text" && part.phase !== "reasoning" && Boolean(part.text.trim())), changedFiles: fileChanges?.length ?? 0 }
+    const hasProposedPlan = parts.some(part => part.type === "text" && !part.phase && part.text.search(proposedPlanTag) !== -1)
+    return { ...metadata, hasReply: parts.some(part => part.type === "text" && part.phase !== "reasoning" && Boolean(part.text.trim())), changedFiles: fileChanges?.length ?? 0, hasProposedPlan: hasProposedPlan || undefined }
   })()
   // Plain text, so the system notification shows no Markdown, links' paths, or plan tags.
   const notification = previewText(last?.parts.flatMap(part => part.type === "text" && !part.phase ? [part.text.replace(/```(?:openui(?:-lang)?|mermaid)[\s\S]*?```/g, "").trim()] : []).filter(Boolean).at(-1) ?? "").slice(0, 300)
-  return { hasHistory: turns.length > 0, lastTurn, preview: preview.slice(0, 2048), notification, ancestry: turns.map(({ id, continuationOf, startedAt, participantName, providerKind }) => ({ id, continuationOf, startedAt, participantName, providerKind })), branch, branchTurn, pullRequests: [...pullRequests], githubRefs, computerId: run?.hostId, directory: run?.executionDirectory ?? run?.projectDirectory, runBranch: run?.branch }
+  let lastAcceptedPromptAt: number | undefined
+  for (let index = turns.length - 1; index >= 0; index--) {
+    const turn = turns[index]
+    if (!turn.continuationOf && !turn.pendingAdmission && (turn.runState || (turn.finishedAt && !turn.error && !turn.stopped))) {
+      lastAcceptedPromptAt = turn.startedAt
+      break
+    }
+  }
+  const hasFileChanges = turns.some(turn => !!turn.fileChanges?.length) || undefined
+  return { hasHistory: turns.length > 0, hasFileChanges, lastTurn, lastAcceptedPromptAt, preview: preview.slice(0, 2048), notification, ancestry: turns.map(({ id, continuationOf, startedAt, participantName, providerKind }) => ({ id, continuationOf, startedAt, participantName, providerKind })), branch, branchTurn, pullRequests: [...pullRequests], githubRefs, computerId: run?.hostId, directory: run?.executionDirectory ?? run?.projectDirectory, runBranch: run?.branch }
 }
