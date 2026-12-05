@@ -10,7 +10,7 @@ import { Icon } from "@/components/ui/icon"
 import { effortLabel, ReasoningEffortSlider } from "./ReasoningEffortSlider"
 import { resolveReasoningEffort, type Model } from "@/shared/runner"
 
-const agents = { codex: "Codex", claude: "Claude Code", cursor: "Cursor", antigravity: "Antigravity" } as const
+const agents = { codex: "Codex", claude: "Claude Code", cursor: "Cursor", antigravity: "Antigravity", acp: "ACP" } as const
 type Agent = keyof typeof agents
 const providers = Object.keys(agents) as Agent[]
 
@@ -49,7 +49,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
   const identities = new Map(usageAccounts?.map(account => [account.id, account.accountKey]))
   const selected = models.find((item) => item.id === model)
   const effectiveEffort = effort && resolveReasoningEffort(selected, effort.preferred)
-  const reasoning = effort && (effectiveEffort || selected?.reasoningEfforts?.length) ? effortLabel(effectiveEffort) : undefined
+  const reasoning = effort && (effectiveEffort || selected?.reasoningEfforts?.length) ? effortLabel(effectiveEffort, selected?.reasoningEffortLabels) : undefined
   const tabs = providers.flatMap(agent => {
     const accounts = new Map<string, Model[]>()
     for (const item of models) {
@@ -74,7 +74,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
   const defaultTab = selectedTab ?? tabs.find(tab => tab.models.includes(models[0])) ?? tabs[0]
   const activeTab = tabs.find(tab => tab.key === accountTab) ?? defaultTab
   const selectedAgent = selected?.providerKind ?? "codex"
-  const showAccount = Boolean(selectedTab?.multiple)
+  const showAccount = selectedAgent === "acp" || Boolean(selectedTab?.multiple)
   const prefix = computerName ? `${computerName} · ` : undefined
   const accountLabel = prefix && selectedTab?.name.startsWith(prefix) ? selectedTab.name.slice(prefix.length) : selectedTab?.name
   const selectionLabel = showAccount && selected && selectedTab
@@ -96,7 +96,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
   }}>
     <Popover.Trigger asChild>
       <Button data-workspace-picker={inline ? "model" : undefined} type="button" variant={inline ? "ghost" : "outline"} size="sm" className={inline ? "min-w-0 shrink rounded-full border-transparent bg-transparent px-1.5 font-normal hover:enabled:bg-secondary data-[state=open]:enabled:bg-secondary disabled:bg-transparent disabled:text-muted-foreground" : "min-w-0"} disabled={disabled} aria-label={accessibleLabel} title={showAccount || iconOnly ? selectionLabel : undefined}>
-        {selected && <AgentIcon agent={selectedAgent} compact size={16} />}{fastIcon}{!iconOnly && <span className={`truncate ${inline ? "@max-[24rem]/composer:hidden" : ""}`}>{selectionLabel}</span>}
+        {selected && <AgentIcon agent={selectedAgent} identity={selected.agentId ?? accountLabel} fallback={iconOnly ? "ACP" : undefined} compact size={16} />}{fastIcon}{!iconOnly && <span className={`truncate ${inline ? "@max-[24rem]/composer:hidden" : ""}`}>{selectionLabel}</span>}
         {!iconOnly && reasoning && <span className={`shrink-0 text-xs text-muted-foreground ${inline ? "@max-[24rem]/composer:hidden" : ""}`}>{reasoning}</span>}
         <Icon icon={ArrowDown01Icon} data-icon="inline-end" />
       </Button>
@@ -109,7 +109,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
             const name = tab.multiple ? `${tab.name} (${agents[tab.agent]})` : tab.name
             return <button type="button" key={tab.key} aria-pressed={tab.key === activeTab.key} aria-label={name} title={name}
               onClick={() => setAccountTab(tab.key)} className="flex min-h-9 w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-md py-1 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent">
-              <AgentIcon agent={tab.agent} compact />
+              <AgentIcon agent={tab.agent} identity={tab.models[0]?.agentId ?? tab.name} fallback={tab.multiple ? undefined : "ACP"} compact />
               {tab.multiple && <Badge className="max-w-full min-h-0 px-1.5 py-0 text-[10px]/[14px]">
                 <span className="truncate">{tab.name}</span>
               </Badge>}

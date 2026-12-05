@@ -1,25 +1,82 @@
-import codex from "@/assets/codex.svg?no-inline"
-import codexDark from "@/assets/codex-dark.svg?no-inline"
-import cursor from "@/assets/cursor.svg?no-inline"
-import cursorDark from "@/assets/cursor-dark.svg?no-inline"
-import antigravity from "@/assets/antigravity.svg?no-inline"
+import type { ComponentType, SVGProps } from "react"
+import {
+  AMP, CodexDark, CodexLight, CursorDark, CursorLight, Gemini, GitHubCopilotDark, GitHubCopilotLight,
+  GoogleAntigravity, IBM, JetBrainsColorful, KiloCodeDark, KiloCodeLight, Kimi, Meta, MistralAI,
+  OpenClaw, OpenCodeDark, OpenCodeLight, QwenDark, QwenLight, Warp,
+} from "@ridemountainpig/svgl-react"
 import claude from "@/assets/claude-code.svg?no-inline"
-import opencode from "@/assets/opencode.svg?no-inline"
-import opencodeDark from "@/assets/opencode-dark.svg?no-inline"
+import auggie from "@/assets/auggie-acp.svg?no-inline"
+import goose from "@/assets/goose-acp.svg?no-inline"
+import kiro from "@/assets/kiro-acp.svg?no-inline"
+import devin from "@/assets/devin-acp.svg?no-inline"
+import cline from "@/assets/cline-acp.svg?no-inline"
+import deepagents from "@/assets/deepagents-acp.svg?no-inline"
+import factoryDroid from "@/assets/factory-droid-acp.svg?no-inline"
+import type { ProviderKind } from "@/shared/runtime"
 
-const icons = {
-  codex: [codex, codexDark],
-  cursor: [cursor, cursorDark],
-  antigravity: [antigravity, antigravity],
-  claude: [claude, claude],
-  opencode: [opencode, opencodeDark],
-} as const
+type Logo = ComponentType<SVGProps<SVGSVGElement>>
+const logos: Record<string, readonly [Logo, Logo?]> = {
+  codex: [CodexLight, CodexDark],
+  cursor: [CursorLight, CursorDark],
+  antigravity: [GoogleAntigravity],
+  opencode: [OpenCodeLight, OpenCodeDark],
+  copilot: [GitHubCopilotLight, GitHubCopilotDark],
+  gemini: [Gemini],
+  kilo: [KiloCodeLight, KiloCodeDark],
+  qwen: [QwenLight, QwenDark],
+  vibe: [MistralAI],
+  kimi: [Kimi],
+  bob: [IBM],
+  muse: [Meta],
+  junie: [JetBrainsColorful],
+  openclaw: [OpenClaw],
+  warp: [Warp],
+  amp: [AMP],
+}
 
-export function AgentIcon({ agent, compact = false, size: customSize }: { agent: keyof typeof icons; compact?: boolean; size?: number }) {
-  const [light, dark] = icons[agent]
+// These product marks come from the ACP Registry and follow the current text color.
+const registryLogos: Record<string, string> = { auggie, goose, cline, deepagents, "factory-droid": factoryDroid }
+const aliases: Record<string, string> = {
+  "agy": "antigravity",
+  "amp-acp": "amp",
+  "antigravity-acp": "antigravity",
+  "claude-acp": "claude",
+  "claude-agent-acp": "claude",
+  "claude-code": "claude",
+  "codex-acp": "codex",
+  "cursor-acp": "cursor",
+  "cursor-agent": "cursor",
+  "gemini-cli": "gemini",
+  "github-copilot": "copilot",
+  "github-copilot-cli": "copilot",
+  "kilo-code": "kilo",
+  "kilocode": "kilo",
+  "kimi-cli": "kimi",
+  "kiro-cli": "kiro",
+  "mistral-vibe": "vibe",
+  "muse-code": "muse",
+  "opencode-v2": "opencode",
+  "qwen-code": "qwen",
+  "vibe-acp": "vibe",
+}
+
+export function AgentIcon({ agent, identity, fallback, compact = false, size: customSize }: {
+  agent: ProviderKind | "opencode"; identity?: string; fallback?: string; compact?: boolean; size?: number
+}) {
+  const key = agent === "acp" ? identity?.split(/[/\\]/).at(-1)?.toLowerCase().replace(/\.exe$/, "").replaceAll(" ", "-") ?? "" : agent
+  const brand = Object.hasOwn(aliases, key) ? aliases[key] : key
+  const [Light, Dark] = Object.hasOwn(logos, brand) ? logos[brand] : []
+  const registryLogo = Object.hasOwn(registryLogos, brand) ? registryLogos[brand] : undefined
+  if (!Light && !registryLogo && brand !== "claude" && brand !== "devin" && brand !== "kiro" && !fallback) return null
+
   const size = customSize ?? (compact ? 20 : 24)
-  return <span className={`flex shrink-0 items-center justify-center ${compact ? "size-5" : "size-9"}`} aria-hidden="true" style={customSize ? { width: customSize, height: customSize } : undefined}>
-    <img src={light} alt="" width={size} height={size} draggable={false} className="object-contain dark:hidden" />
-    <img src={dark} alt="" width={size} height={size} draggable={false} className="hidden object-contain dark:block" />
+  return <span className={`flex shrink-0 items-center justify-center ${compact ? "size-5" : "size-9"}`}
+    aria-hidden="true" style={customSize ? { width: size, height: size } : undefined}>
+    {Light ? <>
+      <Light width={size} height={size} focusable="false" className={Dark ? "shrink-0 dark:hidden" : "shrink-0"} style={{ width: size, height: size }} />
+      {Dark && <Dark width={size} height={size} focusable="false" className="hidden shrink-0 dark:block" style={{ width: size, height: size }} />}
+    </> : registryLogo ? <span className="block shrink-0 bg-current" style={{ width: size, height: size, mask: `url(${registryLogo}) center / contain no-repeat` }} />
+      : brand === "claude" || brand === "devin" || brand === "kiro" ? <img src={brand === "claude" ? claude : brand === "devin" ? devin : kiro} alt="" width={size} height={size} draggable={false} className="object-contain" />
+      : <span className="text-[10px] font-medium leading-none">{fallback}</span>}
   </span>
 }

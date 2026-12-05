@@ -102,7 +102,7 @@ if (scratchpads) {
   }
 }
 const chatWorktrees = new ChatWorktrees(store, runtime, directory)
-const deviceTerminals = new HostTerminals(store)
+const deviceTerminals = runtime.agentSetup.terminals = new HostTerminals(store)
 const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? new PreviewDiscovery(runtime, deviceTerminals) : undefined
 const previewPorts = new PreviewPorts(store, hosts, devices, !previewDiscovery)
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
@@ -299,7 +299,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -441,7 +441,9 @@ const server = createServer(async (request, response) => {
             result = store.snapshot(input.history !== false)
             break
           case "/workspace": result = store.save(input); break
-          case "/accounts": result = await runtime.addAccount(input.name, input.kind, input.hostId, input.key, input.home); break
+          case "/accounts/acp-registry": result = await runtime.registryAgent(input); break
+          case "/catalog/acp-options": result = await runtime.acpModelOptions(input.modelId); break
+          case "/accounts": result = await runtime.addAccount(input.name, input.kind, input.hostId, input.key, input.home, input.acp); break
           case "/imports/preview": result = await history.preview(input); break
           case "/imports/sync": result = await history.sync(input); break
           case "/imports/list": result = await history.list(input); break
@@ -459,6 +461,7 @@ const server = createServer(async (request, response) => {
           case "/accounts/restore": result = await runtime.restoreAccount(input.id); break;
           case "/usage/login": result = await runtime.cursorUsageLogin(input.id, input.action, input.attemptId); break
           case "/login": result = await runtime.login(input.id, input.code, input.mode); break
+          case "/login/terminal": result = await runtime.loginTerminal(input.id, input.input); break
           case "/login/status": result = await runtime.loginStatus(input.id); break
           case "/login/cancel": result = await runtime.cancelLogin(input.id); break
           case "/runs/queue": result = runtime.queueFollowUp(input); break
@@ -546,6 +549,7 @@ async function shutdown() {
   deviceRuns.close()
   push.close()
   await projectOperations.close()
+  runtime.stopRegistryInstalls()
   await projectCommandRunner.close()
   deviceTerminals.close()
   server.closeAllConnections()

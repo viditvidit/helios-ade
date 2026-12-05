@@ -22,6 +22,20 @@ For capabilities, executable overrides, supported versions, and authentication m
 
 For both local and device accounts, **Sign in** opens the browser on the desktop. Use **Copy link** if you need your work browser profile. On a connected Linux computer, the device-owned runtime completes authorization and keeps credentials and native history on Linux. [Set up a device](../device-workspaces.md#create-a-project-from-local-or-ssh-folders)
 
+## Connect any ACP agent
+
+In **Settings → Agents**, select the computer where the agent should run.
+
+- **Installed agents** lists supported ACP commands found on that computer. Select **Connect** beside one, or **Scan for installed agents** after installing a CLI.
+- **ACP Registry** installs other agents. Helios uses a matching binary first, then an exact npm package if npm is available, then an exact Python package if uv is available. It verifies published checksums and activates the release only after the agent answers ACP initialization. Extracting zip archives on Linux uses Python 3.
+- **Custom command** connects an executable already on that computer. Enter its absolute path or command name and any arguments as a JSON array of strings, such as `["acp"]`. Helios passes each argument literally.
+
+To sign in, open the account and choose one of the methods the agent advertises. Browser links open on the desktop. Terminal sign-in opens the agent’s own login in a terminal on the selected computer, which requires Python 3 there. API keys are saved in macOS Keychain or Linux Secret Service on the account’s computer.
+
+Select an **ACP** account and its model in the composer. Available modes, reasoning effort, commands, and attachments depend on what that agent advertises. The agent uses its own tools for files and commands, and its permission requests appear in the approval card.
+
+Use **Settings → Updates** to install the latest registry release for an account. An unsuccessful update leaves the previous version active. Update older paired devices to enable ACP setup. If the agent supports native session listing and loading, use **Settings → Imports** to add its conversations. If an agent can neither resume nor load sessions, Helios starts a fresh native session in the same chat with recent quoted history.
+
 ## Set a project default
 
 In **Settings → Projects**, edit the project and open **Agents**. Choose a computer with a registered folder and an account, then select a model. Choose **Inherit app default** to clear that computer’s project override. Set **Default agent mode** on the same project page for new Codex sessions.
@@ -37,7 +51,7 @@ The project default is stored with the account as well as the model. If a differ
 | An expected provider or model is missing from the picker | Confirm the computer in the titlebar and the account under **Agents**. Refresh detection or finish sign-in. |
 | The project default says **Default unavailable** | Check that the saved account still exists on the selected computer and still offers that model. Keep the draft and choose another option in the composer. |
 | Two participants use the account you want | Keep the current participant when it is the one you intend to resume. If Helios asks you to choose, select the participant with the native conversation you need. |
-| The model works, but a mode or command is absent | Modes, effort, Fast, and provider commands depend on the active account's capabilities and the execution route. The model picker and composer show the controls Helios can use. |
+| The model works, but a mode or command is absent | For ACP accounts, Helios checks the selected model for advertised modes and reasoning levels. The slash menu uses commands advertised by the active native session when available. Other controls depend on the account and execution route. |
 | The account that owns an earlier chat was renamed or removed | A display-name change leaves the account identity intact. A removed account can be restored with **Undo** when offered. Reconnect the original account for native continuation, or choose another participant for a handoff. |
 
 Next, [switch agents and continue a chat](agents-and-chats.md).

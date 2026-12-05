@@ -1,6 +1,6 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { OpenUpdates } from "@/features/Settings"
-import { useEffect, useEffectEvent, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -9,6 +9,7 @@ import { AgentIcon } from "@/components/AgentIcon"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import type { DeviceCatalog } from "@/shared/devices"
+import { AcpAccountSetup, AcpSetup } from "./AcpSetup"
 import { AgentSetupFields } from "./AgentSetupFields"
 import { ConnectionCard } from "./ConnectionCard"
 import { Spinner } from "@/components/ui/spinner"
@@ -17,6 +18,8 @@ import { Badge } from "@/components/ui/badge"
 import type { AccountView, AgentLogin, Catalog, LoginStatus, ProviderKind, RuntimeView } from "@/shared/runtime"
 import type { ApprovalActivity } from "../Approvals/pendingApprovals"
 import type { HubClient } from "../client"
+
+const AcpSignInTerminal = lazy(() => import("./AcpSignInTerminal"))
 
 export function useRuntimeControls(client?: HubClient) {
   const [removed, setRemoved] = useState<AccountView>()
@@ -27,7 +30,7 @@ export function useRuntimeControls(client?: HubClient) {
   const [view, setView] = useState<RuntimeView>({ runs: [], approvals: [] })
   const [actionError, setActionError] = useState<{ hostId?: string; message: string }>()
   const [busy, setBusy] = useState(false)
-  const [login, setLogin] = useState<AgentLogin & { accountId: string; accountName: string; hostId: string; hostName: string; verificationUrl: string }>()
+  const [login, setLogin] = useState<AgentLogin & { accountId: string; accountName: string; hostId: string; hostName: string }>()
   async function refresh() {
     if (!client) return
     setChecking(true); setCheckError("")
@@ -137,12 +140,12 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
     try { await invoke("open_external_url", { url }); setLoginError("") }
     catch { setLoginError("Couldn’t open the browser. Copy the sign-in link into your browser.") }
   }
-  async function beginLogin(accountId: string, accountName: string, mode?: "deviceCode") {
+  async function beginLogin(accountId: string, accountName: string, mode?: string) {
     setLoginError(""); setLoginEnded(false); setLoginCode("")
     const result = await client.api<AgentLogin>("/login", { id: accountId, mode })
-    if (!result.verificationUrl) { await refresh(); return }
+    if (!result.verificationUrl && !result.terminal) { await refresh(); return }
     setLogin({ ...result, accountId, accountName, hostId, hostName: local ? "This computer" : (client.computerName(hostId) ?? hostId), verificationUrl: result.verificationUrl })
-    await openLogin(result.verificationUrl)
+    if (result.verificationUrl) await openLogin(result.verificationUrl)
   }
   async function checkLogin(id: string, signal?: AbortSignal) {
     if (checkingLogin.current) return
@@ -215,7 +218,9 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
           {!local && !deviceChecking && deviceError && <p role="alert" className="wrap-anywhere text-sm text-destructive">{deviceError}</p>}
           {accounts.map(account => <ConnectionCard key={account.id} account={account} busy={busy}
             active={view.runs.some(run => run.accountId === account.id && activeRun(run.state))} signingIn={Boolean(login)}
-            setup={account.providerKind && account.providerKind !== "codex" && !(account.providerKind === "antigravity" && account.source === "detected") ? <AgentSetupFields account={account} client={client}
+            setup={account.providerKind === "acp" ? <AcpAccountSetup key={account.id} account={account} client={client} refresh={refresh}
+              disabled={busy || Boolean(login) || view.runs.some(run => run.accountId === account.id && activeRun(run.state))}
+              signIn={mode => void action(() => beginLogin(account.id, account.name, mode))} /> : account.providerKind && account.providerKind !== "codex" && !(account.providerKind === "antigravity" && account.source === "detected") ? <AgentSetupFields account={account} client={client}
               disabled={busy || view.runs.some(run => run.accountId === account.id && activeRun(run.state))} refresh={refresh} /> : undefined}
             rename={name => renameAccount(account.id, name)} remove={() => void action(() => changeAccount(account.id, true))}
             changeHome={local && account.providerKind === "codex" ? async home => {
@@ -236,17 +241,20 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
             </div>}
           {activeLogin && <div className="flex min-w-0 flex-col gap-3 rounded-lg border p-3 text-sm">
             <strong>Sign in to {activeLogin.accountName} on {activeLogin.hostName}</strong>
-            <p className="text-muted-foreground">{activeLogin.needsCode ? "Paste the code from the Antigravity page below." : activeLogin.userCode ? "Enter the code shown here in your browser." : "Use your work browser profile or a private window if you need a different account."}</p>
-            {!loginEnded && <>
-              <Input aria-label="Sign-in link" readOnly value={activeLogin.verificationUrl} onFocus={event => event.currentTarget.select()} />
+            {!activeLogin.terminal && <p className="text-muted-foreground">{activeLogin.needsCode ? "Paste the code from the Antigravity page below." : activeLogin.userCode ? "Enter the code shown here in your browser." : "Use your work browser profile or a private window if you need a different account."}</p>}
+            {!loginEnded && activeLogin.terminal && <Suspense fallback={<Spinner />}><AcpSignInTerminal client={client} accountId={activeLogin.accountId} /></Suspense>}
+            {!loginEnded && activeLogin.verificationUrl && <>
+              <Input aria-label="Sign-in link" readOnly value={activeLogin.verificationUrl ?? ""} onFocus={event => event.currentTarget.select()} />
               {activeLogin.userCode && <code className="w-fit select-all rounded bg-muted px-3 py-2 text-base tracking-widest">{activeLogin.userCode}</code>}
               {activeLogin.needsCode && <Input aria-label="Antigravity sign-in code" type="password" autoComplete="off" value={loginCode} onChange={event => setLoginCode(event.target.value)} />}
             </>}
             {loginError && <p role="alert" className="text-destructive">{loginError}</p>}
             <div className="flex flex-wrap gap-2">
               {!loginEnded && <>
-                <Button size="sm" type="button" variant="outline" onClick={() => void openLogin(activeLogin.verificationUrl)}>Open in browser</Button>
-                <Button size="sm" type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(activeLogin.verificationUrl).catch(() => setLoginError("Select the sign-in link to copy it."))}>Copy link</Button>
+                {activeLogin.verificationUrl && <>
+                  <Button size="sm" type="button" variant="outline" onClick={() => void openLogin(activeLogin.verificationUrl!)}>Open in browser</Button>
+                  <Button size="sm" type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(activeLogin.verificationUrl!).catch(() => setLoginError("Select the sign-in link to copy it."))}>Copy link</Button>
+                </>}
                 {activeLogin.needsCode && <Button size="sm" type="button" disabled={busy || !loginCode.trim()} onClick={() => void action(async () => {
                   await client.api("/login", { id: activeLogin.accountId, code: loginCode }); setLoginCode(""); await checkLogin(activeLogin.accountId)
                 })}>Submit code</Button>}
@@ -256,6 +264,7 @@ export function RuntimeSettings({ client, controls }: { client: HubClient; contr
             </div>
           </div>}
         </section>
+        {(local || device?.status === "connected" && device.runtimeUpdate === "current") && <AcpSetup key={hostId} client={client} hostId={hostId} busy={busy} refresh={refresh} />}
           {(local || device?.status === "connected") && <details className="rounded-lg border bg-(--settings-surface) p-4 text-sm">
             <summary className="cursor-pointer font-medium focus-visible:bg-accent focus-visible:text-foreground">Add a separate account</summary>
             <form className="mt-3 flex flex-col gap-3" onSubmit={event => {

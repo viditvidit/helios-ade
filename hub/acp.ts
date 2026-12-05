@@ -14,36 +14,42 @@ export const record = (value: unknown): Record<string, unknown> =>
 export const records = (value: unknown) => Array.isArray(value) ? value.map(record) : []
 export const string = (value: unknown) => typeof value === "string" ? value : undefined
 
+export const acpSecrets = new WeakMap<NodeJS.ProcessEnv, string[]>()
+
 export class Acp {
   private child
   private requests = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
   private nextId = 0
   private disconnected = false
+  private disconnectHandlers = new Set<() => void>()
   private exited: Promise<void>
   private closing?: Promise<void>
 
-  constructor(binary: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, receive: (message: AcpMessage) => void, handleLine?: (line: string) => boolean) {
-    const secrets = [env.CURSOR_API_KEY, env.GEMINI_API_KEY, env.GOOGLE_API_KEY].filter(
+  constructor(binary: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, receive: (message: AcpMessage) => void, handleLine?: (line: string) => boolean, handleStderr?: (line: string) => void) {
+    const secrets = [env.CURSOR_API_KEY, env.GEMINI_API_KEY, env.GOOGLE_API_KEY, ...(acpSecrets.get(env) ?? [])].filter(
       (key): key is string => Boolean(key),
     )
     const redact = (value: string) => secrets.reduce((result, key) => result.replaceAll(key, "[redacted]"), value)
     const safePayload = (value: unknown): unknown => !secrets.length || value === undefined ? value :
       JSON.parse(JSON.stringify(value, (_key, entry: unknown) => typeof entry === "string" ? redact(entry) : entry))
     this.child = spawn(binary, args, { cwd, env, stdio: "pipe", detached: process.platform !== "win32" })
-    this.child.stderr.resume()
+    if (handleStderr) createInterface({ input: this.child.stderr, crlfDelay: Infinity }).on("line", line => handleStderr(redact(line)))
+    else this.child.stderr.resume()
     this.exited = new Promise(resolve => this.child.once("close", () => resolve()))
     const disconnect = () => {
       this.disconnected = true
       for (const waiter of this.requests.values()) waiter.reject(new Error("ACP agent disconnected"))
       this.requests.clear()
+      for (const handler of this.disconnectHandlers) handler()
+      this.disconnectHandlers.clear()
     }
     this.child.on("error", disconnect)
     this.child.on("exit", disconnect)
     this.child.stdin.on("error", disconnect)
     createInterface({ input: this.child.stdout, crlfDelay: Infinity }).on("line", line => {
       try {
-        if (handleLine?.(line)) return
         if (line.length > 16 * 1024 * 1024) throw new Error("ACP frame exceeds its size limit")
+        if (handleLine?.(secrets.length ? redact(line) : line)) return
         const frame = record(JSON.parse(line))
         if (typeof frame.method === "string") {
           receive({ method: frame.method, params: safePayload(frame.params), id: typeof frame.id === "string" || typeof frame.id === "number" ? frame.id : undefined })
@@ -51,7 +57,7 @@ export class Acp {
           const waiter = this.requests.get(frame.id)
           if (!waiter) return
           this.requests.delete(frame.id)
-          if (frame.error) waiter.reject(Object.assign(new Error(redact(string(record(frame.error).message) ?? "ACP request failed")), { code: record(frame.error).code, data: record(frame.error).data }))
+          if (frame.error) waiter.reject(Object.assign(new Error(redact(string(record(frame.error).message) ?? "ACP request failed")), { code: record(frame.error).code, data: safePayload(record(frame.error).data) }))
           else waiter.resolve(frame.result)
         }
       } catch {
@@ -59,6 +65,11 @@ export class Acp {
         this.signal("SIGTERM")
       }
     })
+  }
+  onDisconnect(handler: () => void) {
+    if (this.disconnected) handler()
+    else this.disconnectHandlers.add(handler)
+    return () => this.disconnectHandlers.delete(handler)
   }
   get connected() { return !this.disconnected }
   get pid() { return this.child.pid }

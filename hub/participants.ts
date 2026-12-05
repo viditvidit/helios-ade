@@ -41,13 +41,14 @@ export class Participants {
     for (let index = 2; members.some(p => p.name.toLowerCase() === name.toLowerCase()); index++) name = `${defaultName} ${index}`
     return this.add({ id: randomUUID(), threadId, name, modelId }).at(-1)!
   }
-  bind(id: string, nativeId: string) {
+  bind(id: string, nativeId: string, replaced?: string) {
     const db = this.store.db
     const row = db.prepare(`SELECT p.thread_id,p.account_id,b.native_id FROM participants p
       LEFT JOIN orchestration_provider_threads b ON b.participant_id=p.id WHERE p.id=?`).get(id)
-    if (!row || (row.native_id && row.native_id !== nativeId)) throw new Error("Participant native identity changed")
-    if (row.native_id) return
-    db.prepare("INSERT INTO orchestration_provider_threads VALUES (?,?,?,?)").run(id, row.thread_id, row.account_id, nativeId)
+    if (!row || (row.native_id && row.native_id !== nativeId && row.native_id !== replaced)) throw new Error("Participant native identity changed")
+    if (row.native_id === nativeId) return
+    if (row.native_id) db.prepare("UPDATE orchestration_provider_threads SET native_id=? WHERE participant_id=?").run(nativeId, id)
+    else db.prepare("INSERT INTO orchestration_provider_threads VALUES (?,?,?,?)").run(id, row.thread_id, row.account_id, nativeId)
     this.store.orchestration.append(String(row.thread_id), null, "provider.bound", { participantId: id, accountId: row.account_id, nativeId })
   }
   cursor(id: string) { return Number(this.store.db.prepare("SELECT cursor FROM participants WHERE id=?").get(id)?.cursor ?? 0) }
