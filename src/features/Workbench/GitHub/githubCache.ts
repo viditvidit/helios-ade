@@ -28,8 +28,12 @@ export function readGitHubCached<T>(read: ReadGitHub, request: GitHubRequest & {
   return entry.promise as Promise<T>
 }
 
-/** Shows the last known value at once and revalidates it. `revision` forces a fresh read after Refresh or a write. */
-export function useGitHubRead<T>(read: ReadGitHub, request: GitHubRequest & { read: object }, revision = 0) {
+/**
+ * Shows the last known value at once and revalidates it. `revision` forces a fresh read after Refresh or a write.
+ * `pollMs` re-reads quietly while the window is visible: it never sets `loading`, ignores errors, and keeps the
+ * same value object when GitHub returned the same data, so an unchanged poll renders nothing.
+ */
+export function useGitHubRead<T>(read: ReadGitHub, request: GitHubRequest & { read: object }, revision = 0, pollMs?: number) {
   const id = key(request)
   const [state, setState] = useState<{ id: string; value?: T; error?: string; loading: boolean }>(() =>
     ({ id, value: entries.get(id)?.value as T | undefined, loading: true }))
@@ -41,6 +45,17 @@ export function useGitHubRead<T>(read: ReadGitHub, request: GitHubRequest & { re
       error => { if (live) setState(previous => ({ id, value: previous.id === id ? previous.value : undefined, loading: false, error: error instanceof Error ? error.message : String(error) })) })
     return () => { live = false }
   }, [id, revision]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!pollMs) return
+    let live = true
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      readGitHubCached<T>(read, request, true).then(value => {
+        if (live) setState(previous => previous.id === id && previous.value === value && !previous.error ? previous : { id, value, loading: false })
+      }, () => {})
+    }, pollMs)
+    return () => { live = false; window.clearInterval(timer) }
+  }, [id, pollMs]) // eslint-disable-line react-hooks/exhaustive-deps
   return current
 }
 

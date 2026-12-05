@@ -9,15 +9,16 @@ import type { WorkspaceRunner } from "@/shared/runner"
 export const SourceImageContext = createContext<((path: string) => Promise<string>) | undefined>(undefined)
 export const isImagePath = (path: string) => /\.(?:png|jpe?g|gif|webp)$/i.test(path)
 
-export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false, expandable = false, full = false, onOpen, attachment, readAttachment }: {
+export function ChatImage({ directory, source, alt, clipboard = false, thumbnail = false, expandable = false, full = false, workspace = false, onOpen, attachment, readAttachment }: {
   directory?: string; source: string; alt: string; clipboard?: boolean; thumbnail?: boolean; expandable?: boolean
-  full?: boolean; onOpen?: () => void
+  full?: boolean; workspace?: boolean; onOpen?: () => void
   attachment?: ChatAttachment["mimeType"]; readAttachment?: WorkspaceRunner["readAttachment"]
 }) {
-  const readSourceImage = useContext(SourceImageContext)
+  const sourceImage = useContext(SourceImageContext)
+  const readSourceImage = workspace ? undefined : sourceImage
   const { invoke } = useWorkspaceAccess()
   const embedded = isRasterImageData(source)
-  const local = !embedded && (attachment ? Boolean(readAttachment) : Boolean(readSourceImage) || Boolean(directory) && isTauri())
+  const local = !embedded && (attachment ? Boolean(readAttachment) : Boolean(readSourceImage) || Boolean(directory) && (workspace || isTauri()))
   const [preview, setPreview] = useState<{ source: string; directory?: string; url?: string }>()
   const [broken, setBroken] = useState<string>()
   useEffect(() => {
@@ -33,7 +34,7 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
       return () => { disposed = true; if (url) URL.revokeObjectURL(url) }
     }
     if (readSourceImage) {
-      void readSourceImage(source).then(image => {if (!disposed && isRasterImageData(image)) setPreview({source,directory,url:image})}).catch(() => {if (!disposed) setPreview({source,directory})})
+      void readSourceImage(source).then(image => {if (!disposed) setPreview({source,directory,url:isRasterImageData(image) ? image : undefined})}).catch(() => {if (!disposed) setPreview({source,directory})})
       return () => {disposed=true}
     }
     void invoke<ArrayBuffer | number[]>("chat_image", { directory, path: source, clipboard }).then(bytes => {
@@ -52,7 +53,7 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
   const url = embedded ? source : current?.url
   if (url && broken !== url) {
     const image = <img src={url} alt={alt} decoding="async"
-      className={thumbnail ? "block size-full object-contain" : full ? "mx-auto block max-h-[65dvh] max-w-full object-contain" : "block max-h-96 max-w-full rounded-md object-contain"} onError={() => setBroken(url)} />
+      className={thumbnail ? "block size-full object-contain" : full ? "mx-auto block max-h-[65dvh] max-w-full object-contain" : workspace ? "block h-auto max-w-full object-contain" : "block max-h-96 max-w-full rounded-md object-contain"} onError={() => setBroken(url)} />
     if (onOpen) return <button type="button" aria-label={`Open ${alt}`} onClick={onOpen}
       className={thumbnail ? "size-full cursor-zoom-in overflow-hidden rounded-md" : "block max-w-full cursor-zoom-in rounded-md"}>{image}</button>
     return expandable ? <Dialog>

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentProps } from "react"
+import { useEffect, useMemo, useState, type ComponentProps } from "react"
 import { DropdownMenu } from "radix-ui"
 import { TextWrapIcon, ArrowExpand01Icon, ArrowShrink01Icon, Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Copy01Icon, GitCommitHorizontalIcon, GitPullRequestIcon, MinusSignIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
@@ -37,10 +37,22 @@ export function ChangesReview({ session, prWritingModelId, review, runner, trees
   activeRoot?: FileRoot
 } & Pick<ComponentProps<typeof Changes>, "trees" | "openFile">) {
   const [choice, setChoice] = useState<{ review?: TurnReview; source: Source }>()
-  const last = useMemo(() => visibleConversationTurns(session?.turns ?? [], session?.history === "partial").reverse().find(turn =>
-    !turn.pendingAdmission && !turn.error && !turn.stopped && (!turn.runState || turn.runState === "completed")), [session?.turns, session?.history])
+  // A turn still editing counts once it has recorded files, so Last turn follows the agent live; until then the previous completed turn stays.
+  const last = useMemo(() => {
+    const turns = visibleConversationTurns(session?.turns ?? [], session?.history === "partial").reverse().filter(turn => !turn.pendingAdmission && !turn.error && !turn.stopped)
+    const running = turns.find(turn => turn.runState === "starting" || turn.runState === "running")
+    return (running && turnFileChanges(running).length ? running : undefined) ?? turns.find(turn => !turn.runState || turn.runState === "completed")
+  }, [session?.turns, session?.history])
   const selected = review ? session?.turns.find(turn => turn.id === review.turnId) : last
   const turnFiles = useMemo(() => selected ? turnFileChanges(selected) : [], [selected])
+  // Every source reads the checkout's status, so poll here rather than in the file list: the source menu totals and Commit stay current in each view.
+  useEffect(() => {
+    const poll = () => { if (!document.hidden) trees.forEach(tree => tree.poll()) }
+    poll()
+    const timer = window.setInterval(poll, trees.some(tree => tree.access.remote(tree.root.directory)) ? 3_000 : 1_500)
+    document.addEventListener("visibilitychange", poll)
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", poll) }
+  }, [trees])
   const [repositoryKey, setRepositoryKey] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
   const repository = repositories.find(tree => fileRootKey(tree.root) === repositoryKey)
@@ -112,9 +124,10 @@ export function ChangesReview({ session, prWritingModelId, review, runner, trees
     </header>
     {source === "turn" ? <ReviewFileList key={selected?.id + String(expanded) + JSON.stringify(review)} expanded={expanded} finding={find.active} files={turnFiles} review={review}
       checkout={turnTree && { directory: turnTree.root.directory, access: turnTree.access }}
+      openFile={turnTree && (path => openFile(path, { stage: "unstaged" }, turnTree.root))}
       renderDiff={(file, order) => <RecordedDiff wrap={wrap} order={order} key={file.patch?.hash} file={file} readPatch={runner?.readTurnPatch} />} empty="No file changes were recorded for this turn." />
       : typeof source === "object" ? owner ? <WorkspaceAccessContext.Provider value={owner.access}>
-        <ReviewFileList key={source.rootKey + source.hash + expanded} expanded={expanded} finding={find.active} files={history.files} checkout={{ directory: owner.root.directory, access: owner.access }} empty={history.error ?? (history.loading ? "Loading commit…" : "No files changed in this folder.")}
+        <ReviewFileList key={source.rootKey + source.hash + expanded} expanded={expanded} finding={find.active} files={history.files} checkout={{ directory: owner.root.directory, access: owner.access }} openFile={path => openFile(path, { stage: "unstaged" }, owner.root)} empty={history.error ?? (history.loading ? "Loading commit…" : "No files changed in this folder.")}
           renderDiff={(file, order) => <ReviewDiff wrap={wrap} order={order} directory={owner.root.directory} path={file.path} revision={{ stage: "unstaged", commit: source.hash }} />} />
       </WorkspaceAccessContext.Provider> : <p role="alert" className="p-3 text-xs">This commit’s checkout is unavailable.</p>
       : <Changes finding={find.active} key={String(source)} bulk={currentBulk} wrap={wrap} viewKey={JSON.stringify([session?.id, trees[0]?.root.computerId, source])} reported={session?.files ?? []}

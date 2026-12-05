@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import { canOpenRemotely, editors, installedEditors, openInEditor, rememberEditor, usePreferredEditor, type Editor, type EditorId } from "./editorLaunch"
+import { canOpenRemotely, editors, installedEditors, openInEditor, rememberLastEditor, usePreferredEditor, type Editor, type EditorId } from "./editorLaunch"
 
 const logos: Partial<Record<EditorId, [ComponentType<SVGProps<SVGSVGElement>>, ComponentType<SVGProps<SVGSVGElement>>?]>> = {
   cursor: [CursorLight, CursorDark], vscode: [VisualStudioCode], zed: [ZedLight, ZedDark],
@@ -54,28 +54,21 @@ export function OpenInEditor({ directory, path, compact = false }: { directory: 
   async function open(target: Editor) {
     setError(undefined)
     setOpening(true)
-    if (target.id !== editor.id) rememberEditor(target.id)
-    try { await openInEditor(access, target, directory, path) }
+    try { await openInEditor(access, target, directory, path); rememberLastEditor(target.id) }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setOpening(false) }
   }
 
   const label = editor.id === "finder" ? "Reveal in Finder" : `Open in ${editor.label}`
   const alert = error && <span role="alert" className="min-w-0 basis-full wrap-anywhere text-[11px] text-destructive">{error}</span>
-  if (compact) return <>
-    <IconButton data-change-action className="relative z-1" label={label} title={label} size="icon-xs" disabled={opening} onClick={() => void open(editor)}>
-      <EditorLogo editor={editor} />
-    </IconButton>
-    {alert}
-  </>
   return <>
     <span className="inline-flex items-center">
-      <Button type="button" variant="ghost" size="xs" className="rounded-e-none pe-1.5" disabled={opening} onClick={() => void open(editor)}>
+      {compact ? <IconButton data-change-action className="relative z-1 rounded-e-none" label={label} title={label} size="icon-xs" disabled={opening} onClick={() => void open(editor)}><EditorLogo editor={editor} /></IconButton> : <Button type="button" variant="ghost" size="xs" className="rounded-e-none pe-1.5" disabled={opening} onClick={() => void open(editor)}>
         <EditorLogo editor={editor} />{label}
-      </Button>
+      </Button>}
       <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild>
-          <IconButton label="Choose editor" title="Choose editor" size="icon-xs" className="rounded-s-none" disabled={opening}><Icon icon={ArrowDown01Icon} size={12} /></IconButton>
+          <IconButton data-change-action label="Choose editor" title="Choose editor" size="icon-xs" className="relative z-1 rounded-s-none" disabled={opening}><Icon icon={ArrowDown01Icon} size={12} /></IconButton>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal><WorkspaceMenu variant="project" align="end" sideOffset={4}>
           {available.map(candidate => <DropdownMenu.Item key={candidate.id} onSelect={() => void open(candidate)}>
