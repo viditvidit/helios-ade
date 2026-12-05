@@ -32,10 +32,10 @@ export function useReviewFind() {
 
 export const ReviewFindContext = createContext<Pick<ReturnType<typeof useReviewFind>, "register" | "hit">>({ register: undefined, hit: undefined })
 
-export function ReviewDiff({ directory, path, revision, wrap, order, group = 0, part = 0, refreshKey }: {
-  directory: string; path: string; revision: FileRevision; wrap: boolean; order: number; group?: number; part?: number; refreshKey?: number
+export function ReviewDiff({ directory, path, revision, wrap, order, group = 0, part = 0, refreshKey, excerpt }: {
+  directory: string; path: string; revision: FileRevision; wrap: boolean; order: number; group?: number; part?: number; refreshKey?: number; excerpt?: boolean
 }) {
-  const result = useFileDiff(directory, path, revision, false, undefined, refreshKey)
+  const result = useFileDiff(directory, path, revision, false, undefined, refreshKey, excerpt)
   const { register, hit } = useContext(ReviewFindContext)
   const id = JSON.stringify([path, group, order, part])
   const text = result.view?.text

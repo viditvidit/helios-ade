@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentProps } from "react"
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react"
 import { DropdownMenu } from "radix-ui"
 import { TextWrapIcon, ArrowExpand01Icon, ArrowShrink01Icon, Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Copy01Icon, GitCommitHorizontalIcon, GitPullRequestIcon, MinusSignIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
@@ -46,13 +46,16 @@ export function ChangesReview({ session, prWritingModelId, review, runner, trees
   const selected = review ? session?.turns.find(turn => turn.id === review.turnId) : last
   const turnFiles = useMemo(() => selected ? turnFileChanges(selected) : [], [selected])
   // Every source reads the checkout's status, so poll here rather than in the file list: the source menu totals and Commit stay current in each view.
+  const polledTrees = useRef(trees)
+  if (polledTrees.current.length !== trees.length || trees.some((tree, index) => tree !== polledTrees.current[index])) polledTrees.current = trees
+  const stableTrees = polledTrees.current
   useEffect(() => {
-    const poll = () => { if (!document.hidden) trees.forEach(tree => tree.poll()) }
+    const poll = () => { if (!document.hidden) stableTrees.forEach(tree => tree.poll()) }
     poll()
-    const timer = window.setInterval(poll, trees.some(tree => tree.access.remote(tree.root.directory)) ? 3_000 : 1_500)
+    const timer = window.setInterval(poll, stableTrees.some(tree => tree.access.remote(tree.root.directory)) ? 3_000 : 1_500)
     document.addEventListener("visibilitychange", poll)
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", poll) }
-  }, [trees])
+  }, [stableTrees])
   const [repositoryKey, setRepositoryKey] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
   const repository = repositories.find(tree => fileRootKey(tree.root) === repositoryKey)

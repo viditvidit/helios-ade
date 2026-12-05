@@ -44,8 +44,30 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const field = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const nextCaret = useRef<number | null>(null)
+  const selection = useRef<{ start: number; end: number; value: string } | undefined>(undefined)
   const id = useId()
   const [caret, setCaret] = useState<number>()
+  useEffect(() => {
+    const editor = field.current
+    if (!editor) return
+    const insertReference = (event: Event) => {
+      if (props.readOnly) return
+      const text = (event as CustomEvent<string>).detail
+      const saved = selection.current
+      const start = saved?.value === value ? saved.start : value.length
+      const end = saved?.value === value ? saved.end : start
+      const before = value.slice(0, start), after = value.slice(end)
+      const prefix = before && !/\s$/.test(before) ? " " : ""
+      const suffix = after && !/^\s/.test(after) && !/\s$/.test(text) ? " " : ""
+      const inserted = prefix + text + suffix
+      event.preventDefault()
+      nextCaret.current = start + inserted.length
+      editor.focus({ preventScroll: true })
+      change(before + inserted + after)
+    }
+    editor.addEventListener("helios-insert-reference", insertReference)
+    return () => editor.removeEventListener("helios-insert-reference", insertReference)
+  }, [value, change, props.readOnly])
   const [dismissed, setDismissed] = useState(false)
   const [active, setActive] = useState<string>()
   const [navigation, setNavigation] = useState<{ anchor: string; folders: MentionMatch[] }>()
@@ -295,6 +317,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       </p>}
     </div>}
     <PromptEditor {...props} skillNames={skillNames} field={field} nextCaret={nextCaret} value={value} change={change} track={track}
+      onSelection={range => { selection.current = { ...range, value } }}
       computerName={id => listing?.entries?.find(device => device.id === id)?.name ?? computerName?.(id)}
       onBlur={event => { if (!menu.current?.contains(event.relatedTarget)) track() }}
       aria-controls={trigger ? id : undefined}
