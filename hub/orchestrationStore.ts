@@ -34,6 +34,7 @@ const json = <T>(value: unknown): T => JSON.parse(String(value)) as T
 /** What a run's transcript parts looked like when last persisted; the event that recorded them proves the write was not rolled back. */
 type PersistedParts = { eventId?: string; parts: { json: string; type: string; text?: string; phase?: string }[] }
 const PERSISTED_PARTS_LIMIT = 64
+const startedAt = "COALESCE(json_extract(t.data,'$.startedAt'),0)"
 
 export class OrchestrationStore {
   private db: DatabaseSync
@@ -216,8 +217,9 @@ export class OrchestrationStore {
       .all(threadId).map(row => this.readTurn(row))
   }
 
+  /** Pages turns in start order, so a turn saved without a run (such as a rejected admission) keeps its place among run turns. */
   historyPage(threadId: string, imported: boolean, before: string | null, limit: number) {
-    const anchor = before === null ? undefined : this.db.prepare(`SELECT t.ordinal,(t.run_id IS NOT NULL) AS managed
+    const anchor = before === null ? undefined : this.db.prepare(`SELECT ${startedAt} AS started,(t.run_id IS NOT NULL) AS managed,t.ordinal
       FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
       WHERE t.thread_id=? AND t.turn_id=? AND (?=0 OR t.run_id IS NOT NULL) AND (t.run_id IS NULL OR r.id IS NOT NULL)`)
       .get(threadId, before, Number(imported))
@@ -225,9 +227,9 @@ export class OrchestrationStore {
     const rows = this.db.prepare(`SELECT t.*,json_extract(r.data,'$.request.modelId') AS model,json_extract(r.data,'$.request.reasoningEffort') AS effort
       FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
       WHERE t.thread_id=? AND (?=0 OR t.run_id IS NOT NULL) AND (t.run_id IS NULL OR r.id IS NOT NULL)
-        AND (?=0 OR (t.run_id IS NOT NULL,t.ordinal,t.turn_id)<(?,?,?))
-      ORDER BY (t.run_id IS NOT NULL) DESC,t.ordinal DESC,t.turn_id DESC LIMIT ?`)
-      .all(threadId, Number(imported), Number(before !== null), Number(anchor?.managed ?? 0), Number(anchor?.ordinal ?? 0), before ?? "", limit + 1)
+        AND (?=0 OR (${startedAt},t.run_id IS NOT NULL,t.ordinal,t.turn_id)<(?,?,?,?))
+      ORDER BY ${startedAt} DESC,(t.run_id IS NOT NULL) DESC,t.ordinal DESC,t.turn_id DESC LIMIT ?`)
+      .all(threadId, Number(imported), Number(before !== null), Number(anchor?.started ?? 0), Number(anchor?.managed ?? 0), Number(anchor?.ordinal ?? 0), before ?? "", limit + 1)
     const more = rows.length > limit
     if (more) rows.pop()
     rows.reverse()

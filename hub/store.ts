@@ -128,7 +128,9 @@ export class Store {
       const event = String(this.db.prepare("SELECT event_id FROM orchestration_events WHERE thread_id=? ORDER BY sequence DESC LIMIT 1").get(thread.id)?.event_id ?? "")
       let cached = this.summaries.get(thread.id)
       if (!cached || cached.event !== event || history) {
+        // Start order keeps turns saved without a run, such as rejected admissions, where they happened (matching history pages).
         const turns = [...(imported ? [] : this.orchestration.history(thread.id)), ...this.orchestration.history(thread.id, true)]
+          .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))
         if (!cached || cached.event !== event) {
           const rows = this.db.prepare(`SELECT id, json_extract(data,'$.hostId') AS hostId,
             json_extract(data,'$.executionDirectory') AS executionDirectory,
