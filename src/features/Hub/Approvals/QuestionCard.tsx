@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { participantLabel, type Approval, type ApprovalAnswer } from "@/shared/runtime"
+import { participantDisplayLabel, type Approval, type ApprovalAnswer } from "@/shared/runtime"
 import type { ApprovalDraft, QuestionDraft } from "./useApprovalDrafts"
 
 type Question = NonNullable<Approval["questions"]>[number]
@@ -37,7 +37,7 @@ export function QuestionCard({ approval, questions, answer, draft, sourceDetails
   const multiple = acp && !textAnswer && question?.multiple
   const inputId = `${approval.id}-answer`
   const titleId = `${approval.id}-agent`
-  const agent = participantLabel(approval.participantName, approval.providerKind)
+  const agent = participantDisplayLabel(approval.participantName, approval.providerKind)
   const isLast = index + 1 >= questions.length
   const values = questions.map((item, position) => {
     const { choices, text } = draft?.questions?.[position] ?? emptyDraft

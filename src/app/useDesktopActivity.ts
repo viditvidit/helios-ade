@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react"
 import { projectKey, unreadSummaryAt, summaryOf, type Project } from "@/features/Sessions"
 import type { ApprovalActivity } from "@/features/Hub"
 import type { Preferences } from "@/shared/PreferencesProvider"
-import { participantLabel } from "@/shared/runtime"
+import { participantDisplayLabel } from "@/shared/runtime"
 
 const notificationAsked = "helios:notification-permission-asked"
 const preview = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 300)
@@ -42,7 +42,7 @@ export function useDesktopActivity(projects: Project[], pending: ReturnType<type
     for (const { request, chat } of pending) {
       if (preferences.notifyForInput && previous && !previous.requests.has(request.id)) {
         const turn = summaryOf(chat).ancestry.find(turn => turn.id === request.runId)
-        const agent = participantLabel(request.participantName ?? turn?.participantName, request.providerKind ?? turn?.providerKind)
+        const agent = participantDisplayLabel(request.participantName ?? turn?.participantName, request.providerKind ?? turn?.providerKind)
         const questions = request.questions
         if (questions?.length) {
           const body = `${questions[0].question}${questions.length > 1 ? ` (+${questions.length - 1} more)` : ""}`
@@ -63,7 +63,7 @@ export function useDesktopActivity(projects: Project[], pending: ReturnType<type
         if (!finishedAt || !turn) continue
         if (preferences.notifyForReply && previous && finishedAt > (replies.get(key) ?? 0)) {
           const body = summary.notification
-          notices.push({ title: `Helios · ${participantLabel(turn.participantName, turn.providerKind)}`, body: preview(body || "Reply ready to review.") })
+          notices.push({ title: `Helios · ${participantDisplayLabel(turn.participantName, turn.providerKind)}`, body: preview(body || "Reply ready to review.") })
         }
         replies.set(key, finishedAt)
       }

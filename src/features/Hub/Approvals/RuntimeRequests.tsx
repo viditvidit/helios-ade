@@ -2,7 +2,7 @@ import { useRef, useState } from "react"
 import { usePublishNotices, type ChatNotice } from "@/shared/ChatNotices"
 import type { Session } from "@/features/Sessions"
 import type { DelegationView } from "@/shared/delegation"
-import type { ApprovalAnswer, RuntimeView } from "@/shared/runtime"
+import { participantDisplayLabel, type ApprovalAnswer, type RuntimeView } from "@/shared/runtime"
 import type { HubClient } from "../client"
 import { ApprovalCard } from "./ApprovalCard"
 import type { useApprovalDrafts } from "./useApprovalDrafts"
@@ -40,7 +40,7 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
   usePublishNotices(`requests:${threadId}`, [
     ...client.connectionError ? [{ id: "hub-connection", tone: "error", text: client.connectionError } satisfies ChatNotice] : [],
     ...uncertain.flatMap((run): ChatNotice[] => [{
-      id: `uncertain:${run.id}`, tone: "error", text: `${run.participantName ?? "Codex"}: ${run.turn?.error}`,
+      id: `uncertain:${run.id}`, tone: "error", text: `${participantDisplayLabel(run.participantName, run.turn?.providerKind)}: ${run.turn?.error}`,
       action: { label: "Reconcile", disabled: busy, run: async () => {
         setBusy(true)
         setReconcileError(undefined)

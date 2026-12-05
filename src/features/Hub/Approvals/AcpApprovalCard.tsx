@@ -1,5 +1,5 @@
 import syntax from "@/shared/highlightCode.module.css"
-import { participantLabel } from "@/shared/runtime"
+import { participantDisplayLabel } from "@/shared/runtime"
 import hljs from "highlight.js/lib/core"
 import bash from "highlight.js/lib/languages/bash"
 import { cn } from "cn"
@@ -33,7 +33,7 @@ export function AcpApprovalCard({ approval, answer, error, sourceDetails }: { ap
     <header className="flex shrink-0 flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
         <AgentIcon agent={approval.providerKind ?? "codex"} compact />
-        <span className="min-w-0 flex-1 truncate font-medium">{participantLabel(approval.participantName, approval.providerKind)}</span>
+        <span className="min-w-0 flex-1 truncate font-medium">{participantDisplayLabel(approval.participantName, approval.providerKind)}</span>
         <Badge variant="waiting">Approval needed</Badge>
       </div>
       {sourceDetails}
