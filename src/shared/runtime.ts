@@ -19,6 +19,11 @@ export function participantLabel(name?: string, provider?: ProviderKind) {
   return !name ? label : label !== "Codex" ? name.replace(/^Codex(?= *(?:[2-9]|[1-9]\d+)?$)/, label) : name
 }
 
+/** The agent name shown to people. The hub numbers further sessions of one agent in a chat ("Codex 2") only to keep participant identities unique. */
+export function participantDisplayLabel(name?: string, provider?: ProviderKind) {
+  return participantLabel(name, provider).replace(/^(Codex|Cursor|Antigravity|Claude Code) [1-9]\d*$/, "$1")
+}
+
 export type AgentMode = { id: string; name: string }
 export type AgentCommand = { name: string; description: string }
 export const antigravityPlanCommand = { name: "plan", description: "Draft an implementation plan with Antigravity" } satisfies AgentCommand

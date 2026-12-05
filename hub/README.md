@@ -144,7 +144,7 @@ Composer goals, compaction, and review use native Codex commands through the sam
 
 Sending the same run ID with the same request returns the existing receipt. Dispatch is recorded before execution. A process failure after dispatch can mark a run **uncertain**, which blocks conflicting work. On startup, the owning hub automatically attempts reconciliation for uncertain local runs with the same inactivity check used by **Reconcile**. A verified inactive run releases its reservation and retains its transcript. An expired Cursor plan approval leaves the saved plan available to open. Work the hub cannot verify remains available for manual reconciliation. Use **Stop** for a live turn. The hub does not replay uncertain runs or workspace mutations.
 
-Handoff labels use the previous dispatched turn’s recorded provider and participant. The hub also corrects legacy provider labels when loading saved turns.
+A turn records a handoff only when its account differs from the previous dispatched turn’s, which covers a change of agent or of profile within one agent; a new computer, folder, or native session for the same account is not a handoff. The transcript labels each side with its account name and hides older handoff lines whose account did not change. The hub also corrects legacy provider labels when loading saved turns.
 
 A user can mention a Helios chat from any registered project. The coordinating hub authorizes paginated transcript reads for the request and its continuations, including accepted steering. Device-owned agents use the existing context relay. Reading a referenced chat uses its visible transcript and available linked history.
 

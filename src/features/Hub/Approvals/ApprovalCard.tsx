@@ -7,7 +7,7 @@ import { AgentIcon } from "@/components/AgentIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { approvalFields } from "@/shared/approvalDetails"
-import { codexPermissionRequest, cursorPlanRequest, type Approval, type ApprovalAnswer } from "@/shared/runtime"
+import { codexPermissionRequest, cursorPlanRequest, participantDisplayLabel, type Approval, type ApprovalAnswer } from "@/shared/runtime"
 import type { ApprovalDraft } from "./useApprovalDrafts"
 
 export function ApprovalCard({ approval, answer, draft, origin, updateDraft }: {
@@ -60,7 +60,7 @@ function CodexApprovalCard({ approval, answer, error, sourceDetails }: { approva
     <header className="flex shrink-0 flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
         <AgentIcon agent={approval.providerKind ?? "codex"} compact />
-        <span className="min-w-0 flex-1 wrap-anywhere font-medium">{approval.participantName ?? "Codex"}</span>
+        <span className="min-w-0 flex-1 wrap-anywhere font-medium">{participantDisplayLabel(approval.participantName)}</span>
         <Badge variant="waiting">Approval needed</Badge>
       </div>
       {sourceDetails}
