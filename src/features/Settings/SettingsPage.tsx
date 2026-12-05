@@ -29,6 +29,7 @@ import type { WorkspaceRunner } from "@/shared/runner"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { SettingRow } from "./components/SettingRow"
 import { UsagePage } from "@/features/Usage"
+import { editors, installedEditors, rememberEditor, usePreferredEditor, type EditorId } from "@/features/Workbench"
 
 export type SettingsPanels = Partial<Record<"agent" | "devices" | "imports" | "project" | "updates", ReactNode>>
 
@@ -49,6 +50,20 @@ function ExternalPreviewSetting() {
   const { enabled, save, error } = useExternalPreviewPreference()
   return <SettingRow id="preference-external-localhost" title="Allow localhost in external browser" description={error || "Show an action to open local and forwarded previews in your default browser."}>
     <Switch id="preference-external-localhost" checked={enabled} onCheckedChange={save} />
+  </SettingRow>
+}
+
+function DefaultEditorSetting() {
+  const preferred = usePreferredEditor()
+  const [installed, setInstalled] = useState<EditorId[]>()
+  useEffect(() => { void installedEditors().then(setInstalled) }, [])
+  const available = editors.filter(editor => installed?.includes(editor.id))
+  const value = available.find(editor => editor.id === preferred)?.id ?? available[0]?.id
+  return <SettingRow id="default-editor" title="Default editor" description="Used when opening files and folders on this desktop. Choose another editor from the menu when needed.">
+    <Select value={value} onValueChange={value => rememberEditor(value as EditorId)} disabled={!available.length}>
+      <SelectTrigger id="default-editor"><SelectValue placeholder={installed ? "No editors available" : "Loading…"} /></SelectTrigger>
+      <SelectContent position="popper"><SelectGroup>{available.map(editor => <SelectItem key={editor.id} value={editor.id}>{editor.label}</SelectItem>)}</SelectGroup></SelectContent>
+    </Select>
   </SettingRow>
 }
 
@@ -151,6 +166,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
                 <p className="text-muted-foreground">{description}</p>
               </header>}
               {id === "general" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
+                {isTauri() && <DefaultEditorSetting />}
                 <SettingRow id="sidebar-view" title="Sidebar view" description="Browse chats by project or see activity across projects.">
                   <PreferenceSelect id="sidebar-view" value={prefs.sidebarView} options={[["project", "Project"], ["activity", "Activity"]]} onChange={sidebarView => update({ sidebarView })} />
                 </SettingRow>

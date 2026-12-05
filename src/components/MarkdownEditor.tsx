@@ -100,7 +100,7 @@ function placeCaret(editor: HTMLElement, offset: number) {
         continue
       }
       if (node instanceof HTMLElement && node.dataset.token) {
-        if (offset <= node.dataset.token.length) { selection.collapse(parent, index + Number(offset > 0)); return true }
+        if (offset < node.dataset.token.length) { selection.collapse(parent, index + Number(offset > 0)); return true }
         offset -= node.dataset.token.length
       } else if (node instanceof Text) {
         const next = node.nextSibling
@@ -132,6 +132,7 @@ type Props<T extends EditorToken> = Pick<ComponentProps<"div">, "aria-label" | "
   value: string
   change: (value: string) => void
   track?: (position?: number) => void
+  onSelection?: (range: { start: number; end: number }) => void
   tokens?: readonly T[]
   tokenDeps?: unknown
   skipToken?: (token: T, caret: number | undefined, value: string) => boolean
@@ -154,6 +155,7 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
   value,
   change,
   track,
+  onSelection,
   tokens = [],
   tokenDeps,
   skipToken,
@@ -255,21 +257,21 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
   }, [field, inputRepair, nextCaret, value, tokenDeps])
 
   function reportSelection(editor: HTMLDivElement) {
-    if (!track) return
     const current = editorSelection(editor)
     if (!current) return
-    track(current.selection.isCollapsed && current.lastToken?.end !== current.caret && !inCodeFence(current.beforeCaret, current.caret) ? current.caret : undefined)
+    onSelection?.(selectionRange(editor))
+    track?.(current.selection.isCollapsed && current.lastToken?.end !== current.caret && !inCodeFence(current.beforeCaret, current.caret) ? current.caret : undefined)
   }
   const trackSelection = useEffectEvent(() => {
     const editor = field.current
     if (editor && document.activeElement === editor) reportSelection(editor)
   })
   useEffect(() => {
-    if (!track) return
+    if (!track && !onSelection) return
     const select = () => trackSelection()
     document.addEventListener("selectionchange", select)
     return () => document.removeEventListener("selectionchange", select)
-  }, [Boolean(track)])
+  }, [Boolean(track), Boolean(onSelection)])
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (readOnly || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return

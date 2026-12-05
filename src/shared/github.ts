@@ -38,7 +38,7 @@ export type GitHubThread = { id: string; resolved: boolean; canResolve: boolean;
 /** `commit` rows carry the commit title in `body`. `event` rows carry a short phrase such as "merged this pull request" in `body` and the event name in `state`. */
 export type GitHubActivity = {
   id: string; kind: "comment" | "review" | "inline" | "commit" | "event"; author: string; body: string; at: string; state?: string; url?: string
-  sha?: string; additions?: number; deletions?: number; path?: string; line?: number; replies?: GitHubActivity[]
+  sha?: string; additions?: number; deletions?: number; path?: string; line?: number; diffHunk?: string; replies?: GitHubActivity[]
   /** GraphQL subject for reactions and the REST id for review replies. */
   nodeId?: string; commentId?: number; reactions?: GitHubReactionGroup[]; thread?: GitHubThread
 }

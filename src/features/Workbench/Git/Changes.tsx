@@ -160,16 +160,6 @@ function CheckoutChanges({ workingTree, viewKey, reported, query, openFile, stag
 }) {
   const { data, error, actionError, diffRevision, staging } = workingTree
   const directory = workingTree.root.directory
-  useEffect(() => {
-    const poll = () => { if (!document.hidden) workingTree.poll() }
-    poll()
-    const timer = window.setInterval(poll, workingTree.access.remote(directory) ? 3_000 : 1_500)
-    document.addEventListener("visibilitychange", poll)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener("visibilitychange", poll)
-    }
-  }, [workingTree, directory])
   const [expanded, setExpanded] = useWorkbenchViewState<ReadonlySet<string>>(viewKey + ":expanded", new Set())
   const [collapsed, setCollapsed] = useWorkbenchViewState<ReadonlySet<ChangeStage>>(viewKey + ":collapsed", new Set())
   const groupId = useId()

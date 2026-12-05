@@ -28,6 +28,8 @@ import { parseProjectSearch, ProjectSearchInput, useProjectSearch } from "./Proj
 import { ChatImage, isImagePath } from "@/features/Conversations"
 import { fileRootKey, ProjectRoots, sameFileRoot } from "../projectRoots"
 import { isNotebookPath } from "./notebook"
+import { usePreferences } from "@/shared/PreferencesProvider"
+import { CopyButton } from "@/components/CopyButton"
 
 const FileSource = lazy(() => import("./FileSource").then(({ FileSource }) => ({ default: FileSource })))
 const FileMarkdown = lazy(() => import("./FileSource").then(({ FileMarkdown }) => ({ default: FileMarkdown })))
@@ -39,6 +41,7 @@ const folderContentClass = "invisible grid grid-rows-[0fr] opacity-0 data-expand
 export function ProjectFile({ tabId, active, directory, path, status, readStatus, report, staged, refreshKey, fragment, openFile }: {
   tabId: string; active: boolean; directory: string; path: string; status?: GitChanges; readStatus?: boolean; report?: Change; staged?: true; refreshKey: number; fragment?: string; openFile: (path: string, fragment?: string) => void
 }) {
+  const { dark } = usePreferences()
   const original = useProjectRead<GitChanges>("project_changes", readStatus && active ? directory : undefined)
   const tree = status ?? original.data
   const revision = tree?.repository ? (staged ? workingTreeFileRevision(tree, path, "staged") : undefined) ?? workingTreeFileRevision(tree, path, "unstaged")
@@ -54,9 +57,10 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
   const [match, setMatch] = useState<SourceMatch>()
   const type = fileType(path)
   const markdown = type.grammar === "markdown"
-  // Notebooks always open as cells; Markdown can switch between the preview and its source.
+  const html = /\.(?:html?|xhtml|svg)$/i.test(path)
+  // Notebooks always open as cells; rendered text files can switch to their source.
   const showNotebook = notebook && !showDiff
-  const showPreview = markdown && preview && !showDiff
+  const showPreview = (markdown || html) && preview && !showDiff
   const searchText = showDiff ? diffSource.view?.text ?? "" : data?.text ?? ""
   const loading = <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening file…</p>
 
@@ -64,9 +68,10 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
     <div className="flex min-h-[38px] items-center gap-[7px] px-3 text-[12px] text-muted-foreground flex-wrap py-[3px]">
       <FileTypeIcon path={path} /><span className="flex-[1_1_5rem] truncate text-foreground">{path}</span>
       {revision && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>}
-      {markdown && !showDiff && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>}
+      {(markdown || html) && !showDiff && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>}
       <OpenInEditor directory={directory} path={path} />
-      {!showNotebook && <>
+      <CopyButton content="file path" text={path} />
+      {!showNotebook && !image && <>
         <IconButton label="Wrap lines" title="Wrap lines" size="icon-xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={!showPreview && wrap} disabled={!searchText} onClick={() => {
           if (showPreview) setPreview(false)
           setWrap(showPreview || !wrap)
@@ -80,13 +85,14 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
     </div>
     <FileViewKey.Provider value={active ? tabId : undefined}><div className="mx-1.5 mb-1.5 flex min-h-0 min-w-0 flex-auto flex-col overflow-clip rounded-md bg-background">
       {showDiff ? <DiffSource viewer {...diffSource} grammar={type.grammar} wrap={wrap} match={match} />
-        : image ? <div className="overflow-auto p-4"><ChatImage key={`${refreshKey}:${previewRevision}`} directory={directory} source={path} alt={path} /></div>
+        : image ? <div className="min-h-0 flex-auto overflow-auto p-4"><ChatImage key={`${refreshKey}:${previewRevision}`} directory={directory} source={path} alt={path} workspace /></div>
         : error ? <p role="alert" className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">{error}</p>
         : !data ? loading
         : data.text === null ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Text preview is unavailable for this file.</p>
         : !data.text ? <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive">Empty file.</p>
         : <Suspense fallback={loading}>{showNotebook
             ? <FileNotebook text={data.text} path={path} viewKey={tabId} openFile={openFile} />
+            : showPreview && html ? <iframe title={`Preview of ${path}`} sandbox="" style={{ colorScheme: dark ? "dark" : "light" }} srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><style>:root{color-scheme:${dark ? "dark" : "light"}}html,body{background:transparent}</style>${data.text}`} className="min-h-0 w-full flex-auto border-0 bg-background" />
             : showPreview ? <FileMarkdown text={data.text} path={path} fragment={fragment} openFile={openFile} />
             : <FileSource text={data.text} grammar={type.grammar} wrap={wrap} match={match} />}
           </Suspense>}

@@ -94,6 +94,11 @@ body,
   overscroll-behavior: none;
 }
 
+/* Stop elastic scrolling and scroll chaining in every app-owned scroll container. */
+:where(*) {
+  overscroll-behavior: none;
+}
+
 /* Interface text is not selectable by default. Replies, plans, code, and inputs opt back in. */
 body {
   -webkit-user-select: none;
