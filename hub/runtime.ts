@@ -33,6 +33,7 @@ import type { AgentLogin, LoginStatus, QueuedRunAction } from "../src/shared/run
 import { Codex, CODEX_VERSION, MIN_CODEX_TURN_VERSION, codexAtLeast } from "./codex.ts"
 import { claudeCli, codexBinary, codexHome } from "./detection.ts"
 import { claudeCliLogin, claudePlan } from "./acpClaude.ts"
+import { usageLimitNotice } from "./usageLimitNotice.ts"
 import { projectWritesAllowed, workspaceApproval } from "./workspaceApproval.ts"
 import { AcpAgent, acpApproval, acpBinary, acpEnvironment, acpItem, isAcp } from "./acpAgent.ts"
 import type { AcpAccount } from "./acpAgent.ts"
@@ -1159,7 +1160,7 @@ export class Runtime {
     ])]
     const run: StoredRun = { chatReferences: references?.length ? references : undefined, scratchpadReferences: padRefs.length ? padRefs : undefined, scratchpadImages: scratchpadImages?.length ? scratchpadImages : undefined, workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, resumeInput, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
-        ...(!input.replacesTurnId && previousMember && (previousMember.accountId !== accountId || previousMember.hostId !== execution?.hostId || !codex && previousMember.participantId !== member.id) ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
+        ...(!input.replacesTurnId && previousMember && previousMember.accountId !== accountId ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.runs.set(run.id, run)
     void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run)
       // The result was delivered, so verify once that the agent exited. The run stays flagged for Reconcile only if that check fails.
@@ -1412,10 +1413,24 @@ export class Runtime {
     if (run.state === "interrupted") run.turn.stopped = true
     this.persist(run)
   }
+  /** Adds a provider notice as the reply's last message unless the provider already streamed it. */
+  private endWithNotice(run: StoredRun, notice: string) {
+    if (run.items.some(item => item.type === "agentMessage" && item.text?.includes(notice))) return
+    run.items.push({ id: randomUUID(), type: "agentMessage", text: notice })
+    run.turn.parts = itemParts(run.items)
+  }
   private async promptAcp(run: StoredRun, agent: AcpAgent, prompt: object[]) {
     const stopping = () => run.stopRequested || this.stoppingAcp.has(run.id) || this.shuttingDown || run.state !== "running"
     while (true) {
-      const result = record(await agent.prompt(prompt))
+      let result: Record<string, unknown>
+      try { result = record(await agent.prompt(prompt)) }
+      catch (error) {
+        // Reaching a usage limit ends the reply with the provider's notice rather than failing the turn.
+        const notice = usageLimitNotice(error)
+        if (!notice) throw error
+        this.endWithNotice(run, notice)
+        return "end_turn"
+      }
       const reason = string(result.stopReason)
       if (!reason) throw new Error("ACP returned no turn outcome")
       if (reason === "cancelled" || reason === "refusal") return reason
@@ -1615,9 +1630,11 @@ export class Runtime {
         run.items[index] = { ...previous, ...item }
       }
     } else if (frame.method === "turn/completed") {
-      const turn = p.turn as { id: string; status: string; error?: { message: string } }
+      const turn = p.turn as { id: string; status: string; error?: { message: string; codexErrorInfo?: unknown } }
+      // Reaching a usage limit ends the reply with Codex's notice rather than failing the turn.
+      const limit = turn.status === "failed" && turn.error?.codexErrorInfo === "usageLimitExceeded" ? turn.error.message : undefined
       const latest = this.turnDiffs.get(run)
-      if (turn.status === "completed" && latest?.turnId === turn.id) run.turn.fileChanges = codexTurnFiles(latest.diff, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
+      if ((turn.status === "completed" || limit) && latest?.turnId === turn.id) run.turn.fileChanges = codexTurnFiles(latest.diff, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
       run.nativeTurnId = turn.id
       if (run.goalStatus) {
         run.goalTurnActive = false
@@ -1627,10 +1644,11 @@ export class Runtime {
         }
         this.finishGoal(run)
       } else {
-        run.state = turn.status === "completed" ? "completed" : turn.status === "interrupted" ? "interrupted" : "failed"
+        run.state = turn.status === "completed" || limit ? "completed" : turn.status === "interrupted" ? "interrupted" : "failed"
         if (run.state === "interrupted") run.turn.stopped = true
       }
-      if (turn.error) run.turn.error = turn.error.message
+      if (limit && !run.goalStatus) this.endWithNotice(run, limit)
+      else if (turn.error) run.turn.error = turn.error.message
       this.clearApprovals(run.id)
     }
     run.turn.parts = itemParts(run.items)
@@ -1862,9 +1880,11 @@ export class Runtime {
     const message = await this.adapter(run.turn.providerKind).verifyInactive(run)
     if (this.shuttingDown || run.state !== "uncertain") return this.view()
     if (run.acpOutcome) { this.finishAcp(run); return this.view() }
-    run.state = "interrupted"; run.turn.stopped = true
+    // Only a stop the user requested reads as Stopped; an agent that exited on its own failed.
+    if (run.stopRequested) { run.state = "interrupted"; run.turn.stopped = true }
+    else run.state = "failed"
     run.turn.error = message
-    this.preserveExpiredPlan(run)
+    if (this.preserveExpiredPlan(run)) run.state = "interrupted"
     this.persist(run); return this.view()
   }
   private preserveExpiredPlan(run: StoredRun) {

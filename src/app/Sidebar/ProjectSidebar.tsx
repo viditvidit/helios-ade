@@ -210,7 +210,12 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       : planDecisions.has(session.id) ? "Waiting for plan review"
       : waitingSideChatParents.has(session.id) ? "Side chat waiting for a response" : undefined
     const status = sessionStatus(session, chatRunning)
-    const togglePin = () => update({ pinnedChats: pinned ? pinnedChats.filter(id => id !== session.id) : [...pinnedChats, session.id] })
+    // Pinning moves a manually completed chat out of Completed and into Pinned.
+    const togglePin = () => update(current => {
+      if (pinned) return { pinnedChats: current.pinnedChats.filter(id => id !== session.id) }
+      const { [session.id]: _completed, ...chatLifecycle } = current.chatLifecycle
+      return { pinnedChats: [...current.pinnedChats, session.id], chatLifecycle }
+    })
     return <ChatHoverDetails key={session.id} project={item} session={entry?.source ?? session} terminalChat={session} activity={entry?.status} lastChatRun={lastChatRun} readSource={readSource} workspaceFor={workspaceFor} chatTerminals={chatTerminals}
       openPullRequest={openPullRequest && ((url, root) => openPullRequest(entry?.source.id ?? session.id, item, url, root))}
       open={previewChat === session.id} onOpenChange={open => {
