@@ -21,6 +21,8 @@ import { useGitHubRead, type ReadGitHub } from "./githubCache"
 type Tab = Extract<WorkbenchTab, { kind: "github" }>
 
 const prViewTab = "h-7 bg-secondary px-3 text-xs"
+/** An open pull request is re-read this often; unchanged reads leave the pane untouched. */
+const pollMs = 60_000
 
 /** Turns the chat's watch on this pull request on or off. While it is on, Helios wakes the chat's agent when CI fails, the branch conflicts, or someone else comments. */
 function PullWatch({ route, repo, number, read, revision, reload }: { route: GitHubRoute; repo: string; number: number; read: ReadGitHub; revision: number; reload: () => void }) {
@@ -57,7 +59,7 @@ type Files = GitHubPage<GitHubFile>
 function FilesPage({ route, view, read, page, revision, loaded, failed }: {
   route: GitHubRoute; view: GitHubItemView; read: ReadGitHub; page: number; revision: number; loaded: (page: Files) => void; failed: (error: string) => void
 }) {
-  const result = useGitHubRead<Files>(read, { ...route, read: { kind: "files", repo: view.repo, number: view.number, page } }, revision)
+  const result = useGitHubRead<Files>(read, { ...route, read: { kind: "files", repo: view.repo, number: view.number, page } }, revision, view.state === "open" ? pollMs : undefined)
   useEffect(() => { if (result.value) loaded(result.value) }, [result.value]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (result.error) failed(result.error) }, [result.error]) // eslint-disable-line react-hooks/exhaustive-deps
   return null
@@ -152,7 +154,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
   const [comment, setComment] = useGitHubDraft(`${tab.id}:comment`)
   const commentBox = useRef<HTMLDivElement>(null)
   const route: GitHubRoute = { projectId, threadId: tab.threadId, hostId: tab.root.computerId, directory: tab.root.directory }
-  const result = useGitHubRead<GitHubView>(read, { ...route, read: { kind: "item", ref: tab.ref } }, revision)
+  const result = useGitHubRead<GitHubView>(read, { ...route, read: { kind: "item", ref: tab.ref } }, revision, pollMs)
   const view = result.value
   const status = view && view.kind !== "choose" && view.kind !== "commit" ? gitHubItemStatus(view) : undefined
   const title = view && view.kind !== "choose" ? `${view.kind === "commit" ? view.sha.slice(0, 7) : `#${view.number}`} ${view.title}` : undefined

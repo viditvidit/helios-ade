@@ -100,7 +100,7 @@ function placeCaret(editor: HTMLElement, offset: number) {
         continue
       }
       if (node instanceof HTMLElement && node.dataset.token) {
-        if (offset <= node.dataset.token.length) { selection.collapse(parent, index + Number(offset > 0)); return true }
+        if (offset < node.dataset.token.length) { selection.collapse(parent, index + Number(offset > 0)); return true }
         offset -= node.dataset.token.length
       } else if (node instanceof Text) {
         const next = node.nextSibling
