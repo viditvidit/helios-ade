@@ -13,7 +13,7 @@ import { ReviewDiff } from "../Git/ReviewFind"
 
 function CommentDiff({ entry }: { entry: Entry }) {
   if (!entry.diffHunk) return null
-  return <div className="min-w-0 max-h-72 overflow-auto overscroll-contain border-b border-border/30" role="region" aria-label="Code at the time of the review" tabIndex={0}>
+  return <div className="min-w-0 border-b border-border/30 [&_[data-diff]]:max-h-72 [&_[data-diff]]:overflow-auto">
     <ReviewDiff directory="" path={entry.path ?? ""} revision={{ stage: "unstaged", reportedPatch: entry.diffHunk }} wrap={false} order={0} excerpt />
   </div>
 }
