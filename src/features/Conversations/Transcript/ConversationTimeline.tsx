@@ -229,7 +229,10 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
   // A handoff is a change of agent or account; a new computer or folder for the same account is not one.
   const accountOf = (modelId?: string) => modelId?.split("/")[0]
   const handoff = !previousModelId || !turn.modelId || accountOf(previousModelId) !== accountOf(turn.modelId)
-  const accountName = (modelId?: string) => models?.find(entry => accountOf(entry.id) === accountOf(modelId))?.provider
+  const accountModel = (modelId?: string) => models?.find(entry => accountOf(entry.id) === accountOf(modelId))
+  const previousAccount = accountModel(previousModelId)
+  const currentAccount = accountModel(turn.modelId)
+  const currentAgentId = currentAccount?.agentId ?? turn.participantName
   const effort = turn.reasoningEffort ? effortLabel(turn.reasoningEffort) : turn.id === delegatedTurnId && (turn.providerKind ?? agent) === "codex" ? "Provider default" : undefined
   const recorded = segments.flatMap(({ startedAt, finishedAt }) => startedAt !== undefined && finishedAt !== undefined ? [Math.max(0, finishedAt - startedAt)] : [])
   const durationMs = recorded.length ? recorded.reduce((total, ms) => total + ms, 0) : undefined
@@ -244,13 +247,13 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
   const copyText = withoutGenerativeUi(responseText)
   const hasResponse = headerTasks.length > 0 || parts.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || delegationStatus || waiting || sending || response.stopped || response.error
   return <>
-    {!turn.continuationOf && turn.handoffFrom && handoff && <p className="mb-6 flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {previousProvider !== undefined && <AgentIcon agent={previousProvider ?? "codex"} size={12} />}{accountName(previousModelId) ?? turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{accountName(turn.modelId) ?? participantDisplayLabel(turn.participantName, turn.providerKind)}</p>}
+    {!turn.continuationOf && turn.handoffFrom && handoff && <p className="mb-6 flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {previousProvider !== undefined && <AgentIcon agent={previousProvider ?? "codex"} identity={previousAccount?.agentId ?? turn.handoffFrom} size={12} />}{previousAccount?.provider ?? turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} identity={currentAgentId} size={12} />{currentAccount?.provider ?? participantDisplayLabel(turn.participantName, turn.providerKind)}</p>}
     {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantDisplayLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
     {returnedTask ? <p className="text-xs text-muted-foreground">Continued after delegated work · {returnedTask.child.title}</p> :
       !turn.continuationOf && <PromptMessage turn={turn} previousParts={previousParts} sourceChat={sourceChat && turn.id.startsWith("import-")} readAttachment={readAttachment} resend={canEdit && !turn.senderName && (turn.prompt.trim() || turn.attachments?.length) ? prompt => editFrom!(turn.id, prompt) : undefined} />}
     {hasResponse && <Message className="group/response">
       <MessageContent>
-        <div className="flex items-center gap-[7px] font-medium select-none">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantDisplayLabel(turn.participantName, turn.providerKind)}</span>
+        <div className="flex items-center gap-[7px] font-medium select-none">{agent && <AgentIcon agent={turn.providerKind ?? agent} identity={currentAgentId} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantDisplayLabel(turn.participantName, turn.providerKind)}</span>
           {model && <span className="truncate text-xs">{model}{effort && ` · ${effort}`}</span>}
         </span></div>
         {headerTasks.map(task => <Fragment key={task.id}>{renderDelegation?.(task)}</Fragment>)}
