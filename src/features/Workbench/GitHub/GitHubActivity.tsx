@@ -9,6 +9,14 @@ import { FileTypeIcon } from "../Files/FileTypeIcon"
 import { prColor, prIcons } from "../Git/pullRequestStatus"
 import { GitHubMarkdown } from "./GitHubMarkdown"
 import { activityLabel, GitHubActions, GitHubCommentForm, GitHubMessageActions, useGitHubDraft } from "./GitHubWrites"
+import { ReviewDiff } from "../Git/ReviewFind"
+
+function CommentDiff({ entry }: { entry: Entry }) {
+  if (!entry.diffHunk) return null
+  return <div className="min-w-0 max-h-72 overflow-auto overscroll-contain border-b border-border/30" role="region" aria-label="Code at the time of the review" tabIndex={0}>
+    <ReviewDiff directory="" path={entry.path ?? ""} revision={{ stage: "unstaged", reportedPatch: entry.diffHunk }} wrap={false} order={0} excerpt />
+  </div>
+}
 
 function isReviewEvent(entry: Entry) {
   return entry.kind === "review" && (entry.state === "APPROVED" || !entry.body.trim())
@@ -100,6 +108,7 @@ function Thread({ entry, repo, number, active, open }: { entry: Entry; repo: str
       </span>
     </Header>
     {expanded && <>
+      <CommentDiff entry={entry} />
       <Message entry={entry} label={activityLabel(entry)} active={active} open={open} />
       {entry.replies?.map(message => <Message key={message.id} entry={message} label="replied" active={active} open={open} reply />)}
       {actions && (entry.commentId || canToggle) && <div className="space-y-1 border-t border-border/30 px-3 py-2">
@@ -189,6 +198,7 @@ export const GitHubActivity = memo(function GitHubActivity({ activity, repo, num
             {entry.path && <header className="flex min-w-0 items-center gap-2 border-b border-border/30 bg-secondary px-3 py-2 text-xs text-muted-foreground">
               <FileLocation path={entry.path} line={entry.line} />
             </header>}
+            {entry.kind === "inline" && <CommentDiff entry={entry} />}
             <Message entry={entry} label={entry.kind === "inline" ? "replied" : activityLabel(entry)} active={anchor} open={open} />
           </>}
       </li>

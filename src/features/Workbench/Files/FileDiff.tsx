@@ -12,7 +12,7 @@ export type FileRevision = { commit?: string; stage: ChangeStage; previousPath?:
 type GitDiff = { patch: string; preview: TextPreview | null; truncated: boolean }
 type DiffView = { lines: CodeLine[]; text: string; label: string; notice?: string; empty?: string }
 
-export function useFileDiff(directory: string, path: string, revision?: FileRevision, fullContext = false, source?: TextPreview, refreshKey?: number) {
+export function useFileDiff(directory: string, path: string, revision?: FileRevision, fullContext = false, source?: TextPreview, refreshKey?: number, excerpt = false) {
   const reported = revision?.reportedPatch
   const { data, error, refresh } = useProjectRead<GitDiff>("project_diff", revision && reported === undefined ? directory : undefined, path, {
     commit: revision?.commit, staged: revision?.stage === "staged", untracked: revision?.untracked ?? false, previousPath: revision?.previousPath, fullContext,
@@ -28,7 +28,7 @@ export function useFileDiff(directory: string, path: string, revision?: FileRevi
     const rendered = fullContext ? raw : raw.slice(0, 800)
     const lines: CodeLine[] = untracked || plain
       ? rendered.map((text, index) => ({ text: untracked ? "+" + text : text, number: index + 1, kind: untracked ? "insert" : undefined }))
-      : parsePatch(rendered, fullContext, reported !== undefined || Boolean(revision?.commit))
+      : parsePatch(rendered, fullContext, !excerpt && (reported !== undefined || Boolean(revision?.commit)))
     return {
       lines,
       text: lines.map((line) => line.text).join("\n"),
@@ -37,7 +37,7 @@ export function useFileDiff(directory: string, path: string, revision?: FileRevi
         : raw.length > rendered.length ? "Showing the first 800 lines." : undefined,
       empty: untracked || plain ? "Empty file." : "No text diff available.",
     }
-  }, [data, reported, source, fullContext, revision?.commit])
+  }, [data, reported, source, fullContext, revision?.commit, excerpt])
   return { view, error, refresh }
 }
 
