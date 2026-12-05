@@ -51,7 +51,7 @@ export class Acp {
           const waiter = this.requests.get(frame.id)
           if (!waiter) return
           this.requests.delete(frame.id)
-          if (frame.error) waiter.reject(Object.assign(new Error(redact(string(record(frame.error).message) ?? "ACP request failed")), { code: record(frame.error).code }))
+          if (frame.error) waiter.reject(Object.assign(new Error(redact(string(record(frame.error).message) ?? "ACP request failed")), { code: record(frame.error).code, data: record(frame.error).data }))
           else waiter.resolve(frame.result)
         }
       } catch {

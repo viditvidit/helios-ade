@@ -5,7 +5,7 @@ import { orderedResponseParts, type ResponsePart } from "./orderedResponseParts"
 import { visibleConversationTurns } from "@/shared/conversationHistory"
 import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
 import { recordedModelName } from "@/shared/recordedModel"
-import { participantLabel } from "@/shared/runtime"
+import { participantLabel, participantDisplayLabel } from "@/shared/runtime"
 import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
 import { Fragment, memo, useContext, useId, useMemo, useState } from "react"
 import { useStableFn } from "./StableChatContexts"
@@ -205,7 +205,7 @@ function conversationTurns(turns: Turn[], roots: Map<string, string>) {
 }
 
 type GroupProps = {
-  segments: Turn[]; previousParts?: TranscriptPart[]; previousProvider?: Turn["providerKind"]; models?: WorkspaceRunner["models"]; delegatedTurnId?: string
+  segments: Turn[]; previousParts?: TranscriptPart[]; previousProvider?: Turn["providerKind"]; previousModelId?: string; models?: WorkspaceRunner["models"]; delegatedTurnId?: string
   active: boolean; latest: boolean; waiting: boolean; waitingForChild: boolean; sending: boolean; complete: boolean; status?: string; delegationStatus?: string
   returnedTask?: DelegationView; groupTasks: DelegationView[]; headerTasks: DelegationView[]; sourceChat: boolean; monochrome: boolean
   agent: ComponentProps<typeof AgentIcon>["agent"] | null; readAttachment?: WorkspaceRunner["readAttachment"]; canEdit: boolean
@@ -221,11 +221,15 @@ function sameGroupProps(previous: GroupProps, next: GroupProps) {
   })
 }
 
-const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, previousProvider, models, delegatedTurnId, active, latest, waiting, waitingForChild, sending, complete, status, delegationStatus,
+const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, previousProvider, previousModelId, models, delegatedTurnId, active, latest, waiting, waitingForChild, sending, complete, status, delegationStatus,
   returnedTask, groupTasks, headerTasks, sourceChat, monochrome, agent, readAttachment, canEdit, editFrom, reviewChanges, renderDelegation, planDecision }: GroupProps) {
   const turn = segments[0]
   const response = segments.at(-1)!
   const model = recordedModelName(turn.modelId, models?.find(entry => entry.id === turn.modelId)?.name)
+  // A handoff is a change of agent or account; a new computer or folder for the same account is not one.
+  const accountOf = (modelId?: string) => modelId?.split("/")[0]
+  const handoff = !previousModelId || !turn.modelId || accountOf(previousModelId) !== accountOf(turn.modelId)
+  const accountName = (modelId?: string) => models?.find(entry => accountOf(entry.id) === accountOf(modelId))?.provider
   const effort = turn.reasoningEffort ? effortLabel(turn.reasoningEffort) : turn.id === delegatedTurnId && (turn.providerKind ?? agent) === "codex" ? "Provider default" : undefined
   const recorded = segments.flatMap(({ startedAt, finishedAt }) => startedAt !== undefined && finishedAt !== undefined ? [Math.max(0, finishedAt - startedAt)] : [])
   const durationMs = recorded.length ? recorded.reduce((total, ms) => total + ms, 0) : undefined
@@ -240,13 +244,13 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
   const copyText = withoutGenerativeUi(responseText)
   const hasResponse = headerTasks.length > 0 || parts.length > 0 || segments.some(segment => segment.fileChanges?.length) || active || delegationStatus || waiting || sending || response.stopped || response.error
   return <>
-    {!turn.continuationOf && turn.handoffFrom && <p className="mb-2 flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {previousProvider !== undefined && <AgentIcon agent={previousProvider ?? "codex"} size={12} />}{turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{participantLabel(turn.participantName, turn.providerKind)}</p>}
-    {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
+    {!turn.continuationOf && turn.handoffFrom && handoff && <p className="mb-2 flex items-center justify-center gap-1 text-xs text-muted-foreground">Handoff · {previousProvider !== undefined && <AgentIcon agent={previousProvider ?? "codex"} size={12} />}{accountName(previousModelId) ?? turn.handoffFrom} → <AgentIcon agent={turn.providerKind ?? "codex"} size={12} />{accountName(turn.modelId) ?? participantDisplayLabel(turn.participantName, turn.providerKind)}</p>}
+    {turn.senderName && <p className="text-center text-xs text-muted-foreground">{turn.senderName} → {participantDisplayLabel(turn.participantName, turn.providerKind)} · Peer message</p>}
     {returnedTask ? <p className="text-xs text-muted-foreground">Continued after delegated work · {returnedTask.child.title}</p> :
       !turn.continuationOf && <PromptMessage turn={turn} previousParts={previousParts} sourceChat={sourceChat && turn.id.startsWith("import-")} readAttachment={readAttachment} resend={canEdit && !turn.senderName && (turn.prompt.trim() || turn.attachments?.length) ? prompt => editFrom!(turn.id, prompt) : undefined} />}
     {hasResponse && <Message className="group/response">
       <MessageContent>
-        <div className="flex items-center gap-[7px] font-medium select-none">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantLabel(turn.participantName, turn.providerKind)}</span>
+        <div className="flex items-center gap-[7px] font-medium select-none">{agent && <AgentIcon agent={turn.providerKind ?? agent} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantDisplayLabel(turn.participantName, turn.providerKind)}</span>
           {model && <span className="truncate text-xs">{model}{effort && ` · ${effort}`}</span>}
         </span></div>
         {headerTasks.map(task => <Fragment key={task.id}>{renderDelegation?.(task)}</Fragment>)}
@@ -301,7 +305,7 @@ export function ConversationTimeline({ turns, delegatedTurnId, models, running, 
         const headerTasks = returnedTask || turn.continuationOf ? [] : delegations.filter(task => task.parentRunId === turn.id &&
           (task.parentPosition?.steerCount ?? turn.steers?.length ?? 0) === 0)
         const groupTasks = delegations.filter(task => segments.some(segment => segment.id === task.parentRunId))
-        return <div key={turn.id}><TimelineGroup segments={segments} previousParts={groups[index - 1]?.at(-1)?.parts} previousProvider={index > 0 ? groups[index - 1][0].providerKind : undefined}
+        return <div key={turn.id}><TimelineGroup segments={segments} previousParts={groups[index - 1]?.at(-1)?.parts} previousProvider={index > 0 ? groups[index - 1][0].providerKind : undefined} previousModelId={index > 0 ? groups[index - 1][0].modelId : undefined}
           models={models} delegatedTurnId={delegatedTurnId} active={active} latest={latest} waiting={waiting} waitingForChild={waitingForChild} sending={Boolean(request?.sending)} complete={complete}
           status={status} delegationStatus={delegationStatus} returnedTask={returnedTask} groupTasks={groupTasks} headerTasks={headerTasks} sourceChat={sourceChat} monochrome={monochrome}
           agent={agent} readAttachment={readAttachment} canEdit={Boolean(editFrom)} editFrom={stableEdit} reviewChanges={stableReview}
