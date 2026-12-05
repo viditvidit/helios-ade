@@ -1862,9 +1862,11 @@ export class Runtime {
     const message = await this.adapter(run.turn.providerKind).verifyInactive(run)
     if (this.shuttingDown || run.state !== "uncertain") return this.view()
     if (run.acpOutcome) { this.finishAcp(run); return this.view() }
-    run.state = "interrupted"; run.turn.stopped = true
+    // Only a stop the user requested reads as Stopped; an agent that exited on its own failed.
+    if (run.stopRequested) { run.state = "interrupted"; run.turn.stopped = true }
+    else run.state = "failed"
     run.turn.error = message
-    this.preserveExpiredPlan(run)
+    if (this.preserveExpiredPlan(run)) run.state = "interrupted"
     this.persist(run); return this.view()
   }
   private preserveExpiredPlan(run: StoredRun) {
