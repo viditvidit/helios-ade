@@ -33,6 +33,7 @@ import type { AgentLogin, LoginStatus, QueuedRunAction } from "../src/shared/run
 import { Codex, CODEX_VERSION, MIN_CODEX_TURN_VERSION, codexAtLeast } from "./codex.ts"
 import { claudeCli, codexBinary, codexHome } from "./detection.ts"
 import { claudeCliLogin, claudePlan } from "./acpClaude.ts"
+import { usageLimitNotice } from "./usageLimitNotice.ts"
 import { projectWritesAllowed, workspaceApproval } from "./workspaceApproval.ts"
 import { AcpAgent, acpApproval, acpBinary, acpEnvironment, acpItem, isAcp } from "./acpAgent.ts"
 import type { AcpAccount } from "./acpAgent.ts"
@@ -1412,10 +1413,24 @@ export class Runtime {
     if (run.state === "interrupted") run.turn.stopped = true
     this.persist(run)
   }
+  /** Adds a provider notice as the reply's last message unless the provider already streamed it. */
+  private endWithNotice(run: StoredRun, notice: string) {
+    if (run.items.some(item => item.type === "agentMessage" && item.text?.includes(notice))) return
+    run.items.push({ id: randomUUID(), type: "agentMessage", text: notice })
+    run.turn.parts = itemParts(run.items)
+  }
   private async promptAcp(run: StoredRun, agent: AcpAgent, prompt: object[]) {
     const stopping = () => run.stopRequested || this.stoppingAcp.has(run.id) || this.shuttingDown || run.state !== "running"
     while (true) {
-      const result = record(await agent.prompt(prompt))
+      let result: Record<string, unknown>
+      try { result = record(await agent.prompt(prompt)) }
+      catch (error) {
+        // Reaching a usage limit ends the reply with the provider's notice rather than failing the turn.
+        const notice = usageLimitNotice(error)
+        if (!notice) throw error
+        this.endWithNotice(run, notice)
+        return "end_turn"
+      }
       const reason = string(result.stopReason)
       if (!reason) throw new Error("ACP returned no turn outcome")
       if (reason === "cancelled" || reason === "refusal") return reason
@@ -1615,9 +1630,11 @@ export class Runtime {
         run.items[index] = { ...previous, ...item }
       }
     } else if (frame.method === "turn/completed") {
-      const turn = p.turn as { id: string; status: string; error?: { message: string } }
+      const turn = p.turn as { id: string; status: string; error?: { message: string; codexErrorInfo?: unknown } }
+      // Reaching a usage limit ends the reply with Codex's notice rather than failing the turn.
+      const limit = turn.status === "failed" && turn.error?.codexErrorInfo === "usageLimitExceeded" ? turn.error.message : undefined
       const latest = this.turnDiffs.get(run)
-      if (turn.status === "completed" && latest?.turnId === turn.id) run.turn.fileChanges = codexTurnFiles(latest.diff, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
+      if ((turn.status === "completed" || limit) && latest?.turnId === turn.id) run.turn.fileChanges = codexTurnFiles(latest.diff, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
       run.nativeTurnId = turn.id
       if (run.goalStatus) {
         run.goalTurnActive = false
@@ -1627,10 +1644,11 @@ export class Runtime {
         }
         this.finishGoal(run)
       } else {
-        run.state = turn.status === "completed" ? "completed" : turn.status === "interrupted" ? "interrupted" : "failed"
+        run.state = turn.status === "completed" || limit ? "completed" : turn.status === "interrupted" ? "interrupted" : "failed"
         if (run.state === "interrupted") run.turn.stopped = true
       }
-      if (turn.error) run.turn.error = turn.error.message
+      if (limit && !run.goalStatus) this.endWithNotice(run, limit)
+      else if (turn.error) run.turn.error = turn.error.message
       this.clearApprovals(run.id)
     }
     run.turn.parts = itemParts(run.items)
