@@ -35,7 +35,7 @@ import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
-import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberEditor, usePreferredEditor, useComputerWorkingTrees, useProjectScratchpads, type EditorId } from "@/features/Workbench"
+import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberLastEditor, useLastEditor, useComputerWorkingTrees, useProjectScratchpads, type EditorId } from "@/features/Workbench"
 import { Titlebar } from "./DesktopChrome"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
 import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
@@ -429,17 +429,20 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const computer: WorkspaceComputer | undefined = mainDelegation ? childComputer : checkoutComputer
   const parentParticipant = session?.participantId ?? (session && summaryOf(session).lastTurn?.participantId)
   const followedHost = directory && session ? runner?.remoteExecutionHost?.(directory, session.id, parentParticipant, session.modelId) : undefined
+  // Changing the model re-resolves the followed computer, but the chat's last known one stays until the lookup settles,
+  // so the checkouts and their Git trees (and the Changes list) don't reset to "Checking Git changes…" on every switch.
   const followKey = JSON.stringify([projectId, session?.id, parentParticipant, session?.modelId, (session && summaryOf(session).lastTurn?.id), followedHost])
+  const followChat = JSON.stringify([projectId, session?.id])
   useEffect(() => {
     if (computer) { setFollowingComputer(undefined); return }
     if (!directory || !selectedSession?.id || !runner?.computerFor) return
     let cancelled = false
     void runner.computerFor(directory, selectedSession.id, parentParticipant, session?.modelId).then(target => {
-      if (!cancelled) setFollowingComputer({ key: followKey, target })
-    }).catch(error => { if (!cancelled) setFollowingComputer({ key: followKey, error: String(error) }) })
+      if (!cancelled) setFollowingComputer({ key: followChat, target })
+    }).catch(error => { if (!cancelled) setFollowingComputer({ key: followChat, error: String(error) }) })
     return () => { cancelled = true }
-  }, [computer, directory, source.session?.id, session?.modelId, parentParticipant, followKey, runner])
-  const followedComputer = followingComputer?.key === followKey ? followingComputer : undefined
+  }, [computer, directory, source.session?.id, session?.modelId, parentParticipant, followKey, followChat, runner])
+  const followedComputer = followingComputer?.key === followChat ? followingComputer : undefined
   const mainComputer = computer ?? followedComputer?.target
   const unavailableName = mainComputer?.available === false ? mainComputer.name : undefined
   const unavailableWorkspace = useMemo<WorkspaceAccess | undefined>(() => {
@@ -1269,7 +1272,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   useEffect(() => { if (searchOpen) void installedEditors().then(setDesktopEditors) }, [searchOpen])
   const chordLabel = (chord: string) => shortcutLabel(chord, mac)
   const inChat = Boolean(activeId && !settingsOpen)
-  const preferredEditor = usePreferredEditor()
+  const preferredEditor = useLastEditor()
   const openableFolders = project ? projectFolders.flatMap(folder => {
     const access = checkoutAccess(runner, { computerId: folder.hostId, directory: folder.directory }, project.directory, projectId)
     // Name the folder itself so entries for a multi-folder project stay distinct.
@@ -1306,7 +1309,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       keywords: ["ide", "code", "finder", ...editorChoices.map(({ editor }) => editor.label)],
       children: editorChoices.map(({ editor, targets }): SpotlightAction => {
         const base = { id: `editor:${editor.id}`, label: editor.id === "finder" ? "Reveal in Finder" : editor.label, icon: <EditorLogo editor={editor} />, keywords: [editor.label] }
-        const open = (target: (typeof targets)[number]) => { rememberEditor(editor.id); return openInEditor(target.access, editor, target.folder.directory, "") }
+        const open = async (target: (typeof targets)[number]) => { await openInEditor(target.access, editor, target.folder.directory, ""); rememberLastEditor(editor.id) }
         return targets.length === 1 ? { ...base, hint: targets[0].folderName, launch: () => open(targets[0]) }
           : { ...base, children: targets.map(target => ({ id: `${base.id}:${target.folder.hostId}:${target.folder.directory}`, label: target.folderName, hint: computerName(target.folder.hostId), icon: base.icon, keywords: [target.folder.directory], launch: () => open(target) })) }
       }),

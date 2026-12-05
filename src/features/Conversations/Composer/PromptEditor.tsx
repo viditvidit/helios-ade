@@ -12,6 +12,7 @@ type Props = Pick<ComponentProps<"div">, "aria-label" | "aria-controls" | "aria-
   value: string
   change: (value: string) => void
   track: (position?: number) => void
+  onSelection?: (range: { start: number; end: number }) => void
   skillNames?: readonly string[]
   computerName?: (id: string) => string | undefined
   placeholder?: string

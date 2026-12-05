@@ -227,6 +227,10 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
 
   // GitHub links and plan selections join the chat draft the way generative UI actions do during a run.
   const addToChat = (text: string, separator?: string) => appendToChatDraft(edit, session.id, text, separator)
+  const addReferenceToChat = (text: string) => {
+    const field = document.querySelector<HTMLElement>(`[data-chat-id="${CSS.escape(session.id)}"] [role="textbox"]`)
+    if (!field || field.dispatchEvent(new CustomEvent("helios-insert-reference", { detail: text, cancelable: true }))) addToChat(text)
+  }
   const askModels = runner?.models ?? []
   const askContext = createSideChat && askModels.length ? { models: askModels, defaultModelId: session.modelId, ask: createSideChat } : undefined
 
@@ -440,7 +444,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
           />
         })()}
         {tab.kind === "github" && (runner?.readGitHub ? <Suspense fallback={<div role="status" aria-label="Opening from GitHub" className="m-auto grid place-items-center p-6"><HeliosMark cubesOnly size={36} decorative loading monochrome /></div>}>
-          <GitHubPane tab={tab} projectId={projectId} read={runner.readGitHub} open={ref => openGitHub(tab, ref)} rename={(title, pull, status) => renameGitHub(tab.id, title, pull, status)} addToChat={addToChat} />
+          <GitHubPane tab={tab} projectId={projectId} read={runner.readGitHub} open={ref => openGitHub(tab, ref)} rename={(title, pull, status) => renameGitHub(tab.id, title, pull, status)} addToChat={addReferenceToChat} />
         </Suspense> : <p className="p-4 text-sm text-muted-foreground">Connect to the hub to open GitHub items.</p>)}
         {tab.kind === "side-chat" && (chat ? renderSideChat(chat) : <p className="p-4 text-muted-foreground">This side chat is no longer available.</p>)}
       </TabsContent>

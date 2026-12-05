@@ -9,7 +9,7 @@ type RemoteItem = {
 }
 type RemoteComment = {
   id: number; node_id?: string; user?: User; body?: string | null; created_at?: string; submitted_at?: string; state?: string; html_url?: string
-  path?: string; line?: number | null; original_line?: number; in_reply_to_id?: number
+  path?: string; line?: number | null; original_line?: number; in_reply_to_id?: number; diff_hunk?: string
 }
 type RemoteFile = { filename: string; previous_filename?: string; status: string; additions: number; deletions: number; patch?: string }
 type RemoteCommit = { sha: string; html_url?: string; author?: User; commit: { message: string; author?: { name?: string; date?: string }; committer?: { date?: string } }; files?: RemoteFile[] }
@@ -67,6 +67,7 @@ function eventEntries(rows: RemoteEvent[], merged: boolean): GitHubActivity[] {
 const entry = (row: RemoteComment, kind: GitHubActivity["kind"]): GitHubActivity => ({
   id: `${kind}-${row.id}`, kind, author: row.user?.login ?? "GitHub", body: row.body ?? "", at: row.submitted_at ?? row.created_at ?? "",
   state: row.state, url: row.html_url, path: row.path, line: row.line ?? row.original_line, nodeId: row.node_id, commentId: row.id,
+  diffHunk: kind === "inline" && row.diff_hunk && row.diff_hunk.length <= 120_000 ? row.diff_hunk : undefined,
 })
 
 type ReactionNodes = { nodes: ({ id: string; reactionGroups?: { content: string; viewerHasReacted: boolean; reactors: { totalCount: number } }[] } | null)[] }

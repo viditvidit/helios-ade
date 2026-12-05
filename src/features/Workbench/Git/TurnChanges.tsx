@@ -7,7 +7,7 @@ import { ReviewDiff } from "./ReviewFind"
 import { CopyButton } from "@/components/CopyButton"
 import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
-import { ArrowRight01Icon } from "@hugeicons/core-free-icons"
+import { ArrowRight01Icon, ArrowUpRight01Icon } from "@hugeicons/core-free-icons"
 import { FileTypeIcon } from "../Files/FileTypeIcon"
 import { DiffCounts } from "./DiffCounts"
 import { WorkspaceAccessContext } from "@/features/Hub"
@@ -67,10 +67,11 @@ function VisibleDiff({ children, force }: { force: boolean; children: React.Reac
   return visible || force ? children : <div ref={placeholder} className="min-h-20" />
 }
 
-export function ReviewFileList({ files, review, renderDiff, empty, expanded, finding, checkout }: {
+export function ReviewFileList({ files, review, renderDiff, empty, expanded, finding, checkout, openFile }: {
   files: FileChanges[]
   /** The checkout the files belong to, for opening them in an editor. */
   checkout?: { directory: string; access: WorkspaceAccess }
+  openFile?: (path: string) => void
   review?: TurnReview
   expanded: boolean
   finding: boolean
@@ -116,6 +117,7 @@ export function ReviewFileList({ files, review, renderDiff, empty, expanded, fin
             <bdi dir="ltr" className="min-w-0 wrap-anywhere">{(checkout && checkoutPath(file.path, checkout.directory)) || file.path}</bdi>
             <DiffCounts additions={file.additions} deletions={file.deletions} compact />
             <span className="opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100"><CopyButton content="file path" text={file.path} /></span>
+            {checkout && openFile && checkoutPath(file.path, checkout.directory) !== undefined && <IconButton className="opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100" label={`Open ${file.path}`} title="Open file" size="icon-xs" onClick={() => openFile(checkoutPath(file.path, checkout.directory)!)}><Icon icon={ArrowUpRight01Icon} size={14} /></IconButton>}
             {checkout && checkoutPath(file.path, checkout.directory) !== undefined && <span className="flex items-center opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100 has-[[role=alert]]:opacity-100">
               <WorkspaceAccessContext.Provider value={checkout.access}><OpenInEditor compact directory={checkout.directory} path={checkoutPath(file.path, checkout.directory)!} /></WorkspaceAccessContext.Provider>
             </span>}
