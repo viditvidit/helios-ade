@@ -31,6 +31,50 @@ impl Bounds {
     }
 }
 
+#[repr(C)]
+#[derive(Deserialize)]
+pub struct Cutout {
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+}
+
+fn apply_cutouts(view: &Webview, cutouts: Vec<Cutout>) -> tauri::Result<()> {
+    if cutouts.len() > 128
+        || cutouts.iter().any(|cutout| {
+            !(-32768.0..=32768.0).contains(&cutout.left)
+                || !(-32768.0..=32768.0).contains(&cutout.top)
+                || !(1.0..=32768.0).contains(&cutout.width)
+                || !(1.0..=32768.0).contains(&cutout.height)
+                || !(0.0..=32768.0).contains(&cutout.radius)
+        })
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Invalid browser overlay dimensions.",
+        )
+        .into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn helios_preview_clip(
+                view: *mut std::ffi::c_void,
+                cutouts: *const Cutout,
+                count: usize,
+            );
+        }
+        view.with_webview(move |platform| unsafe {
+            helios_preview_clip(platform.inner(), cutouts.as_ptr(), cutouts.len())
+        })?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = view;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
@@ -39,16 +83,22 @@ pub enum Action {
         bounds: Bounds,
         #[serde(default)]
         navigate: bool,
+        #[serde(default)]
+        cutouts: Vec<Cutout>,
     },
     Navigate {
         url: String,
     },
     Layout {
         bounds: Option<Bounds>,
+        #[serde(default)]
+        cutouts: Vec<Cutout>,
     },
+    Suspend,
     Back,
     Forward,
     Reload,
+    Retry,
     OpenExternal,
     Location,
     Close,
@@ -172,12 +222,14 @@ fn attach(
     url: Url,
     rect: Rect,
     navigate: bool,
+    cutouts: Vec<Cutout>,
 ) -> Result<Webview, String> {
     if let Some(view) = app.get_webview(&label) {
         if navigate {
             view.navigate(url).map_err(|error| error.to_string())?;
         }
         view.set_bounds(rect).map_err(|error| error.to_string())?;
+        apply_cutouts(&view, cutouts).map_err(|error| error.to_string())?;
         view.show().map_err(|error| error.to_string())?;
         return Ok(view);
     }
@@ -185,8 +237,18 @@ fn attach(
     let dev = app.config().build.dev_url.clone();
     let popup_app = app.clone();
     let popup_label = label.clone();
-    let view = WebviewBuilder::new(label, WebviewUrl::External(url))
+    let load_app = app.clone();
+    let load_label = label.clone();
+    // Install the macOS load observer before the first real navigation.
+    #[cfg(target_os = "macos")]
+    let initial = Url::parse("about:blank").unwrap();
+    #[cfg(not(target_os = "macos"))]
+    let initial = url;
+    let view = WebviewBuilder::new(label, WebviewUrl::External(initial))
         .incognito(true)
+        .on_page_load(move |_, _| {
+            let _ = load_app.emit_to("main", "browser-load", &load_label);
+        })
         .on_navigation(move |url| allowed(url, dev.as_ref()))
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_download(|_, event| !matches!(event, DownloadEvent::Requested { .. }))
@@ -206,44 +268,134 @@ fn attach(
     let window = app
         .get_window("main")
         .ok_or("The workspace window is unavailable.")?;
-    window
+    let view = window
         .add_child(view, rect.position, rect.size)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    apply_cutouts(&view, cutouts).map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn helios_preview_observe_navigation(view: *mut std::ffi::c_void);
+        }
+        view.with_webview(|platform| unsafe {
+            helios_preview_observe_navigation(platform.inner())
+        })
+        .and_then(|_| view.navigate(url))
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(view)
 }
 
 #[cfg(target_os = "macos")]
-async fn current_url(view: &Webview) -> Result<Option<Url>, String> {
+async fn current_location(view: &Webview) -> Result<Location, String> {
     use std::ffi::{c_char, c_void, CStr};
 
     extern "C" {
-        fn helios_preview_copy_url(view: *mut c_void) -> *mut c_char;
+        fn helios_preview_copy_location(
+            view: *mut c_void,
+            state: *mut u8,
+            failed_url: *mut *mut c_char,
+        ) -> *mut c_char;
+    }
+
+    unsafe fn owned_string(bytes: *mut c_char) -> Option<String> {
+        if bytes.is_null() {
+            return None;
+        }
+        let string = CStr::from_ptr(bytes).to_str().ok().map(str::to_owned);
+        libc::free(bytes.cast());
+        string
     }
 
     let (sender, mut receiver) = tauri::async_runtime::channel(1);
     // Wry 0.57 unwraps WKWebView.URL, which can be nil during the first navigation.
     view.with_webview(move |platform| {
-        let url = unsafe {
-            let bytes = helios_preview_copy_url(platform.inner());
-            if bytes.is_null() {
-                Ok(None)
-            } else {
-                let url = CStr::from_ptr(bytes)
-                    .to_str()
-                    .map_err(|error| error.to_string())
-                    .and_then(|url| Url::parse(url).map_err(|error| error.to_string()));
-                libc::free(bytes.cast());
-                url.map(Some)
-            }
+        let mut state = 0;
+        let mut failed_url = std::ptr::null_mut();
+        let (url, failed_url) = unsafe {
+            let url = helios_preview_copy_location(platform.inner(), &mut state, &mut failed_url);
+            (owned_string(url), owned_string(failed_url))
         };
-        let _ = sender.try_send(url);
+        let _ = sender.try_send(Location {
+            url: url.and_then(|url| Url::parse(&url).ok()),
+            loading: Some(state & 1 != 0),
+            can_go_back: Some(state & 2 != 0),
+            can_go_forward: Some(state & 4 != 0),
+            load_failed: failed_url.is_some(),
+            failed_url,
+        });
     })
     .map_err(|error| error.to_string())?;
-    receiver.recv().await.unwrap_or(Ok(None))
+    receiver
+        .recv()
+        .await
+        .ok_or_else(|| "Browser view is unavailable.".into())
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn current_url(view: &Webview) -> Result<Option<Url>, String> {
-    view.url().map(Some).map_err(|error| error.to_string())
+async fn current_location(view: &Webview) -> Result<Location, String> {
+    Ok(Location {
+        url: Some(view.url().map_err(|error| error.to_string())?),
+        loading: None,
+        can_go_back: None,
+        can_go_forward: None,
+        load_failed: false,
+        failed_url: None,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Location {
+    url: Option<Url>,
+    loading: Option<bool>,
+    can_go_back: Option<bool>,
+    can_go_forward: Option<bool>,
+    #[serde(skip)]
+    failed_url: Option<String>,
+    load_failed: bool,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Response {
+    Location(Location),
+    Snapshot(String),
+}
+
+#[cfg(target_os = "macos")]
+async fn snapshot(view: &Webview) -> Option<String> {
+    use std::ffi::{c_char, c_void, CStr};
+    type Sender = tauri::async_runtime::Sender<Option<String>>;
+
+    extern "C" {
+        fn helios_preview_snapshot(
+            view: *mut c_void,
+            context: *mut c_void,
+            complete: unsafe extern "C" fn(*mut c_void, *const c_char),
+        );
+    }
+
+    unsafe extern "C" fn complete(context: *mut c_void, data: *const c_char) {
+        // WebKit returns on the main queue. The bridge calls us once, including on timeout.
+        let sender = Box::from_raw(context.cast::<Sender>());
+        let image = (!data.is_null())
+            .then(|| CStr::from_ptr(data).to_str().ok())
+            .flatten()
+            .map(|data| format!("data:image/jpeg;base64,{data}"));
+        let _ = sender.try_send(image);
+    }
+
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    view.with_webview(move |platform| unsafe {
+        helios_preview_snapshot(
+            platform.inner(),
+            Box::into_raw(Box::new(sender)).cast(),
+            complete,
+        );
+    })
+    .ok()?;
+    receiver.recv().await.flatten()
 }
 
 #[tauri::command]
@@ -251,13 +403,14 @@ pub async fn browser_control(
     app: AppHandle,
     session_id: String,
     action: Action,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Response>, String> {
     let label = format!("preview-{}", session_key(&session_id)?);
     let action = match action {
         Action::Attach {
             url,
             bounds,
             navigate,
+            cutouts,
         } => {
             attach(
                 &app,
@@ -265,6 +418,7 @@ pub async fn browser_control(
                 destination(&app, &url)?,
                 bounds.rect()?,
                 navigate,
+                cutouts,
             )?;
             return Ok(None);
         }
@@ -277,26 +431,48 @@ pub async fn browser_control(
         Action::Navigate { url } => view.navigate(destination(&app, &url)?),
         Action::Layout {
             bounds: Some(bounds),
-        } => view.set_bounds(bounds.rect()?).and_then(|_| view.show()),
-        Action::Layout { bounds: None } => view.hide(),
+            cutouts,
+        } => view
+            .set_bounds(bounds.rect()?)
+            .and_then(|_| apply_cutouts(&view, cutouts))
+            .and_then(|_| view.show()),
+        Action::Layout { bounds: None, .. } => {
+            view.hide().and_then(|_| apply_cutouts(&view, Vec::new()))
+        }
+        Action::Suspend => {
+            #[cfg(target_os = "macos")]
+            let image = snapshot(&view).await;
+            #[cfg(not(target_os = "macos"))]
+            let image = None;
+            view.hide().map_err(|error| error.to_string())?;
+            return Ok(image.map(Response::Snapshot));
+        }
         Action::Back => view.eval("window.history.back()"),
         Action::Forward => view.eval("window.history.forward()"),
         Action::Reload => view.reload(),
+        Action::Retry => {
+            let failed = current_location(&view)
+                .await?
+                .failed_url
+                .filter(|url| !url.is_empty())
+                .ok_or("Enter the address again to retry.")?;
+            view.navigate(destination(&app, &failed)?)
+        }
         Action::Close => view.close(),
         Action::Location => {
-            let Some(url) = current_url(&view).await? else {
-                return Ok(None);
-            };
-            if !allowed(&url, app.config().build.dev_url.as_ref()) {
-                return Ok(None);
+            let mut location = current_location(&view).await?;
+            location.url = location
+                .url
+                .filter(|url| allowed(url, app.config().build.dev_url.as_ref()));
+            if let Some(url) = &location.url {
+                report_page(app, &view, session_id, url.to_string());
             }
-            let url = url.to_string();
-            report_page(app, &view, session_id, url.clone());
-            return Ok(Some(url));
+            return Ok(Some(Response::Location(location)));
         }
         Action::OpenExternal => {
-            let url = current_url(&view)
+            let url = current_location(&view)
                 .await?
+                .url
                 .ok_or("The preview has no page yet.")?;
             open_external_url(app, url.into()).await?;
             return Ok(None);

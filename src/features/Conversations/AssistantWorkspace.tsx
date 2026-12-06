@@ -367,12 +367,16 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     } finally { setSendingFollowUp(false) }
   }
 
-  // Over a full-screen workbench the main chat's composer is a thin prompt without its selectors.
+  // Full view docks the main chat's prompt below the workbench, without the route shelf.
   const compact = Boolean(slot && !sideChat)
-  const composerPosition = empty ? "mx-auto w-full shrink-0" : compact ? "w-full shrink-0 *:pointer-events-auto" : [
-    "mx-auto w-[min(100%,calc(max(var(--thread-fill),var(--thread-width))+var(--thread-gutter)*2))] shrink-0 px-[max(8px,calc(var(--thread-gutter)-12px))] pt-1.5 pb-5 *:pointer-events-auto",
+  // Pending requests shrink and scroll so the prompt below them stays visible.
+  const shrinkRequests = [
     "has-[>[data-floating-agent-requests]]:flex has-[>[data-floating-agent-requests]]:min-h-0 has-[>[data-floating-agent-requests]]:flex-[0_1_auto] has-[>[data-floating-agent-requests]]:flex-col",
     "[&:has(>[data-floating-agent-requests])>:not([data-floating-agent-requests])]:shrink-0",
+  ]
+  const composerPosition = compact ? ["w-full shrink-0 *:pointer-events-auto", ...shrinkRequests].join(" ") : empty ? "mx-auto w-full shrink-0" : [
+    "mx-auto w-[min(100%,calc(max(var(--thread-fill),var(--thread-width))+var(--thread-gutter)*2))] shrink-0 px-[max(8px,calc(var(--thread-gutter)-12px))] pt-1.5 pb-5 *:pointer-events-auto",
+    ...shrinkRequests,
   ].join(" ")
 
   const identity = <header className="border-0 pb-[18px] text-center">
@@ -510,8 +514,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   if (empty) return <div data-chat-workspace data-chat-id={session.id} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none px-(--thread-gutter) py-[clamp(20px,4vh,36px)]" data-slot="session-start">
     <div className="m-auto w-full max-w-(--start-width) shrink-0">
       {identity}
-      {composer}
+      {!compact && composer}
     </div>
+    {compact && createPortal(composer, slot!)}
   </div>
 
   const canDecide = runner && commandModel?.capabilities?.readOnlyPlan && participantReady && !running &&

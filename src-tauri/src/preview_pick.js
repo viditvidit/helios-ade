@@ -7,7 +7,10 @@
 
   const overlay = document.createElement("div")
   overlay.setAttribute("aria-hidden", "true")
-  overlay.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;outline:2px solid #56a0ff;background:#56a0ff22;display:none"
+  Object.assign(overlay.style, {
+    position: "fixed", pointerEvents: "none", zIndex: "2147483647",
+    outline: "2px solid #56a0ff", background: "#56a0ff22", display: "none",
+  })
   document.documentElement.append(overlay)
   let target
   const text = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max)

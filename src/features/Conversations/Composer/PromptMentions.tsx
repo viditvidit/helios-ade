@@ -275,7 +275,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   }
 
   return <>
-    {trigger && <div ref={menu} onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} className="absolute inset-x-0 bottom-[calc(100%+4px)] z-10 max-h-[min(240px,32vh)] touch-pan-y overflow-auto overscroll-contain rounded-[16px] border bg-popover p-1 text-popover-foreground select-none">
+    {trigger && <div ref={menu} data-browser-overlay onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} className="absolute inset-x-0 bottom-[calc(100%+4px)] z-10 max-h-[min(240px,32vh)] touch-pan-y overflow-auto overscroll-contain rounded-[16px] border bg-popover p-1 text-popover-foreground select-none">
       {within && <div className="sticky -top-1 z-1 flex items-center gap-2 bg-popover px-1 py-0.5">
         <IconButton label="Back to previous folder or search" title="Back (←)" size="icon-xs" tabIndex={-1}
           onClick={leaveFolder}><Icon icon={ArrowLeft01Icon} className="translate-y-px" /></IconButton>

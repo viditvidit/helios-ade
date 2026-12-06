@@ -816,7 +816,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         if (openWorkbenchBrowser()) event.preventDefault()
       } else if (key === "tab" && event.ctrlKey && !event.metaKey && sidePane && projectId && activeId) {
         event.preventDefault()
-        updateSession(projectId, activeId, current => {
+        editCurrent(current => {
           const tabs = workbenchTabs(current, relatedChats)
           const order = tabs.map(tab => tab.id)
           if (order.length < 2) return current
@@ -845,7 +845,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       window.removeEventListener("keydown", onShortcut)
       window.removeEventListener("helios-new-workbench-tab", onNewWorkbenchTab)
     }
-  }, [activeId, browse, chatDialog, closeSettings, connecting, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
+  }, [activeId, browse, chatDialog, closeSettings, connecting, editCurrent, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
 
   function selectSession(id: string, target = project) {
     setPluginsOpen(false)
