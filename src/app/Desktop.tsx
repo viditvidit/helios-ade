@@ -767,6 +767,22 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [nativeOverlay, preferences.shortcuts])
 
   useEffect(() => {
+    function browserShortcut(action: "address" | "refresh") {
+      if (!sidePane || connecting || settingsOpen || chatDialog || searchOpen ||
+          document.querySelector('[role="dialog"][data-state="open"], [role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) return false
+      const browser = mainRef.current?.querySelector('[data-slot="workbench-view"][data-state="active"] [data-slot="browser-address"]')
+      if (action === "address") {
+        const input = browser?.querySelector("input")
+        if (!input) return false
+        input.focus()
+        input.select()
+      } else {
+        const refresh = browser?.querySelector<HTMLButtonElement>('[aria-label="Refresh"]:enabled')
+        if (!refresh) return false
+        refresh.click()
+      }
+      return true
+    }
     function onShortcut(event: KeyboardEvent) {
       if (connecting) return
       if (chatDialog || event.defaultPrevented || event.repeat || event.isComposing) return
@@ -782,6 +798,12 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       }
       if (document.querySelector('[data-slot="dialog-content"][data-state="open"], [data-slot="thread-menu"], [data-slot="workspace-menu"], [data-slot="git-menu"], [role="listbox"][data-state="open"]')) return
       const command = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+      if (command && !event.altKey && !event.shiftKey && (key === "l" || key === "r") &&
+          (mac || !document.activeElement?.closest('[data-slot="session-bottom-pane"]')) &&
+          browserShortcut(key === "l" ? "address" : "refresh")) {
+        event.preventDefault()
+        return
+      }
       if (!settingsOpen && command && !event.shiftKey && (event.code === "KeyB" || key === "b")) {
         if (event.altKey && !activeId) return
         event.preventDefault()
@@ -816,7 +838,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         if (openWorkbenchBrowser()) event.preventDefault()
       } else if (key === "tab" && event.ctrlKey && !event.metaKey && sidePane && projectId && activeId) {
         event.preventDefault()
-        updateSession(projectId, activeId, current => {
+        editCurrent(current => {
           const tabs = workbenchTabs(current, relatedChats)
           const order = tabs.map(tab => tab.id)
           if (order.length < 2) return current
@@ -839,13 +861,19 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     function onNewWorkbenchTab(event: Event) {
       if (openWorkbenchBrowser()) event.preventDefault()
     }
+    function onBrowserShortcut(event: Event) {
+      const action = (event as CustomEvent).detail
+      if ((action === "address" || action === "refresh") && browserShortcut(action)) event.preventDefault()
+    }
     window.addEventListener("keydown", onShortcut)
     window.addEventListener("helios-new-workbench-tab", onNewWorkbenchTab)
+    window.addEventListener("helios-browser-shortcut", onBrowserShortcut)
     return () => {
       window.removeEventListener("keydown", onShortcut)
       window.removeEventListener("helios-new-workbench-tab", onNewWorkbenchTab)
+      window.removeEventListener("helios-browser-shortcut", onBrowserShortcut)
     }
-  }, [activeId, browse, chatDialog, closeSettings, connecting, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
+  }, [activeId, browse, chatDialog, closeSettings, connecting, editCurrent, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
 
   function selectSession(id: string, target = project) {
     setPluginsOpen(false)

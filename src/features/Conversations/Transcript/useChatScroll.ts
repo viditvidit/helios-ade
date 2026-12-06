@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react"
 
-export function useChatScroll(id: string, empty: boolean, reply?: string) {
+export function useChatScroll(id: string, empty: boolean, reply?: string, expanded = false) {
   const scroller = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
   const footer = useRef<HTMLDivElement>(null)
@@ -27,7 +27,7 @@ export function useChatScroll(id: string, empty: boolean, reply?: string) {
   useLayoutEffect(() => {
     const scroll = scroller.current, content = transcript.current, dock = footer.current
     const thread = dock?.parentElement
-    if (!scroll || !content || !dock || !thread) return
+    if (!scroll || !content || (!expanded && (!dock || !thread))) return
     following.current = true
     setUnread(false)
     const follow = () => {
@@ -38,18 +38,18 @@ export function useChatScroll(id: string, empty: boolean, reply?: string) {
       setAtTop(scroll.scrollTop <= 1)
     }
     const measure = () => {
-      thread.style.setProperty("--conversation-footer-height", `${dock.offsetHeight}px`)
+      if (dock && thread && !expanded) thread.style.setProperty("--conversation-footer-height", `${dock.offsetHeight}px`)
       follow()
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(content); observer.observe(scroll)
-    observer.observe(dock)
+    if (dock && !expanded) observer.observe(dock)
     return () => {
       observer.disconnect()
       if (pending.current !== undefined) cancelAnimationFrame(pending.current)
     }
-  }, [id, empty])
+  }, [id, empty, expanded])
   useLayoutEffect(() => {
     const previous = observed.current
     observed.current = { id, reply }

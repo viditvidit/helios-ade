@@ -24,6 +24,8 @@ export type Preferences = {
   uiFont: UiFont
   density: "comfortable" | "compact"
   chatWidth: "normal" | "wide"
+  /** How much of a running turn shows while its work details are collapsed. */
+  liveWork: "verbose" | "summary" | "status"
   sidebarView: "project" | "activity"
   deviceIcons: Record<string, DeviceKind>
   reviewStartedAt: number
@@ -75,6 +77,7 @@ const defaults: Preferences = {
   uiFont: "geist",
   density: "comfortable",
   chatWidth: "normal",
+  liveWork: "summary",
   sidebarView: "project",
   deviceIcons: {},
   reviewStartedAt: Date.now(),

@@ -117,19 +117,19 @@ function ToolGroup({ parts, live, monochrome }: ToolActivityProps) {
 
 type ToolActivityProps = { parts: ToolPart[]; live: boolean; monochrome: boolean }
 
-export function ToolActivity({ parts, live, monochrome, expandWork }: ToolActivityProps & { expandWork?: () => void }) {
+export function ToolActivity({ parts, live, monochrome, expandWork, summary = false }: ToolActivityProps & { expandWork?: () => void; summary?: boolean }) {
   const groups: ToolPart[][] = []
   for (const part of parts) {
     const previous = groups.at(-1)
     if (part.status === "completed" && part.action && previous?.[0].status === "completed" && previous[0].action?.kind === part.action.kind) previous.push(part)
     else groups.push([part])
   }
-  const compact = expandWork && groups.length > 1 && parts.every(part => part.status === "completed" || pendingTool(part.status))
+  const compact = expandWork && summary || expandWork && groups.length > 1 && parts.every(part => part.status === "completed" || pendingTool(part.status))
   const current = currentTool(parts) ?? parts[parts.length - 1]
   const label = toolLabel(current, live)
   return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] border-s ps-3">{compact
     ? <ActivityRow leading={<ToolMark part={current} live={live} monochrome={monochrome} />}
-      label={current.status === "pending" ? `Queued · ${label}` : label} trailing={`+${parts.length - 1}`}
+      label={current.status === "pending" ? `Queued · ${label}` : label} trailing={parts.length > 1 ? `+${parts.length - 1}` : undefined}
       title={`Show all ${parts.length} actions`} onClick={expandWork} />
     : groups.map((group, index) =>
       <ToolGroup key={group[0].toolCallId ?? index} parts={group} live={live} monochrome={monochrome} />)}</div>
