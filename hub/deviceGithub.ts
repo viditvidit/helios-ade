@@ -40,7 +40,7 @@ export class DeviceGithub {
   }
 
   private run(host: Host, action: 'check' | 'start', update: (state: DeviceGithubAuth) => void, complete: (state: DeviceGithubAuth) => void) {
-    const ssh = this.hosts.ssh(host)
+    const ssh = this.hosts.ssh(host, "GitHub sign-in")
     const command = remoteRuntime(host.node, ['--input-type=module', '-e', script, action])
     const child = spawn('ssh', ['-T', ...ssh.args, command], { env: ssh.env })
     child.stderr.resume()

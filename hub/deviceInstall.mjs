@@ -14,9 +14,9 @@ const lock = join(root, 'install.lock')
 await mkdir(lock).catch(() => { throw new Error('Device setup is already running. If interrupted, inspect the retained install.lock before removing it.') })
 try {
   if (createHash('sha256').update(JSON.stringify(input.files)).digest('hex') !== input.release) throw new Error('Device package hash mismatch')
-  const validPath = /^(?:package\.json|(?:hub|src\/shared)\/[\w.-]+|node_modules\/diff\/(?:package\.json|LICENSE|libesm\/(?:[\w-]+\/)*[\w-]+\.js)|node_modules\/@tanstack\/markdown\/(?:package\.json|README\.md|dist\/(?:[\w-]+\/)*[\w-]+\.js)|node_modules\/@cursor\/sdk\/(?:package\.json|LICENSE\.md|dist\/esm\/[\w-]+\.js(?:\.LICENSE\.txt)?)|node_modules\/zod\/(?:[\w-]+\/)*(?:[\w-]+\.js|package\.json|LICENSE))$/
+  const validPath = /^(?:package\.json|(?:hub|src\/shared)\/[\w.-]+|node_modules\/diff\/(?:package\.json|LICENSE|libesm\/(?:[\w-]+\/)*[\w-]+\.js)|node_modules\/@tanstack\/markdown\/(?:package\.json|README\.md|dist\/(?:[\w-]+\/)*[\w-]+\.js)|node_modules\/@cursor\/sdk\/(?:package\.json|LICENSE\.md|dist\/esm\/[\w-]+\.js(?:\.LICENSE\.txt)?)|node_modules\/zod\/(?:[\w-]+\/)*(?:[\w-]+\.js|package\.json|LICENSE)|node_modules\/(?:@[\w-]+\/)?[\w-]+\/(?:[\w.@-]+\/)*(?:[\w.@-]+\.(?:c|m)?js|[\w.@-]+\.json|LICENSE[\w.-]*|README\.md))$/
   for (const path of Object.keys(input.files)) {
-    if (!validPath.test(path) || path.endsWith('/.') || path.endsWith('/..')) throw new Error('Invalid package path')
+    if (!validPath.test(path) || path.endsWith('/.') || path.endsWith('/..') || path.split('/').includes('..')) throw new Error('Invalid package path')
   }
   let config
   try { config = JSON.parse(await readFile(join(root, 'connection.json'), 'utf8')) } catch (e) { if (e.code !== 'ENOENT') throw e }

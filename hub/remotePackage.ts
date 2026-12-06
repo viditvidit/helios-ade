@@ -1,5 +1,7 @@
 import * as modules from 'node:module'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // Compile on the hub; the device only receives JavaScript and uses its own Node.
 export function remoteFiles(paths: string[]) {
@@ -35,5 +37,35 @@ export function hubServiceFiles() {
   const zodFiles = readdirSync(zod, { recursive: true, encoding: 'utf8' }).filter(path =>
     !path.startsWith('src/') && (path.endsWith('.js') || path === 'LICENSE' || path.endsWith('package.json'))).sort()
   for (const path of zodFiles) files[`node_modules/zod/${path}`] = readFileSync(new URL(path, zod), 'utf8')
+  Object.assign(files, runtimePackageFiles())
+  return files
+}
+
+// Packages the device LAN listener (selfsigned) and LAN client (undici) load, with their runtime dependencies. Both the SSH install and the macOS service get them from here.
+const RUNTIME_PACKAGES = ['selfsigned', 'undici']
+function findPackage(name: string, from: string) {
+  for (let dir = from; ; dir = dirname(dir)) {
+    const candidate = join(dir, 'node_modules', name)
+    if (existsSync(join(candidate, 'package.json'))) return candidate
+    if (dirname(dir) === dir) throw new Error(`Runtime package ${name} is not installed`)
+  }
+}
+function addPackageFiles(files: Record<string, string>, name: string, from: string, seen = new Set<string>()) {
+  const dir = findPackage(name, from)
+  if (seen.has(dir)) return
+  seen.add(dir)
+  for (const path of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
+    const parts = path.split('/')
+    if (!/\.(?:c|m)?js$|\.json$|(?:^|\/)(?:LICENSE|README\.md)$/i.test(path) || parts.some(part => ['node_modules', 'docs', 'scripts', 'test', 'tests', 'examples'].includes(part))) continue
+    const full = join(dir, path)
+    if (statSync(full).isFile()) files[`node_modules/${name}/${path}`] = readFileSync(full, 'utf8')
+  }
+  const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }
+  for (const dependency of Object.keys(manifest.dependencies ?? {})) addPackageFiles(files, dependency, dir, seen)
+}
+function runtimePackageFiles() {
+  const files: Record<string, string> = {}
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  for (const name of RUNTIME_PACKAGES) addPackageFiles(files, name, root)
   return files
 }

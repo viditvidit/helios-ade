@@ -57,7 +57,7 @@ export class PreviewForward {
 
   private async bind(port: number) {
     if (this.closed) throw new Error("Forward stopped.")
-    const ssh = this.hosts.ssh(this.hosts.host(this.hostId))
+    const ssh = this.hosts.ssh(this.hosts.host(this.hostId), "preview forwarding")
     const destination = this.address === "::1" ? "[::1]" : "127.0.0.1"
     const child = spawn("ssh", ["-T", "-o", "ControlMaster=no", "-o", "ControlPath=none",
       "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "-o", "ExitOnForwardFailure=yes",

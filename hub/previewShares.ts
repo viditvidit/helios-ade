@@ -55,7 +55,7 @@ export class PreviewShares {
     }
     signal.throwIfAborted()
     const host = this.hosts.host(share.hostId)
-    const ssh = this.hosts.ssh(host)
+    const ssh = this.hosts.ssh(host, "preview sharing")
     const socket = `/tmp/helios-preview-${share.id}.sock`
     // A remote Unix socket lets the device helper own the loopback TCP bind even under GatewayPorts=yes.
     const forward = source === "local" ? ["-R", `${socket}:127.0.0.1:${port}`] : ["-L", `127.0.0.1:${receiverPort}:127.0.0.1:${port}`]

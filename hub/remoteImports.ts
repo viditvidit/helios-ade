@@ -1,3 +1,4 @@
+import { devicePlatform, isAbsoluteDevicePath } from "../src/shared/devicePaths.ts"
 import { execFile } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { remoteFiles } from "./remotePackage.ts"
@@ -20,7 +21,8 @@ export class RemoteImports {
   private async call<T>(hostId:string,input:Record<string,unknown>):Promise<T>{
     const host=this.hosts.host(hostId)
     return new Promise((resolve,reject)=>{
-      const child=execFile("ssh",[...this.hosts.ssh(host).args,remoteRuntime(host.node,["--input-type=module","-e",script])],{env:this.hosts.ssh(host).env,timeout:60_000,maxBuffer:25*1024*1024},(error,stdout)=>{
+      const ssh=this.hosts.ssh(host, "chat imports")
+      const child=execFile("ssh",[...ssh.args,remoteRuntime(host.node,["--input-type=module","-e",script])],{env:ssh.env,timeout:60_000,maxBuffer:25*1024*1024},(error,stdout)=>{
         try{const data=JSON.parse(stdout);if(data.error)throw new Error(data.error);if(error)throw new Error("SSH adapter interrupted");resolve(data.result as T)}
         catch(failure){reject(new Error(`Source unavailable on ${host.name}. ${failure instanceof SyntaxError?"Check SSH connectivity and the Node executable.":failure instanceof Error?failure.message:"Read failed."}`))}
       })
@@ -30,7 +32,7 @@ export class RemoteImports {
   async discover(input:{sourceId?:string;hostId?:string;home?:string}):Promise<RemoteDiscovery>{
     const saved=input.sourceId?this.source(input.sourceId):undefined
     const hostId=saved?.hostId??input.hostId,home=saved?.home??input.home??""
-    if(typeof hostId!=="string"||typeof home!=="string"||(home&&(!home.startsWith("/")||home.includes("\0"))))throw new Error("Select a source computer and an absolute Codex home, or leave home blank to detect it")
+    if(typeof hostId!=="string"||typeof home!=="string"||(home&&(!isAbsoluteDevicePath(home,devicePlatform(this.devices?.platformOf(hostId)))||home.includes("\0"))))throw new Error("Select a source computer and an absolute Codex home, or leave home blank to detect it")
     const found=await this.call<Omit<RemoteDiscovery,"source">&{home:string}>(hostId,{command:"discover",home})
     if(saved&&found.home!==saved.home)throw new Error("The source account location changed; add it as a separate source")
     const id=createHash("sha256").update(`${hostId}\0${found.home}`).digest("hex")

@@ -1,12 +1,13 @@
 import type { Devices } from './devices.ts'
 import type { Runtime } from './runtime.ts'
 import type { DevicePoll } from '../src/shared/devices.ts'
+import type { DeviceSocket } from './lanTransport.ts'
 
 // One connection per active device; reconnect reads the current snapshot without replaying writes.
 export class DeviceRuns {
   private devices: Devices
   private runtime: Runtime
-  private links = new Map<string, { socket?: WebSocket; timer?: ReturnType<typeof setTimeout>; delay: number; closed: boolean }>()
+  private links = new Map<string, { socket?: DeviceSocket; timer?: ReturnType<typeof setTimeout>; delay: number; closed: boolean }>()
   private replies = new Map<string, { id: string; result?: unknown; error?: string }>()
   private pending = new Map<string, Promise<void>>()
   handle: (hostId: string, runId: string, path: 'read' | 'team', input: unknown) => Promise<unknown> = async () => { throw new Error('Shared context unavailable') }
@@ -26,7 +27,7 @@ export class DeviceRuns {
     }
   }
 
-  private async connect(hostId: string, link: { socket?: WebSocket; timer?: ReturnType<typeof setTimeout>; delay: number; closed: boolean }) {
+  private async connect(hostId: string, link: { socket?: DeviceSocket; timer?: ReturnType<typeof setTimeout>; delay: number; closed: boolean }) {
     try {
       const { socket, token, deviceId } = await this.devices.socket(hostId)
       if (link.closed) { socket.close(); return }

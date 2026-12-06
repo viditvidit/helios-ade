@@ -1,9 +1,12 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { Store } from './store.ts'
 import type { Hosts } from './hosts.ts'
+import { lanPin, lanRequest, lanSocket, parsePairingLink, probeLanCertificate, type DeviceSocket, type LanPin } from './lanTransport.ts'
+import type { Host } from '../src/shared/hosts.ts'
+import { devicePlatform, isAbsoluteDevicePath, type DevicePlatform } from '../src/shared/devicePaths.ts'
 import { hubServiceFiles } from './remotePackage.ts'
 import { WorktreePreparationRejected } from './gitWorktree.ts'
 import { quote, remoteRuntime } from './remoteRuntime.ts'
@@ -12,6 +15,8 @@ import type { DeviceCatalog, DeviceConnection, DeviceHealth, OpenDeviceTerminal 
 import { CODEX_VERSION } from './codex.ts'
 import type { Catalog } from '../src/shared/runtime.ts'
 import { CATALOG_VERSION } from '../src/shared/runtime.ts'
+
+const LAN_UPDATE_MESSAGE = 'Update the companion on the device. Helios cannot install updates over LAN yet.'
 
 function packageDevice() {
   const files = hubServiceFiles()
@@ -61,11 +66,14 @@ export class Devices {
       }))
     return this.catalog()
   }
+  /** The device's platform from its last health check. Devices that predate the report are POSIX. */
+  platformOf(hostId: string): DevicePlatform { return hostId === 'local' ? devicePlatform(process.platform) : devicePlatform(this.connections().find(device => device.hostId === hostId)?.platform) }
   connection(id: string) { const device = this.connections().find(d => d.hostId === id); if (!device) throw new Error('Connect this device’s agents in Settings → Devices'); return device }
-  async socket(hostId: string) {
+  async socket(hostId: string): Promise<{ socket: DeviceSocket; token: string; deviceId: string }> {
     const device = this.connection(hostId)
-    const port = await this.hosts.tunnel(hostId, device.port)
-    return { socket: new WebSocket(`ws://127.0.0.1:${port}/ws`), token: device.token, deviceId: device.deviceId }
+    const endpoint = await this.endpoint(hostId)
+    const socket: DeviceSocket = endpoint.kind === 'lan' ? await lanSocket(endpoint.pin, '/ws') : new WebSocket(`ws://127.0.0.1:${endpoint.port}/ws`)
+    return { socket, token: device.token, deviceId: device.deviceId }
   }
   socketConnected(hostId: string) {
     const device = this.connection(hostId)
@@ -80,18 +88,34 @@ export class Devices {
     const issue = this.compatibilityIssue(hostId)
     if (issue) throw new Error(issue)
   }
+  /** The one place that decides how the coordinator reaches a device: a loopback SSH tunnel, or a pinned LAN TLS connection. */
+  private async endpoint(hostId: string): Promise<{ kind: 'ssh'; port: number } | { kind: 'lan'; pin: LanPin }> {
+    const host = this.hosts.host(hostId)
+    if (host.transport === 'lan') return { kind: 'lan', pin: lanPin(host) }
+    return { kind: 'ssh', port: await this.hosts.tunnel(hostId, this.connection(hostId).port) }
+  }
+  private async send(hostId: string, token: string, path: string, input: unknown, timeout: number): Promise<{ ok: boolean; deviceId?: string | null; data: unknown }> {
+    const method = input === undefined ? 'GET' : 'POST'
+    const endpoint = await this.endpoint(hostId)
+    if (endpoint.kind === 'lan') {
+      const reply = await lanRequest(endpoint.pin, path, { method, token, body: input, timeout })
+        .catch(cause => { throw new Error('Could not reach the Helios runtime on the LAN.', { cause }) })
+      return { ok: reply.status >= 200 && reply.status < 300, deviceId: reply.deviceId, data: reply.data }
+    }
+    const response = await fetch(`http://127.0.0.1:${endpoint.port}${path}`, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(timeout) })
+      .catch(cause => { throw new Error('Could not reach the Helios runtime through SSH.', { cause }) })
+    return { ok: response.ok, deviceId: response.headers.get('X-Helios-Device'), data: await response.json() }
+  }
   async call<T>(hostId: string, path: string, input?: unknown, timeout = 65_000): Promise<T> {
     const device = this.connection(hostId)
     let responded = false
     try {
-      const port = await this.hosts.tunnel(hostId, device.port)
-      const response = await fetch(`http://127.0.0.1:${port}${path}`, { method: input === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${device.token}`, 'Content-Type': 'application/json' }, ...(input === undefined ? {} : { body: JSON.stringify(input) }), signal: AbortSignal.timeout(timeout) })
-        .catch(cause => { throw new Error('Could not reach the Helios runtime through SSH.', { cause }) })
-      if (response.headers.get('X-Helios-Device') !== device.deviceId) throw new Error('Device identity changed; restore its original data before continuing')
-      const data = await response.json() as T & { error?: string; code?: string }
+      const reply = await this.send(hostId, device.token, path, input, timeout)
+      if (reply.deviceId !== device.deviceId) throw new Error('Device identity changed; restore its original data before continuing')
+      const data = reply.data as T & { error?: string; code?: string }
       responded = true
-      if (!response.ok && data.code === 'worktree_preparation_rejected') throw new WorktreePreparationRejected(data.error)
-      if (!response.ok) throw new Error(data.error ?? 'Device request failed')
+      if (!reply.ok && data.code === 'worktree_preparation_rejected') throw new WorktreePreparationRejected(data.error)
+      if (!reply.ok) throw new Error(data.error ?? 'Device request failed')
       if (device.status !== "connected") this.save({ ...this.connection(hostId), status: "connected", error: undefined })
       return data
     } catch (error) {
@@ -116,6 +140,7 @@ export class Devices {
     return this.connect(hostId, false, stopProcesses)
   }
   async updateCodex(hostId: string, stopRuns?: () => Promise<void>) {
+    if (this.hosts.host(hostId).transport === 'lan') throw new Error(LAN_UPDATE_MESSAGE)
     if (this.connecting.has(hostId)) throw new Error("Wait for the device connection to finish")
     if (this.connection(hostId).catalog?.detection?.codexUpdate !== CODEX_VERSION) throw new Error("Check the device for an available Codex update")
     const work = async () => {
@@ -143,7 +168,7 @@ export class Devices {
     const bundle = this.bundle ??= packageDevice()
     let openTerminals = health.openTerminals
     // Older runtimes report only a terminal count.
-    if (!openTerminals && health.release && /^[a-f0-9]{64}$/.test(health.release) && health.blockers?.some(isTerminalUpdateBlocker)) {
+    if (!openTerminals && host.transport !== 'lan' && health.release && /^[a-f0-9]{64}$/.test(health.release) && health.blockers?.some(isTerminalUpdateBlocker)) {
       const root = `"$HOME"/${quote(`.helios/devices/${this.store.hubId}`)}`
       const script = ['hub/terminal_processes.py', 'hub/stop_device_terminals.py'].map(path => bundle.files[path]).join('\n')
       const command = `python3 -c ${quote(script)} ${root}/releases/${health.release} ${root}/data --list`
@@ -159,11 +184,12 @@ export class Devices {
       : version !== CATALOG_VERSION || health.release !== bundle.release || health.codex !== (binary ?? host.deviceCodex ?? host.codex ?? '') ? 'available' : 'current'
     const updateBlockers = health.active ? health.blockers?.length ? health.blockers
       : ['Close open terminals and finish or reconcile work on this computer.'] : undefined
-    this.save({ ...device, runtimeUpdate, updateBlockers, openTerminals, canStopForUpdate: health.canStopForUpdate })
+    this.save({ ...device, platform: health.platform ?? device.platform, runtimeUpdate, updateBlockers, openTerminals, canStopForUpdate: health.canStopForUpdate })
     return runtimeUpdate
   }
   private async install(hostId: string, binary?: string, expectedVersion?: string, detectOnly = false, stopProcesses = false) {
     const host = this.hosts.host(hostId)
+    if (host.transport === 'lan') return this.detectLan(hostId, detectOnly)
     const old = this.connections().find(device => device.hostId === hostId)
     if (!detectOnly && (old?.catalog?.version ?? 0) > CATALOG_VERSION) throw new Error('Update the desktop build to match the newer device runtime.')
     const { files, release } = this.bundle ??= packageDevice()
@@ -190,6 +216,46 @@ export class Devices {
     if (expectedVersion && catalog.detection?.codexVersion !== expectedVersion) throw new Error("The device could not start with the updated Codex executable")
     return this.catalog()
   }
+  // LAN devices have no SSH installer, so connecting only reads the running runtime. Installing waits for the device's own installer.
+  private async detectLan(hostId: string, detectOnly: boolean) {
+    if (!detectOnly) throw new Error(LAN_UPDATE_MESSAGE)
+    await this.recordHealth(hostId, await this.call<DeviceHealth>(hostId, '/device/health'))
+    await this.refresh(hostId)
+    return this.catalog()
+  }
+  /** Pairs a LAN computer from the link its device shows. The link's fingerprint must match before the code is sent. */
+  async pair(name: unknown, link: unknown) {
+    if (typeof name !== 'string' || !name.trim() || name.length > 80) throw new Error('Enter a name for this computer')
+    const { address, port, fingerprint, code } = parsePairingLink(String(link))
+    if (this.hosts.hosts().some(host => host.transport === 'lan' && host.target === address && host.port === port)) throw new Error('This computer is already paired.')
+    const certificate = await probeLanCertificate(address, port, fingerprint)
+    const pin: LanPin = { address, port, fingerprint, certificate }
+    const reply = await lanRequest(pin, '/device/pair', { body: { code }, timeout: 15_000 })
+    const body = reply.data as { error?: string; deviceId?: unknown; protocol?: unknown; token?: unknown } | null
+    if (reply.status !== 200 || !body) throw new Error(body?.error ?? 'The Windows PC rejected the pairing code.')
+    if (body.protocol !== DEVICE_PROTOCOL || typeof body.deviceId !== 'string' || body.deviceId !== reply.deviceId || typeof body.token !== 'string' || body.token.length < 32) throw new Error('Incompatible device runtime')
+    const hostId = randomUUID()
+    const host: Host = { id: hostId, name: name.trim(), target: address, node: '', codex: '', transport: 'lan', port, fingerprint, certificate, status: 'connected' }
+    this.hosts.savePaired(host)
+    this.save({ hostId, deviceId: body.deviceId, port, token: body.token, status: 'connected', accounts: [] })
+    // The pairing is kept even if the first read fails; the host and device rows then show the error and Check connection retries it.
+    await this.recordHealth(hostId, await this.call<DeviceHealth>(hostId, '/device/health')).catch(() => { /* The read below reports the failure. */ })
+    await this.refresh(hostId).catch(error => {
+      const message = error instanceof Error ? error.message : String(error)
+      this.failures.set(hostId, message)
+      this.hosts.savePaired({ ...host, status: 'unavailable', error: message })
+    })
+    return this.catalog()
+  }
+  /** Forgets a LAN computer's pairing. Its token is revoked when the device answers; an offline device keeps accepting the token until its pairing is reset. */
+  async forgetLan(hostId: string) {
+    if (this.hosts.host(hostId).transport !== 'lan') throw new Error('Only LAN computers are forgotten here')
+    const blocker = this.hosts.removalBlocker(hostId)
+    if (blocker) throw new Error(blocker)
+    if (this.connections().some(device => device.hostId === hostId)) await this.call(hostId, '/device/revoke', {}, 8_000).catch(() => { /* Unreachable: the local pairing is removed anyway. */ })
+    this.store.db.prepare('DELETE FROM devices WHERE host_id=?').run(hostId)
+    this.failures.delete(hostId)
+  }
   async refresh(hostId: string) {
     const catalog = await this.call<Catalog>(hostId, '/catalog')
     const host = this.hosts.host(hostId)
@@ -214,7 +280,7 @@ export class Devices {
   }
   async bind(projectId: string, hostId: string, directory: string) {
     this.connection(hostId)
-    if (typeof directory !== 'string' || !directory.startsWith('/') || !this.store.db.prepare('SELECT 1 FROM projects WHERE id=?').get(projectId)) throw new Error('Select a project and an absolute path on the device')
+    if (!isAbsoluteDevicePath(directory, this.platformOf(hostId)) || !this.store.db.prepare('SELECT 1 FROM projects WHERE id=?').get(projectId)) throw new Error('Select a project and an absolute path on the device')
     const checked = await this.call<{ directory: string }>(hostId, '/device/workspace', { command: 'verify', directory })
     this.hosts.linkWorkspace(projectId, hostId, checked.directory)
     return this.catalog()

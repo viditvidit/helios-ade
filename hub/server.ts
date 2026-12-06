@@ -10,10 +10,13 @@ import { acceptWebSocket } from "./webSocket.ts"
 import { Devices } from "./devices.ts"
 import { DEVICE_PROTOCOL } from "../src/shared/devices.ts"
 import { activeRun, CATALOG_VERSION } from "../src/shared/runtime.ts"
-import { createServer } from "node:http"
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import type { Duplex } from "node:stream"
 import { realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { resolve } from "node:path"
+import { join, resolve } from "node:path"
+import { DevicePairing } from "./devicePairing.ts"
+import { startLanListener, type LanListener } from "./deviceLan.ts"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { Store, Conflict, ChatDeletionBusy, DuplicateProjectFolders } from "./store.ts"
 import { LegacyWorkspaceBlocked } from "./legacyWorkspaceUpgrade.ts"
@@ -25,13 +28,14 @@ import { PreviewDiscovery } from "./previewDiscovery.ts"
 import { PreviewPorts } from "./previewPorts.ts"
 import { PreviewShares } from "./previewShares.ts"
 import { DeviceGithub } from "./deviceGithub.ts"
-import { Hosts } from "./hosts.ts"
+import { Hosts, WORKSPACE_COMMANDS, runWorkspaceScript } from "./hosts.ts"
 import { Delegations } from "./delegations.ts"
 import { ChatWorktrees } from "./chatWorktrees.ts"
 import { requestGitHub as runGitHub } from "./github.ts"
 import type { GitHubPulse, GitHubRequest } from "../src/shared/github.ts"
 import { PrWatches } from "./prWatch.ts"
 import { modelRunsOn } from "../src/shared/devices.ts"
+import { devicePlatform, isAbsoluteDevicePath, isHomeRelativeDevicePath } from "../src/shared/devicePaths.ts"
 import { adoptLoginPath } from "./detection.ts"
 import { Runtime } from "./runtime.ts"
 import type { StoredRun } from "./orchestrationStore.ts"
@@ -57,6 +61,11 @@ if (process.env.HELIOS_DESKTOP_MANAGED === "1") await adoptLoginPath()
 const port = Number(process.env.HELIOS_HUB_PORT ?? 1421)
 if (!Number.isInteger(port) || port < (process.env.HELIOS_DEVICE === "1" ? 0 : 1) || port > 65535) throw new Error("Invalid hub port")
 const hash = (value: string) => createHash("sha256").update(value).digest()
+// Paired LAN tokens are stored hashed beside the runtime's own token. Only a device runtime pairs.
+const pairing = process.env.HELIOS_DEVICE === "1" ? new DevicePairing(join(directory, "lan-pairings.json")) : undefined
+const bearerToken = (header?: string) => header?.startsWith("Bearer ") ? header.slice(7) : undefined
+const authorizedToken = (candidate?: string) => candidate !== undefined && (timingSafeEqual(hash(candidate), hash(token)) || (pairing?.accepts(candidate) ?? false))
+const authorized = (header?: string) => authorizedToken(bearerToken(header))
 const origins = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:1420", "http://localhost:1420"])
 const store = (() => {
   try { return new Store(directory) }
@@ -72,6 +81,12 @@ const github = new DeviceGithub(hosts)
 const previews = new PreviewShares(hosts, store)
 const devices = new Devices(store, hosts)
 hosts.connected = id => devices.discover(id)
+hosts.lanCall = (hostId, input) => devices.call(hostId, "/device/project", input, 35_000)
+hosts.platformOf = hostId => devices.platformOf(hostId)
+// A checkout path follows the platform of the computer that holds it; the hub itself is local.
+const platformFor = (hostId: unknown) => typeof hostId === "string" && hostId !== "local" ? devicePlatform(devices.platformOf(hostId)) : devicePlatform(process.platform)
+// Terminals, project commands, and other POSIX-only device features answer with a clear error on Windows until they are ported.
+const windowsUnsupported = (feature: string) => { if (process.platform === "win32") throw new Error(`Not available on Windows devices yet: ${feature}`) }
 const runtime = new Runtime(store, directory, hosts, devices)
 // App accounts belong to the coordinating hub; devices reach them through the hub.
 const apps = process.env.HELIOS_DEVICE === "1" ? undefined : new AppConnections(store)
@@ -126,13 +141,13 @@ async function stopHostRuns(hostId: string) {
 const delegations = new Delegations(store, runtime, directory)
 const delegationApprovals = new DelegationApprovals(runtime)
 const prWatches = new PrWatches(store, runtime, target => requestGitHub({ ...target, read: { kind: "pulse", repo: target.repo, number: target.number } }) as Promise<GitHubPulse>)
-const push = new Push({ token, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
+const push = new Push({ authorized: authorizedToken, hubId: store.hubId, runtime, delegations, device: process.env.HELIOS_DEVICE === "1" ? deviceService : undefined, flushed: () => deviceRuns.reconcile() })
 runtime.onChange = () => push.notify()
 store.onSaved = () => runtime.touch()
 // GitHub reads and writes use a checkout this chat may already reach: a registered project folder, its worktree, or a recorded run directory.
 async function requestGitHub({ projectId, threadId, hostId, directory: folder, read, write, refresh }: GitHubRequest): Promise<unknown> {
   if (process.env.HELIOS_DEVICE === "1") throw new Error("Open GitHub items from the coordinating desktop.")
-  if (typeof threadId !== "string" || typeof hostId !== "string" || typeof folder !== "string" || !folder.startsWith("/") || folder.includes("\0")) throw new Error("Choose a checkout for this GitHub item.")
+  if (typeof threadId !== "string" || typeof hostId !== "string" || typeof folder !== "string" || !isAbsoluteDevicePath(folder, platformFor(hostId)) || folder.includes("\0")) throw new Error("Choose a checkout for this GitHub item.")
   const worker = [runtime.delegatedWorkspace(threadId), runtime.chatWorktree(threadId)].some(row => row?.computerId === hostId && row.directory === folder)
   const recorded = runtime.recordedRuns().some(run => run.threadId === threadId && (run.runtimeHostId ?? run.hostId ?? "local") === hostId && run.executionDirectory === folder)
   if (!worker && !recorded) {
@@ -221,7 +236,7 @@ await imports.reconcileManagedLinks()
 runtime.context.readSource = id => readImport(id)
 let deviceRequests = 0
 let updatingDevice = false
-const server = createServer(async (request, response) => {
+const handle = async (request: IncomingMessage, response: ServerResponse) => {
   response.setHeader("Cache-Control", "no-store")
   response.setHeader("X-Helios-Device", store.hubId)
   response.setHeader("X-Content-Type-Options", "nosniff")
@@ -234,7 +249,7 @@ const server = createServer(async (request, response) => {
     response.writeHead(204); response.end(); return
   }
   const contextRequest = request.method === "POST" && ["/context/read", "/context/team"].includes(request.url ?? "")
-  if (!contextRequest && !timingSafeEqual(hash(request.headers.authorization ?? ""), hash(`Bearer ${token}`))) { response.writeHead(401); response.end(); return }
+  if (!contextRequest && !authorized(request.headers.authorization)) { response.writeHead(401); response.end(); return }
   const devicePost = process.env.HELIOS_DEVICE === "1" && request.method === "POST" && request.url?.split("?", 1)[0] !== "/device/shutdown"
   if (devicePost) deviceRequests++
   try {
@@ -243,7 +258,7 @@ const server = createServer(async (request, response) => {
     let result: unknown
     if (request.method === "GET" && url.pathname === "/device/health") {
       const update = deviceUpdateBlockers()
-      result = { ...update, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0 }
+      result = { ...update, deviceId: store.hubId, protocol: DEVICE_PROTOCOL, catalogVersion: CATALOG_VERSION, platform: process.platform, release: process.env.HELIOS_DEVICE_RELEASE, codex: process.env.HELIOS_CODEX_BIN ?? "", active: update.blockers.length > 0 }
     }
     else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
@@ -299,7 +314,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project", "/device/revoke", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/pair", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -313,7 +328,7 @@ const server = createServer(async (request, response) => {
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid request")
         switch (url.pathname) {
           case "/project/folder": {
-            if (typeof input.hostId !== "string" || typeof input.directory !== "string" || input.directory.includes("\0") || (!input.directory.startsWith("/") && !(input.hostId !== "local" && input.directory.startsWith("~/")))) throw new Error("Choose a computer and enter an absolute folder path")
+            if (typeof input.hostId !== "string" || typeof input.directory !== "string" || input.directory.includes("\0") || (!isAbsoluteDevicePath(input.directory, platformFor(input.hostId)) && !(input.hostId !== "local" && isHomeRelativeDevicePath(input.directory)))) throw new Error("Choose a computer and enter an absolute folder path")
             if (input.list === true) {
               if (input.hostId === "local") throw new Error("Use the local folder picker")
               result = await devices.projectFolder(input.hostId, input.directory, "listFolders")
@@ -331,7 +346,7 @@ const server = createServer(async (request, response) => {
           case "/pr/write": result = await runtime.writePullRequest(input); break
           case "/github": result = await requestGitHub(input); break
           case "/device/github":
-            if (process.env.HELIOS_DEVICE !== "1" || typeof input.directory !== "string" || !input.directory.startsWith("/") || input.directory.includes("\0")) throw new Error("Choose a device checkout for GitHub.")
+            if (process.env.HELIOS_DEVICE !== "1" || typeof input.directory !== "string" || !isAbsoluteDevicePath(input.directory, devicePlatform(process.platform)) || input.directory.includes("\0")) throw new Error("Choose a device checkout for GitHub.")
             result = await runGitHub(input.directory, input)
             break
           case "/project/git":
@@ -360,12 +375,12 @@ const server = createServer(async (request, response) => {
           case "/devices/terminal/read": result = await deviceWorkbench.terminal("read", input); break
           case "/devices/terminal/status": result = await deviceWorkbench.terminal("status", input); break
           case "/devices/terminal/control": result = await deviceWorkbench.terminal("control", input); break
-          case "/device/terminal/attach": result = await deviceTerminals.attach(input); break
-          case "/device/terminal/read": result = await deviceTerminals.read(input.sessionId, input.owner, input.after, Number(input.wait ?? 0)); break
-          case "/device/terminal/status": result = await deviceTerminals.status(input.sessionId, input.owner); break
-          case "/device/terminal/close-all": await deviceTerminals.closeAll(); result = {}; break
+          case "/device/terminal/attach": windowsUnsupported("terminals"); result = await deviceTerminals.attach(input); break
+          case "/device/terminal/read": windowsUnsupported("terminals"); result = await deviceTerminals.read(input.sessionId, input.owner, input.after, Number(input.wait ?? 0)); break
+          case "/device/terminal/status": windowsUnsupported("terminals"); result = await deviceTerminals.status(input.sessionId, input.owner); break
+          case "/device/terminal/close-all": if (process.platform !== "win32") await deviceTerminals.closeAll(); result = {}; break
           case "/devices/terminal/close-all": result = await deviceWorkbench.closeAll(); break
-          case "/device/terminal/control": await deviceTerminals.control(input); result = {}; break
+          case "/device/terminal/control": windowsUnsupported("terminals"); await deviceTerminals.control(input); result = {}; break
           case "/device/source-model": result = await runtime.sourceModel(input.home, input.nativeId, input.directory, input.modelId); break
           case "/skills": result = await runtime.skills(input); break
           case "/device/skills":
@@ -378,6 +393,7 @@ const server = createServer(async (request, response) => {
           case "/device/workspace": result = await deviceService.workspace(input); break
           case "/device/project-command":
             if (process.env.HELIOS_DEVICE !== "1" || !projectCommandId(input.id)) throw new Error("Invalid device project command")
+            windowsUnsupported("project commands")
             if (input.action === "start") {
               let command: ReturnType<typeof projectCommandRunner.start> | undefined
               try { command = projectCommandRunner.start(input) }
@@ -419,9 +435,29 @@ const server = createServer(async (request, response) => {
           case "/hosts/save":
             if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before editing it")
             result = hosts.save(input); break
-          case "/hosts/probe": result = await hosts.probe(input.id); break
+          case "/hosts/probe":
+            // LAN computers are checked through their runtime; the SSH probe would run an SSH helper.
+            if (hosts.host(String(input.id)).transport === "lan") { await devices.check(String(input.id)); result = hostCatalog() }
+            else result = await hosts.probe(input.id)
+            break
+          case "/hosts/pair":
+            await devices.pair(input.name, input.pairingUrl)
+            result = hostCatalog()
+            break
+          case "/device/revoke": {
+            if (process.env.HELIOS_DEVICE !== "1") throw new Error("Only a device runtime can revoke a pairing")
+            const revoked = bearerToken(request.headers.authorization)
+            result = { revoked: Boolean(pairing && revoked && pairing.revoke(revoked)) }
+            break
+          }
+          case "/device/project":
+            if (process.env.HELIOS_DEVICE !== "1" || !WORKSPACE_COMMANDS.includes(String(input.command))) throw new Error("Invalid device workspace command")
+            result = await runWorkspaceScript(input)
+            break
           case "/hosts/remove":
             if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before removing it")
+            // A LAN computer is forgotten on its device first; SSH computers keep the refusal in hosts.remove.
+            if (hosts.host(String(input.id)).transport === "lan") { await devices.forgetLan(String(input.id)); deviceRuns.reconcile() }
             result = hosts.remove(input.id); github.remove(input.id); break
           case "/worktrees/remove": await chatWorktrees.remove(String(input.threadId)); result = runtime.view(); break
           case "/delegations": result = delegations.start(input); break
@@ -509,7 +545,8 @@ const server = createServer(async (request, response) => {
       ...(error instanceof ChatDeletionBusy ? { code: "chat_deletion_busy" } : {}),
       ...(error instanceof DuplicateProjectFolders ? { code: "duplicate_project_folders" } : {}) }))
   } finally { if (devicePost) deviceRequests-- }
-})
+}
+const server = createServer(handle)
 server.requestTimeout = 30_000
 const desktopManaged = process.env.HELIOS_DESKTOP_MANAGED === "1"
 if (desktopManaged) {
@@ -520,12 +557,19 @@ if (desktopManaged) {
   })
 }
 // Clients receive runtime changes on this socket instead of asking for them.
-server.on("upgrade", (request, socket, head) => {
+const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
   const origin = request.headers.origin
   if (new URL(request.url ?? "/", "http://localhost").pathname !== "/ws" || (origin && !origins.has(origin))) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return }
   const peer = acceptWebSocket(request, socket)
   if (peer) { push.attach(peer); if (head.length) socket.unshift(head) }
-})
+}
+server.on("upgrade", upgrade)
+// A device with HELIOS_DEVICE_LAN also serves the same handler over TLS on the LAN, for pairing and coordinator calls.
+let lan: LanListener | undefined
+if (pairing && process.env.HELIOS_DEVICE_LAN) {
+  lan = await startLanListener({ spec: process.env.HELIOS_DEVICE_LAN, dataDirectory: directory, deviceId: store.hubId, pairing, handle, upgrade })
+  process.stdout.write(`Helios LAN listener on ${lan.address}:${lan.port}\n`)
+}
 server.listen(port, "127.0.0.1", () => {
   const actualPort = (server.address() as { port: number }).port
   process.env.HELIOS_HUB_PORT = String(actualPort)
@@ -547,6 +591,7 @@ async function shutdown() {
   const stopped = new Promise<void>(resolve => server.close(() => resolve()))
   server.closeIdleConnections()
   deviceRuns.close()
+  lan?.close()
   push.close()
   await projectOperations.close()
   runtime.stopRegistryInstalls()

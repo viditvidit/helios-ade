@@ -1,4 +1,3 @@
-import { createHash, timingSafeEqual } from "node:crypto"
 import type { Delegations } from "./delegations.ts"
 import type { DeviceService } from "./deviceService.ts"
 import type { Runtime } from "./runtime.ts"
@@ -15,7 +14,6 @@ const COOLDOWN_MS = 150
 type Subscription = { channel: "runtime"; after: number; delegations?: string; rest?: string } | { channel: "device"; after: number; rest?: string }
 type Peer = { socket: WebSocketPeer; authed: boolean; subscription?: Subscription }
 
-const digest = (value: string) => createHash("sha256").update(value).digest()
 
 export class Push {
   private peers = new Set<Peer>()
@@ -23,7 +21,7 @@ export class Push {
   private scheduled = false
   private cooling = false
   private dirty = false
-  private options: { token: string; hubId: string; runtime: Runtime; delegations: Delegations; device?: DeviceService; flushed: () => void }
+  private options: { authorized: (token: string) => boolean; hubId: string; runtime: Runtime; delegations: Delegations; device?: DeviceService; flushed: () => void }
   /** `flushed` runs after each batch of changes, for work that follows runtime state such as opening device links. */
   constructor(options: Push["options"]) { this.options = options }
 
@@ -33,7 +31,7 @@ export class Push {
     socket.onMessage = text => {
       const message = JSON.parse(text) as { type?: unknown; token?: unknown; channel?: unknown; after?: unknown; delegations?: unknown }
       if (!peer.authed) {
-        if (message.type !== "auth" || typeof message.token !== "string" || !timingSafeEqual(digest(message.token), digest(this.options.token))) { socket.close(); return }
+        if (message.type !== "auth" || typeof message.token !== "string" || !this.options.authorized(message.token)) { socket.close(); return }
         peer.authed = true
         clearTimeout(deadline)
         socket.send(JSON.stringify({ type: "hello", id: this.options.hubId }))
