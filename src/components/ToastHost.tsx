@@ -17,7 +17,7 @@ export function ToastHost() {
   return <ToastPrimitive.Provider swipeDirection="right" duration={7000} label="Notifications">
     {toasts.map(toast => {
       const tone = tones[toast.tone]
-      return <ToastPrimitive.Root key={toast.id} duration={toast.persistent ? Infinity : undefined} onOpenChange={open => { if (!open) dismissToast(toast.id) }}
+      return <ToastPrimitive.Root key={toast.id} data-browser-overlay duration={toast.persistent ? Infinity : undefined} onOpenChange={open => { if (!open) dismissToast(toast.id) }}
         className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-2 rounded-xl border border-border/30 bg-popover p-3 text-[13px] text-popover-foreground shadow-md data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-2 data-[swipe=end]:animate-out data-[swipe=end]:fade-out-0 motion-reduce:animate-none">
         <Icon icon={tone.icon} size={16} className={`mt-px ${tone.className}`} />
         <div className="grid min-w-0 gap-0.5">
