@@ -18,7 +18,7 @@ async fn run(view: &Webview, script: &str) -> Result<Value, String> {
     serde_json::from_str(&raw).map_err(|error| error.to_string())
 }
 
-/// Lets the person click an element in a localhost preview and returns the page's description of it.
+/// Lets the person click an element in a browser page and returns the page's description of it.
 /// The page runs the picker, so its answer is untrusted evidence that the renderer validates.
 /// Returns null when picking was cancelled.
 #[tauri::command]

@@ -10,6 +10,12 @@ const CLOSE_WINDOW: &str = "helios-close-window";
 const COPY: &str = "helios-copy";
 const PASTE: &str = "helios-paste";
 const NEW_TAB: &str = "helios-new-tab";
+const NEXT_TAB: &str = "helios-next-tab";
+const PREVIOUS_TAB: &str = "helios-previous-tab";
+const BROWSER_ADDRESS: &str = "helios-browser-address";
+const BROWSER_REFRESH: &str = "helios-browser-refresh";
+const SHOW_CONVERSATION: &str = "helios-show-conversation";
+const HIDE_CONVERSATION: &str = "helios-hide-conversation";
 const WORKSPACE: &str = "helios-workspace-shortcuts";
 const SHORTCUTS: &[(&str, &str)] = &[
     ("files", "Quick Open File"),
@@ -61,6 +67,36 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
     let shortcuts = Submenu::with_id(app, WORKSPACE, "Workspace", true)?;
+    shortcuts.append(&MenuItem::with_id(
+        app,
+        BROWSER_ADDRESS,
+        "Focus Browser Address",
+        true,
+        Some("Cmd+L"),
+    )?)?;
+    shortcuts.append(&MenuItem::with_id(
+        app,
+        BROWSER_REFRESH,
+        "Refresh Browser",
+        true,
+        Some("Cmd+R"),
+    )?)?;
+    shortcuts.append(&MenuItem::with_id(app, SHOW_CONVERSATION, "Show Conversation", true, Some("Cmd+Shift+Up"))?)?;
+    shortcuts.append(&MenuItem::with_id(app, HIDE_CONVERSATION, "Hide Conversation", true, Some("Cmd+Shift+Down"))?)?;
+    shortcuts.append(&MenuItem::with_id(
+        app,
+        NEXT_TAB,
+        "Next Tab",
+        true,
+        Some("Ctrl+Tab"),
+    )?)?;
+    shortcuts.append(&MenuItem::with_id(
+        app,
+        PREVIOUS_TAB,
+        "Previous Tab",
+        true,
+        None::<&str>,
+    )?)?;
     for (id, label) in SHORTCUTS {
         shortcuts.append(&MenuItem::with_id(app, *id, *label, true, None::<&str>)?)?;
     }
@@ -93,6 +129,8 @@ pub fn set_workspace_shortcuts(
                 .map_err(|error| error.to_string())?;
         }
     }
+    app.run_on_main_thread(|| unsafe { helios_set_workspace_back_tab() })
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -128,12 +166,16 @@ fn preview_focused(main: &tauri::Webview) -> bool {
     let focused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let slot = focused.clone();
     let _ = main.with_webview(move |platform| {
-        slot.store(preview_has_focus(&platform), std::sync::atomic::Ordering::SeqCst);
+        slot.store(
+            preview_has_focus(&platform),
+            std::sync::atomic::Ordering::SeqCst,
+        );
     });
     focused.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 extern "C" {
+    fn helios_set_workspace_back_tab();
     fn helios_forward_edit_action(paste: bool);
     fn helios_write_board_clipboard(value: *const std::ffi::c_char);
     fn helios_read_board_clipboard() -> *mut std::ffi::c_char;
@@ -188,6 +230,45 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
         CLOSE_WINDOW => close_window(app),
         COPY => edit_clipboard(app, false),
         PASTE => edit_clipboard(app, true),
+        SHOW_CONVERSATION | HIDE_CONVERSATION => {
+            if let Some(main) = app.get_webview("main") {
+                let action = if event.id().as_ref() == SHOW_CONVERSATION { "show" } else { "hide" };
+                let _ = main.eval(format!("window.dispatchEvent(new CustomEvent('helios-conversation-shortcut', {{ detail: '{action}' }}))"));
+            }
+        }
+        BROWSER_ADDRESS | BROWSER_REFRESH => {
+            let Some(main) = app.get_webview("main") else {
+                return;
+            };
+            let address = event.id().as_ref() == BROWSER_ADDRESS;
+            let action = if address { "address" } else { "refresh" };
+            let preview = address && preview_focused(&main);
+            let renderer = main.clone();
+            let _ = main.eval_with_callback(&format!(
+                "window.dispatchEvent(new CustomEvent('helios-browser-shortcut', {{ cancelable: true, detail: '{action}' }}))"
+            ), move |result| {
+                if result == "false" && preview {
+                    let _ = renderer.set_focus();
+                }
+            });
+        }
+        NEXT_TAB | PREVIOUS_TAB => {
+            let Some(main) = app.get_webview("main") else {
+                return;
+            };
+            let preview = preview_focused(&main);
+            let shift = event.id().as_ref() == PREVIOUS_TAB;
+            // Route through the renderer's existing key handlers, including the focused terminal.
+            let script = format!(
+                "(({preview} ? document.querySelector('[data-slot=workbench]') : document.activeElement) ?? document.body).dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Tab', ctrlKey: true, shiftKey: {shift}, bubbles: true, cancelable: true }}))"
+            );
+            let renderer = main.clone();
+            let _ = main.eval_with_callback(&script, move |result| {
+                if result == "false" && preview {
+                    let _ = renderer.set_focus();
+                }
+            });
+        }
         NEW_TAB => {
             if let Some(main) = app.get_webview("main") {
                 let renderer = main.clone();

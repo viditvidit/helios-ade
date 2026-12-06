@@ -30,7 +30,7 @@ A [GitHub tab](GitHub/GitHubPane.tsx) shows a PR, issue, or commit read through 
 
 The hub automatically forwards eligible SSH listeners in the background. Open a remote localhost URL in the workbench to use its forward or create one on demand. Localhost links in chat use the recorded run route when available.
 
-In a localhost preview, **Pick element** runs a picker in the page ([preview_pick.js](../../../src-tauri/src/preview_pick.js)) and adds an `@element` pill to the originating chat’s draft. [previewElement](Browser/previewElement.ts) bounds and flattens the page’s answer, which is untrusted.
+In a browser tab, **Pick element** runs a picker in the page ([preview_pick.js](../../../src-tauri/src/preview_pick.js)) and adds an `@element` pill to the originating chat’s draft. [previewElement](Browser/previewElement.ts) bounds and flattens the page’s answer, which is untrusted.
 
 The composer dock’s branch menu opens the repository’s actions directly for a single repository and offers a repository choice for several. The choice applies only to Git actions. Switching branches keeps the menu open. Branch actions wait when a run reserves the selected repository on its computer. Other checkouts remain available. Commit appears when the selected repository has staged changes. With a signed-in GitHub CLI on its computer, branches can show open, draft, merged, and closed states from the latest 500 pull requests on the GitHub origin.
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
@@ -77,13 +77,9 @@ type WorkspaceProps = {
   showChanges: (review?: TurnReview) => void
 }
 
-/**
- * Holds the main chat's composer over a full-screen workbench. It floats above the content, except over a native browser page,
- * which paints above web content, so the page ends above it instead. A side chat in view has its own composer, so this steps aside.
- */
-function FloatingComposer({ chatId, hidden, native, slot }: { chatId: string; hidden: boolean; native: boolean; slot: (element: HTMLElement | null) => void }) {
-  return <div hidden={hidden} className={native ? "flex shrink-0 justify-end px-3 pt-1 pb-3" : "pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-end px-4 pb-4"}>
-    <div ref={slot} data-chat-id={chatId} data-composer-slot className="pointer-events-auto w-[min(380px,100%)] min-w-0" />
+function FullViewComposer({ chatId, hidden, docked, slot }: { chatId: string; hidden: boolean; docked: boolean; slot: (element: HTMLElement | null) => void }) {
+  return <div className={hidden ? "hidden" : `pointer-events-none flex max-h-[70%] min-h-0 shrink-0 flex-col items-end px-3 pt-1 pb-3 ${docked ? "" : "absolute inset-x-0 bottom-0 z-30"}`}>
+    <div ref={slot} data-chat-id={chatId} data-composer-slot className="flex min-h-0 w-[min(380px,100%)] min-w-0 flex-col has-[>[data-browser-overlay]]:w-[min(520px,100%)]" />
   </div>
 }
 
@@ -155,16 +151,28 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const [fullscreen, setFullscreen] = useState(false)
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
   const fullView = fullscreen && sidePane
+  const chatPanel = useRef<HTMLDivElement>(null)
+  const restorePromptFocus = useRef(false)
+  const promptSelector = 'form[aria-label="Prompt composer"] [role="textbox"]'
+  const toggleFullView = useCallback(() => {
+    const panel = fullView ? composerSlot : chatPanel.current
+    restorePromptFocus.current = panel?.querySelector(promptSelector) === document.activeElement
+    setFullscreen(open => !open)
+  }, [fullView, composerSlot])
+  useLayoutEffect(() => {
+    const panel = fullView ? composerSlot : chatPanel.current
+    if (!panel || !restorePromptFocus.current) return
+    restorePromptFocus.current = false
+    panel.querySelector<HTMLElement>(promptSelector)?.focus({ preventScroll: true })
+  }, [fullView, composerSlot])
   useEffect(() => { setFullscreen(false) }, [session.id, sidePane])
   // The Full view shortcut reaches this state through the window, like the search shortcut does for the Files tab.
   useEffect(() => {
-    const toggle = () => setFullscreen(open => !open)
-    window.addEventListener("helios-toggle-full-view", toggle)
-    return () => window.removeEventListener("helios-toggle-full-view", toggle)
-  }, [])
+    window.addEventListener("helios-toggle-full-view", toggleFullView)
+    return () => window.removeEventListener("helios-toggle-full-view", toggleFullView)
+  }, [toggleFullView])
   const tabs = workbenchTabs(session, sideChats)
-  const browserActive = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind === "browser"
-  const sideChatActive = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind === "side-chat"
+  const activeKind = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind
   const terminalLayout = useDefaultLayout({ id: "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
 
   return <ProjectRoots.Provider value={{ roots, workingTrees: trees, accessFor, nameFor, open: (root, path) => openFile(path, undefined, root), offline: root => projectComputers?.find(target => target.id === root.computerId)?.available === false, reveal(root, path) {
@@ -184,7 +192,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
           try { localStorage.setItem(widthKey, String(pixels)) } catch { /* Keep the in-memory width. */ }
         }}>
           <ResizablePanel id="chat" minSize={sidePane ? "25%" : 0}>
-            <div className="@container flex h-full min-h-0 min-w-0 flex-col">
+            <div ref={chatPanel} className="@container flex h-full min-h-0 min-w-0 flex-col">
               <ComposerSlot.Provider value={fullView ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} session={session} runner={runner}
                 openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
@@ -200,8 +208,8 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
             }} />
             <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : undefined} panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize="75%" groupResizeBehavior="preserve-pixel-size">
               <aside className="relative flex h-full min-h-0 min-w-0 flex-col bg-background" aria-label="Right sidebar">
-                <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={() => setFullscreen(open => !open)} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
-                {fullView && <FloatingComposer chatId={session.id} hidden={sideChatActive} native={browserActive} slot={setComposerSlot} />}
+                <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
+                {fullView && <FullViewComposer chatId={session.id} hidden={activeKind === "side-chat"} docked={activeKind === "browser" && !navigator.platform.startsWith("Mac")} slot={setComposerSlot} />}
               </aside>
             </ResizablePanel>
           </>}
