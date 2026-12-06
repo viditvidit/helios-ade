@@ -73,7 +73,7 @@ Helios lets several coding agents work on one project across your computer and c
 
 ## Computers and subscriptions
 
-In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. Choose **Open project** from the sidebar or **Add project** in **Settings → Projects**. Use the native picker for local folders, or select a connected device and browse from its home directory or enter a path. Add folders from any combination of computers before saving.
+In **Settings → Devices**, connect a Linux computer or VM using its trusted SSH host or alias. To use a Windows PC or another computer on the local network, paste its pairing link in **Pair a Windows PC**; see the [device guide](docs/device-workspaces.md#pair-a-computer-on-the-local-network). Choose **Open project** from the sidebar or **Add project** in **Settings → Projects**. Use the native picker for local folders, or select a connected device and browse from its home directory or enter a path. Add folders from any combination of computers before saving.
 
 To attach folders later, choose **Add folders** from the project's sidebar menu or its **Computers** settings. The dialog closes when the folders are saved. **Set up a checkout from a local folder** can provision a checkout on a device. Open either computer’s folders in Files and refer to them with `@` in the same prompt. Use the composer dock to change the execution computer. [Device setup](docs/device-workspaces.md)
 

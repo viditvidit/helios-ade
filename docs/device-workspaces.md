@@ -32,6 +32,35 @@ In **Settings → Devices**, select an icon for **This computer** or expand a re
 
 For a GitHub HTTPS origin, expand the computer in **Settings → Devices** to see its active GitHub CLI account. Install GitHub CLI (`gh`) on the device if Helios reports that it is missing. Choose **Sign in to GitHub**, copy the one-time code, and enter it on the GitHub page Helios opens in your local browser. The login and Git credential helper are configured on the remote device. If you signed in outside Helios and Git still needs credentials, run `gh auth setup-git --hostname github.com` as the same SSH user.
 
+## Windows PC over LAN
+
+A Windows PC pairs without SSH. It runs the Helios companion: this release's device runtime, started for your Windows account with its own data folder under `%USERPROFILE%\.helios\devices\lan`. Windows support is not tested on Windows yet; see the status table in the hub README.
+
+1. **Install Node.js 22.13 or later and Git for Windows** on the PC. Helios uses the system Node, not a bundled copy. Git for Windows provides the `git` command the project tools use. Open a new terminal afterwards, and confirm with `node --version` and `git --version`.
+2. **Copy the release folder** to the PC, for example `C:\Helios\companion`. On the Mac, create it with `npm run package:companion -- <folder>`. The folder contains `hub\companion.mjs`, `hub\server.js`, `release.json`, and the packages the runtime loads. The folder can be copied as is.
+3. **Register the companion** from a terminal in that folder: `node hub\companion.mjs install`. This creates a per-user Scheduled Task named **Helios companion** that runs at logon, and starts it now. It is not a Windows service, so it runs only while you are signed in. Use `node hub\companion.mjs run` to run it in the foreground instead, for example to watch its output.
+4. **Allow the network prompt.** When the runtime first listens, Windows Defender Firewall may ask about Node.js. Allow it on **Private networks**. Public networks are not used for pairing.
+5. **Read the pairing link.** The runtime writes `%USERPROFILE%\.helios\devices\lan\data\pairing.txt`, which holds a `helios-pair://` link, and prints the same link to its output. The code in the link works once and expires after five minutes. After a successful pairing, the runtime writes a new code.
+6. **Pair it on the Mac.** Open **Settings → Devices → Pair a Windows PC**, enter a name and paste the link. Helios reads the PC's certificate, checks its fingerprint against the link, then sends the code. The row shows **LAN connected** when the pairing and first read succeed.
+
+Pairing uses the address shown in the link. The runtime listens on `0.0.0.0:7777` by default; set `HELIOS_COMPANION_LAN` before `run` to choose another `host:port`.
+
+**Remove** on the row revokes the pairing when the PC answers. If the PC is offline, delete `lan-pairings.json` in the data folder to end its access.
+
+Working on a Windows PC: a folder such as `C:\Users\you\proj` can be added in **Add folders**, browsed in the folder picker, and used for runs and delegations. Those paths validate with Windows rules. Folder browsing, Git reads and actions, and the agent connection use the same device routes as the SSH devices. Agent CLIs installed as npm `.cmd` shims are supported. Windows terminals, project commands, previews and port sharing, GitHub sign-in, chat imports, project setup and copy, and updates are not available yet. To update the companion, run `uninstall`, replace the release folder, and run `install` again. This procedure has not been tested on Windows.
+
+## Pair a computer on the local network
+
+For other computers, start the runtime by hand with a LAN listener, then pair from **Settings → Devices → Pair a Windows PC**. For example:
+
+```sh
+HELIOS_DEVICE=1 HELIOS_HUB_TOKEN=<64 hex characters> HELIOS_DEVICE_LAN=0.0.0.0:7777 node hub/server.js --data-dir <device data folder>
+```
+
+The runtime creates a self-signed certificate in its data folder the first time and writes `pairing.txt` with a link such as `helios-pair://192.168.1.20:7777#fp=…&code=…`. The fingerprint in the link must match the certificate the device presents, and the code works once and expires after five minutes.
+
+To remove a LAN computer, use **Remove** on its row and confirm. Removal is refused while the computer owns a project, imports, or chats that use its accounts.
+
 ## Use the composer dock computer selector
 
 The closed selector shows **This computer** or the device name. Open it to see a branch and added/deleted line counts for each registered folder under its computer. Each computer is one choice, even when two folders have the same branch. An offline computer is marked unavailable.
