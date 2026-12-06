@@ -9,7 +9,7 @@ import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, turnPermission, t
 import { composerModes, composerModeValue, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { PendingApprovals } from "@/features/Hub"
 import { MessageFiles } from "./Transcript/MessageText"
@@ -122,7 +122,34 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const latestDiff = useMemo(() => !!lastTurn && turnFileChanges(lastTurn).some(file => file.additions !== undefined || file.deletions !== undefined), [lastTurn])
   const reply = lastTurn && replyIndex >= 0 ? `${lastTurn.id}:${replyIndex}` : undefined
   const slot = useContext(ComposerSlot)
-  const { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events } = useChatScroll(session.id, empty, reply)
+  const [expandedChat, setExpandedChat] = useState<string>()
+  const expanded = Boolean(slot && !isSideChat && !session.parentThreadId && expandedChat === session.id)
+  useEffect(() => {
+    if (!slot || isSideChat || session.parentThreadId) return
+    const dismiss = () => setSelector(undefined)
+    const shortcut = (event: Event) => {
+      const action = (event as CustomEvent).detail
+      if (action === "show") setExpandedChat(session.id)
+      else if (action === "hide") setExpandedChat(undefined)
+    }
+    const keydown = (event: KeyboardEvent) => {
+      const mac = navigator.platform.startsWith("Mac")
+      if ((mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && event.shiftKey && !event.altKey && !event.repeat && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        event.preventDefault()
+        setExpandedChat(event.key === "ArrowUp" ? session.id : undefined)
+      }
+    }
+    window.addEventListener("blur", dismiss)
+    window.addEventListener("helios-conversation-shortcut", shortcut)
+    window.addEventListener("keydown", keydown)
+    return () => {
+      window.removeEventListener("blur", dismiss)
+      window.removeEventListener("helios-conversation-shortcut", shortcut)
+      window.removeEventListener("keydown", keydown)
+    }
+  }, [slot, isSideChat, session.id, session.parentThreadId])
+  const conversationId = useId()
+  const { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events } = useChatScroll(session.id, empty, reply, expanded)
   const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -189,7 +216,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const parentExecuting = nativeRunning && (lastTurn?.pendingAdmission || lastTurn?.runState === "starting" || lastTurn?.runState === "running")
   const parked = Boolean(pendingTask && !parentExecuting)
   const running = nativeRunning || Boolean(pendingTask)
-  const covered = Boolean(slot && !isSideChat && !session.parentThreadId)
+  const covered = Boolean(slot && !isSideChat && !session.parentThreadId && !expanded)
   const unreadCompletion = !running && unreadReplyAt(session.id, lastTurn, preferences)
   useEffect(() => {
     if (!unreadCompletion || !atLatest || loading) return
@@ -511,12 +538,30 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     </div>
   </div>
 
+  function floating(conversation: ReactNode) {
+    if (!compact || !slot) return null
+    return createPortal(<div data-browser-overlay={expanded || undefined} className={expanded
+      ? "pointer-events-auto flex h-[min(520px,65vh)] min-h-0 flex-col rounded-[18px] border border-border/30 bg-background shadow-[0_8px_24px_rgb(0_0_0/.15)] [--thread-gutter:12px] [--thread-fill:100%] [--conversation-footer-height:0px] [--conversation-bottom-fade:16px]"
+      : "flex min-h-0 flex-col gap-1.5"}>
+      <Button data-browser-overlay type="button" size="xs" variant={expanded ? "ghost" : "outline"}
+        className={expanded ? "pointer-events-auto m-1.5 shrink-0 self-end" : "pointer-events-auto me-1 shrink-0 self-end rounded-full bg-card shadow-sm"}
+        aria-expanded={expanded} aria-controls={conversationId} title={expanded ? "Collapse conversation (⌘/Ctrl+Shift+Down)" : "Show conversation (⌘/Ctrl+Shift+Up)"}
+        onClick={() => setExpandedChat(expanded ? undefined : session.id)}>
+        {expanded ? "Collapse conversation" : "Show conversation"}<Icon icon={expanded ? ArrowDown02Icon : ArrowUp02Icon} />
+      </Button>
+      <div id={conversationId} hidden={!expanded} className={expanded ? "flex min-h-0 flex-1 flex-col" : undefined}>
+        {expanded && conversation}
+      </div>
+      {composer}
+    </div>, slot, "full-view-composer")
+  }
+
   if (empty) return <div data-chat-workspace data-chat-id={session.id} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none px-(--thread-gutter) py-[clamp(20px,4vh,36px)]" data-slot="session-start">
+    {floating(<p className="px-3 py-2 text-sm text-muted-foreground">Replies will appear here.</p>)}
     <div className="m-auto w-full max-w-(--start-width) shrink-0">
       {identity}
       {!compact && composer}
     </div>
-    {compact && createPortal(composer, slot!)}
   </div>
 
   const canDecide = runner && commandModel?.capabilities?.readOnlyPlan && participantReady && !running &&
@@ -536,8 +581,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   // Selections from replies join this chat's draft, except in chats that cannot take a new message.
   const addToChat = session.importInfo || !runner ? undefined : (text: string, separator?: string) => appendToChatDraft(edit, session.id, text, separator)
   const askContext = createSideChat && models.length ? { models, defaultModelId: memberModel, ask: createSideChat } : undefined
-  return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
-    <div className="relative flex min-h-0 flex-1 has-[>[data-message-outline]]:[--message-outline-inset:32px] data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade" data-fade-top={!atTop || undefined}>
+  const conversation = <div className="relative flex min-h-0 flex-1 has-[>[data-message-outline]]:[--message-outline-inset:32px] data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade" data-fade-top={!atTop || undefined}>
     <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} loadFull={session.history === "partial" && history ? () => history.loadComplete(session.id) : undefined} />
     <MessageOutline key={session.id} turns={session.turns} partial={session.history === "partial"} delegations={childTasks}
       sourceChat={Boolean(session.importInfo)} computerName={delegationComputerName ?? runner?.computerName} transcript={transcript} pauseAutoFollow={pauseAutoFollow} />
@@ -580,6 +624,9 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       </div>
     </div>
     </div>
+  return <div data-chat-workspace data-chat-id={session.id} className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col [--conversation-footer-height:0px] [--conversation-bottom-fade:60px]">
+    {floating(conversation)}
+    {!expanded && conversation}
     <div ref={footer} className={[
       "pointer-events-none absolute inset-x-0 bottom-0 isolate z-2",
       "before:absolute before:inset-x-0 before:bottom-0 before:top-[calc(-1*var(--conversation-bottom-fade))] before:-z-1 before:bg-background",
@@ -597,6 +644,5 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     </div>
     {compact ? null : composer}
     </div>
-    {compact && createPortal(composer, slot!)}
   </div>
 }

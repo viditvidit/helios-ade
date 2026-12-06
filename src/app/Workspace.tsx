@@ -79,7 +79,7 @@ type WorkspaceProps = {
 
 function FullViewComposer({ chatId, hidden, docked, slot }: { chatId: string; hidden: boolean; docked: boolean; slot: (element: HTMLElement | null) => void }) {
   return <div className={hidden ? "hidden" : `pointer-events-none flex max-h-[70%] min-h-0 shrink-0 flex-col items-end px-3 pt-1 pb-3 ${docked ? "" : "absolute inset-x-0 bottom-0 z-30"}`}>
-    <div ref={slot} data-chat-id={chatId} data-composer-slot className="flex min-h-0 w-[min(380px,100%)] min-w-0 flex-col" />
+    <div ref={slot} data-chat-id={chatId} data-composer-slot className="flex min-h-0 w-[min(380px,100%)] min-w-0 flex-col has-[>[data-browser-overlay]]:w-[min(520px,100%)]" />
   </div>
 }
 

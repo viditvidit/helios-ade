@@ -12,6 +12,10 @@ const PASTE: &str = "helios-paste";
 const NEW_TAB: &str = "helios-new-tab";
 const NEXT_TAB: &str = "helios-next-tab";
 const PREVIOUS_TAB: &str = "helios-previous-tab";
+const BROWSER_ADDRESS: &str = "helios-browser-address";
+const BROWSER_REFRESH: &str = "helios-browser-refresh";
+const SHOW_CONVERSATION: &str = "helios-show-conversation";
+const HIDE_CONVERSATION: &str = "helios-hide-conversation";
 const WORKSPACE: &str = "helios-workspace-shortcuts";
 const SHORTCUTS: &[(&str, &str)] = &[
     ("files", "Quick Open File"),
@@ -63,6 +67,22 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
     let shortcuts = Submenu::with_id(app, WORKSPACE, "Workspace", true)?;
+    shortcuts.append(&MenuItem::with_id(
+        app,
+        BROWSER_ADDRESS,
+        "Focus Browser Address",
+        true,
+        Some("Cmd+L"),
+    )?)?;
+    shortcuts.append(&MenuItem::with_id(
+        app,
+        BROWSER_REFRESH,
+        "Refresh Browser",
+        true,
+        Some("Cmd+R"),
+    )?)?;
+    shortcuts.append(&MenuItem::with_id(app, SHOW_CONVERSATION, "Show Conversation", true, Some("Cmd+Shift+Up"))?)?;
+    shortcuts.append(&MenuItem::with_id(app, HIDE_CONVERSATION, "Hide Conversation", true, Some("Cmd+Shift+Down"))?)?;
     shortcuts.append(&MenuItem::with_id(
         app,
         NEXT_TAB,
@@ -210,6 +230,28 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
         CLOSE_WINDOW => close_window(app),
         COPY => edit_clipboard(app, false),
         PASTE => edit_clipboard(app, true),
+        SHOW_CONVERSATION | HIDE_CONVERSATION => {
+            if let Some(main) = app.get_webview("main") {
+                let action = if event.id().as_ref() == SHOW_CONVERSATION { "show" } else { "hide" };
+                let _ = main.eval(format!("window.dispatchEvent(new CustomEvent('helios-conversation-shortcut', {{ detail: '{action}' }}))"));
+            }
+        }
+        BROWSER_ADDRESS | BROWSER_REFRESH => {
+            let Some(main) = app.get_webview("main") else {
+                return;
+            };
+            let address = event.id().as_ref() == BROWSER_ADDRESS;
+            let action = if address { "address" } else { "refresh" };
+            let preview = address && preview_focused(&main);
+            let renderer = main.clone();
+            let _ = main.eval_with_callback(&format!(
+                "window.dispatchEvent(new CustomEvent('helios-browser-shortcut', {{ cancelable: true, detail: '{action}' }}))"
+            ), move |result| {
+                if result == "false" && preview {
+                    let _ = renderer.set_focus();
+                }
+            });
+        }
         NEXT_TAB | PREVIOUS_TAB => {
             let Some(main) = app.get_webview("main") else {
                 return;

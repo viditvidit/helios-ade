@@ -66,11 +66,11 @@ function browserOverlays({ left, top, width, height }: Bounds) {
     if (rect.width <= 0 || rect.height <= 0 || rect.left >= left + width || rect.right <= left ||
         rect.top >= top + height || rect.bottom <= top) continue
     if (overlay.matches(modalSelector) || !navigator.platform.startsWith("Mac")) return null
-    cutouts.push({
-      left: Math.floor(rect.left), top: Math.floor(rect.top),
-      width: Math.ceil(rect.right) - Math.floor(rect.left), height: Math.ceil(rect.bottom) - Math.floor(rect.top),
-      radius: parseFloat(style.borderTopLeftRadius) || 0,
-    })
+    const cutoutWidth = Math.ceil(rect.right) - Math.floor(rect.left)
+    const cutoutHeight = Math.ceil(rect.bottom) - Math.floor(rect.top)
+    // rounded-full computes to calc(infinity * 1px); the native clip accepts at most half the shorter side.
+    const radius = Math.min(parseFloat(style.borderTopLeftRadius) || 0, cutoutWidth / 2, cutoutHeight / 2)
+    cutouts.push({ left: Math.floor(rect.left), top: Math.floor(rect.top), width: cutoutWidth, height: cutoutHeight, radius })
   }
   return cutouts
 }
