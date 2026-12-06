@@ -1,3 +1,4 @@
+import { joinDevicePath, looksAbsoluteDevicePath } from "./devicePaths.ts"
 import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff"
 import type { SavedTurn } from "./hub.ts"
 import { isAcpKind } from "./runtime.ts"
@@ -80,7 +81,7 @@ export function turnFileChanges(turn: SavedTurn, checkout?: string): FileChanges
   const edits = historicalChanges(turn)
   if (turn.fileChanges) return turn.fileChanges.map(file => {
     if (file.patch) return file
-    const history = edits.get(file.path) ?? (checkout && !file.path.startsWith("/") ? edits.get(checkout + "/" + file.path) : undefined)
+    const history = edits.get(file.path) ?? (checkout && !looksAbsoluteDevicePath(file.path) ? edits.get(joinDevicePath(checkout, file.path)) : undefined)
     const patches = history?.map(patchFor).filter((p): p is string => !!p)
     const counts = history?.length === 1 && patches?.length ? lineCounts(patches[0]) : undefined
     return { ...file, patches, additions: file.additions ?? counts?.additions, deletions: file.deletions ?? counts?.deletions }

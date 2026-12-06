@@ -13,12 +13,15 @@ import { DiffCounts } from "./DiffCounts"
 import { WorkspaceAccessContext } from "@/features/Hub"
 import type { WorkspaceAccess } from "@/shared/hosts"
 import { OpenInEditor } from "../Files/OpenInEditor"
+import { inferDevicePlatform, isInsideDevicePath, looksAbsoluteDevicePath } from "@/shared/devicePaths"
 
 /** A review path relative to its checkout, or undefined when an absolute path lies outside it. */
 function checkoutPath(path: string, directory: string) {
-  if (!path.startsWith("/")) return path
-  const prefix = directory.replace(/\/+$/, "") + "/"
-  return path.startsWith(prefix) ? path.slice(prefix.length) : undefined
+  if (!looksAbsoluteDevicePath(path)) return path
+  const platform = inferDevicePlatform(directory)
+  if (!isInsideDevicePath(directory, path, platform)) return undefined
+  // The checkout's own spelling is the prefix; a Windows path may differ from it in case, not length.
+  return path.slice(directory.replace(platform === "win32" ? /[\\/]+$/ : /\/+$/, "").length + 1)
 }
 
 type PatchReader = WorkspaceRunner["readTurnPatch"]

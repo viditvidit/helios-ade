@@ -1,3 +1,4 @@
+import { isAbsoluteDevicePath } from "@/shared/devicePaths"
 import syntax from "@/shared/highlightCode.module.css"
 import { MarkdownSurface } from "@/components/MarkdownSurface"
 import { MermaidDiagram } from "@/components/MermaidDiagram"
@@ -106,6 +107,8 @@ function markdownDestination(href: string, path: string) {
   try {
     const fragment = decodeURIComponent(hash.join("#"))
     const file = decodeURIComponent(target.split("?")[0])
+    // A Windows drive or UNC link points outside the project tree, so it is not a project file.
+    if (isAbsoluteDevicePath(file, "win32")) return
     const parts = file.startsWith("/") ? [] : path.split("/").slice(0, -1)
     for (const part of file.split("/")) {
       if (!part || part === ".") continue

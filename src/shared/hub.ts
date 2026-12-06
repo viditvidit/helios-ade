@@ -1,3 +1,4 @@
+import { looksAbsoluteDevicePath } from "./devicePaths.ts"
 import { chatPermissions, toolActionKinds, type Change, type ChatPermission, type Mode, type TranscriptPart } from "./runner.ts"
 import { validateChatAttachments, type ChatAttachment } from "./chatAttachments.ts"
 
@@ -63,7 +64,7 @@ export function validateProjects(value: unknown, options?: { allowMissingTurns?:
   function timestamp(v: unknown) { if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0)) throw new Error("Invalid timestamp") }
   function folderKey(hostId: unknown, directory: unknown) {
     if (typeof hostId !== "string" || !/^[\w-]{1,120}$/.test(hostId) ||
-        typeof directory !== "string" || !directory.startsWith("/") || directory.includes("\0")) throw new Error("Invalid project folder")
+        typeof directory !== "string" || !looksAbsoluteDevicePath(directory) || directory.includes("\0")) throw new Error("Invalid project folder")
     return hostId + "\0" + directory
   }
   const projectIds = new Set<unknown>()

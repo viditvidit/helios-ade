@@ -1,3 +1,4 @@
+import { devicePlatform, isAbsoluteDevicePath } from "@/shared/devicePaths"
 import { Folder01Icon } from "@hugeicons/core-free-icons"
 import { open } from "@tauri-apps/plugin-dialog"
 import { useCallback, useEffect, useState } from "react"
@@ -176,7 +177,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
     : `${editing ? "Edit folder in" : "Add folders to"} ${projectName(project)}`
   const action = cloneActive ? "Clone and create project" : checkout ? "Set up checkout" : editing ? "Save folder" : project ? "Add folders"
     : existing ? "Open project" : "Create project"
-  const canSave = !busy && Boolean(project || !client || catalog || catalogError) && (checkout ? canClone && (!destination.trim() || destination.trim().startsWith("/"))
+  const canSave = !busy && Boolean(project || !client || catalog || catalogError) && (checkout ? canClone && (!destination.trim() || isAbsoluteDevicePath(destination.trim(), devicePlatform(computer?.platform)))
     : cloneActive ? validRepositoryAddress(repository) && Boolean(cloneParent && projectLabel.trim())
     : selectedFolders.length > 0 && selectedFolders.length <= (project ? 64 : 65) && Boolean(project || projectLabel.trim()))
 
@@ -233,7 +234,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
             <Label htmlFor="checkout-destination">Destination folder</Label>
             <Input id="checkout-destination" className="border-border/50" value={destination} disabled={busy} placeholder="Default: Projects on the device" onChange={event => setDestination(event.target.value)} />
           </div> : hostId !== "local" && client && computer?.available &&
-            <RemoteFolderPicker key={hostId} client={client} hostId={hostId} name={computer.name} initialPath={editing?.hostId === hostId ? editing.directory : undefined}
+            <RemoteFolderPicker key={hostId} client={client} hostId={hostId} name={computer.name} platform={computer.platform} initialPath={editing?.hostId === hostId ? editing.directory : undefined}
               busy={busy} onFolderChange={onRemoteFolderChange} />}
           {catalogError && <p role="alert" className="text-sm text-destructive wrap-anywhere">{catalogError}</p>}
         </div>

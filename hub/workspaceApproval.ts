@@ -1,3 +1,4 @@
+import { devicePlatform, endsWithSeparator, isAbsoluteDevicePath, splitDevicePath } from "../src/shared/devicePaths.ts"
 import { lstatSync, realpathSync, statSync } from "node:fs"
 import { dirname, join, normalize } from "node:path"
 import { containsDirectory, projectRelativePath } from "../src/shared/projectReference.ts"
@@ -13,10 +14,12 @@ export function projectWritesAllowed(run: StoredRun) {
 
 // Compare the spelling the adapter will use and the physical destination on the owning computer.
 function workspaceFile(path: unknown, roots: string[], create: boolean, moveSource = false) {
-  if (typeof path !== "string" || !path.startsWith("/") || path.length > 4096 || /[\x00-\x1f]/.test(path) ||
-      normalize(path) !== path || path.endsWith("/")) return false
+  // The runtime checks files on its own computer, so its platform decides the path syntax.
+  const platform = devicePlatform(process.platform)
+  if (typeof path !== "string" || !isAbsoluteDevicePath(path, platform) || path.length > 4096 || /[\x00-\x1f]/.test(path) ||
+      normalize(path) !== path || endsWithSeparator(path, platform)) return false
   const ordinary = (file: string) => roots.some(root => root !== file && containsDirectory(root, file)) &&
-    !file.split("/").some(part => /^(?:\.git|\.ssh|\.cursor|\.claude|\.codex|\.agents|\.gemini|\.antigravity|\.env(?:\..*)?|\.mcp\.json)$/i.test(part))
+    !splitDevicePath(file, platform).some(part => /^(?:\.git|\.ssh|\.cursor|\.claude|\.codex|\.agents|\.gemini|\.antigravity|\.env(?:\..*)?|\.mcp\.json)$/i.test(part))
   if (!ordinary(path)) return false
   try {
     let existing = path

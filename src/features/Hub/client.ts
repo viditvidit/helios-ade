@@ -61,7 +61,7 @@ export class HubClient implements WorkspaceRunner {
         ...(project?.folders ?? []).filter(folder => folder.hostId === hostId).map(folder => folder.directory),
       ])]
       return { id: hostId, name, directory: folders[0] ?? "", available, folders, projectId: project?.id,
-        projectDirectory: project?.directory, kind: hostId === "local" ? "local" : "device" }
+        projectDirectory: project?.directory, kind: hostId === "local" ? "local" : "device", platform: devices.devices.find(device => device.hostId === hostId)?.platform }
     }
     const computers = [computer("local", "This computer", true), ...[...hosts].map(([id, name]) =>
       computer(id, name, devices.devices.some(device => device.hostId === id && device.status === "connected")))]

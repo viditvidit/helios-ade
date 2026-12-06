@@ -1,3 +1,4 @@
+import { devicePlatform, isAbsoluteFolderOn, type DevicePlatform } from "../src/shared/devicePaths.ts"
 import { customAcpConfig, publicAcpConfig, storedAcpConfig } from "./acpAccount.ts"
 import { acpAuthMethods } from "./acpAuth.ts"
 import { discoverAcpAgents } from "./acpDiscovery.ts"
@@ -67,14 +68,14 @@ function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
 }
 
-function validateTurnSettings(input: Pick<RunRequest, "mode" | "modelId" | "permission" | "operation" | "agentMode" | "reasoningEffort" | "serviceTier" | "projectFolder" | "visualReplies">) {
+export function validateTurnSettings(input: Pick<RunRequest, "mode" | "modelId" | "permission" | "operation" | "agentMode" | "reasoningEffort" | "serviceTier" | "projectFolder" | "visualReplies">, folderPlatform?: DevicePlatform) {
   if (!["plan", "build"].includes(input.mode) || typeof input.modelId !== "string") throw new Error("Invalid run request")
   if (input.permission !== undefined && (!chatPermissions.includes(input.permission) || input.mode !== "build" || input.operation)) throw new Error("Invalid chat permission")
   if (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort)) throw new Error("Invalid reasoning effort")
   if (input.agentMode !== undefined && (typeof input.agentMode !== "string" || !input.agentMode || input.agentMode.length > 160)) throw new Error("Invalid native agent mode")
   if (input.serviceTier !== undefined && !["priority", "default"].includes(input.serviceTier)) throw new Error("Invalid service tier")
   if (input.visualReplies !== undefined && !visualRepliesModes.includes(input.visualReplies)) throw new Error("Invalid visual replies setting")
-  if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) throw new Error("Invalid project folder")
+  if (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !isAbsoluteFolderOn(folderPlatform, input.projectFolder))) throw new Error("Invalid project folder")
 }
 
 function referencedChats(run: StoredRun) {
@@ -1089,8 +1090,13 @@ export class Runtime {
     this.approvals.set(id, approval)
     this.persist(run, { approval })
   }
+  /** The platform a computer's paths use. The hub itself and this runtime's own computer are this process's platform; an unnamed computer is undefined. */
+  platformOf(computerId?: string): DevicePlatform | undefined {
+    if (computerId === undefined) return undefined
+    return this.devices ? this.devices.platformOf(computerId) : devicePlatform(process.platform)
+  }
   async skillCatalog(accountId: string, directory: string, forceReload = false) {
-    if (typeof directory !== "string" || !directory.startsWith("/") || !this.accounts().some(account => account.id === accountId)) throw new Error("Select an available Codex account and workspace")
+    if (typeof directory !== "string" || !isAbsoluteFolderOn(devicePlatform(process.platform), directory) || !this.accounts().some(account => account.id === accountId)) throw new Error("Select an available Codex account and workspace")
     const cwd = realpathSync(directory)
     const rpc = await this.process(accountId)
     const result = await rpc.inspect<{ data: { cwd: string; skills: { name: string; description: string; path: string; enabled: boolean }[] }[] }>("skills/list", { cwds: [cwd], forceReload }, Date.now() + 15_000)
@@ -1136,7 +1142,7 @@ export class Runtime {
     parentRunId?: string; allowFolderSwitch?: boolean; continuationOf?: string; userReferences?: string[]; scratchpadImages?: ScratchpadImage[]
   } = {}) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || typeof input.directory !== "string") throw new Error("Invalid run request")
-    validateTurnSettings(input)
+    validateTurnSettings(input, this.platformOf(input.computerId))
     if (input.attachments !== undefined) validateChatAttachments(input.attachments)
     const resumeOf = input.resumeOf
     if (!input.prompt.trim() && !input.attachments?.length && resumeOf === undefined) throw new Error("Enter a prompt or attach a file")
@@ -1968,7 +1974,7 @@ export class Runtime {
     if (settings === undefined) this.followUps.add(input.id, input.prompt, run, undefined, input.attachments)
     else {
       if (!settings || typeof settings !== "object") throw new Error("Invalid follow-up settings")
-      validateTurnSettings(settings)
+      validateTurnSettings(settings, this.platformOf(settings.computerId))
       const { computerId, modelId, mode, permission, agentMode, reasoningEffort, serviceTier } = settings
       if (!/^[^/]+\/.+/.test(modelId) || !modelRunsOn(modelId, computerId)) throw new Error("Choose a model on the selected computer")
       const projectFolder = this.delegatedWorkspace(run.threadId) ? run.request.projectFolder :

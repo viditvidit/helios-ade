@@ -1,3 +1,4 @@
+import { isAbsoluteFolderOn } from '../src/shared/devicePaths.ts'
 import { execFile } from 'node:child_process'
 import { copyProject } from './projectCopy.ts'
 import { lstat } from 'node:fs/promises'
@@ -29,7 +30,7 @@ export async function setupProject(store: Store, hosts: Hosts, projectId: string
   if (origin && !/^(?:https:\/\/[\w.-]+(?::\d+)?\/|ssh:\/\/(?:[\w.-]+@)?[\w.-]+(?::\d+)?\/|[\w.-]+@[\w.-]+:)[\w./~-]+$/.test(origin)) {
     throw new Error('Use an SSH or HTTPS origin without embedded credentials.')
   }
-  if (destination && (typeof destination !== 'string' || !destination.startsWith('/') || /[\r\n\0]/.test(destination))) throw new Error('Enter an absolute destination folder.')
+  if (destination && (typeof destination !== 'string' || !isAbsoluteFolderOn(hosts.platformOf(hostId), destination) || /[\r\n\0]/.test(destination))) throw new Error('Enter an absolute destination folder.')
   const folder = basename(local)
   if (!folder || folder === '.' || folder === '..') throw new Error('Choose a named project folder.')
   const input = { command: 'setupProject', folder, destination }

@@ -5,11 +5,14 @@ import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { ProjectFolderListing } from "@/shared/hub"
+import { devicePlatform, isAbsoluteDevicePath, isDeviceRoot, isHomeRelativeDevicePath, looksAbsoluteDevicePath, parentDevicePath } from "@/shared/devicePaths"
 import type { HubClient } from "../client"
 
-export function RemoteFolderPicker({ client, hostId, name, initialPath = "~/", busy, onFolderChange }: {
+export function RemoteFolderPicker({ client, hostId, name, platform, initialPath = "~/", busy, onFolderChange }: {
   client: Pick<HubClient, "listProjectFolders">
   hostId: string
+  // The computer's platform from the device catalog. Unknown means either form is accepted, and the device validates it.
+  platform?: string
   name: string
   initialPath?: string
   busy: boolean
@@ -20,7 +23,7 @@ export function RemoteFolderPicker({ client, hostId, name, initialPath = "~/", b
   const [listing, setListing] = useState<ProjectFolderListing>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
-  const valid = path.startsWith("/") || path.startsWith("~/")
+  const valid = (platform ? isAbsoluteDevicePath(path, devicePlatform(platform)) : looksAbsoluteDevicePath(path)) || isHomeRelativeDevicePath(path)
 
   useEffect(() => {
     let live = true
@@ -52,8 +55,8 @@ export function RemoteFolderPicker({ client, hostId, name, initialPath = "~/", b
     </div>
     {directory && <div className="rounded-md border">
       <div className="flex min-w-0 items-center gap-2 border-b px-2 py-1">
-        <Button type="button" size="sm" variant="ghost" disabled={busy || directory === "/"}
-          onClick={() => navigate(directory.slice(0, directory.lastIndexOf("/")) || "/")}>Parent folder</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy || isDeviceRoot(directory, platform ? devicePlatform(platform) : undefined)}
+          onClick={() => navigate(parentDevicePath(directory))}>Parent folder</Button>
         <span className="truncate text-xs text-muted-foreground" title={directory}>{directory}</span>
       </div>
       <ul className="max-h-40 overflow-auto p-1" aria-label={`Folders on ${name}`}>

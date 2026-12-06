@@ -1,3 +1,4 @@
+import { isAbsoluteFolderOn } from "../src/shared/devicePaths.ts"
 import { createHash, randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { join } from "node:path"
@@ -248,7 +249,7 @@ export class Delegations {
       typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000 ||
       (input.continueTaskId != null && (typeof input.continueTaskId !== "string" || !/^delegate-[a-f0-9]{40}$/.test(input.continueTaskId))) ||
       (input.computerId !== undefined && (typeof input.computerId !== "string" || !/^[\w-]{1,100}$/.test(input.computerId))) ||
-      (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !input.projectFolder.startsWith("/"))) ||
+      (input.projectFolder !== undefined && (typeof input.projectFolder !== "string" || !isAbsoluteFolderOn(this.runtime.platformOf(typeof input.computerId === "string" ? input.computerId : undefined), input.projectFolder))) ||
       (input.modelId !== undefined && typeof input.modelId !== "string") ||
       (input.reasoningEffort !== undefined && (typeof input.reasoningEffort !== "string" || !input.reasoningEffort.trim())) ||
       (input.mode !== undefined && input.mode !== "plan" && input.mode !== "build") ||
