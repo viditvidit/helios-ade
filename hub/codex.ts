@@ -3,6 +3,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { createInterface } from "node:readline"
 import { delimiter, dirname, isAbsolute } from "node:path"
 import { promisify } from "node:util"
+import { spawnCommand } from "./executable.ts"
 
 export type Frame = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: { message: string; code?: number } }
 export type CodexAccountRead = {
@@ -33,7 +34,8 @@ export class Codex {
     const environment = launch?.env ?? process.env
     const env: NodeJS.ProcessEnv = { ...environment, CODEX_HOME: home, PATH: [isAbsolute(binary) ? dirname(binary) : undefined, environment.PATH].filter(Boolean).join(delimiter) }
     for (const key of ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "HELIOS_HUB_TOKEN"]) delete env[key]
-    this.process = spawn(binary, ["app-server", "--listen", "stdio://"], { env, cwd: launch?.cwd, stdio: "pipe", detached: process.platform !== "win32" })
+    const command = spawnCommand(binary, ["app-server", "--listen", "stdio://"])
+    this.process = spawn(command.file, command.args, { env, cwd: launch?.cwd, stdio: "pipe", detached: process.platform !== "win32", windowsVerbatimArguments: command.windowsVerbatimArguments })
     this.exited = new Promise(resolve => { this.process.once("exit", () => resolve()); this.process.once("error", () => resolve()) })
     const fail = (error: Error) => {
       if (this.ended) return
@@ -63,7 +65,8 @@ export class Codex {
   }
   get pid() { return this.process.pid }
   static async verify(binary: string, timeout = 10_000) {
-    const { stdout } = await promisify(execFile)(binary, ["--version"], { timeout, killSignal: "SIGKILL", env: { ...process.env, PATH: [isAbsolute(binary) ? dirname(binary) : undefined, process.env.PATH].filter(Boolean).join(delimiter) } })
+    const command = spawnCommand(binary, ["--version"])
+    const { stdout } = await promisify(execFile)(command.file, command.args, { timeout, killSignal: "SIGKILL", windowsVerbatimArguments: command.windowsVerbatimArguments, env: { ...process.env, PATH: [isAbsolute(binary) ? dirname(binary) : undefined, process.env.PATH].filter(Boolean).join(delimiter) } })
     const version = /^codex-cli (\d+\.\d+\.\d+)(?:[-+][\w.+-]+)?$/.exec(stdout.trim())?.[1]
     if (!version) throw new Error("The executable did not report a Codex CLI version")
     return version

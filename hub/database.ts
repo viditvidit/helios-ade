@@ -59,6 +59,8 @@ function implementation(): typeof NativeDatabase {
   try { return createRequire(import.meta.url)('node:sqlite').DatabaseSync }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ERR_UNKNOWN_BUILTIN_MODULE') throw error
+    // The Python bridge needs python3, which Windows installs do not provide. Node 22.13+ has node:sqlite.
+    if (process.platform === 'win32') throw new Error('Helios on Windows needs Node 22.13 or later, which includes node:sqlite.', { cause: error })
     return PythonDatabase as unknown as typeof NativeDatabase
   }
 }

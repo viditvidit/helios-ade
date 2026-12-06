@@ -4,6 +4,7 @@ import { join } from "node:path"
 import type { Store } from "./store.ts"
 import type { Runtime } from "./runtime.ts"
 import { git, prepareWorkspace, WorktreePreparationRejected } from "./gitWorktree.ts"
+import { devicePlatform, isInsideDevicePath } from "../src/shared/devicePaths.ts"
 import { accountDevice } from "../src/shared/devices.ts"
 import { activeRun } from "../src/shared/runtime.ts"
 import type { ChatWorktreeView, RunRequest } from "../src/shared/runtime.ts"
@@ -52,7 +53,7 @@ export class ChatWorktrees {
       view.queued?.some(item => item.threadId === threadId)) throw new Error("Finish active and queued work in this chat first")
     if (worktree.computerId === "local") {
       const root = join(this.directory, "worktrees")
-      if (!existsSync(root) || !worktree.directory.startsWith(realpathSync(root) + "/")) throw new Error("Only Helios worktrees can be removed")
+      if (!existsSync(root) || !isInsideDevicePath(realpathSync(root), worktree.directory, devicePlatform(process.platform))) throw new Error("Only Helios worktrees can be removed")
       if (this.runtime.workspaceActive(worktree.directory)) throw new Error("Stop work in this worktree first")
       if (existsSync(worktree.directory)) await git(worktree.checkout, ["worktree", "remove", worktree.directory])
     } else {

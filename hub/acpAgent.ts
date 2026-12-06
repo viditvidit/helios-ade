@@ -5,6 +5,7 @@ import { delimiter, isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
 import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff"
 import { Acp, record, records, string } from "./acp.ts"
+import { executableNames } from "./executable.ts"
 import type { AcpMessage } from "./acp.ts"
 import { antigravityEnvironment, antigravityQuestion, antigravityResume, antigravitySteering, antigravityToolTitle } from "./acpAntigravity.ts"
 import { claudeEnvironment, claudePlan, claudeQuestion, claudeSteer, claudeUsageLimits } from "./acpClaude.ts"
@@ -36,7 +37,7 @@ export function acpBinary(account: AcpAccount) {
   const agent = account.providerKind === "acp" ? undefined : agents[account.providerKind]
   const override = account.binary || (agent && process.env[agent.override])
   const paths = [...(process.env.PATH ?? "").split(delimiter), join(homedir(), ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
-  for (const candidate of override && (isAbsolute(override) || agent) ? [override] : paths.filter(isAbsolute).flatMap(path => (override ? [override] : agent?.names ?? []).map(name => join(path, name)))) {
+  for (const candidate of override && (isAbsolute(override) || agent) ? [override] : paths.filter(isAbsolute).flatMap(path => (override ? [override] : agent?.names ?? []).flatMap(name => executableNames(name).map(file => join(path, file))))) {
     if (!isAbsolute(candidate)) continue
     try {
       if (!statSync(candidate).isFile()) continue

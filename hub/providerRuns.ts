@@ -4,6 +4,7 @@ import type { StoredRun } from "./orchestrationStore.ts"
 import type { AccountView, ProviderCapabilities, SteerRequest } from "../src/shared/runtime.ts"
 import type { Participant } from "../src/shared/participants.ts"
 import { isAcp } from "./acpAgent.ts"
+import { processTarget } from "./executable.ts"
 import { isAcpKind } from "../src/shared/runtime.ts"
 
 type Start = { run: StoredRun; member: Participant; account: AccountView; importedNativeId?: string }
@@ -70,7 +71,7 @@ export function providerRuns(hooks: RuntimeHooks) {
     async verifyInactive(run) {
       if (!run.runtimePid || hooks.acp(run.id)) throw new Error("Cannot verify that the original ACP agent has exited")
       if (process.platform !== "win32") {
-        try { process.kill(-run.runtimePid, 0); throw new Error("The prior ACP process group is still active") }
+        try { process.kill(processTarget(run.runtimePid), 0); throw new Error("The prior ACP process group is still active") }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error }
       }
       return "The agent process exited. Inspect workspace changes before continuing."

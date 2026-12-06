@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { spawnCommand } from "./executable.ts"
 import { createInterface } from "node:readline"
 
 import type { Approval, ApprovalAnswer } from "../src/shared/runtime.ts"
@@ -32,7 +33,8 @@ export class Acp {
     const redact = (value: string) => secrets.reduce((result, key) => result.replaceAll(key, "[redacted]"), value)
     const safePayload = (value: unknown): unknown => !secrets.length || value === undefined ? value :
       JSON.parse(JSON.stringify(value, (_key, entry: unknown) => typeof entry === "string" ? redact(entry) : entry))
-    this.child = spawn(binary, args, { cwd, env, stdio: "pipe", detached: process.platform !== "win32" })
+    const command = spawnCommand(binary, args)
+    this.child = spawn(command.file, command.args, { cwd, env, stdio: "pipe", detached: process.platform !== "win32", windowsVerbatimArguments: command.windowsVerbatimArguments })
     if (handleStderr) createInterface({ input: this.child.stderr, crlfDelay: Infinity }).on("line", line => handleStderr(redact(line)))
     else this.child.stderr.resume()
     this.exited = new Promise(resolve => this.child.once("close", () => resolve()))

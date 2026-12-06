@@ -10,6 +10,7 @@ import type { AcpAccount } from "./acpAgent.ts"
 import { antigravityRelease, installAntigravity } from "./antigravityInstall.ts"
 import { activeClaude, claudeRelease, installClaude } from "./claudeInstall.ts"
 import { SshPasswords } from "./sshPasswords.ts"
+import { spawnCommand } from "./executable.ts"
 import { acpAuthMethods, acpWebUrl, terminalLaunch } from "./acpAuth.ts"
 import type { AgentTerminalInput, HostTerminals } from "./hostTerminals.ts"
 import { storedAcpConfig } from "./acpAccount.ts"
@@ -307,7 +308,8 @@ export class AgentSetup {
       const { binary, cwd, env } = await this.prepare(account)
       delete env.DISPLAY
       delete env.WAYLAND_DISPLAY
-      const child = spawn(binary, personal ? ["acp", "--login"] : ["login"], { cwd, env: { ...env, NO_OPEN_BROWSER: "1" }, stdio: "pipe" })
+      const login = spawnCommand(binary, personal ? ["acp", "--login"] : ["login"])
+      const child = spawn(login.file, login.args, { cwd, env: { ...env, NO_OPEN_BROWSER: "1" }, stdio: "pipe", windowsVerbatimArguments: login.windowsVerbatimArguments })
       child.stdin.on("error", () => {})
       const lifetime = setTimeout(() => child.kill("SIGKILL"), 10 * 60_000)
       const done = new Promise<number | null>(resolve => {

@@ -1,3 +1,5 @@
+import { devicePlatform, isAbsoluteDevicePath, isDeviceRoot } from "../src/shared/devicePaths.ts"
+import { processTarget } from "./executable.ts"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
@@ -65,7 +67,7 @@ export class ProjectCommandRunner {
   start(input: ProjectCommand, local = false): Promise<CommandResult> {
     const { id, directory, cwd, command } = input
     if (!projectCommandId(id) || !validCommand(command) || !projectRelativePath(cwd) ||
-      typeof directory !== "string" || directory === "/" || !directory.startsWith("/") || /[\0\r\n]/.test(directory)) throw new Error("Invalid scoped project command")
+      typeof directory !== "string" || isDeviceRoot(directory, devicePlatform(process.platform)) || !isAbsoluteDevicePath(directory, devicePlatform(process.platform)) || /[\0\r\n]/.test(directory)) throw new Error("Invalid scoped project command")
     const digest = createHash("sha256").update(JSON.stringify([directory, cwd, command])).digest("hex")
     const previous = this.row(id)
     if (previous) {
@@ -165,7 +167,7 @@ export class ProjectCommandRunner {
     if (!projectCommandId(id) || this.running.has(id)) throw new Error("Wait for the project command to finish or stop it before reconciling")
     const row = this.row(id)
     if (row && !row.result && typeof row.pid === "number") {
-      try { process.kill(-row.pid, 0); throw new Error("The previous sandbox process group is still active") }
+      try { process.kill(processTarget(row.pid), 0); throw new Error("The previous sandbox process group is still active") }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error }
     }
     return this.stop(id).then(result => result.state === "uncertain" ?

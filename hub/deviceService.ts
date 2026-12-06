@@ -10,6 +10,8 @@ import { git, prepareWorkspace, WorktreePreparationRejected } from './gitWorktre
 import { importChatAttachments } from './chatAttachments.ts'
 import { validateScratchpadImages } from '../src/shared/scratchpads.ts'
 import { rasterMimeType } from '../src/shared/chatImages.ts'
+import { devicePlatform, isAbsoluteDevicePath, isHomeRelativeDevicePath, sameDevicePath } from '../src/shared/devicePaths.ts'
+const DEVICE_PLATFORM = devicePlatform(process.platform)
 
 export class DeviceService {
   private store: Store
@@ -50,15 +52,15 @@ export class DeviceService {
       return this.runtime.view()
     }
     const directory = await realpath(input.request.directory)
-    if (directory !== input.request.directory) throw new Error('Device workspace moved; choose its canonical location')
+    if (!sameDevicePath(directory, input.request.directory, DEVICE_PLATFORM)) throw new Error('Device workspace moved; choose its canonical location')
     if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
     const threadId = createHash('sha256').update(input.coordinatorId + ':' + input.request.participantId).digest('hex')
     const existing = this.store.db.prepare('SELECT p.directory FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?').get(threadId)
     const roots = input.workspaceRoots ?? [directory]
     if (!Array.isArray(roots) || roots.length > 66 || !roots.includes(directory) ||
-      roots.some(root => typeof root !== "string" || !root.startsWith("/") || root.includes("\0"))) throw new Error("Invalid device workspace roots")
+      roots.some(root => !isAbsoluteDevicePath(root, DEVICE_PLATFORM))) throw new Error("Invalid device workspace roots")
     for (const root of roots) {
-      if (await realpath(root) !== root || !(await stat(root)).isDirectory()) throw new Error("Device project folder moved or is unavailable")
+      if (!sameDevicePath(await realpath(root), root, DEVICE_PLATFORM) || !(await stat(root)).isDirectory()) throw new Error("Device project folder moved or is unavailable")
     }
     if (existing && existing.directory !== directory && !input.workspaceRoots) throw new Error("Reconnect this device to switch working folders")
     const member = this.runtime.participants.list(threadId)[0]
@@ -165,8 +167,8 @@ export class DeviceService {
   }
   async workspace(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string; parentRunId?: string }) {
     const readFolder = input.command === 'verify' || input.command === 'listFolders'
-    const path = readFolder && typeof input.directory === 'string' && input.directory.startsWith('~/') ? join(homedir(), input.directory.slice(2)) : input.directory
-    if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) throw new Error('Use an absolute device workspace path')
+    const path = readFolder && isHomeRelativeDevicePath(input.directory) ? join(homedir(), input.directory.slice(2)) : input.directory
+    if (!isAbsoluteDevicePath(path, DEVICE_PLATFORM)) throw new Error('Use an absolute device workspace path')
     // Reconciliation uses the registered, canonical checkout recorded with the request.
     const directory = input.command === 'reconcile' ? path : await realpath(path).catch(error => {
       if (input.command === 'prepare' && input.id && !this.locks.has(path) &&
