@@ -10,6 +10,8 @@ const CLOSE_WINDOW: &str = "helios-close-window";
 const COPY: &str = "helios-copy";
 const PASTE: &str = "helios-paste";
 const NEW_TAB: &str = "helios-new-tab";
+const NEXT_TAB: &str = "helios-next-tab";
+const PREVIOUS_TAB: &str = "helios-previous-tab";
 const WORKSPACE: &str = "helios-workspace-shortcuts";
 const SHORTCUTS: &[(&str, &str)] = &[
     ("files", "Quick Open File"),
@@ -61,6 +63,20 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
     let shortcuts = Submenu::with_id(app, WORKSPACE, "Workspace", true)?;
+    shortcuts.append(&MenuItem::with_id(
+        app,
+        NEXT_TAB,
+        "Next Tab",
+        true,
+        Some("Ctrl+Tab"),
+    )?)?;
+    shortcuts.append(&MenuItem::with_id(
+        app,
+        PREVIOUS_TAB,
+        "Previous Tab",
+        true,
+        None::<&str>,
+    )?)?;
     for (id, label) in SHORTCUTS {
         shortcuts.append(&MenuItem::with_id(app, *id, *label, true, None::<&str>)?)?;
     }
@@ -93,6 +109,8 @@ pub fn set_workspace_shortcuts(
                 .map_err(|error| error.to_string())?;
         }
     }
+    app.run_on_main_thread(|| unsafe { helios_set_workspace_back_tab() })
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -128,12 +146,16 @@ fn preview_focused(main: &tauri::Webview) -> bool {
     let focused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let slot = focused.clone();
     let _ = main.with_webview(move |platform| {
-        slot.store(preview_has_focus(&platform), std::sync::atomic::Ordering::SeqCst);
+        slot.store(
+            preview_has_focus(&platform),
+            std::sync::atomic::Ordering::SeqCst,
+        );
     });
     focused.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 extern "C" {
+    fn helios_set_workspace_back_tab();
     fn helios_forward_edit_action(paste: bool);
     fn helios_write_board_clipboard(value: *const std::ffi::c_char);
     fn helios_read_board_clipboard() -> *mut std::ffi::c_char;
@@ -188,6 +210,23 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
         CLOSE_WINDOW => close_window(app),
         COPY => edit_clipboard(app, false),
         PASTE => edit_clipboard(app, true),
+        NEXT_TAB | PREVIOUS_TAB => {
+            let Some(main) = app.get_webview("main") else {
+                return;
+            };
+            let preview = preview_focused(&main);
+            let shift = event.id().as_ref() == PREVIOUS_TAB;
+            // Route through the renderer's existing key handlers, including the focused terminal.
+            let script = format!(
+                "(({preview} ? document.querySelector('[data-slot=workbench]') : document.activeElement) ?? document.body).dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Tab', ctrlKey: true, shiftKey: {shift}, bubbles: true, cancelable: true }}))"
+            );
+            let renderer = main.clone();
+            let _ = main.eval_with_callback(&script, move |result| {
+                if result == "false" && preview {
+                    let _ = renderer.set_focus();
+                }
+            });
+        }
         NEW_TAB => {
             if let Some(main) = app.get_webview("main") {
                 let renderer = main.clone();
