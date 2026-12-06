@@ -30,13 +30,13 @@ export function ConnectionCard({ account, busy, active, signingIn, rename, signI
     <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-3 text-left">
       <span className="block min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-2">
-          <AgentIcon agent={account.providerKind ?? "codex"} compact />
+          <AgentIcon agent={account.providerKind ?? "codex"} identity={account.registryId ?? account.binary} compact />
           <strong className="wrap-anywhere text-sm">{account.name}</strong>
           <Badge className="ml-auto" variant={account.error ? "error" : account.identity ? "success" : "neutral"}>{account.identity && !account.error ? "Connected" : "Needs attention"}</Badge>
         </span>
         <span className={`mt-1 block wrap-anywhere text-sm ${!account.identity && account.error ? "text-destructive" : "text-muted-foreground"}`}>{account.identity ?? account.error ?? (account.authRequired ? "Sign in to this account" : "Checking account") }</span>
         {account.identity && account.error && <span role="alert" className="mt-1 block wrap-anywhere text-sm text-destructive">{account.error}</span>}
-        <span className="mt-1 block text-xs text-muted-foreground">{account.plan && <span>Plan: <span className="capitalize">{account.plan}</span> · </span>}{account.hostName ? `${account.hostName} · ` : "This computer · "}{account.providerKind === "cursor" ? "Cursor CLI" : account.providerKind === "antigravity" ? "Antigravity CLI" : account.providerKind === "claude" ? "Uses your existing Claude Code login." : account.source === "detected" ? "Uses your existing Codex login." : "Separate Codex account."}</span>
+        <span className="mt-1 block text-xs text-muted-foreground">{account.plan && <span>Plan: <span className="capitalize">{account.plan}</span> · </span>}{account.hostName ? `${account.hostName} · ` : "This computer · "}{account.providerKind === "cursor" ? "Cursor CLI" : account.providerKind === "antigravity" ? "Antigravity CLI" : account.providerKind === "claude" ? "Uses your existing Claude Code login." : account.providerKind === "acp" ? account.registryId ? "ACP Registry" : "Custom ACP command" : account.source === "detected" ? "Uses your existing Codex login." : "Separate Codex account."}</span>
       </span>
       <Icon icon={ArrowDown01Icon} className="shrink-0 transition-transform group-data-[state=open]:rotate-180" />
     </CollapsibleTrigger>
@@ -44,7 +44,7 @@ export function ConnectionCard({ account, busy, active, signingIn, rename, signI
       <div className="flex flex-wrap gap-2">
         {account.authRequired && account.providerKind === "claude" && <p className="w-full text-sm text-muted-foreground">Run <code>claude</code> in a terminal on this computer and sign in. Helios picks up the login on the next check.</p>}
         {account.providerKind === "claude" && account.error && <OpenUpdates />}
-        {account.authRequired && !account.error && account.providerKind !== "claude" && !(account.providerKind === "antigravity" && account.source === "detected") && <>
+        {account.authRequired && !account.error && account.providerKind !== "claude" && account.providerKind !== "acp" && !(account.providerKind === "antigravity" && account.source === "detected") && <>
           <Button size="sm" variant="outline" disabled={busy || signingIn || active} onClick={signIn}>Sign in</Button>
           {deviceSignIn && <Button size="sm" variant="ghost" disabled={busy || signingIn || active} onClick={deviceSignIn}>Use device code</Button>}
         </>}

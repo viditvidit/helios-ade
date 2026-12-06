@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { accessSync, constants } from "node:fs"
+import { accessSync, constants, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { delimiter, isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
@@ -24,21 +24,27 @@ const agents = {
   antigravity: { names: ["agy"], override: "HELIOS_ANTIGRAVITY_BIN", install: "Antigravity CLI", args: ["acp"] },
   // Settings → Updates installs the managed adapter, which reuses the computer's Claude Code login.
   claude: { names: ["claude-agent-acp"], override: "HELIOS_CLAUDE_BIN", install: "the Claude Code ACP adapter", args: [] },
-} satisfies Record<AcpProviderKind, { names: string[]; override: string; install: string; args: string[] }>
-export function acpArgs(kind: AcpProviderKind, additionalDirectories: string[] = []) {
+} satisfies Record<Exclude<AcpProviderKind, "acp">, { names: string[]; override: string; install: string; args: string[] }>
+export function acpArgs(account: AcpAccount, additionalDirectories: string[] = []) {
+  const kind = account.providerKind
+  if (kind === "acp") return account.acpArgs ?? []
   const args = agents[kind].args
   return kind === "antigravity" ? [...args, ...additionalDirectories.flatMap(dir => ["--add-dir", dir])] : args
 }
 
 export function acpBinary(account: AcpAccount) {
-  const agent = agents[account.providerKind]
-  const override = account.binary || process.env[agent.override]
+  const agent = account.providerKind === "acp" ? undefined : agents[account.providerKind]
+  const override = account.binary || (agent && process.env[agent.override])
   const paths = [...(process.env.PATH ?? "").split(delimiter), join(homedir(), ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
-  for (const candidate of override ? [override] : [...paths.filter(isAbsolute).flatMap(path => agent.names.map(name => join(path, name)))]) {
+  for (const candidate of override && (isAbsolute(override) || agent) ? [override] : paths.filter(isAbsolute).flatMap(path => (override ? [override] : agent?.names ?? []).map(name => join(path, name)))) {
     if (!isAbsolute(candidate)) continue
-    try { accessSync(candidate, constants.X_OK); return candidate } catch { /* Try the next install location. */ }
+    try {
+      if (!statSync(candidate).isFile()) continue
+      accessSync(candidate, constants.X_OK)
+      return candidate
+    } catch { /* Try the next install location. */ }
   }
-  throw new Error(override ? "The configured agent executable is unavailable" : `Install ${agent.install} on this computer or set its binary path`)
+  throw new Error(override ? "The configured agent executable is unavailable" : `Install ${agent?.install ?? "an ACP agent"} on this computer or set its binary path`)
 }
 
 export function acpEnvironment(account: AcpAccount, credentials: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
@@ -71,6 +77,10 @@ function choices(value: unknown): Choice[] {
 
 export class AcpAgent {
   readonly rpc: Acp
+  private initialized = false
+  private catalogChanged?: () => void
+  private loginUrl?: (value: string) => void
+  resumed = false
   private account: AcpAccount
   private init: Record<string, unknown> = {}
   private session: Record<string, unknown> = {}
@@ -88,7 +98,7 @@ export class AcpAgent {
   constructor(account: AcpAccount, binary: string, cwd: string, env: NodeJS.ProcessEnv, receive: (message: AcpMessage) => void, additionalDirectories: string[] = []) {
     this.account = account
     this.additionalDirectories = additionalDirectories
-    this.rpc = new Acp(binary, acpArgs(account.providerKind, additionalDirectories), cwd, env, message => {
+    this.rpc = new Acp(binary, acpArgs(account, additionalDirectories), cwd, env, message => {
       const params = record(message.params)
       if (message.method === "session/update") {
         const update = record(params.update)
@@ -98,6 +108,7 @@ export class AcpAgent {
               ? [{ name: command.name, description: (string(command.description) ?? "").slice(0, 400) }] : [])
         }
         if (update.sessionUpdate === "config_option_update") this.config = records(update.configOptions)
+        if (update.sessionUpdate === "config_option_update" || update.sessionUpdate === "available_commands_update") this.catalogChanged?.()
         const text = string(record(update.content).text)
         if (this.reply !== undefined && update.sessionUpdate === "agent_message_chunk" && text) this.reply += text
       }
@@ -105,19 +116,41 @@ export class AcpAgent {
       else if (this.handling) receive(message)
       else if (message.id !== undefined) this.rpc.reject(message.id)
     }, line => {
+      if (this.loginUrl && !line.trimStart().startsWith("{")) {
+        this.loginAddress(line)
+        return true
+      }
       if (!this.authInProgress || !line.startsWith("Open the following link to authenticate the ACP server: ")) return false
       this.authLinkRequired = true
       void this.rpc.close()
       return true
-    })
+    }, account.providerKind === "acp" ? line => this.loginAddress(line) : undefined)
+  }
+
+  // Agents on another computer cannot open the desktop browser, so their sign-in link is read from stderr.
+  private loginAddress(line: string) {
+    const url = /https:\/\/[^\s<>"']+/u.exec(line.slice(0, 16_384))?.[0]
+    if (url) this.loginUrl?.(url)
+  }
+
+  async browserLogin(methodId: string, onUrl: (value: string) => void) {
+    await this.initialize()
+    this.loginUrl = onUrl
+    try { await this.rpc.request("authenticate", { methodId }, 10 * 60_000) }
+    finally { this.loginUrl = undefined }
   }
 
   async initialize(authMethod?: string) {
-    this.init = record(await this.rpc.request("initialize", {
-      protocolVersion: 1, clientCapabilities: this.account.providerKind === "claude" ? { elicitation: { form: {} } } : {}, clientInfo: { name: "helios", title: "Helios", version: "0.1.0" },
-    }))
-    if (this.init.protocolVersion !== 1) throw new Error("Agent does not support ACP version 1")
-    const advertisedAuth = records(this.init.authMethods).some(method => method.id === authMethod)
+    if (!this.initialized) {
+      const clientCapabilities = this.account.providerKind === "claude" ? { elicitation: { form: {} } }
+        : this.account.providerKind === "acp" ? { auth: { terminal: true }, _meta: { "terminal-auth": true } } : {}
+      this.init = record(await this.rpc.request("initialize", {
+        protocolVersion: 1, clientCapabilities, clientInfo: { name: "helios", title: "Helios", version: "0.1.0" },
+      }))
+      if (this.init.protocolVersion !== 1) throw new Error("Agent does not support ACP version 1")
+      this.initialized = true
+    }
+    const advertisedAuth = this.authMethods.some(method => method.id === authMethod)
     if (authMethod && !advertisedAuth && this.account.providerKind === "antigravity") {
       throw new Error("This agent does not offer the selected sign-in method")
     }
@@ -132,6 +165,8 @@ export class AcpAgent {
       finally { this.authInProgress = false }
     }
   }
+
+  get authMethods() { return records(this.init.authMethods) }
 
   get canLoadHistory() { return record(this.init.agentCapabilities).loadSession === true }
 
@@ -159,13 +194,37 @@ export class AcpAgent {
     if (nativeId && this.account.providerKind === "cursor" && record(this.init.agentCapabilities).loadSession !== true) {
       throw new Error("The installed Cursor CLI does not support session loading")
     }
-    this.session = record(await this.rpc.request(nativeId ? this.account.providerKind === "cursor" ? "session/load" : antigravityResume : "session/new",
-      nativeId ? { ...params, sessionId: nativeId } : params))
+    const method = this.account.providerKind === "acp"
+      ? sessionCapabilities.resume ? "session/resume" : this.canLoadHistory ? "session/load" : undefined
+      : this.account.providerKind === "cursor" ? "session/load" : antigravityResume
+    const resumedId = method ? nativeId : undefined
+    this.session = record(await this.rpc.request(resumedId ? method! : "session/new",
+      resumedId ? { ...params, sessionId: resumedId } : params))
+    this.resumed = Boolean(resumedId)
     const returned = string(this.session.sessionId)
-    if ((!nativeId && !returned) || (nativeId && returned && returned !== nativeId)) throw new Error("ACP session identity mismatch")
-    this.sessionId = nativeId ?? returned
+    if ((!resumedId && !returned) || (resumedId && returned && returned !== resumedId)) throw new Error("ACP session identity mismatch")
+    this.sessionId = resumedId ?? returned
     if (Array.isArray(this.session.configOptions)) this.config = records(this.session.configOptions)
     return this.sessionId!
+  }
+
+  async waitForCatalog(timeout = 1_500) {
+    if (this.commands !== undefined && this.models.some(model => model.id !== "default")) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let unsubscribe = () => {}
+    try {
+      await new Promise<void>(resolve => {
+        this.catalogChanged = () => {
+          if (this.commands !== undefined && this.models.some(model => model.id !== "default")) resolve()
+        }
+        unsubscribe = this.rpc.onDisconnect(resolve)
+        timer = setTimeout(resolve, timeout)
+      })
+    } finally {
+      clearTimeout(timer)
+      unsubscribe()
+      this.catalogChanged = undefined
+    }
   }
 
   private option(category: string) { return this.config.find(option => option.category === category || option.id === category) }
@@ -176,13 +235,28 @@ export class AcpAgent {
       this.config = records(result.configOptions)
       return string(this.config.find(entry => entry.id === option.id)?.currentValue) ?? value
     }
+    option.currentValue = value
     return value
+  }
+
+  get currentMode() {
+    return string(this.option("mode")?.currentValue) ?? string(record(this.session.modes).currentModeId)
+  }
+
+  get reasoningOptions() {
+    const option = this.option("thought_level")
+    const efforts = choices(option?.options)
+    return {
+      reasoningEfforts: efforts.map(value => value.id),
+      reasoningEffortLabels: Object.fromEntries(efforts.map(value => [value.id, value.name])),
+      defaultReasoningEffort: string(option?.currentValue),
+    }
   }
 
   get capabilities(): ProviderCapabilities {
     const prompt = record(record(this.init.agentCapabilities).promptCapabilities)
     return {
-      modes: choices(this.option("mode")?.options ?? record(this.session.modes).availableModes), commands: this.commands,
+      modes: choices(this.option("mode")?.options ?? record(this.session.modes).availableModes), currentMode: this.currentMode, commands: this.commands,
       steer: this.account.providerKind === "claude" || (this.account.providerKind === "antigravity" && antigravitySteering(record(this.init.agentInfo).version)),
       images: prompt.image === true, audio: prompt.audio === true, embeddedContext: prompt.embeddedContext === true,
     }
@@ -193,11 +267,9 @@ export class AcpAgent {
     const option = this.option("model")
     const current = string(option?.currentValue) ?? string(modelState.currentModelId)
     const models = choices(option?.options ?? modelState.availableModels)
-    const effort = this.option("thought_level")
-    const reasoningEfforts = choices(effort?.options).map(value => value.id)
     const entries = models.length ? models : [{ id: current ?? "default", name: current ?? "Default" }]
     return entries.sort((a, b) => Number(b.id === current) - Number(a.id === current)).map(entry => ({
-      ...entry, reasoningEfforts, defaultReasoningEffort: string(effort?.currentValue),
+      ...entry, ...(this.account.providerKind !== "acp" || entry.id === (current ?? "default") ? this.reasoningOptions : {}),
     }))
   }
 
@@ -208,12 +280,13 @@ export class AcpAgent {
     if (modelOption && model !== "default") await this.setOption(modelOption, model)
     else if (state.currentModelId && state.currentModelId !== model && model !== "default") {
       await this.rpc.request("session/set_model", { sessionId: this.sessionId, modelId: model })
+      state.currentModelId = model
     }
     const effortOption = this.option("thought_level")
     if (effort && effortOption && choices(effortOption.options).some(value => value.id === effort)) await this.setOption(effortOption, effort)
     const selected = resolveAcpMode(this.account.providerKind, this.capabilities.modes, permission, mode)
-    if (!selected && permission === "workspace-auto") throw new Error("This agent does not advertise a compatible workspace mode. Choose a native mode for this chat.")
-    if (!selected) return string(this.option("mode")?.currentValue) ?? string(record(this.session.modes).currentModeId)
+    if (!selected && permission === "workspace-auto" && this.account.providerKind !== "acp") throw new Error("This agent does not advertise a compatible workspace mode. Choose a native mode for this chat.")
+    if (!selected) return this.currentMode
     return this.setMode(selected)
   }
 
@@ -248,7 +321,7 @@ export class AcpAgent {
   }
 
   stop() {
-    this.rpc.notify("session/cancel", { sessionId: this.sessionId })
+    if (this.rpc.connected) this.rpc.notify("session/cancel", { sessionId: this.sessionId })
     this.stopping = setTimeout(() => void this.rpc.close().catch(() => {}), 10_000)
   }
 
@@ -315,7 +388,7 @@ export function acpItem(message: AcpMessage, items: NativeItem[], kind: AcpProvi
       id: update.toolCallId, type: "mcpToolCall",
       ...(kind === "antigravity" && update.kind === "execute" ? { backgroundWork: record(update.rawInput).IsDaemon !== true } : {}),
       ...acpToolFields(update, prior),
-      tool: (cursor ? string(update.title) : antigravityToolTitle(update)) || string(update.name),
+      tool: (kind === "antigravity" || kind === "claude" ? antigravityToolTitle(update) : string(update.title)) || string(update.name),
       status: string(update.status) ?? (update.sessionUpdate === "tool_call" && !prior ? "pending" : undefined),
       ...(update.content !== undefined || update.rawOutput !== undefined ? { aggregatedOutput: acpOutput(update.content ?? update.rawOutput) } : {}),
     }

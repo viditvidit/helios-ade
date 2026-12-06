@@ -51,7 +51,9 @@ export class ProviderHistory {
 
   async discover(accountId: unknown, directory?: string): Promise<{ home: string; chats: ImportCandidate[]; truncated?: boolean }> {
     const account = this.account(accountId)
-    const owned = new Set(this.store.db.prepare("SELECT native_id FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=?").all(account.id).map(row => row.native_id))
+    const owned = new Set(this.store.db.prepare(`SELECT native_id FROM orchestration_provider_threads p JOIN threads t ON t.id=p.thread_id WHERE p.account_id=?
+      UNION SELECT native_id FROM orchestration_provider_sessions s JOIN threads t ON t.id=s.thread_id WHERE s.account_id=? AND s.provider='acp'`)
+      .all(account.id, account.id).map(row => row.native_id))
     if (!isAcp(account)) {
       const home = await realpath(account.home)
       const { conversations } = await this.codex.discover(home)
@@ -344,7 +346,7 @@ export class ProviderHistory {
       if (this.runtime.workspaceActive(directory, false, host === "local" ? undefined : host)) throw new Error("Resolve active work in this project before resuming the chat")
       const participantId = randomUUID()
       const names = this.runtime.participants.list(threadId).map(member => member.name.toLowerCase())
-      const label = { claude: "Claude Code", cursor: "Cursor", antigravity: "Antigravity" }[String(source.provider)] ?? "Agent"
+      const label = source.provider === "acp" ? account.name : { claude: "Claude Code", cursor: "Cursor", antigravity: "Antigravity" }[String(source.provider)] ?? "Agent"
       let name = label
       for (let i = 2; names.includes(name.toLowerCase()); i++) name = `${label} ${i}`
       this.runtime.participants.add({ id: participantId, threadId, name, modelId })

@@ -1,13 +1,16 @@
 import { useEffect, useEffectEvent, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { AgentIcon } from "@/components/AgentIcon"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { SettingRow } from "@/features/Settings"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import type { SavedTerminalTab } from "@/features/Terminal"
+import { activeRun } from "@/shared/runtime"
 import { isTerminalUpdateBlocker, type DeviceCatalog } from "@/shared/devices"
 import type { HubClient } from "../client"
 import type { Controls } from "../Agents/RuntimeControls"
+import { installRegistryAgent } from "../Agents/AcpSetup"
 import { AntigravityUpdate } from "./AntigravityUpdate"
 import { TerminalUpdateBlockers } from "./TerminalUpdateBlockers"
 
@@ -17,7 +20,7 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
   const [busy, setBusy] = useState("")
   const [error, setError] = useState<{ message: string; hostId?: string }>()
   const [revision, setRevision] = useState(0)
-  const { devices, refresh, setDevices } = controls
+  const { catalog, devices, refresh, setDevices, view } = controls
   const { preferences, update } = usePreferences()
 
   async function check() {
@@ -100,6 +103,13 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
           {devices.expectedCatalogVersion && (local || (online && runtime === "current")) && <>
             <AntigravityUpdate client={client} hostId={id} revision={revision} disabled={Boolean(busy || pending)} refresh={refresh} />
             <AntigravityUpdate agent="claude" client={client} hostId={id} revision={revision} disabled={Boolean(busy || pending)} refresh={refresh} />
+            {catalog.accounts.filter(account => account.registryId && (account.hostId ?? "local") === id).map(account =>
+              <SettingRow key={account.id} title={<span className="flex items-center gap-2"><AgentIcon agent="acp" identity={account.registryId} size={16} />{account.name}</span>} description={`ACP Registry · Installed ${account.registryVersion}`}>
+                <Button size="sm" variant="outline" disabled={Boolean(busy || pending || view.runs.some(run => run.accountId === account.id && activeRun(run.state)))}
+                  onClick={() => void perform(account.id, () => installRegistryAgent(client, id, account.id, "update"), id)}>
+                  {busy === account.id ? "Updating…" : "Install latest"}
+                </Button>
+              </SettingRow>)}
           </>}
         </div>
       </section>

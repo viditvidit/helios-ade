@@ -1,9 +1,18 @@
 # SSH stdio bridge to a Linux PTY. A lost bridge hangs up its process group; it is never auto-restarted.
 import os, sys, pty, json, base64, selectors, fcntl, termios, struct, signal
 config = json.loads(base64.b64decode(sys.argv[1]))
+if config.get('argv'):
+    with os.fdopen(3, 'rb') as source:
+        launch_environment = json.load(source)
 pid, fd = pty.fork()
 if pid == 0:
     os.chdir(config['directory'])
+    if config.get('argv'):
+        try:
+            os.execve(config['argv'][0], config['argv'], launch_environment)
+        except OSError as error:
+            print(f"Could not launch agent sign-in: {error.strerror}", flush=True)
+            os._exit(1)
     os.execv('/bin/bash', ['bash', '-l'])
 def size(cols, rows):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', max(1,min(rows,500)), max(1,min(cols,500)),0,0))
@@ -11,14 +20,20 @@ size(config['cols'],config['rows'])
 selector=selectors.DefaultSelector(); selector.register(fd,selectors.EVENT_READ);selector.register(sys.stdin,selectors.EVENT_READ)
 def emit(event):
     print(json.dumps(event),flush=True)
-pending=b''
+pending = b''
+code = None
 try:
     while True:
         for key,_ in selector.select():
             if key.fileobj == fd:
                 try: data=os.read(fd,65536)
                 except OSError: data=b''
-                if not data: raise EOFError()
+                if not data:
+                    if config.get('argv'):
+                        exited, status = os.waitpid(pid, os.WNOHANG)
+                        if exited:
+                            code = os.waitstatus_to_exitcode(status)
+                    raise EOFError()
                 emit({'type':'data','bytes':list(data),'replay':False})
             else:
                 data=os.read(sys.stdin.fileno(),65536)
@@ -39,5 +54,9 @@ try:
                     elif action['kind']=='close': raise EOFError()
 except (EOFError, BrokenPipeError): pass
 finally:
-    stop_terminal_session(pid)
-    emit({'type':'exit','code':None})
+    if sys.platform == 'linux':
+        stop_terminal_session(pid)
+    elif config.get('argv'):
+        try: os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError: pass
+    emit({'type':'exit','code':code})

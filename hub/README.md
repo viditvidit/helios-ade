@@ -4,9 +4,15 @@ The hub is Helios's authenticated loopback service. The run view supplies the re
 
 ```text
 Desktop → Hub → Codex app-server
-              → Cursor, Antigravity, or Claude Code ACP
+              → ACP agents and managed adapters
               → device-owned hub over SSH
 ```
+
+## ACP accounts
+
+**Settings → Agents** connects any ACP v1 agent on the hub or a paired device: an installed command found by [`acpDiscovery.ts`](acpDiscovery.ts), an [ACP Registry](acpRegistry.ts) release, or a custom command. The owning hub stores the executable and arguments with the account. A registry release is staged under `runtimes/acp` and becomes active after ACP initialization; **Settings → Updates** replaces it on request. Advertised models, modes, and commands use the shared account catalog and import flow. Helios offers no client file or terminal capabilities, so agents use their own tools and permission requests.
+
+[`acpAuth.ts`](acpAuth.ts) reads the advertised sign-in methods. Browser and terminal sign-in run on the account’s owning runtime, which also stores any API keys.
 
 ## Pull request writing
 

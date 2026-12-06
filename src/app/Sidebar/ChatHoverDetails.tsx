@@ -154,7 +154,7 @@ export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, 
         </div>
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-muted-foreground">
           {(provider || device) && <div className="flex min-w-0 items-center gap-2">
-            {provider && <AgentIcon agent={provider} size={16} />}
+            {provider && <AgentIcon agent={provider} identity={run?.agentId ?? lastTurn?.participantName} size={16} />}
             <span className="truncate">{[modelLabel ?? (provider && participantLabel(undefined, provider)), device].filter(Boolean).join(" · ")}</span>
           </div>}
           {Array.from(terminalDevices, ([id, name]) => <div key={id} className="flex min-w-0 items-center gap-2">

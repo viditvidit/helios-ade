@@ -32,7 +32,7 @@ export function AcpApprovalCard({ approval, answer, error, sourceDetails }: { ap
   return <section aria-labelledby={`approval-${approval.id}`} className={cn("flex min-w-0 flex-col gap-3 border border-border/30 bg-card p-4 text-sm", permission ? `shadow-[0_8px_24px_rgb(0_0_0/.15)] max-h-[min(60dvh,26rem)] min-h-0 rounded-2xl [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring` : "rounded-xl")}>
     <header className="flex shrink-0 flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
-        <AgentIcon agent={approval.providerKind ?? "codex"} compact />
+        <AgentIcon agent={approval.providerKind ?? "codex"} identity={approval.participantName} compact />
         <span className="min-w-0 flex-1 truncate font-medium">{participantDisplayLabel(approval.participantName, approval.providerKind)}</span>
         <Badge variant="waiting">Approval needed</Badge>
       </div>

@@ -1,3 +1,7 @@
+import { customAcpConfig, publicAcpConfig, storedAcpConfig } from "./acpAccount.ts"
+import { acpAuthMethods } from "./acpAuth.ts"
+import { discoverAcpAgents } from "./acpDiscovery.ts"
+import { registryAgents, setupRegistryAgent } from "./acpRegistry.ts"
 import { writeWithAcp, writeWithCodex } from "./writingModel.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { mentionedChatIds } from "../src/shared/chatMentions.ts"
@@ -17,7 +21,7 @@ import { providerRuns } from "./providerRuns.ts"
 import { AdmissionBusyError, QueuedRuns, UncertainWorkError } from "./queuedRuns.ts"
 import { isProviderChild, OrchestrationStore, type StoredRun } from "./orchestrationStore.ts"
 import { accessSync, constants, mkdirSync, realpathSync, statSync } from "node:fs"
-import { isAbsolute, join, resolve } from "node:path"
+import { basename, isAbsolute, join, resolve } from "node:path"
 import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
 import type { Hosts } from "./hosts.ts"
@@ -56,6 +60,7 @@ import { activeRun, antigravityPlanCommand, itemParts, steerPosition, CATALOG_VE
 import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
+import type { AgentTerminalInput } from "./hostTerminals.ts"
 import type { AccountView, Approval, ApprovalAnswer, Catalog, ChatWorktreeView, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, HubRunView, HubRuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
 function runOverlaps(run: StoredRun, directory: string) {
@@ -295,7 +300,7 @@ export class Runtime {
     }
     this.store.db.exec("BEGIN IMMEDIATE")
     try {
-      if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId)
+      if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId, run.replacedNativeThreadId)
       this.store.orchestration.saveRun(run, event)
       duringSave?.()
       if (answer?.decision) this.store.orchestration.recordDecision(run, answer.id, answer.decision)
@@ -392,6 +397,7 @@ export class Runtime {
           } finally { await agent.close() }
           return { ...this.usageAccount(account, limits.length ? "ready" : "not-reported"), limits }
         }
+        if (account.providerKind === "acp") return this.usageAccount(account, "not-reported")
         if (account.authMethod === "gemini-api-key" || account.authMethod === "agent-platform") return this.usageAccount(account, "not-reported")
         const cli = await this.agentSetup.prepare(account)
         if (!supportsAntigravityUsage(cli.version)) return this.usageAccount(account, "update-required")
@@ -417,8 +423,8 @@ export class Runtime {
     }
   }
   accounts(includeRemoved = false): AccountView[] {
-    return this.store.db.prepare("SELECT a.id,a.name,s.home,c.kind,c.binary,c.method,c.project,c.location,c.key_saved FROM accounts a LEFT JOIN account_sources s ON s.account_id=a.id LEFT JOIN agent_accounts c ON c.account_id=a.id WHERE (? OR a.id NOT IN (SELECT account_id FROM removed_accounts)) ORDER BY s.home IS NULL,a.rowid").all(includeRemoved ? 1 : 0)
-      .map(a => ({ id: String(a.id), name: String(a.name), providerKind: isAcpKind(a.kind as ProviderKind) ? a.kind as ProviderKind : "codex", binary: a.binary ? String(a.binary) : undefined, authMethod: string(a.method), cloudProject: string(a.project), cloudLocation: string(a.location), keySaved: Boolean(a.key_saved), home: a.home ? String(a.home) : join(this.directory, "accounts", String(a.id)), source: a.home || (a.kind === "cursor" && !a.key_saved) ? "detected" : "managed" }))
+    return this.store.db.prepare("SELECT a.id,a.name,s.home,c.kind,c.binary,c.method,c.project,c.location,c.key_saved,g.config FROM accounts a LEFT JOIN account_sources s ON s.account_id=a.id LEFT JOIN agent_accounts c ON c.account_id=a.id LEFT JOIN generic_acp_accounts g ON g.account_id=a.id WHERE (? OR a.id NOT IN (SELECT account_id FROM removed_accounts)) ORDER BY s.home IS NULL,a.rowid").all(includeRemoved ? 1 : 0)
+      .map(a => ({ id: String(a.id), name: String(a.name), providerKind: isAcpKind(a.kind as ProviderKind) ? a.kind as ProviderKind : "codex", binary: a.binary ? String(a.binary) : undefined, authMethod: string(a.method), cloudProject: string(a.project), cloudLocation: string(a.location), keySaved: Boolean(a.key_saved), ...publicAcpConfig(a.config), home: a.home ? String(a.home) : join(this.directory, "accounts", String(a.id)), source: a.home || (a.kind === "cursor" && !a.key_saved) ? "detected" : "managed" }))
   }
   private async detect() {
     // Keep a running process pinned to its executable until the hub restarts.
@@ -471,19 +477,20 @@ export class Runtime {
     }
     return home
   }
-  async addAccount(name: unknown, kind: unknown = "codex", hostId?: string, key?: unknown, location?: unknown) {
+  async addAccount(name: unknown, kind: unknown = "codex", hostId?: string, key?: unknown, location?: unknown, acp?: unknown) {
     if (location !== undefined && (kind !== "codex" || hostId && hostId !== "local" || process.env.HELIOS_DEVICE === "1")) {
       throw new Error("An existing Codex home can be added on this computer")
     }
     if (hostId && hostId !== "local") {
       if (!this.devices) throw new Error("Device-owned agents are unavailable")
       if (kind !== "codex") this.devices.requireCurrentCatalog(hostId)
-      const created = await this.devices.call<{ id?: string }>(hostId, "/accounts", { name, kind, key })
+      const created = await this.devices.call<{ id?: string }>(hostId, "/accounts", { name, kind, key, acp })
       return { id: created.id ? deviceAccount(hostId, created.id) : undefined }
     }
     if (typeof name !== "string" || !name.trim() || name.length > 80) throw new Error("Enter an account name (1–80 characters)")
     if (kind !== "codex" && !isAcpKind(kind as ProviderKind)) throw new Error("Unknown coding agent")
     if (kind === "claude") throw new Error("Sign in with Claude Code on this computer. Helios uses that login automatically.")
+    const config = kind === "acp" ? customAcpConfig(acp) : undefined
     const id = randomUUID()
     const home = location === undefined ? undefined : this.checkCodexHome(location)
     if (!home) mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
@@ -492,6 +499,7 @@ export class Runtime {
       this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
       if (home) this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
       if (kind !== "codex") this.agentSetup.add(id, kind as AcpAccount["providerKind"], key)
+      if (config) this.store.db.prepare("INSERT INTO generic_acp_accounts VALUES (?,?)").run(id, JSON.stringify(config))
       this.store.db.exec("COMMIT")
     } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
     return { id }
@@ -523,6 +531,74 @@ export class Runtime {
       return {}
     } finally { this.changingCodexHomes.delete(id) }
   }
+  private registryOperations = new Map<string, { accountId: string; controller?: AbortController; error?: string; complete?: boolean }>()
+  async registryAgent(input: { hostId?: string; action?: string; id?: string; operation?: string }) {
+    const host = input.hostId ?? "local"
+    if (host !== "local") {
+      if (!this.devices) throw new Error("Device-owned agents are unavailable")
+      this.devices.requireCurrentCatalog(host)
+      const owner = input.action === "update" && input.id ? accountDevice(input.id) : undefined
+      if (input.action === "update" && owner?.hostId !== host) throw new Error("Select the account’s computer")
+      return this.devices.call<unknown>(host, "/accounts/acp-registry", { ...input, hostId: "local", id: owner?.accountId ?? input.id })
+    }
+    if (input.action === "list") return registryAgents()
+    if (input.action === "scan" || input.action === "connect-installed") {
+      const installed = discoverAcpAgents(this.accounts())
+      if (input.action === "scan") return installed
+      const agent = installed.find(entry => entry.id === input.id)
+      if (!agent) throw new Error("This executable is unavailable. Scan for installed agents again.")
+      if (!agent.connected) await this.addAccount(agent.name, "acp", undefined, undefined, undefined, agent)
+      return {}
+    }
+    if (typeof input.operation !== "string" || !/^[a-f0-9-]{36}$/.test(input.operation)) throw new Error("Invalid registry operation")
+    const existing = this.registryOperations.get(input.operation)
+    if (existing || input.action === "status") {
+      if (!existing) throw new Error("This registry operation is no longer running. Refresh accounts before retrying.")
+      return { pending: Boolean(existing.controller), complete: existing.complete, error: existing.error }
+    }
+    if (input.action !== "install" && input.action !== "update") throw new Error("Choose an ACP Registry action")
+    const account = input.action === "update" ? this.accounts().find(entry => entry.id === input.id && entry.registryId) : undefined
+    if (input.action === "update" && !account?.registryId) throw new Error("Choose an installed ACP Registry account")
+    const registryId = account?.registryId ?? input.id
+    if (!registryId) throw new Error("Choose an ACP Registry agent")
+    const id = account?.id ?? randomUUID()
+    if ([...this.registryOperations.values()].some(operation => operation.accountId === id && operation.controller)) {
+      throw new Error("This account already has an installation in progress")
+    }
+    const requireIdle = () => {
+      if (account && (!this.accounts().some(entry => entry.id === id && entry.binary === account.binary) ||
+        this.logins.has(id) || this.agentSetup.signingIn(id) ||
+        [...this.runs.values()].some(run => run.accountId === id && activeRun(run.state)))) {
+        throw new Error("Finish this account’s work and sign-in before updating it.")
+      }
+    }
+    requireIdle()
+    const controller = new AbortController()
+    const operation: { accountId: string; controller?: AbortController; complete?: boolean; error?: string } = { accountId: id, controller }
+    this.registryOperations.set(input.operation, operation)
+    const home = join(this.directory, "accounts", id)
+    void setupRegistryAgent(registryId, join(this.directory, "runtimes", "acp", id),
+      { ...account, id, home, name: account?.name ?? registryId, providerKind: "acp", source: "managed" },
+      AbortSignal.any([controller.signal, AbortSignal.timeout(20 * 60_000)]), (config, name) => {
+        requireIdle()
+        this.store.db.exec("BEGIN IMMEDIATE")
+        try {
+          if (!account) {
+            this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name)
+            this.agentSetup.add(id, "acp", undefined)
+          }
+          const previous = storedAcpConfig(this.store.db.prepare("SELECT config FROM generic_acp_accounts WHERE account_id=?").get(id)?.config)
+          const active = { ...config, authMethod: previous?.authMethod, keyNames: previous?.keyNames }
+          this.store.db.prepare("INSERT INTO generic_acp_accounts VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET config=excluded.config").run(id, JSON.stringify(active))
+          this.store.db.exec("COMMIT")
+        } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+      }).then(() => { operation.complete = true }, error => { operation.error = String(error).slice(0, 1800) }).finally(() => {
+        operation.controller = undefined
+        const timer = setTimeout(() => this.registryOperations.delete(input.operation!), 20 * 60_000)
+        timer.unref()
+      })
+    return { pending: true }
+  }
   async manageClaude(action: unknown) {
     if (action !== "status" && action !== "install") throw new Error("Select a supported Claude Code update action.")
     if (action === "install" && [...this.runs.values()].some(run => run.turn.providerKind === "claude" && activeRun(run.state))) {
@@ -553,6 +629,14 @@ export class Runtime {
       return this.manageAntigravity(values.action, values.checkUpdate === true)
     }
     if ([...this.runs.values()].some(run => run.accountId === id && activeRun(run.state))) throw new Error("Stop or reconcile active work before changing agent setup")
+    if (account.providerKind === "acp") {
+      if ([...this.registryOperations.values()].some(operation => operation.accountId === id && operation.controller)) throw new Error("Finish the current ACP update first")
+      if (values.action !== "acpKeys") throw new Error("Choose an ACP account setup action")
+      if (this.ownsNativeChats(id)) {
+        throw new Error("Add a separate account to change sign-in methods for future chats")
+      }
+      return this.agentSetup.saveGenericKeys(account, values)
+    }
     const changesIdentity = values.apiKey !== undefined || (values.method !== undefined && values.method !== account.authMethod) ||
       (values.project !== undefined && values.project !== (account.cloudProject ?? "")) || (values.location !== undefined && values.location !== (account.cloudLocation ?? ""))
     if (changesIdentity && this.cursorUsageAuth.active(id)) throw new Error("Finish Cursor usage sign-in before changing account credentials")
@@ -743,6 +827,29 @@ export class Runtime {
    * Claude CLI that starts may refresh the login's single-use OAuth token, so a catalog refresh must not start another one.
    */
   private claudeDiscoveries = new Map<string, Promise<{ models: AcpAgent["models"]; capabilities: AcpAgent["capabilities"] }>>()
+  async acpModelOptions(modelId: unknown): Promise<import("../src/shared/runner.ts").AcpModelOptions> {
+    if (typeof modelId !== "string" || modelId.length > 4096) throw new Error("Select an ACP model")
+    const separator = modelId.indexOf("/")
+    if (separator < 1 || separator === modelId.length - 1) throw new Error("Select an ACP model")
+    const accountId = modelId.slice(0, separator)
+    const model = modelId.slice(separator + 1)
+    const remote = accountDevice(accountId)
+    if (remote && this.devices) {
+      this.devices.requireCurrentCatalog(remote.hostId)
+      return this.devices.call(remote.hostId, "/catalog/acp-options", { modelId: `${remote.accountId}/${model}` })
+    }
+    const account = this.accounts().find(entry => entry.id === accountId)
+    if (!isAcp(account) || account.providerKind !== "acp") throw new Error("Select an available ACP account")
+    const { binary, env, cwd } = await this.agentSetup.prepare(account)
+    const agent = new AcpAgent(account, binary, cwd, env, () => {})
+    try {
+      await agent.open(cwd, [])
+      await agent.waitForCatalog()
+      await agent.configure(model)
+      return { capabilities: agent.capabilities, ...agent.reasoningOptions }
+    } finally { await agent.close() }
+  }
+
   private async acpModels(account: AcpAccount): Promise<Catalog["models"]> {
     try {
       let subscription = false
@@ -758,7 +865,12 @@ export class Runtime {
       const discover = async () => {
         const agent = new AcpAgent(account, binary, cwd, env, () => {})
         try {
+          if (account.providerKind === "acp") {
+            await agent.initialize()
+            account.acpAuthMethods = acpAuthMethods(agent.authMethods)
+          }
           await agent.open(cwd, [], undefined, this.agentSetup.authMethod(account))
+          if (account.providerKind === "acp") await agent.waitForCatalog()
           // A subscription login refreshes its token on first use, and stopping the CLI before the new token is saved
           // leaves the stored one spent, which signs Claude Code out everywhere. An authenticated request finishes first.
           if (subscription) await agent.claudeUsage(8_000).catch(() => {})
@@ -776,8 +888,19 @@ export class Runtime {
       }
       const { models, capabilities } = await discovery
       account.capabilities = capabilities
-      account.identity ??= "Signed in"
-      return models.map(model => ({ ...model, id: `${account.id}/${model.id}`, provider: account.name, providerKind: account.providerKind, capabilities }))
+      account.identity ??= account.providerKind === "acp" ? "ACP connected" : "Signed in"
+      const agentId = account.providerKind === "acp" ? account.registryId ?? basename(account.binary ?? binary) : undefined
+      const displayNames = models.map(model => {
+        if (account.providerKind !== "acp") return model.name
+        const separator = model.id.lastIndexOf("/")
+        const prefix = separator > 0 ? model.id.slice(0, separator + 1) : ""
+        return prefix && model.name.startsWith(prefix) && model.name.slice(prefix.length).trim()
+          ? model.name.slice(prefix.length).trim() : model.name
+      })
+      return models.map((model, index) => ({
+        ...model, name: displayNames.indexOf(displayNames[index]) === displayNames.lastIndexOf(displayNames[index]) ? displayNames[index] : model.name,
+        id: `${account.id}/${model.id}`, provider: account.name, providerKind: account.providerKind, agentId, capabilities,
+      }))
     } catch (error) {
       if (record(error).code === -32000 || /authentication required|not (?:authenticated|logged in|signed in)/i.test(String(error))) account.authRequired = true
       else account.error = String(error)
@@ -803,7 +926,8 @@ export class Runtime {
     return { deviceKind, version: CATALOG_VERSION, accounts: [...accounts.filter(a => enabled.has(a.id)), ...catalogs.flatMap(c => c.accounts)], models: this.catalogModels, detection,
       removedAccounts: [...this.accounts(true).filter(a => !enabled.has(a.id)), ...catalogs.flatMap(c => c.removedAccounts)] }
   }
-  get signingIn() { return this.logins.size > 0 || this.agentSetup.active() || this.cursorUsageAuth.active() }
+  stopRegistryInstalls() { for (const operation of this.registryOperations.values()) operation.controller?.abort() }
+  get signingIn() { return this.logins.size > 0 || [...this.registryOperations.values()].some(operation => operation.controller) || this.agentSetup.active() || this.cursorUsageAuth.active() }
   private clearLogin(id: string) {
     const login = this.logins.get(id)
     this.logins.delete(id)
@@ -822,6 +946,12 @@ export class Runtime {
     } else await this.agentSetup.cancelLogin(id)
     return {}
   }
+  async loginTerminal(id: string, input: AgentTerminalInput): Promise<unknown> {
+    if (!this.logins.has(id)) throw new Error("This sign-in is no longer active")
+    const remote = accountDevice(id)
+    if (remote) return this.devices!.call(remote.hostId, "/login/terminal", { id: remote.accountId, input })
+    return this.agentSetup.loginTerminal(id, input)
+  }
   async loginStatus(id: string): Promise<LoginStatus> {
     const remote = accountDevice(id)
     if (remote) {
@@ -834,6 +964,12 @@ export class Runtime {
     const account = this.accounts().find(account => account.id === id)
     if (!account) throw new Error("Unknown account")
     const login = this.logins.get(id)
+    const terminal = this.agentSetup.terminalLoginStatus(id)
+    if (terminal && !terminal.exited) return { state: "pending" }
+    if (terminal) {
+      await this.agentSetup.cancelLogin(id)
+      if (!terminal.success) { this.clearLogin(id); return { state: "ended" } }
+    }
     if (login && (isAcp(account) ? this.agentSetup.signingIn(id) : !login.ended)) return { state: "pending" }
     if (isAcp(account)) await this.acpModels(account)
     else await this.accountModels(account)
@@ -860,7 +996,7 @@ export class Runtime {
       const accounts = remote ? this.devices!.accounts() : this.accounts()
       return accounts.some(account => account.id === other && account.providerKind === "codex")
     })) throw new Error("Finish the other Codex sign-in on this computer first")
-    if (mode !== undefined && (mode !== "deviceCode" || kind !== "codex")) throw new Error("Unsupported sign-in method")
+    if (mode !== undefined && (kind === "acp" ? typeof mode !== "string" || mode.length > 128 : mode !== "deviceCode" || kind !== "codex")) throw new Error("Unsupported sign-in method")
     if (kind === "antigravity" && account.source === "detected") throw new Error("Sign in through the native Antigravity CLI or add a separate account")
     const timer = setTimeout(() => { void this.cancelLogin(id).catch(() => {}) }, 10 * 60_000)
     timer.unref()
@@ -869,7 +1005,7 @@ export class Runtime {
     try {
       let result: AgentLogin
       if (remote) result = await this.devices!.call<AgentLogin>(remote.hostId, "/login", { id: remote.accountId, mode })
-      else if (isAcp(account)) result = await this.agentSetup.login(account, undefined)
+      else if (isAcp(account)) result = await this.agentSetup.login(account, undefined, mode)
       else {
         const rpc = await this.process(id)
         const authorization = await rpc.request<{ loginId: string; authUrl?: string; verificationUrl?: string; userCode?: string }>(
@@ -892,7 +1028,7 @@ export class Runtime {
         pending.close?.()
         throw new Error("Sign-in was cancelled")
       }
-      if (!result.verificationUrl) this.clearLogin(id)
+      if (!result.verificationUrl && !result.terminal) this.clearLogin(id)
       return result
     } catch (error) {
       if (this.logins.get(id) === pending) await this.cancelLogin(id).catch(() => {})
@@ -1088,11 +1224,11 @@ export class Runtime {
     const hostId = device?.hostId ?? "local"
     const codex = !isAcp(account)
     const folders = deviceChat ? deviceChat.workspaceRoots ?? [physicalDirectory] : this.store.projectFolders(String(thread.project_id), hostId)
-    const multiRoot = codex || input.permission === "workspace-auto"
+    const multiRoot = codex || account.providerKind !== "acp" && input.permission === "workspace-auto"
     const workspaceRoots = multiRoot && !delegated && !worktree
       ? [...new Set([physicalDirectory, ...folders.map(folder => device ? folder : realpathSync(folder))])]
       : [physicalDirectory]
-    if (device && (projectScope || codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
+    if (device && (account.providerKind === "acp" || projectScope || codex || operation || input.serviceTier || sideChat || input.permission || input.attachments?.length)) this.devices!.requireCurrentCatalog(device.hostId)
     const preparations = workspaceRoots.map(root => this.delegationPreparation(root, hostId))
     if (preparations.includes("uncertain")) throw new UncertainWorkError("Reconcile the worktree preparation before starting another turn")
     if (preparations.includes("preparing")) throw new AdmissionBusyError("A worktree is being prepared for this checkout")
@@ -1140,7 +1276,7 @@ export class Runtime {
         (source.source_directory && source.source_directory !== physicalDirectory))) return false
       if (!previous) return true
       return (previous.runtimeHostId ?? "local") === hostId && (codex ? previous.hostId === execution?.hostId : checkout(previous) === physicalDirectory)
-    }, previousRuns.flatMap(run => run.participantId ? [run.participantId] : []), participantLabel(undefined, account.providerKind))
+    }, previousRuns.flatMap(run => run.participantId ? [run.participantId] : []), participantLabel(account.providerKind === "acp" ? account.name : undefined, account.providerKind))
     if (operation?.kind === "compact" && !member.nativeId) throw new Error("Send a message before compacting this participant’s context")
     if (operation && !device) {
       // Turn overrides persist in Codex. These native commands have no environment parameter.
@@ -1213,7 +1349,7 @@ export class Runtime {
       const device = accountDevice(run.accountId)!
       // The coordinator groups the reply. The device receives a regular prompt for a verified unsent message.
       const request = run.resumeInput ? { ...run.request, ...run.resumeInput, resumeOf: undefined } : run.request
-      const input: DeviceRun = { workspaceRoots: run.workspaceRoots, parentRunId: run.parentRunId, continuationOf: run.resumeInput ? undefined : run.turn.continuationOf, coordinatorId: this.store.hubId, projectHostId: run.runtimeHostId, participantName: member.name, nativeId: member.nativeId, sourceHome, sideChat: run.sideChat, context: run.context.text,
+      const input: DeviceRun = { workspaceRoots: run.workspaceRoots, parentRunId: run.parentRunId, continuationOf: run.resumeInput ? undefined : run.turn.continuationOf, coordinatorId: this.store.hubId, projectHostId: run.runtimeHostId, participantName: member.name, nativeId: member.nativeId, sourceHome: run.turn.providerKind === "codex" ? sourceHome : undefined, sideChat: run.sideChat, context: run.context.text,
         parentThreadId: run.sideChat ? run.sideChatRootId : undefined, sharedProjectId: run.projectScope?.[1] ?? (this.context.delegatedParent(run.threadId) ? String(this.store.db.prepare("SELECT project_id FROM threads WHERE id=?").get(run.threadId)!.project_id) : undefined),
         attachmentData: request.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")),
         scratchpadAttachments: run.scratchpadImages,
@@ -1330,25 +1466,45 @@ export class Runtime {
     const overlapping = (directory: string) => [...this.runs.values()].some(other => other !== run && other.hostId === run.hostId &&
       runOverlaps(other, directory) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
     try {
-      const freshSession = !run.nativeThreadId
-      const sessionId = await agent.open(cwd, [mcp], run.nativeThreadId, this.agentSetup.authMethod(account))
+      const priorSession = run.nativeThreadId
+      const sessionId = await agent.open(cwd, [mcp], priorSession, this.agentSetup.authMethod(account)).catch(error => {
+        if (priorSession) throw new Error(`Could not reopen the saved ACP session: ${String(error)}`)
+        throw error
+      })
+      run.runtimePid = agent.rpc.pid
+      const freshSession = !agent.resumed
       if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
+      const model = run.request.modelId.slice(run.accountId.length + 1)
+      const configure = () => agent.configure(model, run.request.reasoningEffort, run.request.agentMode, run.request.permission)
+      if (freshSession && priorSession) {
+        run.agentMode = await configure()
+        if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
+        const history = this.store.orchestration.history(run.threadId).filter(turn => turn.id !== run.id && turn.participantId === run.participantId).slice(-6)
+        const quoted = history.map(turn => JSON.stringify({
+          user: turn.prompt.slice(0, 600),
+          assistant: turn.parts.filter(part => part.type === "text").map(part => part.text).join("\n").slice(0, 1000),
+        })).join("\n")
+        if (quoted) run.context!.text += "\n\nEarlier messages from this participant (quoted history for the new native session):\n" + quoted
+        run.replacedNativeThreadId = priorSession
+      }
       run.nativeThreadId = sessionId
       run.context!.nativeId = sessionId
       run.turn.commands = agent.commands
       this.persist(run)
-      const model = run.request.modelId.slice(run.accountId.length + 1)
-      run.agentMode = await agent.configure(model, run.request.reasoningEffort, run.request.agentMode, run.request.permission)
-      run.turn.reasoningEffort = run.request.reasoningEffort ?? agent.models.find(entry => entry.id === model)?.defaultReasoningEffort
-      run.turn.commands = agent.commands
+      if (!run.replacedNativeThreadId) run.agentMode = await configure()
+      run.turn.reasoningEffort = account.providerKind === "acp" ? agent.reasoningOptions.defaultReasoningEffort
+        : run.request.reasoningEffort ?? agent.models.find(entry => entry.id === model)?.defaultReasoningEffort
       const input = run.resumeInput ?? run.request
       const commandName = /^\/([\w-]+)(?:\s|$)/.exec(input.prompt)?.[1]
+      if (account.providerKind === "acp" && commandName && agent.commands === undefined) await agent.waitForCatalog()
+      if (run.state !== "starting" || this.stoppingAcp.has(run.id)) return
+      run.turn.commands = agent.commands
       const advertised = agent.commands ?? (commandName && !run.assignmentId
         ? [...this.runs.values()].findLast(previous => previous !== run &&
             previous.participantId === run.participantId && previous.accountId === run.accountId &&
             previous.nativeThreadId === sessionId && previous.turn.commands !== undefined)?.turn.commands
         : undefined)
-      const nativeCommand = !run.assignmentId && Boolean(commandName &&
+      const nativeCommand = !run.replacedNativeThreadId && !run.assignmentId && Boolean(commandName &&
         (advertised?.some(command => command.name === commandName) ||
           (account.providerKind === "antigravity" && commandName === antigravityPlanCommand.name)))
       if (nativeCommand && input.attachments?.length) throw new Error("Send attachments in a regular message")
@@ -1924,7 +2080,10 @@ export class Runtime {
     for (const incoming of update.runs) {
       const run = this.runs.get(incoming.id)
       if (!run || run.runtimeHostId !== hostId || incoming.sequence < (run.deviceSequence ?? 0)) continue
-      if (run.nativeThreadId && incoming.nativeThreadId && run.nativeThreadId !== incoming.nativeThreadId) throw new Error("Device changed the native session identity")
+      if (run.nativeThreadId && incoming.nativeThreadId && run.nativeThreadId !== incoming.nativeThreadId) {
+        if (run.turn.providerKind !== "acp" || incoming.replacedNativeThreadId !== run.nativeThreadId) throw new Error("Device changed the native session identity")
+        run.replacedNativeThreadId = run.nativeThreadId
+      }
       run.nativeThreadId = incoming.nativeThreadId; run.nativeTurnId = incoming.nativeTurnId
       run.agentMode = incoming.agentMode
       // Older device views only include the top-level model after dispatch.

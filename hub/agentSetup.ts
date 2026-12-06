@@ -4,12 +4,15 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
 import { createInterface } from "node:readline"
-import { Acp, record, string } from "./acp.ts"
-import { acpBinary, acpEnvironment, verifyAcp } from "./acpAgent.ts"
+import { Acp, acpSecrets, record, string } from "./acp.ts"
+import { acpArgs, AcpAgent, acpBinary, acpEnvironment, verifyAcp } from "./acpAgent.ts"
 import type { AcpAccount } from "./acpAgent.ts"
 import { antigravityRelease, installAntigravity } from "./antigravityInstall.ts"
 import { activeClaude, claudeRelease, installClaude } from "./claudeInstall.ts"
 import { SshPasswords } from "./sshPasswords.ts"
+import { acpAuthMethods, acpWebUrl, terminalLaunch } from "./acpAuth.ts"
+import type { AgentTerminalInput, HostTerminals } from "./hostTerminals.ts"
+import { storedAcpConfig } from "./acpAccount.ts"
 import type { Store } from "./store.ts"
 
 const methods = ["oauth-personal", "oauth-business", "gemini-api-key", "agent-platform"]
@@ -20,6 +23,9 @@ export class AgentSetup {
   private vault: SshPasswords
   private logins = new Map<string, Login | null>()
   private enterprise = new Map<string, { url?: URL; rpc?: Acp; result?: Promise<boolean> }>()
+  terminals?: HostTerminals
+  private terminalLogins = new Map<string, string>()
+  private genericLogins = new Map<string, AcpAgent>()
   private installation?: InstallStatus
   private installAbort?: AbortController
   private releases: string
@@ -38,7 +44,9 @@ export class AgentSetup {
     store.db.exec(`CREATE TABLE IF NOT EXISTS agent_accounts(
       account_id TEXT PRIMARY KEY REFERENCES accounts(id), kind TEXT NOT NULL, binary TEXT,
       method TEXT NOT NULL DEFAULT 'oauth-personal', project TEXT, location TEXT, key_saved INTEGER NOT NULL DEFAULT 0
-    )`)
+    );
+      CREATE TABLE IF NOT EXISTS generic_acp_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id), config TEXT NOT NULL)
+    `)
   }
 
   add(id: string, kind: AcpAccount["providerKind"], key: unknown) {
@@ -57,11 +65,24 @@ export class AgentSetup {
   authMethod(account: AcpAccount) {
     if (account.providerKind === "cursor") return "cursor_login"
     // Claude Code reads its existing login; Helios never starts its ACP authenticate flow.
-    if (account.source === "detected" || account.providerKind === "claude") return undefined
+    if (account.source === "detected" || (account.providerKind === "claude" || account.providerKind === "acp")) return undefined
     return String(this.settings(account).method)
   }
 
   async prepare(account: AcpAccount) {
+    if (account.providerKind === "acp") {
+      const config = this.genericConfig(account.id)
+      const names = config.keyNames ?? []
+      const raw = names.length ? this.vault.read(account.id) : undefined
+      const keys = raw ? record(JSON.parse(raw)) : {}
+      if (!names.every(name => validKey(keys[name]))) throw new Error("The saved agent keys are unavailable")
+      const credentials = Object.fromEntries(names.map(name => [name, string(keys[name])]))
+      const env = acpEnvironment(account, { ...config.env, ...credentials })
+      acpSecrets.set(env, Object.values(credentials).filter((key): key is string => Boolean(key)))
+      const cwd = join(account.home, "catalog")
+      await mkdir(cwd, { recursive: true, mode: 0o700 })
+      return { binary: acpBinary(account), env, cwd, version: "" }
+    }
     const settings = this.settings(account)
     const authMethod = String(settings.method)
     const usesKey = account.providerKind === "cursor" || authMethod === "gemini-api-key" || authMethod === "agent-platform"
@@ -153,6 +174,79 @@ export class AgentSetup {
     return { installation: this.installation }
   }
 
+  private genericConfig(id: string) {
+    const config = storedAcpConfig(this.store.db.prepare("SELECT config FROM generic_acp_accounts WHERE account_id=?").get(id)?.config)
+    if (!config) throw new Error("ACP account configuration is missing")
+    return config
+  }
+
+  async saveGenericKeys(account: AcpAccount, input: Record<string, unknown>) {
+    if (this.signingIn(account.id)) throw new Error("Finish sign-in before changing credentials")
+    const config = this.genericConfig(account.id)
+    const { binary, cwd, env } = await this.prepare(account)
+    const agent = new AcpAgent(account, binary, cwd, env, () => {})
+    try {
+      await agent.initialize()
+      const method = acpAuthMethods(agent.authMethods).find(method => method.id === input.method)
+      const names = method?.envVarNames
+      const keys = record(input.keys)
+      if (!method || !names?.length || !names.every(name => validKey(keys[name]))) throw new Error("Enter each key requested by this agent")
+      this.vault.save(account.id, JSON.stringify(Object.fromEntries(names.map(name => [name, keys[name]]))))
+      this.store.db.prepare("UPDATE generic_acp_accounts SET config=? WHERE account_id=?")
+        .run(JSON.stringify({ ...config, authMethod: method.id, keyNames: names }), account.id)
+    } finally { await agent.close() }
+    return {}
+  }
+
+  private async genericLogin(account: AcpAccount, methodId: unknown) {
+    const { binary, env, cwd } = await this.prepare(account)
+    const agent = new AcpAgent(account, binary, cwd, env, () => {})
+    this.genericLogins.set(account.id, agent)
+    let delegated = false
+    try {
+      await agent.initialize()
+      const advertised = agent.authMethods.find(entry => entry.id === methodId)
+      const method = advertised && acpAuthMethods([advertised])[0]
+      const terminal = advertised && terminalLaunch(advertised)
+      if (terminal) {
+        if (!this.terminals) throw new Error("The sign-in terminal is unavailable on this computer")
+        const sessionId = randomUUID()
+        this.terminalLogins.set(account.id, sessionId)
+        try {
+          await this.terminals.attach({ sessionId, directory: cwd, owner: 1, size: { cols: 80, rows: 24 } },
+            { argv: [binary, ...acpArgs(account), ...terminal.args], env: { ...env, ...terminal.env, TERM: "xterm-256color" } })
+        } catch (error) {
+          this.terminalLogins.delete(account.id)
+          throw error
+        }
+        return { terminal: true }
+      }
+      if (method?.type !== "agent") throw new Error("Choose a sign-in method advertised by the agent")
+      let sendUrl: (url: URL) => void = () => {}
+      const address = new Promise<URL>(resolve => { sendUrl = resolve })
+      const done = agent.browserLogin(String(methodId), value => {
+        const url = acpWebUrl(value)
+        if (url) sendUrl(url)
+      }).finally(async () => {
+        await agent.close()
+        if (this.genericLogins.get(account.id) === agent) this.genericLogins.delete(account.id)
+      })
+      delegated = true
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const url = await Promise.race([address, done.then(() => undefined), new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("The agent did not return a browser sign-in address.")), 15_000)
+        })])
+        return url ? { verificationUrl: url.href, loopback: Boolean(url.searchParams.get("redirect_uri")?.startsWith("http://127.0.0.1:")) } : { connected: true }
+      } finally { clearTimeout(timer) }
+    } finally {
+      if (!delegated) {
+        this.genericLogins.delete(account.id)
+        await agent.close()
+      }
+    }
+  }
+
   async configure(account: AcpAccount, input: unknown) {
     const settings = record(input)
     if (this.logins.has(account.id) || this.enterprise.has(account.id)) throw new Error("Finish the current agent sign-in before changing setup")
@@ -173,7 +267,8 @@ export class AgentSetup {
     return {}
   }
 
-  async login(account: AcpAccount, code: unknown) {
+  async login(account: AcpAccount, code: unknown, method?: unknown) {
+    if (account.providerKind === "acp") return this.genericLogin(account, method)
     if (code !== undefined) {
       const enterprise = this.enterprise.get(account.id)
       if (enterprise?.url && enterprise.result) {
@@ -280,16 +375,44 @@ export class AgentSetup {
     }
   }
 
+  async loginTerminal(id: string, input: AgentTerminalInput) {
+    const sessionId = this.terminalLogins.get(id)
+    if (!sessionId || !this.terminals) throw new Error("This sign-in terminal is unavailable")
+    if (input.action === "read") {
+      const after = input.after ?? 0
+      if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid terminal cursor")
+      return this.terminals.read(sessionId, 1, after, 20_000)
+    }
+    if (input.action !== "write" && input.action !== "resize") throw new Error("Invalid terminal sign-in action")
+    const action = input.action === "write" ? { kind: "write", bytes: input.bytes } : { kind: "resize", size: input.size }
+    await this.terminals.control({ sessionId, owner: 1, id: randomUUID(), action })
+    return {}
+  }
+
+  terminalLoginStatus(id: string) {
+    const sessionId = this.terminalLogins.get(id)
+    if (!sessionId || !this.terminals) return
+    const exitCode = this.terminals.exitCode(sessionId)
+    return { exited: exitCode !== undefined, success: exitCode === 0 }
+  }
+
   async cancelLogin(id: string) {
+    const sessionId = this.terminalLogins.get(id)
+    if (sessionId && this.terminals) {
+      await this.terminals.control({ sessionId, owner: 1, id: randomUUID(), action: { kind: "close" } })
+      this.terminalLogins.delete(id)
+    }
+    await this.genericLogins.get(id)?.close()
     this.logins.get(id)?.child.kill()
     await this.enterprise.get(id)?.rpc?.close()
   }
 
-  signingIn(id: string) { return this.logins.has(id) || this.enterprise.has(id) }
+  signingIn(id: string) { return this.logins.has(id) || this.enterprise.has(id) || this.genericLogins.has(id) }
 
-  active() { return this.installation?.state === "installing" || this.claudeInstallation?.state === "installing" || this.logins.size > 0 || this.enterprise.size > 0 }
+  active() { return this.installation?.state === "installing" || this.claudeInstallation?.state === "installing" || this.logins.size > 0 || this.enterprise.size > 0 || this.genericLogins.size > 0 || this.terminalLogins.size > 0 }
 
   close() {
+    for (const agent of this.genericLogins.values()) void agent.close().catch(() => {})
     this.installAbort?.abort()
     this.claudeAbort?.abort()
     for (const login of this.logins.values()) login?.child.kill()

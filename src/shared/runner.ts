@@ -5,7 +5,8 @@ export type Mode = "plan" | "build"
 export const chatPermissions = ["workspace-auto", "ask", "auto-review", "auto", "full"] as const
 export type ChatPermission = typeof chatPermissions[number]
 
-export type Model = { id: string; name: string; provider?: string; providerKind?: import("./runtime.js").ProviderKind; capabilities?: import("./runtime.js").ProviderCapabilities; reasoningEfforts?: readonly string[]; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }
+export type Model = { id: string; name: string; provider?: string; providerKind?: import("./runtime.js").ProviderKind; agentId?: string; capabilities?: import("./runtime.js").ProviderCapabilities; reasoningEfforts?: readonly string[]; reasoningEffortLabels?: Record<string, string>; defaultReasoningEffort?: string; supportsFast?: boolean; defaultFast?: boolean }
+export type AcpModelOptions = Pick<Model, "capabilities" | "reasoningEfforts" | "reasoningEffortLabels" | "defaultReasoningEffort">
 export type Skill = { name: string; description: string }
 export type AppMention = { slug: string; name: string; accounts: string[]; defaultAccount?: string }
 export type ChatOperation = { kind: "compact" | "goal" } | { kind: "review"; baseBranch?: string }
@@ -18,7 +19,10 @@ export function resolveReasoningEffort(model?: Model, preferred?: string) {
 export function modelTurnSettings(model: Model | undefined, selection: { reasoningEffort?: string; fast?: boolean }) {
   const serviceTier: "priority" | "default" | undefined = model?.supportsFast && selection.fast !== undefined
     ? (selection.fast ? "priority" : "default") : undefined
-  return { reasoningEffort: resolveReasoningEffort(model, selection.reasoningEffort), serviceTier }
+  const reasoningEffort = model?.providerKind === "acp"
+    ? model.reasoningEfforts?.includes(selection.reasoningEffort ?? "") ? selection.reasoningEffort : undefined
+    : resolveReasoningEffort(model, selection.reasoningEffort)
+  return { reasoningEffort, serviceTier }
 }
 
 export type Change = {
@@ -58,13 +62,14 @@ export interface WorkspaceRunner {
   previewRunRoot?: (chatId: string, runId: string) => { computerId: string; directory: string } | undefined
   /** Reads a PR, issue, or commit through the GitHub CLI login on the checkout's computer. */
   readGitHub?: (request: import("./github.js").GitHubRequest, signal?: AbortSignal) => Promise<import("./github.js").GitHubView | import("./github.js").GitHubPage<import("./github.js").GitHubFile>>
-  lastChatRun?: (id: string) => { hostId?: string; access?: import("./hosts.js").WorkspaceAccess; device: string; directory?: string; branch?: string; model?: string; reasoningEffort?: string; provider?: import("./runtime.js").ProviderKind } | undefined
+  lastChatRun?: (id: string) => { hostId?: string; access?: import("./hosts.js").WorkspaceAccess; device: string; directory?: string; branch?: string; model?: string; agentId?: string; reasoningEffort?: string; provider?: import("./runtime.js").ProviderKind } | undefined
   /** Whether the hub still records runs for this chat id, including chats that were deleted. */
   chatHasRuns?: (id: string) => boolean
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computerName?: (id: string) => string | undefined
   computers?: (projectId: string, checkHostId?: string) => Promise<import("./hosts.js").WorkspaceComputer[]>
   commandsFor?: (directory: string, threadId: string, modelId: string, participantId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./runtime.js").AgentCommand[] | undefined
+  acpModelOptions?: (modelId: string) => Promise<AcpModelOptions>
   computerFor?: (directory: string, threadId: string, participantId?: string, modelId?: string) => Promise<import("./hosts.js").WorkspaceComputer>
   workspaceFor?: (threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./hosts.js").WorkspaceAccess
   delegations?: import("./delegation.js").DelegationAccess

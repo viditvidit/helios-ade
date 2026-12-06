@@ -1,7 +1,8 @@
 import { Slider } from "radix-ui"
 import { resolveReasoningEffort, type Model } from "@/shared/runner"
 
-export function effortLabel(effort?: string) {
+export function effortLabel(effort?: string, labels?: Model["reasoningEffortLabels"]) {
+  if (effort && labels && Object.hasOwn(labels, effort)) return labels[effort]
   if (effort === "xhigh") return "Extra high"
   return effort ? effort.charAt(0).toUpperCase() + effort.slice(1) : "Default"
 }
@@ -17,7 +18,7 @@ export function ReasoningEffortSlider({ model, preferred, choose }: {
   const modelDefault = model.defaultReasoningEffort
   const options: readonly (string | undefined)[] = modelDefault && supported.includes(modelDefault) ? supported : [undefined, ...supported]
   const index = Math.max(0, options.indexOf(resolveReasoningEffort(model, preferred)))
-  const label = effortLabel(options[index])
+  const label = effortLabel(options[index], model.reasoningEffortLabels)
   return <div className="border-t px-3 py-2.5">
     <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
       <span className="text-muted-foreground">Reasoning effort</span>
