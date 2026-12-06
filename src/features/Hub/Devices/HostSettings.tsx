@@ -33,6 +33,7 @@ export function HostSettings({client,changed,devices,onDevicesChange}:{client:Hu
   const [pending,setPending]=useState(''),[sshPort,setSshPort]=useState('22')
   const [name,setName]=useState(''),[target,setTarget]=useState(''),[node,setNode]=useState(''),[codex,setCodex]=useState('')
   const [editing,setEditing]=useState(''),[formOpen,setFormOpen]=useState(false),[newPassword,setNewPassword]=useState('')
+  const [pairOpen,setPairOpen]=useState(false),[pairName,setPairName]=useState(''),[pairLink,setPairLink]=useState(''),[pairError,setPairError]=useState('')
   const [checking, setChecking] = useState(true)
   async function refreshDevices() {
     const [hosts, devices] = await Promise.all([client.refreshHosts(), client.api<DeviceCatalog>('/devices')])
@@ -50,6 +51,14 @@ export function HostSettings({client,changed,devices,onDevicesChange}:{client:Hu
     setEditing('');setName('');setTarget('');setNode('');setCodex('');setNewPassword('');setSshPort('22');setFormOpen(false)
   }
   async function action(path:string,input:unknown){setBusy(true);setPending(`${(input as {id?:string}).id??''}:${path}`);setError('');try{await client.api(path,input,AbortSignal.timeout(70_000));if(path==='/hosts/remove'&&(input as {id?:string}).id===editing)resetHostForm();await refreshDevices()}catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false);setPending('')}}
+  async function pairDevice() {
+    setBusy(true);setPairError('')
+    try {
+      await client.api('/hosts/pair',{name:pairName,pairingUrl:pairLink},AbortSignal.timeout(70_000))
+      setPairName('');setPairLink('');setPairOpen(false);await refreshDevices()
+    } catch(e) {setPairError(e instanceof Error?e.message:String(e))}
+    finally {setBusy(false)}
+  }
   async function saveHost() {
     setBusy(true);setError('')
     const id=editing||crypto.randomUUID(),password=newPassword
@@ -68,6 +77,15 @@ export function HostSettings({client,changed,devices,onDevicesChange}:{client:Hu
     {checking && <p className="mt-3 text-sm text-muted-foreground" role="status">Checking connections…</p>}
     <div className="rounded-lg border bg-(--settings-surface) mt-4 flex flex-col divide-y divide-border">{catalog.hosts.map(host=><HostDeviceRow client={client} changed={changed} devices={devices} onDevicesChange={onDevicesChange} key={host.id} host={host} busy={busy || checking} pending={pending} action={action} edit={()=>{setEditing(host.id);setName(host.name);setTarget(host.target);setNode(host.node);setCodex(host.codex);setSshPort(String(host.sshPort??22));setNewPassword('');setFormOpen(true)}} />)}</div>
     </section>
+    <DeviceSettingsSection title="Pair a Windows PC" icon={Add01Icon} open={pairOpen} onOpenChange={setPairOpen}><form className="flex flex-col gap-4" onSubmit={e=>{e.preventDefault();void pairDevice()}}>
+      <FieldGroup className="gap-4">
+        <Field><FieldLabel htmlFor="pair-name">Computer name</FieldLabel><Input id="pair-name" value={pairName} disabled={busy} required onChange={e=>setPairName(e.target.value)} placeholder="My Windows PC" /></Field>
+        <Field><FieldLabel htmlFor="pair-link">Pairing link</FieldLabel><Input id="pair-link" value={pairLink} disabled={busy} required onChange={e=>setPairLink(e.target.value)} placeholder="helios-pair://192.168.1.20:7777#fp=…&code=…" /></Field>
+      </FieldGroup>
+      <p className="text-xs text-muted-foreground">Start Helios on the Windows PC and copy the pairing link it shows. The link pins the PC’s certificate and works once, for five minutes. Both computers must be on the same network.</p>
+      {pairError&&<p role="alert" className="text-sm text-destructive">{pairError}</p>}
+      <Button size="sm" disabled={busy}>{busy&&<Spinner />}Pair computer</Button>
+    </form></DeviceSettingsSection>
     <DeviceSettingsSection title={editing?'Edit SSH host':'Add SSH host'} icon={Add01Icon} open={formOpen} onOpenChange={setFormOpen}><form className="flex flex-col gap-4" onSubmit={e=>{e.preventDefault();void saveHost()}}>
       <FieldGroup className="gap-4">
         <Field><FieldLabel htmlFor="ssh-name">Host name</FieldLabel><Input id="ssh-name" value={name} disabled={busy} required onChange={e=>setName(e.target.value)} placeholder="My development computer" /></Field>

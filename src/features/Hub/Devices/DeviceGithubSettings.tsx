@@ -14,7 +14,8 @@ function openVerification() {
 }
 
 export function useDeviceGithub(client: HubClient, host: Host) {
-  const available = host.status === 'connected'
+  // GitHub sign-in runs over SSH, so LAN computers never query it.
+  const available = host.status === 'connected' && host.transport !== 'lan'
   const [state, setState] = useState<DeviceGithubAuth>()
   const [busy, setBusy] = useState(false)
   const [browserError, setBrowserError] = useState(false)
