@@ -28,6 +28,7 @@ import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { CopyButton } from "@/components/CopyButton"
 import { Icon } from "@/components/ui/icon"
 import { Message, MessageContent } from "@/components/ui/message"
+import { usePreferences } from "@/shared/PreferencesProvider"
 import { AgentIcon } from "@/components/AgentIcon"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { SessionTime } from "@/features/Sessions"
@@ -65,6 +66,12 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
   const timeLabel = elapsed ? <>{activeRunId ? "Working" : "Worked"} for <ElapsedTime durationMs={durationMs} runningSince={runningSince} /></> : undefined
   const header = delegationStatus ?? timeLabel ?? (activeRunId ? "Working" : "Work details")
   const decisionPart = planDecision && latestProposedPlan(parts.filter(part => part.runId === responseId))?.part
+  const liveWork = usePreferences().preferences.liveWork
+  // While collapsed, a running turn can show only its latest step and paragraph, or only its status.
+  const quiet = activeRunId && !expanded && liveWork !== "verbose" ? liveWork : undefined
+  const liveText = quiet === "summary" ? [...parts].reverse().find(part => part.type === "text" && part.runId === activeRunId && part.phase !== "reasoning" && part.text.trim()) : undefined
+  const liveTools: ToolPart[] = []
+  let liveRow: ReactNode
   const rows: ReactNode[] = []
   let tools: ToolPart[] = []
   let toolRunId = ""
@@ -78,6 +85,11 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
     if (part.runId !== toolRunId || part.type !== "tool") flushTools()
     if (part.type === "delegation") {
       rows.push(<Fragment key={part.task.id}>{renderDelegation?.(part.task)}</Fragment>)
+      continue
+    }
+    if (quiet && part.runId === activeRunId && part.type !== "steer") {
+      if (part.type === "tool") liveTools.push(part)
+      else if (part === liveText) liveRow = <PreviewLinkRun.Provider key={`text-${index}`} value={part.runId}><SelectableText className="flex min-w-0 flex-col gap-2.5"><GenerativeUiReply.Provider value><PlanMessage text={part.text} /></GenerativeUiReply.Provider></SelectableText></PreviewLinkRun.Provider>
       continue
     }
     if (part.type === "tool") {
@@ -96,6 +108,8 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
     rows.push(<PreviewLinkRun.Provider key={part.type === "steer" ? part.steer.id : `text-${index}`} value={part.runId}>{content}</PreviewLinkRun.Provider>)
   }
   flushTools()
+  if (liveTools.length) rows.push(<ToolActivity key="live-tools" parts={liveTools} live summary expandWork={() => setExpanded(true)} monochrome={monochrome} />)
+  if (liveRow) rows.push(liveRow)
   if (!rows.length && !elapsed && !activeRunId && !delegationStatus && !status && !hasWork) return null
   return <div className="flex min-w-0 flex-col gap-1">
     {(activeRunId || delegationStatus || status || hasWork) ? <div className="flex w-fit min-w-0 max-w-full">

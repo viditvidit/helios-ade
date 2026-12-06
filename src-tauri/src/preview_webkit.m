@@ -1,8 +1,188 @@
 #import <WebKit/WebKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 #import <string.h>
 
-char *helios_preview_copy_url(void *nativeView) {
+typedef struct { double left, top, width, height, radius; } HeliosCutout;
+
+// The child browser paints above the app renderer. Cut the same holes in its
+// compositing layer and hit testing so the renderer can draw and receive clicks.
+@interface HeliosPreviewMask : CALayer
+@property (nonatomic, copy) NSArray *cutouts;
+@end
+
+@implementation HeliosPreviewMask
+- (void)drawInContext:(CGContextRef)context {
+    CGContextSetGrayFillColor(context, 1, 1);
+    CGContextFillRect(context, self.bounds);
+    CGContextSetBlendMode(context, kCGBlendModeClear);
+    for (id cutout in self.cutouts) {
+        CGContextAddPath(context, (__bridge CGPathRef)cutout);
+        CGContextFillPath(context);
+    }
+}
+@end
+
+@interface HeliosPreviewClip : NSView
+@end
+
+@implementation HeliosPreviewClip
+- (NSView *)hitTest:(NSPoint)point {
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    HeliosPreviewMask *mask = (HeliosPreviewMask *)self.layer.mask;
+    for (id cutout in mask.cutouts) {
+        if (CGPathContainsPoint((__bridge CGPathRef)cutout, NULL, local, false)) return nil;
+    }
+    NSView *hit = [super hitTest:point];
+    return hit == self ? nil : hit;
+}
+
+- (void)willRemoveSubview:(NSView *)subview {
+    [super willRemoveSubview:subview];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.subviews.count) [self removeFromSuperview];
+    });
+}
+@end
+
+void helios_preview_clip(void *nativeView, const HeliosCutout *cutouts, size_t count) {
     WKWebView *view = (__bridge WKWebView *)nativeView;
+    HeliosPreviewClip *clip;
+    NSView *parent = view.superview;
+    if ([parent isKindOfClass:HeliosPreviewClip.class]) {
+        clip = (HeliosPreviewClip *)parent;
+    } else if (parent) {
+        NSRect frame = [parent convertRect:view.frame toView:nil];
+        NSResponder *focused = view.window.firstResponder;
+        BOOL restoreFocus = [focused isKindOfClass:NSView.class] && [(NSView *)focused isDescendantOf:view];
+        clip = [[HeliosPreviewClip alloc] initWithFrame:parent.bounds];
+        clip.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        clip.wantsLayer = YES;
+        [parent addSubview:clip positioned:NSWindowAbove relativeTo:view];
+        [view removeFromSuperview];
+        view.frame = [clip convertRect:frame fromView:nil];
+        [clip addSubview:view];
+        if (restoreFocus) [view.window makeFirstResponder:focused];
+    } else {
+        return;
+    }
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!count) {
+        clip.layer.mask = nil;
+    } else {
+        NSMutableArray *paths = [NSMutableArray arrayWithCapacity:count];
+        for (size_t i = 0; i < count; i++) {
+            HeliosCutout cutout = cutouts[i];
+            CGRect rect = CGRectMake(cutout.left, NSHeight(clip.bounds) - cutout.top - cutout.height,
+                                     cutout.width, cutout.height);
+            CGFloat radius = MIN(cutout.radius, MIN(cutout.width, cutout.height) / 2);
+            CGPathRef path = CGPathCreateWithRoundedRect(rect, radius, radius, NULL);
+            [paths addObject:CFBridgingRelease(path)];
+        }
+        HeliosPreviewMask *mask = (HeliosPreviewMask *)clip.layer.mask ?: [HeliosPreviewMask layer];
+        mask.frame = clip.layer.bounds;
+        mask.cutouts = paths;
+        [mask setNeedsDisplay];
+        [mask displayIfNeeded];
+        clip.layer.mask = mask;
+    }
+    [CATransaction commit];
+}
+
+// Wry owns navigation policy. Forward its delegate methods and record the failures
+// that are missing from Tauri's page-load events.
+@interface HeliosPreviewNavigation : NSObject <WKNavigationDelegate>
+@property (nonatomic, weak) id<WKNavigationDelegate> upstream;
+@property (nonatomic, strong) WKNavigation *current;
+@property (nonatomic, copy) NSString *failedURL;
+@end
+
+@implementation HeliosPreviewNavigation
+- (BOOL)respondsToSelector:(SEL)selector {
+    return [super respondsToSelector:selector] || [self.upstream respondsToSelector:selector];
+}
+
+- (id)forwardingTargetForSelector:(SEL)selector {
+    return [self.upstream respondsToSelector:selector] ? self.upstream : [super forwardingTargetForSelector:selector];
+}
+
+- (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation {
+    self.current = navigation;
+    self.failedURL = nil;
+    if ([self.upstream respondsToSelector:_cmd]) [self.upstream webView:view didStartProvisionalNavigation:navigation];
+}
+
+- (void)recordFailure:(NSError *)error navigation:(WKNavigation *)navigation {
+    if (self.current != navigation) return;
+    if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) return;
+    // Policy interruptions (102), such as Wry turning a response into a denied download, and plug-in
+    // handled loads (204) leave the current page in place, so they are not load failures.
+    if ([error.domain isEqualToString:@"WebKitErrorDomain"] && (error.code == 102 || error.code == 204)) return;
+    self.failedURL = [error.userInfo[NSURLErrorFailingURLErrorKey] absoluteString] ?: @"";
+}
+
+- (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    [self recordFailure:error navigation:navigation];
+    if ([self.upstream respondsToSelector:_cmd]) [self.upstream webView:view didFailProvisionalNavigation:navigation withError:error];
+}
+
+- (void)webView:(WKWebView *)view didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    [self recordFailure:error navigation:navigation];
+    if ([self.upstream respondsToSelector:_cmd]) [self.upstream webView:view didFailNavigation:navigation withError:error];
+}
+@end
+
+static char navigationKey;
+
+void helios_preview_observe_navigation(void *nativeView) {
+    WKWebView *view = (__bridge WKWebView *)nativeView;
+    HeliosPreviewNavigation *delegate = [HeliosPreviewNavigation new];
+    delegate.upstream = view.navigationDelegate;
+    objc_setAssociatedObject(view, &navigationKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    view.navigationDelegate = delegate;
+}
+
+char *helios_preview_copy_location(void *nativeView, uint8_t *state, char **failedURL) {
+    WKWebView *view = (__bridge WKWebView *)nativeView;
+    *state = (view.loading ? 1 : 0) | (view.canGoBack ? 2 : 0) | (view.canGoForward ? 4 : 0);
+    HeliosPreviewNavigation *delegate = objc_getAssociatedObject(view, &navigationKey);
+    const char *failed = delegate.failedURL.UTF8String;
+    *failedURL = failed ? strdup(failed) : NULL;
     const char *url = view.URL.absoluteString.UTF8String;
     return url ? strdup(url) : NULL;
+}
+
+void helios_preview_snapshot(void *nativeView, void *context, void (*complete)(void *, const char *)) {
+    WKWebView *view = (__bridge WKWebView *)nativeView;
+    WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
+    config.snapshotWidth = @(MIN(view.bounds.size.width, 1200));
+    config.afterScreenUpdates = NO;
+
+    // A stalled page must not keep the native view above an open menu.
+    __block BOOL finished = NO;
+    void (^finish)(const char *) = ^(const char *image) {
+        if (finished) return;
+        finished = YES;
+        complete(context, image);
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        finish(NULL);
+    });
+    [view takeSnapshotWithConfiguration:config completionHandler:^(NSImage *image, NSError *error) {
+        if (finished) return;
+        CGImageRef raster = [image CGImageForProposedRect:NULL context:nil hints:nil];
+        if (error || !raster) {
+            finish(NULL);
+            return;
+        }
+        NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:raster];
+        NSData *jpeg = [bitmap representationUsingType:NSBitmapImageFileTypeJPEG
+                                             properties:@{NSImageCompressionFactor: @0.8}];
+        // Retina snapshots render at the backing scale, so a full-view pane can exceed 1 MiB.
+        NSString *encoded = jpeg.length && jpeg.length <= 4 * 1024 * 1024
+            ? [jpeg base64EncodedStringWithOptions:0] : nil;
+        finish(encoded.UTF8String);
+    }];
 }

@@ -18,11 +18,13 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 
 type Bounds = { left: number; top: number; width: number; height: number }
 type HistoryAction = "back" | "forward" | "reload"
+type Navigation = { loading: boolean | null; canGoBack: boolean | null; canGoForward: boolean | null }
+type BrowserLocation = Navigation & { url: string | null; loadFailed: boolean }
 type BrowserAction =
-  | { kind: "attach"; url: string; bounds: Bounds; navigate: boolean }
+  | { kind: "attach"; url: string; bounds: Bounds; navigate: boolean; cutouts: Cutout[] }
   | { kind: "navigate"; url: string }
-  | { kind: "layout"; bounds: Bounds | null }
-  | { kind: HistoryAction | "openExternal" | "location" | "close" }
+  | { kind: "layout"; bounds: Bounds | null; cutouts?: Cutout[] }
+  | { kind: HistoryAction | "retry" | "openExternal" | "location" | "suspend" | "close" }
 
 let browserQueue = Promise.resolve()
 const closedTabs = new Set<string>()
@@ -32,7 +34,7 @@ const computerTabs = new Map<string, Map<string, string>>()
 function browser(tabId: string, action: BrowserAction) {
   if (action.kind !== "close" && closedTabs.has(tabId)) return Promise.resolve(null)
   // Layout and lifetime changes must reach the native child view in React's order.
-  const result = browserQueue.then(() => invoke<string | null>("browser_control", { sessionId: tabId, action }))
+  const result = browserQueue.then(() => invoke<BrowserLocation | string | null>("browser_control", { sessionId: tabId, action }))
   browserQueue = result.then(() => {}, () => {})
   return result
 }
@@ -51,10 +53,30 @@ export function discardBrowser(tabId: string) {
   return closeBrowser(tabId)
 }
 
-const overlaySelector = 'dialog[open], [data-slot="dialog-overlay"], [data-slot="select-content"], [data-slot="thread-menu"], [data-slot="workspace-menu"], [data-separator="active"]'
+const modalSelector = 'dialog[open], [data-slot="dialog-overlay"], [aria-modal="true"]'
+const overlaySelector = `${modalSelector}, [role="dialog"], [data-slot="select-content"], [data-radix-popper-content-wrapper] > *, [data-browser-overlay], [data-composer-slot] [data-composer-position] > *`
+type Cutout = Bounds & { radius: number }
+
+function browserOverlays({ left, top, width, height }: Bounds) {
+  const cutouts: Cutout[] = []
+  for (const overlay of document.querySelectorAll(overlaySelector)) {
+    const style = getComputedStyle(overlay)
+    if (style.visibility !== "visible") continue
+    const rect = overlay.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0 || rect.left >= left + width || rect.right <= left ||
+        rect.top >= top + height || rect.bottom <= top) continue
+    if (overlay.matches(modalSelector) || !navigator.platform.startsWith("Mac")) return null
+    const cutoutWidth = Math.ceil(rect.right) - Math.floor(rect.left)
+    const cutoutHeight = Math.ceil(rect.bottom) - Math.floor(rect.top)
+    // rounded-full computes to calc(infinity * 1px); the native clip accepts at most half the shorter side.
+    const radius = Math.min(parseFloat(style.borderTopLeftRadius) || 0, cutoutWidth / 2, cutoutHeight / 2)
+    cutouts.push({ left: Math.floor(rect.left), top: Math.floor(rect.top), width: cutoutWidth, height: cutoutHeight, radius })
+  }
+  return cutouts
+}
 
 function paneBounds(element: HTMLElement): Bounds | null {
-  if (document.hidden || document.querySelector(overlaySelector)) return null
+  if (document.hidden) return null
   const area = element.getBoundingClientRect()
   const page = element.closest('[data-slot="workbench-view"]')?.getBoundingClientRect()
   const header = element.closest('[data-slot="workbench"]')?.querySelector('[data-slot="workbench-header"]')?.getBoundingClientRect()
@@ -70,7 +92,7 @@ export type BrowserPage = { url: string; title: string; favicon: string | null }
 type BrowserProps = {
   tabId: string; url?: string; directory: string; root?: FileRoot; preview?: PreviewRoute
   resolvePreview?: (route: PreviewRoute) => Promise<string>
-  /** Receives the description of an element the person clicked in a localhost preview. */
+  /** Receives the description of an element the person clicked in the browser. */
   pickElement?: (description: string) => void
   onUrl: (url: string, preview?: PreviewRoute) => void; onPage: (page: BrowserPage) => void; launcher?: ReactNode
 }
@@ -82,17 +104,18 @@ function scopedBrowserTab(id: string, scope: string) {
   return scopes.get(scope)!
 }
 
-function BrowserAddress({ address, setAddress, navigate, onHistory, input }: {
-  address: string; setAddress: (value: string) => void; navigate: () => void; onHistory?: (action: HistoryAction) => void; input?: Ref<HTMLInputElement>
+function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, ready, input }: {
+  address: string; setAddress: (value: string) => void; navigate: () => void; onHistory?: (action: HistoryAction) => void; navigation: Navigation; ready: boolean; input?: Ref<HTMLInputElement>
 }) {
   return <form className={onHistory ? "flex min-h-[38px] shrink-0 items-center gap-1.5 px-[9px] py-0.5 max-[690px]:gap-[3px] max-[690px]:px-1.5" : "flex min-h-0 shrink-0 items-center gap-1.5"} data-slot="browser-address" aria-label="Browser address" onSubmit={event => {
     event.preventDefault()
     if (address.trim()) navigate()
   }}>
     {onHistory && <div className="flex shrink-0 gap-0.5" role="group" aria-label="Page navigation">
-      <IconButton className="focus-visible:bg-accent" label="Back" title="Back" size="icon-xs" onClick={() => onHistory("back")}><Icon icon={ArrowLeft01Icon} /></IconButton>
-      <IconButton className="focus-visible:bg-accent" label="Forward" title="Forward" size="icon-xs" onClick={() => onHistory("forward")}><Icon icon={ArrowRight01Icon} /></IconButton>
-      <IconButton className="focus-visible:bg-accent" label="Refresh" title="Refresh" size="icon-xs" onClick={() => onHistory("reload")}><Icon icon={ReloadIcon} /></IconButton>
+      <IconButton className="focus-visible:bg-accent" label="Back" title="Back" size="icon-xs" disabled={!ready || navigation.canGoBack === false} onClick={() => onHistory("back")}><Icon icon={ArrowLeft01Icon} /></IconButton>
+      <IconButton className="focus-visible:bg-accent" label="Forward" title="Forward" size="icon-xs" disabled={!ready || navigation.canGoForward === false} onClick={() => onHistory("forward")}><Icon icon={ArrowRight01Icon} /></IconButton>
+      <IconButton className="focus-visible:bg-accent" label="Refresh" title="Refresh" size="icon-xs" disabled={!ready} onClick={() => onHistory("reload")}><Icon className={navigation.loading ? "motion-safe:animate-spin" : undefined} icon={ReloadIcon} /></IconButton>
+      <span className="sr-only" role="status">{navigation.loading ? "Loading page…" : ""}</span>
     </div>}
     <InputGroup className={`h-7 min-w-0 flex-1 rounded-md border-0 bg-(--settings-surface) dark:bg-(--settings-surface) has-[input:focus-visible]:bg-accent! ${onHistory ? "" : "h-auto! min-h-11 rounded-2xl!"}`}>
       <InputGroupAddon className={onHistory ? undefined : "ps-3"}><Icon icon={Globe02Icon} /></InputGroupAddon>
@@ -123,7 +146,10 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
   const [address, setAddress] = useState(initial.current)
   const [error, setError] = useState("")
   const [connectionError, setConnectionError] = useState("")
+  const [loadFailed, setLoadFailed] = useState(false)
   const [ready, setReady] = useState(false)
+  const [navigation, setNavigation] = useState<Navigation>({ loading: null, canGoBack: false, canGoForward: false })
+  const [still, setStill] = useState<string | null>(null)
   const [pageUrl, setPageUrl] = useState("")
   const [picking, setPicking] = useState(false)
   const mounted = useRef(true)
@@ -152,13 +178,21 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
     let loaded = ""
     let failed = ""
     let geometry = ""
-    let modal = Boolean(document.querySelector(overlaySelector))
+    let layingOut = false
+    let composer: Element | null = null
     let unlistenPage: (() => void) | undefined
+    let unlistenLoad: (() => void) | undefined
     void listen<[string, BrowserPage]>("browser-page", ({ payload: [id, page] }) => {
       if (!stopped && id === tabId) savePage.current(page)
     }).then(unlisten => {
       if (stopped) unlisten()
       else unlistenPage = unlisten
+    }).catch(() => {})
+    void listen<string>("browser-load", ({ payload }) => {
+      if (payload === `preview-${tabId}`) locate()
+    }).then(unlisten => {
+      if (stopped) unlisten()
+      else unlistenLoad = unlisten
     }).catch(() => {})
 
     function remember(current: string) {
@@ -189,18 +223,26 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
 
     function move() {
       frame = 0
+      if (layingOut) return
+      const slot = document.querySelector("[data-composer-slot]")
+      if (slot !== composer) {
+        if (composer) size.unobserve(composer)
+        if (slot) size.observe(slot)
+        composer = slot
+      }
       const bounds = paneBounds(element!)
+      const cutouts = bounds ? browserOverlays(bounds) : []
       if (!attached) {
-        if (!bounds || !desired || attaching || desired === failed) return
+        if (!bounds || !cutouts || !desired || attaching || desired === failed) return
         const target = desired
         attaching = true
-        void browser(tabId, { kind: "attach", url: target, bounds, navigate: requestedByUser })
+        void browser(tabId, { kind: "attach", url: target, bounds, navigate: requestedByUser, cutouts })
           .then(() => {
             if (stopped) return
             attached = true
             setReady(true)
             if (desired === target && requestedByUser) remember(target)
-            geometry = ""
+            geometry = JSON.stringify([bounds, cutouts])
             locate()
             schedule()
             if (desired && desired !== target) openUrl.current?.(desired)
@@ -209,10 +251,15 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
           .finally(() => { attaching = false })
         return
       }
-      const key = JSON.stringify(bounds)
+      const key = cutouts ? JSON.stringify([bounds, cutouts]) : "suspended"
       if (geometry === key) return
       geometry = key
-      void browser(tabId, { kind: "layout", bounds }).catch(report)
+      // Send only one layout at a time. On completion, measure the latest layout again.
+      layingOut = true
+      void browser(tabId, cutouts ? { kind: "layout", bounds, cutouts } : { kind: "suspend" })
+        .then(image => { if (!stopped) setStill(typeof image === "string" ? image : null) })
+        .catch(report)
+        .finally(() => { layingOut = false; schedule() })
     }
 
     function schedule() {
@@ -223,7 +270,14 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
       if (!attached || stopped || busy || document.hidden) return
       busy = true
       void browser(tabId, { kind: "location" })
-        .then((url) => { if (url && !stopped) remember(url) })
+        .then(location => {
+          if (!location || typeof location === "string" || stopped) return
+          const { url, loading, canGoBack, canGoForward, loadFailed } = location
+          setNavigation(current => current.loading === loading && current.canGoBack === canGoBack && current.canGoForward === canGoForward
+            ? current : { loading, canGoBack, canGoForward })
+          setLoadFailed(loadFailed)
+          if (url && !loadFailed) remember(url)
+        })
         .catch(report)
         .finally(() => { busy = false })
     }
@@ -243,18 +297,11 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
 
     const size = new ResizeObserver(schedule)
     size.observe(element)
-    // Native views paint above the renderer. Hide them when a DOM dialog opens.
-    // Streamed transcript chunks mutate the body constantly, so check for overlays once per frame instead of per mutation batch.
-    let overlayFrame = 0
-    const dialogs = new MutationObserver(() => {
-      if (overlayFrame) return
-      overlayFrame = requestAnimationFrame(() => {
-        overlayFrame = 0
-        const next = Boolean(document.querySelector(overlaySelector))
-        if (next !== modal) { modal = next; schedule() }
-      })
-    })
-    dialogs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-state", "data-separator"] })
+    // Native views paint above DOM overlays. Popper also positions its wrapper after mounting.
+    const overlays = new MutationObserver(schedule)
+    overlays.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-state", "hidden", "style"] })
+    document.addEventListener("animationend", schedule, true)
+    document.addEventListener("transitionend", schedule, true)
     window.addEventListener("resize", schedule)
     window.addEventListener("scroll", schedule, true)
     document.addEventListener("visibilitychange", schedule)
@@ -309,13 +356,15 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
     return () => {
       stopped = true
       unlistenPage?.()
+      unlistenLoad?.()
       openUrl.current = undefined
       cancelAnimationFrame(frame)
-      cancelAnimationFrame(overlayFrame)
       window.clearInterval(watch)
       window.clearInterval(reconnect)
       size.disconnect()
-      dialogs.disconnect()
+      overlays.disconnect()
+      document.removeEventListener("animationend", schedule, true)
+      document.removeEventListener("transitionend", schedule, true)
       window.removeEventListener("resize", schedule)
       window.removeEventListener("scroll", schedule, true)
       document.removeEventListener("visibilitychange", schedule)
@@ -338,6 +387,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
   async function navigate() {
     setError("")
     setConnectionError("")
+    setLoadFailed(false)
     const version = ++requestVersion.current
     try {
       const resolved = resolveBrowserAddress(address, preferences.browserSearch)
@@ -362,7 +412,20 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
     void browser(tabId, { kind }).catch(error => setError(error instanceof Error ? error.message : String(error)))
   }
 
-  const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={navigate} onHistory={ready ? navigateHistory : undefined} />
+  function retry() {
+    if (!loadFailed || connectionError) {
+      void navigate()
+      return
+    }
+    setError("")
+    void browser(tabId, { kind: "retry" })
+      .then(() => setLoadFailed(false))
+      .catch(error => setError(String(error)))
+  }
+
+  const loading = requested && !ready && !error && !connectionError
+  const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={navigate} ready={ready}
+    navigation={loading ? { ...navigation, loading: true } : navigation} onHistory={requested ? navigateHistory : undefined} />
   const isLocal = URL.canParse(pageUrl) && previewLoopback(new URL(pageUrl))
 
   useEffect(() => {
@@ -391,13 +454,17 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
     }
   }
 
-  const picker = ready && isLocal && pickElement && isTauri() && <IconButton size="icon-xs" label={picking ? "Cancel picking" : "Pick element"} title={picking ? "Cancel picking" : "Pick an element to add to the chat"}
-    aria-pressed={picking} onClick={() => void pick()}><Icon icon={Cursor01Icon} /></IconButton>
-  const external = ready && pageUrl && (!isLocal || externalLocal) && <IconButton size="icon-xs" title="Open in external browser"
+  const picker = pickElement && isTauri() && <IconButton size="icon-xs" label={picking ? "Cancel picking" : "Pick element"} title={picking ? "Cancel picking" : "Pick an element to add to the chat"}
+    disabled={!picking && (!ready || !pageUrl || navigation.loading || loadFailed)} aria-pressed={picking} onClick={() => void pick()}><Icon icon={Cursor01Icon} /></IconButton>
+  const external = ready && isLocal && externalLocal && <IconButton size="icon-xs" title="Open in external browser"
     label="Open in external browser" onClick={() => void browser(tabId, { kind: "openExternal" }).catch(error => setError(String(error)))}>
     <Icon icon={LinkSquare01Icon} />
   </IconButton>
-  const browserError = (error || connectionError) && <Alert variant="destructive" className="mx-1.5 my-1 w-auto"><Icon icon={Alert02Icon} /><AlertTitle>Browser error</AlertTitle><AlertDescription>{error || connectionError}</AlertDescription></Alert>
+  const browserError = (error || connectionError || loadFailed) && <Alert variant="destructive" className="mx-1.5 my-1 w-auto">
+    <Icon icon={Alert02Icon} /><AlertTitle>Browser error</AlertTitle><AlertDescription>{error || connectionError || "Couldn’t load this page."}
+      {requested && (loadFailed || address.trim()) && <Button type="button" size="xs" variant="outline" className="mt-1.5 w-fit" onClick={retry}>Retry</Button>}
+    </AlertDescription>
+  </Alert>
 
   return (
     <div className="flex min-h-full min-w-0 flex-[1_0_auto] flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)]" data-slot="browser-pane" data-start={!requested || undefined}>
@@ -408,8 +475,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
         {browserError}
         {launcher}
       </div>}
-      <div className="min-h-[60px] flex-1 overflow-hidden bg-background data-open:border-t data-open:border-border/30" ref={host} hidden={!requested} data-open={ready || undefined}>
-        {!ready && requested && !error && !connectionError && <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening page…</p>}
+      <div className="relative min-h-[60px] flex-1 overflow-hidden bg-background data-open:border-t data-open:border-border/30" ref={host} hidden={!requested} data-open={requested || undefined}>
+        {still && <img src={still} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full object-cover object-left-top" />}
       </div>
     </div>
   )
