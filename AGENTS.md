@@ -6,7 +6,7 @@ For the current feature guide and usage examples, see [Helios features](features
 
 Helios is a **multi-agent ADE (agentic development environment)**. Its goal is to let a user develop one project with several coding agents, using the accounts, subscriptions, and computers they already own. Planning, implementation, delegation, and review belong in one workspace, with chat, files, diffs, terminals, and previews connected to the agent doing the work.
 
-Helios runs Codex through app-server and Cursor, Antigravity, and Claude Code through ACP. Each harness owns its native execution and sessions. Helios owns the shared project experience and coordination.
+Helios runs Codex through app-server and Cursor, Antigravity, and Claude Code through ACP. **Settings → Agents** also connects any other ACP agent: one found installed on the computer, one installed from the ACP Registry, or a custom command. Sign-in uses the methods the agent advertises. Each harness owns its native execution and sessions. Helios owns the shared project experience and coordination.
 
 ### One project, several agents
 

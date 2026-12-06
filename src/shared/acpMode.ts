@@ -7,8 +7,9 @@ export function isSupervisedMode(mode?: string) {
 
 /** Explicit native modes take precedence. Older clients also recorded the implicit supervised default. */
 export function resolveAcpMode(kind: AcpProviderKind, modes: readonly AgentMode[], permission?: ChatPermission, requested?: string) {
-  const automatic = permission === "workspace-auto" && kind !== "cursor"
+  const automatic = kind !== "acp" && permission === "workspace-auto" && kind !== "cursor"
   if (requested && !(automatic && isSupervisedMode(requested))) return requested
+  if (kind === "acp") return undefined
   const preferred = kind === "cursor" ? ["agent"] : automatic
     ? ["auto", ...(kind === "claude" ? ["acceptEdits"] : []), "default", "supervised"]
     : ["default", "supervised"]
@@ -31,7 +32,7 @@ const codexModes: ComposerMode[] = [
 export function composerModes(kind: ProviderKind | undefined, modes: readonly AgentMode[], autoReview?: boolean): ComposerMode[] {
   if (!kind || kind === "codex") return codexModes.filter(mode => mode.value !== "auto-review" || autoReview)
   return modes.flatMap(({ id, name }): ComposerMode[] => {
-    const native: ComposerMode = { value: id, label: name, settings: { mode: "build", agentMode: id, permission: kind !== "cursor" && (id === "auto" || id === "acceptEdits") ? "workspace-auto" : "ask" } }
+    const native: ComposerMode = { value: id, label: name, settings: { mode: "build", agentMode: id, permission: kind !== "acp" && kind !== "cursor" && (id === "auto" || id === "acceptEdits") ? "workspace-auto" : "ask" } }
     return kind === "cursor" && id === "agent"
       ? [native, { value: cursorAutoMode, label: "Agent · auto-approve workspace", settings: { mode: "build", agentMode: id, permission: "workspace-auto" } }]
       : [native]

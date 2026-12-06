@@ -8,7 +8,7 @@ import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/h
 import type { DeviceCatalog } from "@/shared/devices"
 import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView, VisualReplies } from "@/shared/runtime"
 import { activeRun, CATALOG_VERSION, turnPermission } from "@/shared/runtime"
-import { modelTurnSettings, type Model, type WorkspaceRunner } from "@/shared/runner"
+import { modelTurnSettings, type AcpModelOptions, type Model, type WorkspaceRunner } from "@/shared/runner"
 import { desktopStartedAt, desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
 import type { HubSnapshot, ProjectFolderListing, SavedProject, WorkspaceProject } from "@/shared/hub"
 import type { Turn } from "@/features/Sessions"
@@ -25,6 +25,7 @@ export class HubClient implements WorkspaceRunner {
   writePullRequest = (modelId: string, evidence: string) =>
     this.api<{ title: string; body: string }>("/pr/write", { modelId, evidence }, AbortSignal.timeout(180_000))
   models: Model[] = []
+  private acpOptions = new Map<string, Promise<AcpModelOptions>>()
   modelCatalogReady = false
   hosts: HostCatalog = { hosts: [] }
   private deviceWorkspaces = new Map<string, WorkspaceAccess>()
@@ -128,6 +129,7 @@ export class HubClient implements WorkspaceRunner {
       access: run.runtimeHostId ? this.workspaceFor(id, run.participantId, run.modelId) :
         host && host !== "local" ? undefined : this.localWorkspace,
       model: model?.name ?? run.modelId?.slice(run.accountId.length + 1),
+      agentId: model?.agentId,
       reasoningEffort: run.reasoningEffort ?? run.turn?.reasoningEffort,
       provider: run.providerKind ?? model?.providerKind ?? "codex" as const,
     }
@@ -156,6 +158,21 @@ export class HubClient implements WorkspaceRunner {
     const latest = matches[0]
     return latest && matches.find(run => run.participantId === latest.participantId &&
       run.nativeThreadId === latest.nativeThreadId && run.commands !== undefined)?.commands
+  }
+  acpModelOptions = (modelId: string) => {
+    const cached = this.acpOptions.get(modelId)
+    if (cached) return cached
+    const pending = this.api<AcpModelOptions>("/catalog/acp-options", { modelId }).then(options => {
+      if (this.acpOptions.get(modelId) === pending) {
+        this.models = this.models.map(model => model.id === modelId ? { ...model, ...options } : model)
+      }
+      return options
+    }, error => {
+      if (this.acpOptions.get(modelId) === pending) this.acpOptions.delete(modelId)
+      throw error
+    })
+    this.acpOptions.set(modelId, pending)
+    return pending
   }
   computerFor: NonNullable<WorkspaceRunner["computerFor"]> = async (directory, threadId, participantId, modelId) => {
     const runs = this.runtime.runs.filter(run => run.threadId === threadId && !run.assignmentId)
@@ -304,6 +321,7 @@ export class HubClient implements WorkspaceRunner {
   }
   async catalog() {
     const catalog = await this.api<Catalog>("/catalog").finally(() => this.usage.prefetch())
+    this.acpOptions.clear()
     if (catalog.version !== CATALOG_VERSION || !catalog.detection || !Array.isArray(catalog.accounts) || !Array.isArray(catalog.models) || !Array.isArray(catalog.removedAccounts)) {
       this.models = []
       this.modelCatalogReady = false

@@ -15,12 +15,11 @@ import type { HubClient } from "../client"
 
 const key = (chat: NativeChat) => `${chat.accountId}\0${chat.nativeId}`
 const shown = 200
-const agentIcons = ["codex", "cursor", "antigravity", "claude", "opencode"] as const
 /** Accounts that sign in as the same person share one pill, with their chats listed together. */
 const agentGroups = (accounts: AccountView[]) => {
   const groups = new Map<string, AccountView[]>()
   for (const account of accounts) {
-    const id = `${account.providerKind ?? "codex"}\0${account.identity ?? account.id}`
+    const id = `${account.providerKind ?? "codex"}\0${account.providerKind === "acp" ? account.id : account.identity ?? account.id}`
     groups.set(id, [...(groups.get(id) ?? []), account])
   }
   return [...groups.values()]
@@ -104,10 +103,9 @@ export function NativeChatBrowser({ client, accounts, state, restore, lock }: {
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Agents">
       {groups.map(([account, ...others]) => {
-        const kind = account.providerKind ?? "codex"
         return <Button key={account.id} size="sm" variant={account.id === accountId ? "secondary" : "outline"} aria-pressed={account.id === accountId}
           className="rounded-full" disabled={loading || busy} onClick={() => void load(account.id, [account.id, ...others.map(other => other.id)])}>
-          {(agentIcons as readonly string[]).includes(kind) && <AgentIcon agent={kind as typeof agentIcons[number]} compact />}{account.name}
+          <AgentIcon agent={account.providerKind ?? "codex"} identity={account.registryId ?? account.binary} compact />{account.name}
         </Button>
       })}
     </div>

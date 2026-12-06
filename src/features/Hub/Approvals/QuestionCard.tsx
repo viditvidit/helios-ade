@@ -83,7 +83,7 @@ export function QuestionCard({ approval, questions, answer, draft, sourceDetails
   return <form aria-labelledby={titleId} tabIndex={questions.length > 1 ? 0 : undefined} onKeyDown={navigate} onSubmit={continueOrSend} className="shadow-[0_8px_24px_rgb(0_0_0/.15)] flex max-h-[min(60dvh,26rem)] min-h-0 min-w-0 flex-col rounded-2xl border border-border/30 bg-card text-sm text-card-foreground focus-visible:outline-2 focus-visible:outline-ring [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-ring">
     <header className="flex shrink-0 flex-col gap-1 px-4 pt-3 pb-1 text-xs text-muted-foreground">
       <div className="flex items-center gap-2">
-        <AgentIcon agent={approval.providerKind ?? "codex"} compact />
+        <AgentIcon agent={approval.providerKind ?? "codex"} identity={approval.participantName} compact />
         <h3 id={titleId} className="min-w-0 flex-1 wrap-anywhere font-medium text-foreground">{agent}</h3>
         {questions.length > 1 && <div role="group" aria-label="Question navigation" className="flex shrink-0 gap-1 [&_button:disabled]:bg-transparent [&_button:disabled]:opacity-50">
           <IconButton label="Previous question" title="Previous question (←)" aria-keyshortcuts="ArrowLeft" disabled={index === 0} onClick={() => moveTo(index - 1)}><Icon icon={ArrowLeft01Icon} /></IconButton>

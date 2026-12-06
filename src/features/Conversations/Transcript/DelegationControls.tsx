@@ -61,7 +61,7 @@ export function DelegationCard({ access, task, open, models, computerName }: {
         <span className="flex min-w-0 flex-col gap-1">
           <FadingText className="text-sm font-medium">{message}</FadingText>
           <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground group-data-[stoppable]:flex-nowrap group-data-[stoppable]:overflow-hidden group-data-[stoppable]:whitespace-nowrap">
-            <span className="inline-flex items-center gap-1">{agent && <AgentIcon agent={agent} size={13} />}{agent ? participantLabel(undefined, agent) : model?.provider ?? "Agent"}</span>
+            <span className="inline-flex items-center gap-1">{agent && <AgentIcon agent={agent} identity={model?.agentId ?? model?.provider} size={13} />}{agent ? participantLabel(undefined, agent) : model?.provider ?? "Agent"}</span>
             {modelId && <span>{[model?.name ?? modelId.split("/").at(-1), effort && effortLabel(effort)].filter(Boolean).join(" · ")}</span>}
             <span className="inline-flex items-center gap-1"><DeviceIcon computerId={task.computerId} size={13} />{computer}</span>
             {run?.branch && <span className="min-w-0 truncate" title={run.branch}><WorkspaceBranch branch={run.branch} /></span>}

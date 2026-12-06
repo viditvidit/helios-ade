@@ -40,7 +40,7 @@ import { ComposerSelectTrigger } from "./Composer/ComposerSelectTrigger"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { usePublishNotices } from "@/shared/ChatNotices"
-import { modelTurnSettings, type ChatPermission, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
+import { modelTurnSettings, type AcpModelOptions, type ChatPermission, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
 import { appendToChatDraft, pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
@@ -158,9 +158,24 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   }
   const providerKind = selectedModel?.providerKind
   const native = isAcpKind(providerKind)
+  const catalog = runner?.models
+  const loadAcpOptions = runner?.acpModelOptions
+  const acpModelId = providerKind === "acp" ? memberModel : undefined
+  const [, setLoadedAcpOptions] = useState<AcpModelOptions>()
+  useEffect(() => {
+    if (!acpModelId || !loadAcpOptions) return
+    let active = true
+    void loadAcpOptions(acpModelId).then(options => {
+      if (active) setLoadedAcpOptions(options)
+    }).catch(() => {
+      if (active) setComposerNotice({ text: "Could not load the selected agent’s model options.", error: true })
+    })
+    return () => { active = false }
+  }, [acpModelId, loadAcpOptions, catalog])
   const nativeModes = selectedModel?.capabilities?.modes ?? []
   const selectedNativeMode = nativeModes.some(mode => mode.id === session.agentMode) ? session.agentMode : undefined
-  const agentMode = native ? resolveAcpMode(providerKind, nativeModes, turnPermission(selectedModel, session.permission), selectedNativeMode) : undefined
+  const agentMode = providerKind === "acp" ? selectedNativeMode ?? selectedModel?.capabilities?.currentMode
+    : native ? resolveAcpMode(providerKind, nativeModes, turnPermission(selectedModel, session.permission), selectedNativeMode) : undefined
   const delegationViews = runner?.delegations?.views() ?? []
   const childTask = delegationViews.find(task => task.child.id === session.id)
   const childTasks = delegationViews.filter(task => task.parentThreadId === session.id)

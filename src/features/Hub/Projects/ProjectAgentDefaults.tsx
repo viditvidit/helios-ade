@@ -70,7 +70,7 @@ export function ProjectAgentDefaults({ computers, hostId, models, defaults, mode
             <SelectItem value="inherit">Inherit app default</SelectItem>
             {account !== "inherit" && !accountModel && <SelectItem value={account} disabled>Unavailable account</SelectItem>}
             {[...accounts].map(([id, model]) => <SelectItem key={id} value={id}>
-              <AgentIcon agent={model.providerKind ?? "codex"} compact size={16} />{model.provider ?? id}
+              <AgentIcon agent={model.providerKind ?? "codex"} identity={model.agentId ?? model.provider} compact size={16} />{model.provider ?? id}
             </SelectItem>)}
           </SelectContent>
         </Select>
