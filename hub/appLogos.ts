@@ -11,7 +11,7 @@ const slugPattern = /^[a-z0-9_-]{1,80}$/i
 export class AppLogos {
   private directory: string
   private iconFor: (slug: string) => string | undefined
-  private memory = new Map<string, string | null>()
+  private memory = new Map<string, { value: string | null; expires?: number }>()
   private queue: string[] = []
   private queued = new Set<string>()
   private active = 0
@@ -25,15 +25,22 @@ export class AppLogos {
 
   /** A cached logo, `null` when the app has none, or `undefined` when it still needs fetching. */
   private cached(slug: string) {
-    if (this.memory.has(slug)) return this.memory.get(slug)
+    const remembered = this.memory.get(slug)
+    if (remembered) {
+      if (remembered.expires === undefined || Date.now() < remembered.expires) return remembered.value
+      this.memory.delete(slug)
+    }
     const file = this.file(slug)
     if (existsSync(file)) {
-      const value = readFileSync(file, "utf8")
-      this.memory.set(slug, value || null)
-      return value || null
+      const value = readFileSync(file, "utf8") || null
+      this.memory.set(slug, { value })
+      return value
     }
     // A failed fetch is retried after a day rather than on every page view.
-    if (existsSync(`${file}.none`) && Date.now() - statSync(`${file}.none`).mtimeMs < RETRY_AFTER) { this.memory.set(slug, null); return null }
+    if (existsSync(`${file}.none`)) {
+      const expires = statSync(`${file}.none`).mtimeMs + RETRY_AFTER
+      if (Date.now() < expires) { this.memory.set(slug, { value: null, expires }); return null }
+    }
     return undefined
   }
 
@@ -80,8 +87,12 @@ export class AppLogos {
         if (response.ok && type.startsWith("image/") && bytes.length <= LOGO_LIMIT) value = `data:${type};base64,${bytes.toString("base64")}`
       } catch { /* Network failures retry after a day. */ }
     }
-    if (value) writeFileSync(file, value, { mode: 0o600 })
-    else writeFileSync(`${file}.none`, "", { mode: 0o600 })
-    this.memory.set(slug, value)
+    if (value) {
+      writeFileSync(file, value, { mode: 0o600 })
+      this.memory.set(slug, { value })
+    } else {
+      writeFileSync(`${file}.none`, "", { mode: 0o600 })
+      this.memory.set(slug, { value: null, expires: Date.now() + RETRY_AFTER })
+    }
   }
 }

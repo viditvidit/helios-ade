@@ -35,10 +35,20 @@ function editFrom(value: unknown, codex: boolean): Edit | undefined {
   return { path: file, patch: kind.type === "update" && value.diff.startsWith("@@") ? value.diff : undefined }
 }
 
+export function createTextPatch(path: string, before: string, after: string) {
+  const diff = structuredPatch(path, path, before, after, undefined, undefined, { maxEditLength: 16_384, timeout: 40 })
+  if (!diff) return
+  let additions = 0, deletions = 0
+  for (const hunk of diff.hunks) for (const line of hunk.lines) {
+    if (line.startsWith("+")) additions++
+    else if (line.startsWith("-")) deletions++
+  }
+  return { patch: formatPatch(diff, OMIT_HEADERS), additions, deletions }
+}
+
 function patchFor({ path, before, after, patch }: Edit) {
   if (before === undefined || after === undefined) return patch
-  const diff = structuredPatch(path, path, before, after, undefined, undefined, { maxEditLength: 16384, timeout: 40 })
-  return diff && formatPatch(diff, OMIT_HEADERS)
+  return createTextPatch(path, before, after)?.patch
 }
 
 function lineCounts(patch: string) {

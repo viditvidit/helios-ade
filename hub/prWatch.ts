@@ -20,6 +20,8 @@ export class PrWatches {
   private runtime: Runtime
   private pulse: (target: Target) => Promise<GitHubPulse>
   private polling = false
+  private closed = false
+  private timer: ReturnType<typeof setInterval>
 
   constructor(store: Store, runtime: Runtime, pulse: (target: Target) => Promise<GitHubPulse>) {
     this.store = store
@@ -27,7 +29,13 @@ export class PrWatches {
     this.pulse = pulse
     store.db.exec(`CREATE TABLE IF NOT EXISTS pr_watches(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, host_id TEXT NOT NULL, directory TEXT NOT NULL,
       repo TEXT NOT NULL, number INTEGER NOT NULL, state TEXT NOT NULL, note TEXT, wakes INTEGER NOT NULL DEFAULT 0, seen TEXT NOT NULL, UNIQUE(thread_id,repo,number))`)
-    setInterval(() => void this.poll(), interval).unref()
+    this.timer = setInterval(() => void this.poll(), interval)
+    this.timer.unref()
+  }
+
+  close() {
+    this.closed = true
+    clearInterval(this.timer)
   }
 
   private rows(threadId?: string): Row[] {
@@ -68,13 +76,14 @@ export class PrWatches {
   }
 
   private async poll() {
-    if (this.polling) return
+    if (this.polling || this.closed) return
     this.polling = true
-    try { for (const row of this.rows()) if (row.state === "watching") await this.check(row).catch(() => {}) }
+    try { for (const row of this.rows()) { if (this.closed) break; if (row.state === "watching") await this.check(row).catch(() => {}) } }
     finally { this.polling = false }
   }
 
   private async check(row: Row) {
+    if (this.closed) return
     if (!this.store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(row.threadId)) {
       this.store.db.prepare("DELETE FROM pr_watches WHERE id=?").run(row.id)
       return
@@ -86,7 +95,8 @@ export class PrWatches {
     if (!last) return
     let pulse: GitHubPulse
     try { pulse = await this.pulse(row) }
-    catch (error) { return this.note(row, error instanceof Error ? error.message : String(error)) }
+    catch (error) { if (!this.closed) this.note(row, error instanceof Error ? error.message : String(error)); return }
+    if (this.closed) return
     if (pulse.state !== "open") {
       this.store.db.prepare("DELETE FROM pr_watches WHERE id=?").run(row.id)
       return

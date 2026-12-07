@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react"
 import { FadingText } from "@/components/FadingText"
-import { previewText } from "./previewText"
+import { previewText } from "@/shared/previewText"
 
 export function ActivityRowText({ title, project, message, messageClassName, device }: {
   title: string; project: string; message: string; messageClassName?: string; device: ReactNode

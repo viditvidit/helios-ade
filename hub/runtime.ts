@@ -297,8 +297,7 @@ export class Runtime {
       this.turnDiffs.delete(run)
       if (run.dispatched && !this.recovering) run.turn.finishedAt ??= Date.now()
     }
-    this.store.db.exec("BEGIN IMMEDIATE")
-    try {
+    this.store.transaction(() => {
       if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId, run.replacedNativeThreadId)
       this.store.orchestration.saveRun(run, event)
       duringSave?.()
@@ -312,8 +311,7 @@ export class Runtime {
       }
       if (run.context?.delivery === "acknowledged" && run.participantId) this.participants.acknowledge(run.participantId, run.context.through, run.request.modelId)
       if (!this.recovering && !activeRun(run.state)) this.context.record(run.threadId, run.turn, run.participantId)
-      this.store.db.exec("COMMIT")
-    } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
+    })
     this.touch()
   }
   previewProcesses() {
@@ -442,12 +440,10 @@ export class Runtime {
       detection.homeFound = Boolean(home)
       if (home && !this.accountAtHome(home, this.accounts(true))) {
         const id = randomUUID()
-        this.store.db.exec("BEGIN IMMEDIATE")
-        try {
+        this.store.transaction(() => {
           this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, "Local Codex")
           this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
-          this.store.db.exec("COMMIT")
-        } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+        })
       }
     } catch (error) { detection.error = error instanceof Error ? error.message : String(error) }
     return detection
@@ -493,14 +489,12 @@ export class Runtime {
     const id = randomUUID()
     const home = location === undefined ? undefined : this.checkCodexHome(location)
     if (!home) mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
-    this.store.db.exec("BEGIN IMMEDIATE")
-    try {
+    this.store.transaction(() => {
       this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
       if (home) this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
       if (kind !== "codex") this.agentSetup.add(id, kind as AcpAccount["providerKind"], key)
       if (config) this.store.db.prepare("INSERT INTO generic_acp_accounts VALUES (?,?)").run(id, JSON.stringify(config))
-      this.store.db.exec("COMMIT")
-    } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+    })
     return { id }
   }
   private changingCodexHomes = new Set<string>()
@@ -580,8 +574,7 @@ export class Runtime {
       { ...account, id, home, name: account?.name ?? registryId, providerKind: "acp", source: "managed" },
       AbortSignal.any([controller.signal, AbortSignal.timeout(20 * 60_000)]), (config, name) => {
         requireIdle()
-        this.store.db.exec("BEGIN IMMEDIATE")
-        try {
+        this.store.transaction(() => {
           if (!account) {
             this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name)
             this.agentSetup.add(id, "acp", undefined)
@@ -589,8 +582,7 @@ export class Runtime {
           const previous = storedAcpConfig(this.store.db.prepare("SELECT config FROM generic_acp_accounts WHERE account_id=?").get(id)?.config)
           const active = { ...config, authMethod: previous?.authMethod, keyNames: previous?.keyNames }
           this.store.db.prepare("INSERT INTO generic_acp_accounts VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET config=excluded.config").run(id, JSON.stringify(active))
-          this.store.db.exec("COMMIT")
-        } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+        })
       }).then(() => { operation.complete = true }, error => { operation.error = String(error).slice(0, 1800) }).finally(() => {
         operation.controller = undefined
         const timer = setTimeout(() => this.registryOperations.delete(input.operation!), 20 * 60_000)
@@ -781,13 +773,11 @@ export class Runtime {
       await agent.open(this.directory, [])
       if (agent.models.length && !this.accounts(true).some(account => account.providerKind === "antigravity" && account.source === "detected")) {
         const id = randomUUID()
-        this.store.db.exec("BEGIN IMMEDIATE")
-        try {
+        this.store.transaction(() => {
           this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, native.name)
           this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, native.home)
           this.agentSetup.add(id, "antigravity", undefined)
-          this.store.db.exec("COMMIT")
-        } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+        })
       }
     } catch (error) {
       if (agent.sessionId) throw error
@@ -813,13 +803,11 @@ export class Runtime {
     } catch { return }
     if (this.accounts(true).some(account => account.providerKind === "claude" && account.source === "detected")) return
     const id = randomUUID()
-    this.store.db.exec("BEGIN IMMEDIATE")
-    try {
+    this.store.transaction(() => {
       this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, native.name)
       this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
       this.agentSetup.add(id, "claude", undefined)
-      this.store.db.exec("COMMIT")
-    } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+    })
   }
   /**
    * Claude's models, found once per account, adapter release and login and shared by concurrent catalog requests. Every
@@ -2106,12 +2094,9 @@ export class Runtime {
     for (const id of affected) {
       const run = this.runs.get(id)
       if (run) {
-        const db = this.store.db
-        db.exec("BEGIN IMMEDIATE")
-        try {
+        this.store.transaction(() => {
           this.store.orchestration.syncRequests(run, this.view().approvals.filter(approval => approval.runId === id))
-          db.exec("COMMIT")
-        } catch (error) { db.exec("ROLLBACK"); throw error }
+        })
       }
     }
   }

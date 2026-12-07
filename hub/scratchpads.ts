@@ -108,8 +108,7 @@ export class ScratchpadsStore {
     const snapshotsFor = (revision: number) =>
       input.snapshots ? JSON.stringify(input.snapshots.map(snapshot => ({ ...snapshot, revision }))) : undefined
 
-    this.store.db.exec("BEGIN IMMEDIATE")
-    try {
+    return this.store.transaction(() => {
       let id = input.id
       if (id) {
         const existing = this.store.db
@@ -133,13 +132,8 @@ export class ScratchpadsStore {
           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
         `).run(id, projectId, input.title, input.markdown, board, images, snapshotsFor(1) ?? "[]", now, now)
       }
-      const saved = this.get(projectId, id)!
-      this.store.db.exec("COMMIT")
-      return saved
-    } catch (error) {
-      if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK")
-      throw error
-    }
+      return this.get(projectId, id)!
+    })
   }
 
   delete(projectId: string, id: string) {

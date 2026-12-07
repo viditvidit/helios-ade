@@ -14,6 +14,8 @@ const rendered = new Map<string, Rendered>()
 const renderedLimit = 200
 
 function remember(key: string, diagram: Rendered) {
+  const existing = rendered.get(key)
+  if (existing && existing.url !== diagram.url) URL.revokeObjectURL(existing.url)
   rendered.delete(key)
   rendered.set(key, diagram)
   for (const [oldest, old] of rendered) {
@@ -39,6 +41,8 @@ function Diagram({ cacheKey, source, dark, fallback }: { cacheKey: string; sourc
     const debounce = window.setTimeout(() => {
       renderQueue = renderQueue.then(async () => {
         if (!active) return
+        const cached = rendered.get(cacheKey)
+        if (cached) { setDiagram(cached); return }
         const { default: mermaid } = await import("mermaid")
         if (!active) return
         const background = getComputedStyle(document.documentElement).getPropertyValue("--muted").trim()

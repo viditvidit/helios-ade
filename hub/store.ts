@@ -87,6 +87,20 @@ export class Store {
   }
   close() { try { this.db.close() } finally { this.owner.close() } }
 
+  transaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE")
+    try {
+      const result = fn()
+      this.db.exec("COMMIT")
+      return result
+    } catch (error) {
+      try {
+        if (this.db.isTransaction !== false) this.db.exec("ROLLBACK")
+      } catch { /* SQLite already rolled back or closed the transaction. */ }
+      throw error
+    }
+  }
+
   writeThread(thread: SavedThread, projectId: string) { this.savedChats.delete(thread.id); this.orchestration.writeThread(thread, projectId) }
 
   /** Event payload: the migration only needs project identities, so the saved workspace is not copied into every event. */

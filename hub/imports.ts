@@ -24,8 +24,7 @@ export class Imports {
       id: account.id, home: await realpath(account.home).catch(() => undefined),
     })))
     const db = this.store.db
-    db.exec("BEGIN IMMEDIATE")
-    try {
+    this.store.transaction(() => {
       const duplicates = db.prepare(`SELECT i.thread_id FROM imports i
         JOIN orchestration_provider_threads p ON p.native_id=i.native_id
         JOIN threads owner ON owner.id=p.thread_id
@@ -42,8 +41,7 @@ export class Imports {
       }
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
         .run(randomUUID(), "codex.linked", this.store.projectIdsPayload(), Date.now())
-      db.exec("COMMIT")
-    } catch (error) { db.exec("ROLLBACK"); throw error }
+    })
   }
   private async history(home: string, nativeId: string) {
     const found = await this.provider.discover(home)
@@ -88,8 +86,7 @@ export class Imports {
     if (input.modelId && !input.modelId.startsWith(`${account.id}/`)) throw new Error("Choose a model from the original account")
     const device = accountDevice(account.id)
     const modelId = device ? `${account.id}/${(await this.runtime.devices!.call<string>(host, "/device/source-model", { home, nativeId, directory, modelId: input.modelId && device.accountId + input.modelId.slice(account.id.length) })).split("/").slice(1).join("/")}` : await this.runtime.importedModel(account, nativeId, directory, input.modelId)
-    db.exec("BEGIN IMMEDIATE")
-    try {
+    return this.store.transaction(() => {
       const current = lookup.get(threadId)
       const snapshot = this.store.snapshot()
       if (!current || current.host !== host || current.home !== home || current.native_id !== nativeId || current.directory !== source.directory || current.source_directory !== source.source_directory || snapshot.revision !== expectedRevision) throw new Conflict("The workspace changed. Reload before resuming this chat.")
@@ -97,7 +94,6 @@ export class Imports {
       if (!registered || (remote ? registered.home : realpathSync(registered.home)) !== home) throw new Error("The original Codex account is no longer available")
       const owner = db.prepare("SELECT p.id,p.thread_id,p.model_id FROM participants p JOIN orchestration_provider_threads b ON b.participant_id=p.id WHERE b.account_id=? AND b.native_id=?").get(account.id, nativeId)
       if (current.archive && owner?.thread_id === threadId) {
-        db.exec("COMMIT")
         return { revision: snapshot.revision, participantId: String(owner.id), modelId: input.modelId ?? String(owner.model_id) }
       }
       if (!history || owner) throw new Error("This native session already has a Helios participant")
@@ -114,8 +110,7 @@ export class Imports {
       this.store.writeThread({ ...data, participantId, modelId, turns: [] }, String(db.prepare("SELECT project_id FROM threads WHERE id=?").get(threadId)?.project_id))
       const event = db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
         .run(randomUUID(), "codex.resumed", this.store.projectIdsPayload(), Date.now())
-      db.exec("COMMIT")
       return { revision: Number(event.lastInsertRowid), participantId, modelId }
-    } catch (error) { db.exec("ROLLBACK"); throw error }
+    })
   }
 }
