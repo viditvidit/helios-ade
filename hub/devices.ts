@@ -212,11 +212,4 @@ export class Devices {
     if (this.connection(host.id).status !== 'connected') throw new Error('This computer is unavailable. Reconnect it in Devices.')
     return this.call(hostId, '/device/workspace', { command, directory })
   }
-  async bind(projectId: string, hostId: string, directory: string) {
-    this.connection(hostId)
-    if (typeof directory !== 'string' || !directory.startsWith('/') || !this.store.db.prepare('SELECT 1 FROM projects WHERE id=?').get(projectId)) throw new Error('Select a project and an absolute path on the device')
-    const checked = await this.call<{ directory: string }>(hostId, '/device/workspace', { command: 'verify', directory })
-    this.hosts.linkWorkspace(projectId, hostId, checked.directory)
-    return this.catalog()
-  }
 }

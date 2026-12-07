@@ -20,7 +20,6 @@ fn main() {
         "composer_spelling",
         "browser_control",
         "browser_pick",
-        "open_codex_thread",
         "open_external_url",
         "browser_external_preference",
         "dev_hub_token",

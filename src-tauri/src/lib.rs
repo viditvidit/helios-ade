@@ -58,7 +58,6 @@ pub fn run() {
             spelling::composer_spelling,
             browser::browser_control,
             preview_pick::browser_pick,
-            browser::open_codex_thread,
             browser::open_external_url,
             browser::browser_external_preference,
             dev_hub_token,

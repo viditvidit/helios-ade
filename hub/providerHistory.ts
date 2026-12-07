@@ -293,11 +293,6 @@ export class ProviderHistory {
     } catch (error) { db.exec("ROLLBACK"); throw error }
   }
 
-  async preview(input: { accountIds: string[]; directory?: string }) {
-    const { candidates, warnings } = await this.scan(input)
-    return { count: candidates.length, warnings }
-  }
-
   async sync(input: { accountIds: string[]; directory?: string; expectedRevision: number }) {
     if (!Number.isSafeInteger(input.expectedRevision)) throw new Error("Invalid history revision")
     const { candidates, warnings } = await this.scan(input)
