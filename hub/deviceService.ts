@@ -7,9 +7,8 @@ import type { SteerRequest } from '../src/shared/runtime.ts'
 import type { Runtime } from './runtime.ts'
 import type { DeviceRun, DevicePoll } from '../src/shared/devices.ts'
 import { git, prepareWorkspace, WorktreePreparationRejected } from './gitWorktree.ts'
-import { importChatAttachments } from './chatAttachments.ts'
+import { importChatAttachments, importVerifiedArtifacts } from './chatAttachments.ts'
 import { validateScratchpadImages } from '../src/shared/scratchpads.ts'
-import { rasterMimeType } from '../src/shared/chatImages.ts'
 
 export class DeviceService {
   private store: Store
@@ -73,24 +72,14 @@ export class DeviceService {
     let scratchpadImages: ReturnType<typeof validateScratchpadImages> | undefined
     if (input.scratchpadAttachments !== undefined || input.scratchpadAttachmentData !== undefined) {
       scratchpadImages = validateScratchpadImages(input.scratchpadAttachments)
-      if (!Array.isArray(input.scratchpadAttachmentData) || scratchpadImages.length !== input.scratchpadAttachmentData.length) {
-        throw new Error('Scratchpad image data is missing.')
-      }
-      const contents = scratchpadImages.map((file, index) => {
-        const data = input.scratchpadAttachmentData![index]
-        if (typeof data !== 'string' || data.length !== 4 * Math.ceil(file.size / 3) || !/^[a-z0-9+/]*={0,2}$/i.test(data)) {
-          throw new Error('Invalid scratchpad image data.')
-        }
-        const bytes = Buffer.from(data, 'base64')
-        if (bytes.length !== file.size || createHash('sha256').update(bytes).digest('hex') !== file.hash || rasterMimeType(bytes) !== file.mimeType) {
-          throw new Error('Scratchpad image data does not match its receipt.')
-        }
-        return bytes
+      importVerifiedArtifacts(this.store, scratchpadImages, input.scratchpadAttachmentData, {
+        missing: 'Scratchpad image data is missing.',
+        invalid: 'Invalid scratchpad image data.',
+        mismatch: 'Scratchpad image data does not match its receipt.',
+        requireRaster: true,
       })
-      for (const bytes of contents) this.store.putArtifact(bytes)
     }
-    this.store.db.exec('BEGIN IMMEDIATE')
-    try {
+    this.store.transaction(() => {
       if (this.store.db.prepare("SELECT 1 FROM device_rejected WHERE id=?").get(input.request.id)) throw new Error("This run was cancelled or reconciled before admission; no agent was started")
       if (!existing) {
         const project = this.store.db.prepare("SELECT id FROM projects WHERE host_id='local' AND directory=?").get(directory)
@@ -102,9 +91,8 @@ export class DeviceService {
         this.runtime.participants.add({ id: input.request.participantId!, threadId, name: input.participantName, modelId: input.request.modelId })
         if (input.nativeId) this.runtime.participants.bind(input.request.participantId!, input.nativeId)
       }
-      this.store.db.prepare('INSERT INTO device_admissions VALUES (?,?,?)').run(input.request.id, digest, JSON.stringify({ ...input, attachmentData: undefined }))
-      this.store.db.exec('COMMIT')
-    } catch (error) { this.store.db.exec('ROLLBACK'); throw error }
+      this.store.db.prepare('INSERT INTO device_admissions VALUES (?,?,?)').run(input.request.id, digest, JSON.stringify({ ...input, attachmentData: undefined, scratchpadAttachmentData: undefined }))
+    })
     // The admission is durable before Runtime can launch anything. An interrupted admission is never retried automatically.
     // Device threads are per participant. Side chat relationships follow the coordinator's chats.
     const rootId = JSON.stringify([input.coordinatorId, input.parentThreadId ?? input.request.threadId])

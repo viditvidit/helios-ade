@@ -5,7 +5,7 @@ import { createLibrary, defineComponent } from "@openuidev/lang-core"
 import { generativeUiExamples, generativeUiInteractiveExample, generativeUiRoot, generativeUiSchemas } from "../src/features/Conversations/GenerativeUi/schemas.ts"
 
 const library = createLibrary({ root: generativeUiRoot,
-  components: Object.values(generativeUiSchemas).map(schema => defineComponent({ ...schema, component: null })) })
+  components: Object.values(generativeUiSchemas).map(schema => defineComponent({ ...schema, component: null } as Parameters<typeof defineComponent>[0])) })
 const guide = library.prompt({
   preamble: "Helios renders openui-lang fences in your reply as native components in its own theme. Markdown outside fences renders as usual.",
   examples: generativeUiExamples,

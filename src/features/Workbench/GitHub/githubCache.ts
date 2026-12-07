@@ -8,6 +8,7 @@ type Entry = { promise: Promise<unknown>; value?: unknown; at: number }
 
 // Shared by prefetching and GitHub tabs, so a tab opened from a reply shows its item immediately.
 const entries = new Map<string, Entry>()
+const cacheLimit = 200
 const fresh = 30_000
 // The hub ignores a reference's anchor, so one item is cached once however it was linked.
 const key = ({ hostId, directory, read }: GitHubRequest) => JSON.stringify([hostId, directory,
@@ -17,13 +18,23 @@ const key = ({ hostId, directory, read }: GitHubRequest) => JSON.stringify([host
 export function readGitHubCached<T>(read: ReadGitHub, request: GitHubRequest & { read: object }, refresh = false): Promise<T> {
   const id = key(request)
   const saved = entries.get(id)
-  if (saved && !refresh && (saved.value === undefined || Date.now() - saved.at < fresh)) return saved.promise as Promise<T>
+  if (saved && !refresh && (saved.value === undefined || Date.now() - saved.at < fresh)) {
+    entries.delete(id)
+    entries.set(id, saved)
+    return saved.promise as Promise<T>
+  }
   const previous = saved?.value
   // An unchanged revalidation keeps the cached object, so an open tab doesn't re-render (and jolt) mid-scroll.
   const promise = read({ ...request, refresh }).then(value =>
     previous !== undefined && JSON.stringify(previous) === JSON.stringify(value) ? previous : value)
   const entry: Entry = { promise, at: Date.now(), value: previous }
+  entries.delete(id)
   entries.set(id, entry)
+  while (entries.size > cacheLimit) {
+    const oldest = entries.keys().next().value
+    if (oldest === undefined || oldest === id) break
+    entries.delete(oldest)
+  }
   entry.promise.then(value => { entry.value = value; entry.at = Date.now() }, () => { if (entries.get(id) === entry) entries.delete(id) })
   return entry.promise as Promise<T>
 }

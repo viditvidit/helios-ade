@@ -9,18 +9,33 @@ export function readChatAttachment(store: Store, file: ChatAttachment) {
   return bytes
 }
 
-export function importChatAttachments(store: Store, files: ChatAttachment[] | undefined, encoded: string[] | undefined) {
-  if (files === undefined && encoded === undefined) return
-  validateChatAttachments(files)
-  if (!Array.isArray(encoded) || files.length !== encoded.length) throw new Error("Attachment data is missing.")
+export function importVerifiedArtifacts(
+  store: Store,
+  files: { hash: string; size: number; mimeType: string }[],
+  encoded: unknown,
+  { missing, invalid, mismatch, requireRaster = false }: { missing: string; invalid: string; mismatch: string; requireRaster?: boolean },
+) {
+  if (!Array.isArray(encoded) || files.length !== encoded.length) throw new Error(missing)
   const contents = files.map((file, index) => {
     const data = encoded[index]
-    if (typeof data !== "string" || data.length !== 4 * Math.ceil(file.size / 3) || !/^[a-z0-9+/]*={0,2}$/i.test(data)) throw new Error("Invalid attachment data.")
+    if (typeof data !== "string" || data.length !== 4 * Math.ceil(file.size / 3) || !/^[a-z0-9+/]*={0,2}$/i.test(data)) throw new Error(invalid)
     const bytes = Buffer.from(data, "base64")
-    if (bytes.length !== file.size || createHash("sha256").update(bytes).digest("hex") !== file.hash) throw new Error("Attachment data does not match its receipt.")
+    if (bytes.length !== file.size || createHash("sha256").update(bytes).digest("hex") !== file.hash || (requireRaster && rasterMimeType(bytes) !== file.mimeType)) {
+      throw new Error(mismatch)
+    }
     return bytes
   })
   for (const bytes of contents) store.putArtifact(bytes)
+}
+
+export function importChatAttachments(store: Store, files: ChatAttachment[] | undefined, encoded: string[] | undefined) {
+  if (files === undefined && encoded === undefined) return
+  validateChatAttachments(files)
+  importVerifiedArtifacts(store, files, encoded, {
+    missing: "Attachment data is missing.",
+    invalid: "Invalid attachment data.",
+    mismatch: "Attachment data does not match its receipt.",
+  })
 }
 
 export function attachmentInputs(store: Store, files: ChatAttachment[] | undefined, provider: "codex" | "acp", imagesAllowed = true) {

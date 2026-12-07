@@ -13,9 +13,12 @@ let git = (args) => run('git',['-c','core.hooksPath=/dev/null','-c','core.fsmoni
 const ignored = new Set(['.git','node_modules','target','.venv','dist'])
 const visible = name => !name.startsWith('.') && !ignored.has(name)
 // main, master, and each remote's HEAD target, matching the desktop's protected_branch_names.
-async function protectedBranches(git) {
+async function protectedBranches(git, strict = false) {
   const names = ['main', 'master']
-  for (const line of (await git(['for-each-ref', '--format=%(refname)%00%(symref)', 'refs/remotes']).catch(() => '')).split('\n')) {
+  const raw = strict
+    ? await git(['for-each-ref', '--format=%(refname)%00%(symref)', 'refs/remotes'])
+    : await git(['for-each-ref', '--format=%(refname)%00%(symref)', 'refs/remotes']).catch(() => '')
+  for (const line of raw.split('\n')) {
     const [ref, target] = line.split('\0')
     const prefix = ref?.endsWith('/HEAD') && ref.slice(0, -4)
     if (prefix && target?.startsWith(prefix)) names.push(target.slice(prefix.length))
@@ -423,15 +426,7 @@ async function main() {
       if(a.kind==='switchBranch'){await git(['show-ref','--verify','--',ref]);args=['switch','--no-overwrite-ignore','--no-recurse-submodules',a.remote?'--track':'--no-guess',a.remote?ref:name]}
       else if(a.kind==='createBranch')args=['switch','--no-overwrite-ignore','--no-recurse-submodules','-c',name]
       else {
-        const protectedNames = ['main', 'master']
-        if (localGit) {
-          const refs = await git(['for-each-ref', '--format=%(refname)%00%(symref)', 'refs/remotes'])
-          for (const line of refs.split('\n')) {
-            const [ref, target] = line.split('\0')
-            const prefix = ref.endsWith('/HEAD') && ref.slice(0, -4)
-            if (prefix && target?.startsWith(prefix)) protectedNames.push(target.slice(prefix.length))
-          }
-        }
+        const protectedNames = await protectedBranches(git, true)
         if (protectedNames.some(protectedName => protectedName.toLowerCase() === name.toLowerCase())) throw Error('Protected branches cannot be renamed or deleted')
         if (a.kind==='deleteBranch') args=['branch','-d','--',name]
         else {if(typeof a.newName!=='string'||a.newName.startsWith('-'))throw Error('Enter a valid branch name');await git(['check-ref-format',`refs/heads/${a.newName}`]);args=['branch','-m','--',name,a.newName]}

@@ -549,6 +549,8 @@ async function shutdown() {
   server.closeAllConnections()
   previewPorts.close()
   previews.close()
+  prWatches.close()
+  apps?.close()
   github.close()
   hosts.close()
   await runtime.close()

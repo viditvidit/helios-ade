@@ -3,14 +3,15 @@ import { createHash } from "node:crypto"
 import { constants, createWriteStream } from "node:fs"
 import { access, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm } from "node:fs/promises"
 import { basename, delimiter, dirname, join } from "node:path"
-import { Readable, Transform } from "node:stream"
+import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { promisify } from "node:util"
-import { acpBinary, acpEnvironment, AcpAgent } from "./acpAgent.ts"
+import { acpEnvironment, AcpAgent, resolveAcpBinary } from "./acpAgent.ts"
 import type { AcpAccount } from "./acpAgent.ts"
 import { customAcpConfig } from "./acpAccount.ts"
 import type { AcpConfig } from "./acpAccount.ts"
 import { record, records, string } from "./acp.ts"
+import { byteLimit, isLinuxMusl } from "./releaseInstall.ts"
 import { containsDirectory } from "../src/shared/projectReference.ts"
 
 const execute = promisify(execFile)
@@ -33,7 +34,7 @@ function commandPath(command: string) {
 function platformTarget() {
   const os = process.platform === "darwin" ? "darwin" : process.platform === "linux" ? "linux" : undefined
   const arch = process.arch === "arm64" ? "aarch64" : process.arch === "x64" ? "x86_64" : undefined
-  const libc = os === "linux" && !record(record(process.report.getReport()).header).glibcVersionRuntime ? "-musl" : ""
+  const libc = isLinuxMusl() ? "-musl" : ""
   return os && arch ? `${os}-${arch}${libc}` : undefined
 }
 
@@ -59,20 +60,15 @@ async function registry(signal?: AbortSignal): Promise<RegistryAgent[]> {
   })
 }
 
-function runner(name: string) {
-  try { return acpBinary({ id: "", home: "", name, source: "managed", providerKind: "acp", binary: name }) }
-  catch { return undefined }
-}
-
 function selectDistribution(agent: RegistryAgent, target = platformTarget()) {
   const binary = target && record(record(agent.distribution.binary)[target])
   if (binary && typeof binary.archive === "string") return { kind: "binary" as const, spec: binary }
   const npx = record(agent.distribution.npx)
-  const npm = runner("npm")
+  const npm = resolveAcpBinary("npm")
   const npmPackage = packageVersion(npx.package)
   if (npm && npmPackage) return { kind: "npm" as const, spec: npx, command: npm, ...npmPackage }
   const uvx = record(agent.distribution.uvx)
-  const uv = runner("uv")
+  const uv = resolveAcpBinary("uv")
   const uvPackage = packageVersion(uvx.package)
   if (uv && uvPackage) return { kind: "uv" as const, spec: uvx, command: uv, ...uvPackage }
 }
@@ -94,14 +90,7 @@ async function downloadBinary(spec: Record<string, unknown>, directory: string, 
   const response = await fetch(url, { redirect: "follow", signal })
   if (!response.ok || !response.body || new URL(response.url).protocol !== "https:") throw new Error("Could not download the ACP Registry agent")
   const hash = createHash("sha256")
-  let bytes = 0
-  const limit = new Transform({ transform(chunk: Buffer, _encoding, callback) {
-    bytes += chunk.length
-    if (bytes > maxBytes) return callback(new Error("The registry download exceeds its size limit"))
-    hash.update(chunk)
-    callback(null, chunk)
-  } })
-  await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), limit, createWriteStream(asset, { flags: "wx", mode: 0o600 }), { signal })
+  await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), byteLimit(maxBytes, "The registry download exceeds its size limit", chunk => hash.update(chunk)), createWriteStream(asset, { flags: "wx", mode: 0o600 }), { signal })
   if (spec.sha256 !== undefined && (typeof spec.sha256 !== "string" || hash.digest("hex") !== spec.sha256.toLowerCase())) {
     throw new Error("ACP Registry download checksum mismatch")
   }

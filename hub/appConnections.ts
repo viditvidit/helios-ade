@@ -214,6 +214,11 @@ export class AppConnections {
     return this.list()
   }
 
+  close() {
+    for (const controller of this.polls.values()) controller.abort()
+    this.polls.clear()
+  }
+
   private poll(id: string) {
     if (this.polls.has(id)) return
     const controller = new AbortController()
@@ -245,7 +250,12 @@ export class AppConnections {
             return
           }
           if (ENDED.has(String(account?.status))) { this.finish(connection, "failed", "Sign-in failed. Connect the app again."); return }
-          await new Promise(resolve => setTimeout(resolve, 1500))
+          await new Promise<void>(resolve => {
+            const onAbort = () => { clearTimeout(timer); resolve() }
+            const timer = setTimeout(() => { controller.signal.removeEventListener("abort", onAbort); resolve() }, 1500)
+            timer.unref()
+            controller.signal.addEventListener("abort", onAbort, { once: true })
+          })
         }
       } catch { /* The record was removed. */ }
       finally { this.polls.delete(id) }
@@ -274,14 +284,12 @@ export class AppConnections {
     if (!Array.isArray(connectionIds) || !connectionIds.every(id => typeof id === "string")) throw new Error("Choose app connections.")
     const ids = [...new Set(connectionIds as string[])]
     for (const id of ids) this.get(id)
-    this.store.db.exec("BEGIN IMMEDIATE")
-    try {
+    this.store.transaction(() => {
       this.store.db.prepare("DELETE FROM project_apps WHERE project_id=?").run(projectId)
       for (const id of ids) this.store.db.prepare("INSERT INTO project_apps VALUES (?, ?)").run(projectId, id)
       // A default must stay one of the project's enabled accounts.
       this.store.db.prepare("DELETE FROM project_app_defaults WHERE project_id=? AND connection_id NOT IN (SELECT connection_id FROM project_apps WHERE project_id=?)").run(projectId, projectId)
-      this.store.db.exec("COMMIT")
-    } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
+    })
     return this.projectConnections(projectId)
   }
   /** The chosen default account for each app in a project. */
