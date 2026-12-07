@@ -4,7 +4,7 @@
 
 The computer selector determines where the next turn will work. The model picker determines which account and model will run that turn. An account owns a login and a set of native conversations. The same model name under two accounts represents two ways to run it, each with its own history and subscription.
 
-When a provider has multiple accounts, choose its account by the badge under the provider icon. The composer displays the account name before the model, for example `Work · GPT-6.2-Sol`, and shows reasoning effort beside it when supported.
+The picker's left rail lists only providers and accounts connected on the selected computer; when no agents are connected there, the rail is hidden and **Open Agent Settings** links to setup. When a provider has multiple accounts, choose its account by the badge under the provider icon. The composer displays the account name before the model, for example `Work · GPT-6.2-Sol`, and shows reasoning effort beside it when supported.
 
 ## Connect the account on the right computer
 
