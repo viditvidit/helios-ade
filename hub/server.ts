@@ -295,6 +295,9 @@ const server = createServer(async (request, response) => {
       if (history !== null && history !== "0" && history !== "1") throw new Error("Invalid history option")
       result = store.snapshot(history !== "0")
     }
+    else if (request.method === "GET" && url.pathname === "/workspace/receipt") {
+      result = { revision: store.receiptRevision(url.searchParams.get("id") ?? "") }
+    }
     else if (request.method === "GET" && url.pathname === "/imports/read") result = await readImport(url.searchParams.get("id") ?? "")
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))

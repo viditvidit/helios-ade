@@ -1,6 +1,6 @@
 import { ArrowUp02Icon, BubbleChatAddIcon, BubbleChatQuestionIcon } from "@hugeicons/core-free-icons"
 import { cn } from "cn"
-import { createContext, useContext, useEffect, useRef, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
 import type { KeyboardEvent, PointerEvent, ReactNode, SyntheticEvent } from "react"
 import { createPortal } from "react-dom"
 import { Button } from "@/components/ui/button"
@@ -31,6 +31,11 @@ export function SelectableText({ children, className }: { children: ReactNode; c
   const asking = useContext(AskInSideChat)
   const root = useRef<HTMLDivElement>(null)
   const [pick, setPick] = useState<Pick>()
+  const pendingPointer = useRef<() => void>(undefined)
+  const close = useCallback(() => setPick(undefined), [])
+
+  useEffect(() => () => { pendingPointer.current?.() }, [])
+
   if (!add) return <div className={cn("select-text", className)}>{children}</div>
 
   function read() {
@@ -59,12 +64,26 @@ export function SelectableText({ children, className }: { children: ReactNode; c
   // A drag can end outside the text, so wait for the pointer release anywhere before reading the selection.
   function begin(event: PointerEvent) {
     if (fromActions(event)) return
-    document.addEventListener("pointerup", () => window.setTimeout(read, 0), { once: true })
+    pendingPointer.current?.()
+    let timer: number | undefined
+    const cleanup = () => {
+      document.removeEventListener("pointerup", onUp)
+      document.removeEventListener("pointercancel", cleanup)
+      if (timer !== undefined) window.clearTimeout(timer)
+      if (pendingPointer.current === cleanup) pendingPointer.current = undefined
+    }
+    const onUp = () => {
+      document.removeEventListener("pointercancel", cleanup)
+      timer = window.setTimeout(() => { timer = undefined; if (pendingPointer.current === cleanup) pendingPointer.current = undefined; read() }, 0)
+    }
+    pendingPointer.current = cleanup
+    document.addEventListener("pointerup", onUp, { once: true })
+    document.addEventListener("pointercancel", cleanup, { once: true })
   }
 
   return <div ref={root} className={cn("select-text", className)} onPointerDown={begin} onKeyUp={event => { if (!fromActions(event) && (event.shiftKey || event.key.startsWith("Arrow"))) read() }}>
     {children}
-    {pick && <SelectionActions pick={pick} close={() => setPick(undefined)} ask={asking} add={(question, modelId) => {
+    {pick && <SelectionActions pick={pick} close={close} ask={asking} add={(question, modelId) => {
       const text = `${quoteToken(pick.text)} ${question ?? ""}`
       // A question opens a side chat when one can start; a plain selection joins the draft.
       if (question && asking) asking.ask(modelId, text.trim())
@@ -96,10 +115,13 @@ function SelectionActions({ pick, add, close, ask }: { pick: Pick; add: (questio
     return () => { document.removeEventListener("scroll", place, true); window.removeEventListener("resize", place) }
   }, [pick])
 
+  useEffect(() => {
+    if (asking) input.current?.focus()
+  }, [asking])
+
   // Typing a question moves focus out of the text, which is expected; otherwise a new selection or click dismisses the actions.
   useEffect(() => {
     if (asking) {
-      input.current?.focus()
       // Clicking elsewhere, or opening Spotlight, closes the question. The model list renders outside the popover, so it counts as inside.
       const outside = (event: Event) => {
         if (event.target instanceof Element && event.target.closest("[data-selection-actions],[role=listbox],[data-radix-popper-content-wrapper]")) return

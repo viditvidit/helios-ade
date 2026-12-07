@@ -1,5 +1,5 @@
 # SSH stdio bridge to a Linux PTY. A lost bridge hangs up its process group; it is never auto-restarted.
-import os, sys, pty, json, base64, selectors, fcntl, termios, struct, signal
+import os, sys, pty, json, base64, selectors, fcntl, termios, struct, signal, time
 config = json.loads(base64.b64decode(sys.argv[1]))
 if config.get('argv'):
     with os.fdopen(3, 'rb') as source:
@@ -30,9 +30,15 @@ try:
                 except OSError: data=b''
                 if not data:
                     if config.get('argv'):
-                        exited, status = os.waitpid(pid, os.WNOHANG)
-                        if exited:
-                            code = os.waitstatus_to_exitcode(status)
+                        deadline = time.monotonic() + 1.0
+                        while True:
+                            exited, status = os.waitpid(pid, os.WNOHANG)
+                            if exited:
+                                code = os.waitstatus_to_exitcode(status)
+                                break
+                            if time.monotonic() >= deadline:
+                                break
+                            time.sleep(0.02)
                     raise EOFError()
                 emit({'type':'data','bytes':list(data),'replay':False})
             else:

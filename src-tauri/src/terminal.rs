@@ -1,14 +1,14 @@
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     env,
     io::{Read, Write},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     thread,
 };
-
-#[cfg(not(unix))]
-use std::collections::HashMap;
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,8 @@ pub struct Terminals(Mutex<TerminalRegistry>);
 struct TerminalRegistry {
     #[cfg(not(unix))]
     sessions: HashMap<String, Arc<Terminal>>,
+    #[cfg(unix)]
+    locks: HashMap<String, Arc<Mutex<()>>>,
     deleted: HashSet<String>,
 }
 
@@ -38,6 +40,8 @@ struct Terminal {
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     output: Arc<Mutex<Output>>,
+    owner: AtomicU64,
+    exited: Arc<AtomicBool>,
     #[cfg(unix)]
     shell_pid: Arc<Mutex<Option<i32>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
@@ -126,6 +130,8 @@ impl Terminal {
 
         let output = Arc::new(Mutex::new(Output::default()));
         let stream = output.clone();
+        let exited = Arc::new(AtomicBool::new(false));
+        let mark_exited = Arc::clone(&exited);
         if let Err(error) = thread::Builder::new()
             .name("helios-pty".into())
             .spawn(move || {
@@ -151,7 +157,7 @@ impl Terminal {
                 }
 
                 #[cfg(unix)]
-                if let Some(pid) = *exit_pid.lock().unwrap() {
+                if let Some(pid) = *exit_pid.lock().unwrap_or_else(|e| e.into_inner()) {
                     // Jobs with redirected output can outlive the shell's tty.
                     // Clean them up while its session leader is still unreaped.
                     let _ = worker::end_session(pid);
@@ -160,7 +166,7 @@ impl Terminal {
                 let code = loop {
                     // Release the PID lock between polls so an explicit close can
                     // still terminate a shell that closed its own tty and kept running.
-                    let mut pid = exit_pid.lock().unwrap();
+                    let mut pid = exit_pid.lock().unwrap_or_else(|e| e.into_inner());
                     match child.try_wait() {
                         Ok(None) => {
                             drop(pid);
@@ -175,6 +181,7 @@ impl Terminal {
                 #[cfg(not(unix))]
                 let code = child.wait().ok().map(|status| status.exit_code());
                 let result = TerminalEvent::Exit { code };
+                mark_exited.store(true, Ordering::Release);
                 if let Ok(mut output) = stream.lock() {
                     output.exit = Some(result.clone());
                     output.send(result);
@@ -189,6 +196,8 @@ impl Terminal {
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
             output,
+            owner: AtomicU64::new(0),
+            exited,
             #[cfg(unix)]
             shell_pid,
             killer,
@@ -205,6 +214,7 @@ impl Terminal {
             self.resize(size)?;
         }
         output.owner = owner;
+        self.owner.store(owner, Ordering::Release);
         output.channel = Some(channel);
         let previous: Vec<_> = output
             .history
@@ -309,23 +319,48 @@ pub async fn terminal_attach(
     session_key(&session_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Terminals>();
-        let terminals = state.0.lock().map_err(|error| error.to_string())?;
-        if terminals.deleted.contains(&session_id) {
-            return Err("Terminal was closed.".into());
-        }
         #[cfg(unix)]
         {
-            worker::attach(
-                &session_id,
-                directory,
-                owner,
-                size,
-                output,
-            )
+            let session_lock = {
+                let mut terminals = state.0.lock().map_err(|error| error.to_string())?;
+                if terminals.deleted.contains(&session_id) {
+                    return Err("Terminal was closed.".into());
+                }
+                terminals
+                    .locks
+                    .entry(session_id.clone())
+                    .or_insert_with(|| Arc::new(Mutex::new(())))
+                    .clone()
+            };
+            let _guard = session_lock.lock().unwrap_or_else(|e| e.into_inner());
+            if state
+                .0
+                .lock()
+                .map_err(|error| error.to_string())?
+                .deleted
+                .contains(&session_id)
+            {
+                return Err("Terminal was closed.".into());
+            }
+            let result = worker::attach(&session_id, directory, owner, size, output);
+            let deleted = state
+                .0
+                .lock()
+                .map_err(|error| error.to_string())?
+                .deleted
+                .contains(&session_id);
+            if deleted {
+                let _ = worker::control(&session_id, None, TerminalAction::Close);
+                return Err("Terminal was closed.".into());
+            }
+            result
         }
         #[cfg(not(unix))]
         {
-            let mut terminals = terminals;
+            let mut terminals = state.0.lock().map_err(|error| error.to_string())?;
+            if terminals.deleted.contains(&session_id) {
+                return Err("Terminal was closed.".into());
+            }
             let size = size.pty()?;
             let terminal = match terminals.sessions.entry(session_id) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -349,13 +384,32 @@ pub async fn terminal_discard(app: AppHandle, session_id: String) -> Result<(), 
     session_key(&session_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Terminals>();
-        let mut terminals = state.0.lock().map_err(|error| error.to_string())?;
         #[cfg(unix)]
-        worker::control(&session_id, None, TerminalAction::Close)?;
+        let session_lock = {
+            let mut terminals = state.0.lock().map_err(|error| error.to_string())?;
+            // A pending attach for this deleted chat must not create a new shell.
+            terminals.deleted.insert(session_id.clone());
+            terminals
+                .locks
+                .entry(session_id.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(())))
+                .clone()
+        };
         #[cfg(not(unix))]
-        terminals.sessions.remove(&session_id);
-        // A pending attach for this deleted chat must not create a new shell.
-        terminals.deleted.insert(session_id);
+        {
+            let mut terminals = state.0.lock().map_err(|error| error.to_string())?;
+            terminals.deleted.insert(session_id.clone());
+            terminals.sessions.remove(&session_id);
+        }
+        #[cfg(unix)]
+        {
+            let _guard = session_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let result = worker::control(&session_id, None, TerminalAction::Close);
+            if let Ok(mut terminals) = state.0.lock() {
+                terminals.locks.remove(&session_id);
+            }
+            result?;
+        }
         Ok(())
     })
     .await
@@ -413,7 +467,35 @@ pub async fn terminal_control(
 }
 
 impl Terminal {
+    #[cfg(unix)]
+    pub(super) fn check_write(&self, owner: Option<u64>, len: usize) -> Result<bool, String> {
+        if owner.is_some_and(|owner| owner != self.owner.load(Ordering::Acquire)) {
+            return Err("Terminal ownership changed.".into());
+        }
+        if self.exited.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        if len > 1024 * 1024 {
+            return Err("Terminal paste exceeds 1 MB.".into());
+        }
+        Ok(true)
+    }
+
+    pub(super) fn write_bytes(&self, bytes: &[u8]) -> Result<(), String> {
+        self.writer
+            .lock()
+            .map_err(|e| e.to_string())?
+            .write_all(bytes)
+            .map_err(|e| e.to_string())
+    }
+
     fn control(&self, owner: Option<u64>, action: TerminalAction) -> Result<bool, String> {
+        if matches!(action, TerminalAction::Close) {
+            if owner.is_some_and(|owner| owner != self.owner.load(Ordering::Acquire)) {
+                return Err("Terminal ownership changed.".into());
+            }
+            return Ok(true);
+        }
         let mut output = self.output.lock().map_err(|e| e.to_string())?;
         if owner.is_some_and(|owner| owner != output.owner) {
             return if matches!(action, TerminalAction::Detach) {
@@ -424,17 +506,13 @@ impl Terminal {
         }
         match action {
             TerminalAction::Detach => output.channel = None,
-            TerminalAction::Close => return Ok(true),
+            TerminalAction::Close => unreachable!(),
             TerminalAction::Write { bytes } if output.exit.is_none() => {
                 if bytes.len() > 1024 * 1024 {
                     return Err("Terminal paste exceeds 1 MB.".into());
                 }
                 drop(output);
-                self.writer
-                    .lock()
-                    .map_err(|e| e.to_string())?
-                    .write_all(&bytes)
-                    .map_err(|e| e.to_string())?;
+                self.write_bytes(&bytes)?;
             }
             TerminalAction::Resize { size } if output.exit.is_none() => self.resize(size.pty()?)?,
             _ => {}

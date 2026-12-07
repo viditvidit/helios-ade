@@ -39,6 +39,7 @@ fn main() {
         "open_editor_url",
         "terminal_attach",
         "terminal_control",
+        "terminal_status",
         "terminal_discard",
     ];
     let manifest = tauri_build::AppManifest::new().commands(commands);

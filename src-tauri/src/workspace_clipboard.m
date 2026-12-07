@@ -35,6 +35,8 @@ char *helios_read_board_clipboard(void) {
         payload = @{@"text": text};
     }
     NSData *json = [NSJSONSerialization dataWithJSONObject:payload options:0 error:NULL];
+    if (!json) return NULL;
     NSString *value = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
-    return value ? strdup(value.UTF8String) : NULL;
+    const char *utf8 = value.UTF8String;
+    return utf8 ? strdup(utf8) : NULL;
 }

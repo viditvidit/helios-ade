@@ -142,10 +142,14 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
     open({ id: uid(), kind: "file", path, root, staged: revision?.stage === "staged" || undefined })
   }
 
+  const tabsRef = useRef(tabs)
+  tabsRef.current = tabs
+
   function close(tab: WorkbenchTab, restoreFocus: boolean, replaced = false) {
     focusTab.current = restoreFocus
+    const closingLast = !replaced && tabsRef.current.length === 1 && tabsRef.current[0].id === tab.id
     edit(current => closeWorkbenchTab(current, tab.id, sideChats))
-    if (tabs.length === 1 && !replaced) onLastTabClose()
+    if (closingLast) onLastTabClose()
     if (tab.kind === "side-chat") onCloseSideChat?.(tab.chatId)
     // A draft scratchpad that was never filled in is not worth keeping.
     const draft = tab.kind === "scratchpad" && tab.draftId ? scratchpads?.drafts.find(entry => entry.draftId === tab.draftId) : undefined
@@ -429,14 +433,12 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
               })
             } : undefined}
             onDiscardDraft={draft && scratchpads ? () => {
-              if (tabs.length === 1) onLastTabClose()
               close(tab, true)
               if (onDiscardScratchpadDraft) onDiscardScratchpadDraft(draft.draftId)
               else scratchpads.discardDraft(projectId, draft.draftId)
             } : undefined}
             onRetrySave={pad && scratchpads ? () => scratchpads.retrySave(projectId, pad.id).then(() => {}) : undefined}
             onDelete={pad && scratchpads ? async () => {
-              if (tabs.length === 1) onLastTabClose()
               if (onDeleteScratchpad) await onDeleteScratchpad(pad.id)
               else await scratchpads.deletePad(projectId, pad.id)
               close(tab, true)

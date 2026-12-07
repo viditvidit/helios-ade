@@ -93,7 +93,7 @@ pub async fn project_branch_prs(directory: String, path: Option<String>, merge_s
             };
             let repo = repo.trim_end_matches('/').trim_end_matches(".git");
             command.args(["pr", "list", "--repo", &format!("github.com/{repo}"), "--state", "all", "--limit", "500"]);
-            if let Some(branch) = path.filter(|name| !name.is_empty()) { command.arg("--head").arg(branch); }
+            if let Some(branch) = path.filter(|name| !name.is_empty()) { command.arg(format!("--head={branch}")); }
             command.args(["--json", fields, "--jq", &format!(".[] | select(.isCrossRepository == false) | {row}")]);
         }
         match command.output() {
