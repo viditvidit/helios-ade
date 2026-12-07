@@ -14,6 +14,7 @@ export class HubUsage implements UsageSource {
   private profiles = new Map<string, string>()
   private profilesReady = false
   private pendingCatalog?: AccountView[]
+  private attempted = new Map<string, number>()
 
   constructor(private read: (path: string, timeout: number) => Promise<UsageAccount[]>, readonly cursorLogin: CursorUsageAction) {}
 
@@ -66,6 +67,16 @@ export class HubUsage implements UsageSource {
 
   refreshAccount = (id: string) => { this.refreshAccounts(new Set([id])) }
 
+  refreshStale = () => {
+    if (this.snapshot.refreshing) return
+    if (!this.snapshot.accounts) { this.refresh(); return }
+    const now = Date.now()
+    this.refreshAccounts(new Set(this.snapshot.accounts.filter(account =>
+      now - (account.checkedAt ?? this.attempted.get(account.id) ?? 0) >= 60_000 ||
+      account.limits.some(limit => limit.resetsAt && limit.resetsAt <= now && limit.resetsAt > account.checkedAt!)
+    ).map(account => account.id)))
+  }
+
   refreshAccounts(accounts: ReadonlySet<string>) {
     for (const id of accounts) if (!this.profilesReady || this.profiles.has(id)) this.queued.add(id)
     this.flush()
@@ -111,6 +122,7 @@ export class HubUsage implements UsageSource {
         accountIds = initial.filter(account => account.status === "checking").map(account => account.id)
       }
       await Promise.all(accountIds.map(async id => {
+        this.attempted.set(id, Date.now())
         try {
           const timeout = accounts.get(id)?.provider === "cursor" ? 55_000 : 25_000
           const result = await this.read(`/usage/limits?${new URLSearchParams({ accountId: id })}`, timeout)
