@@ -23,7 +23,10 @@ function reachableShared(seeds: string[]) {
     const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
     for (const match of source.matchAll(pattern)) {
       let target = posix.normalize(posix.join(dirname(file), match[1]))
-      if (target.endsWith('.js') && existsSync(new URL(`../${target.slice(0, -3)}.ts`, import.meta.url))) target = `${target.slice(0, -3)}.ts`
+      if (target.endsWith('.js') && !existsSync(new URL(`../${target}`, import.meta.url))) {
+        const ts = target.slice(0, -3) + '.ts'
+        if (existsSync(new URL(`../${ts}`, import.meta.url))) target = ts
+      }
       if (seen.has(target) || !existsSync(new URL(`../${target}`, import.meta.url))) continue
       seen.add(target)
       if (target.startsWith('src/shared/') && /\.(ts|js|mjs)$/.test(target)) shared.add(target)

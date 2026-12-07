@@ -65,7 +65,6 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
         else if (selected && account === modelAccount(selected)) entries[match] = item
       }
     }
-    if (!accounts.size) return [{ key: agent, agent, name: agents[agent], multiple: false, models: [] as Model[] }]
     return Array.from(accounts, ([id, entries]) => ({
       key: `${agent}/${id}`, agent, name: (entries.find(item => item.id === model) ?? entries[0]).provider ?? agents[agent], multiple: accounts.size > 1, models: entries,
     }))
@@ -91,7 +90,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
   }
 
   return <Popover.Root open={open && !disabled} onOpenChange={(next) => {
-    if (next) setAccountTab(defaultTab.key)
+    if (next) setAccountTab(defaultTab?.key)
     setOpen(next)
   }}>
     <Popover.Trigger asChild>
@@ -103,11 +102,11 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content side="top" align={inline ? "end" : "start"} sideOffset={8} collisionPadding={12} aria-label="Choose a model"
-        className="z-50 grid w-[23rem] max-w-[calc(100vw-1.5rem)] grid-cols-[3.5rem_minmax(0,1fr)] max-h-(--radix-popover-content-available-height) overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none">
-        <nav aria-label="Agent accounts" className="flex min-h-0 flex-col items-center justify-center-safe gap-1 overflow-y-auto overscroll-contain border-r bg-muted/45 p-1">
+        className={`z-50 grid w-[23rem] max-w-[calc(100vw-1.5rem)] ${tabs.length ? "grid-cols-[3.5rem_minmax(0,1fr)]" : "grid-cols-1"} max-h-(--radix-popover-content-available-height) overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg outline-none`}>
+        {tabs.length > 0 && <nav aria-label="Agent accounts" className="flex min-h-0 flex-col items-center justify-center-safe gap-1 overflow-y-auto overscroll-contain border-r bg-muted/45 p-1">
           {tabs.map(tab => {
             const name = tab.multiple ? `${tab.name} (${agents[tab.agent]})` : tab.name
-            return <button type="button" key={tab.key} aria-pressed={tab.key === activeTab.key} aria-label={name} title={name}
+            return <button type="button" key={tab.key} aria-pressed={tab.key === activeTab?.key} aria-label={name} title={name}
               onClick={() => setAccountTab(tab.key)} className="flex min-h-9 w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-md py-1 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent">
               <AgentIcon agent={tab.agent} identity={tab.models[0]?.agentId ?? tab.name} fallback={tab.multiple ? undefined : "ACP"} compact />
               {tab.multiple && <Badge className="max-w-full min-h-0 px-1.5 py-0 text-[10px]/[14px]">
@@ -115,14 +114,14 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
               </Badge>}
             </button>
           })}
-        </nav>
+        </nav>}
         <div className="min-h-0 overflow-y-auto overscroll-contain">
           <Command className="h-auto min-w-0 rounded-none p-1">
             <CommandInput placeholder="Search models…" aria-label="Search models" />
             <CommandList className="max-h-48 overscroll-contain">
-              <CommandEmpty>{activeTab.models.length ? "No matching models." : `No ${agents[activeTab.agent]} models on this computer.`}</CommandEmpty>
+              <CommandEmpty>{activeTab ? "No matching models." : "No connected agents on this computer."}</CommandEmpty>
               {!inline && <CommandGroup><CommandItem value={inheritLabel} data-checked={!model} onSelect={() => select()}>{inheritLabel}</CommandItem></CommandGroup>}
-              {activeTab.models.length > 0 && <CommandGroup key={activeTab.key} heading={activeTab.name}>
+              {activeTab && activeTab.models.length > 0 && <CommandGroup key={activeTab.key} heading={activeTab.name}>
                 {activeTab.models.map(item =>
                   <CommandItem value={item.id} keywords={[item.name, activeTab.name]} key={item.id} data-checked={model === item.id} onSelect={() => select(item.id)}>
                     {model === item.id && fastIcon}<span className="flex-1 truncate">{item.name}</span>
@@ -130,7 +129,7 @@ export function ModelPicker({ usage, models, model, disabled, choose, label = "M
               </CommandGroup>}
             </CommandList>
           </Command>
-          {onAgentSettings && !activeTab.models.length && <Button type="button" variant="ghost" size="sm" className="m-2" onClick={() => { setOpen(false); onAgentSettings() }}>Open Agent Settings</Button>}
+          {onAgentSettings && !tabs.length && <Button type="button" variant="ghost" size="sm" className="m-2" onClick={() => { setOpen(false); onAgentSettings() }}>Open Agent Settings</Button>}
           {effort && selected && <ReasoningEffortSlider model={selected} {...effort} />}
         </div>
       </Popover.Content>
