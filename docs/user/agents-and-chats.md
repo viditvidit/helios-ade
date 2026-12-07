@@ -16,7 +16,7 @@ In a Codex prompt, you can type several skill names, such as `/better-colors` an
 
 ## Switch agents in the same chat
 
-Open the composer model picker and select a different model or account. The left rail shows providers. The right pane lists models under each account on the selected computer. Codex reuses the most recently used compatible thread for that account and computer, including when the folder or reasoning level changes. Each reply shows the model and effort recorded for that turn.
+Open the composer model picker and select a different model or account. The left rail shows connected providers and accounts on the selected computer. The right pane lists models for the chosen account. Codex reuses the most recently used compatible thread for that account and computer, including when the folder or reasoning level changes. Each reply shows the model and effort recorded for that turn.
 
 For example, use Cursor to inspect a UI bug, then choose a Codex model to make the change once Cursor finishes. The first Codex turn opens its own native session and receives relevant excerpts from the chat. Both turns can use the same checkout. If you return to Cursor, Helios resumes its original native session and supplies relevant context from the intervening work.
 
