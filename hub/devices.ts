@@ -177,7 +177,7 @@ export class Devices {
       child.stderr.on('data', b => { stderr = (stderr + b).slice(-2000) })
       child.stdin.on('error', () => {})
       child.on('error', e => { clearTimeout(timer); reject(e) })
-      child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve(stdout) : reject(new Error(stderr || 'SSH device setup failed')) })
+      child.once('close', code => { clearTimeout(timer); code === 0 ? resolve(stdout) : reject(new Error(stderr || 'SSH device setup failed')) })
       child.stdin.end(JSON.stringify({ coordinatorId: this.store.hubId, release, files, detectOnly, stopProcesses, deviceId: old?.deviceId, catalogVersion: CATALOG_VERSION, codex: binary ?? host.deviceCodex ?? host.codex }))
     })
     const result = JSON.parse(output) as { deviceId: string; protocol: number; port: number; token: string; health: DeviceHealth }

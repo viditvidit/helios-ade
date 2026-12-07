@@ -32,6 +32,7 @@
     "allow-open-editor-url",
     "allow-terminal-attach",
     "allow-terminal-control",
+    "allow-terminal-status",
     "allow-terminal-discard"
   ],
   "webviews": [

@@ -299,8 +299,10 @@ export class AcpAgent {
     if (!this.capabilities.modes.some(entry => entry.id === selected)) throw new Error("The selected agent mode is not available in this session")
     const modeOption = this.option("mode")
     if (modeOption) return this.setOption(modeOption, selected, force)
-    if (force || record(this.session.modes).currentModeId !== selected) {
+    const modes = record(this.session.modes)
+    if (force || modes.currentModeId !== selected) {
       await this.rpc.request("session/set_mode", { sessionId: this.sessionId, modeId: selected })
+      if (this.session.modes && typeof this.session.modes === "object") modes.currentModeId = selected
     }
     return selected
   }

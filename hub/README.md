@@ -59,7 +59,7 @@ Saving the workspace reads current state without rebuilding transcripts. The des
 
 Authenticated `GET /threads/<id>/turns` reads a page of the stored transcript, ordered like the full snapshot by each turn's start time, so turns saved without a run (such as a rejected admission and its Retry) stay where they happened. `limit` defaults to 50 (maximum 200); pass the response's `before` value to read the preceding page. Imported source history remains with its provider and is not part of this route.
 
-`GET /snapshot?history=0` and `POST /desktop/session` with `history: false` return thread metadata and summaries without turns. The desktop uses these options, then reads managed turns on demand.
+`GET /snapshot?history=0` and `POST /desktop/session` with `history: false` return thread metadata and summaries without turns. The desktop uses these options, then reads managed turns on demand. Read-only `GET /workspace/receipt?id=<commandId>` returns the committed event sequence for a prior `/workspace` command (or `null`) so the client can reconcile an uncertain save without replaying it.
 
 `GET /runtime`, its WebSocket pushes, and the runtime returned by actions go through [runtime wire shaping](runtimeWire.ts). A full snapshot (`after=0`) omits `turn` from every run that is completed, failed, or interrupted, since its transcript is in the chat history. It keeps `turn` for starting, running, and uncertain runs, runs with an unanswered approval or question, and the parent and child runs of a delegation that is waiting or held. A delta (`after` above 0) keeps `turn`, so a run that settles while the desktop is connected sends one final update with its turn. Every run carries `providerKind`, `continuationOf`, `finishedAt`, and `reasoningEffort`. Completed runs add light `fileChanges` without patch bodies, and the latest run of a native session adds `commands`. Device routes (`/device/*`) keep whole turns for the coordinating hub.
 
@@ -187,7 +187,7 @@ Ask the current agent to involve another agent. A computer mention in the messag
 
 See [Work on a project across computers](../docs/device-workspaces.md) for setup.
 
-[Hub service packaging](remotePackage.ts) is shared by the SSH installer and the macOS build. The release includes the JavaScript hub, its shared modules, and the runtime dependencies used for diffs, summaries, and provider authorization. Devices load the shipped files using their own Node installation.
+[Hub service packaging](remotePackage.ts) is shared by the SSH installer and the macOS build. The release includes the JavaScript hub, only the shared modules reachable from it, and the runtime dependencies used for diffs, summaries, and provider authorization. Devices load the shipped files using their own Node installation.
 
 [Device GitHub sign-in](deviceGithub.ts) uses the saved SSH connection to run GitHub CLI under the device’s SSH user. The hub returns the account name or one-time verification code to Settings. GitHub CLI stores credentials and configures HTTPS Git on the device.
 

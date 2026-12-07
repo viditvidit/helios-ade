@@ -54,7 +54,7 @@ export class Store {
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "parent_native_id")) this.db.exec("ALTER TABLE imports ADD COLUMN parent_native_id TEXT")
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "source_directory")) this.db.exec("ALTER TABLE imports ADD COLUMN source_directory TEXT")
     if (!this.db.prepare("PRAGMA table_info(imports)").all().some(row => row.name === "shown")) this.db.exec("ALTER TABLE imports ADD COLUMN shown INTEGER")
-    const fields = this.db.prepare("PRAGMA table_info(projects)").all()
+    let fields = this.db.prepare("PRAGMA table_info(projects)").all()
     if (!fields.some(row => row.name === "registration")) this.db.exec("ALTER TABLE projects ADD COLUMN registration TEXT")
     if (!fields.some(row => row.name === "agent_defaults")) this.db.exec("ALTER TABLE projects ADD COLUMN agent_defaults TEXT")
     if (!fields.some(row => row.name === "name")) this.db.exec("ALTER TABLE projects ADD COLUMN name TEXT")
@@ -72,6 +72,7 @@ export class Store {
           ALTER TABLE projects_new RENAME TO projects;`)
         if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("Could not preserve project references")
         db.exec("COMMIT")
+        fields = this.db.prepare("PRAGMA table_info(projects)").all()
       } catch (error) {
         if (db.isTransaction) db.exec("ROLLBACK")
         throw error
@@ -111,6 +112,13 @@ export class Store {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error("Invalid page size")
     const imported = Boolean(this.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(id))
     return this.orchestration.historyPage(id, imported, before, limit)
+  }
+
+  /** Returns the event sequence committed by a prior workspace command, or null if not committed. */
+  receiptRevision(commandId: string): number | null {
+    if (!/^[a-zA-Z0-9_-]{1,120}$/.test(commandId)) return null
+    const row = this.db.prepare("SELECT sequence FROM events WHERE command_id=?").get(commandId)
+    return row ? Number(row.sequence) : null
   }
 
   /** Without history, sessions carry no turns; saves use this to avoid rebuilding every transcript. */

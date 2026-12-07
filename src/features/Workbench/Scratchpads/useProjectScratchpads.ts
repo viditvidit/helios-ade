@@ -56,6 +56,11 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
   const padsRef = useRef(padsByProject)
   const draftsRef = useRef(draftsByProject)
   const runnerRef = useRef(runner)
+  const activeProjectRef = useRef(projectId)
+  const refreshSeq = useRef(new Map<string, number>())
+  const mutationSeq = useRef(0)
+  const mutatedAt = useRef(new Map<string, number>())
+  const deletedAt = useRef(new Map<string, number>())
   const timers = useRef(new Map<string, number>())
   const queues = useRef(new Map<string, Promise<void>>())
   const saveErrors = useRef(new Map<string, string>())
@@ -66,6 +71,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
   padsRef.current = padsByProject
   draftsRef.current = draftsByProject
   runnerRef.current = runner
+  activeProjectRef.current = projectId
 
   useEffect(() => {
     saveDrafts(draftsByProject)
@@ -79,18 +85,46 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
   const refresh = useCallback(async (targetProjectId = projectId) => {
     const load = runnerRef.current?.scratchpads
     if (!targetProjectId || !load) return
-    setLoading(true)
-    setLoadError("")
+    const seq = (refreshSeq.current.get(targetProjectId) ?? 0) + 1
+    refreshSeq.current.set(targetProjectId, seq)
+    const startedAt = mutationSeq.current
+    const isLatest = () => refreshSeq.current.get(targetProjectId) === seq
+    const forCurrent = () => activeProjectRef.current === targetProjectId && isLatest()
+    if (activeProjectRef.current === targetProjectId) {
+      setLoading(true)
+      setLoadError("")
+    }
     try {
       const entries = await load(targetProjectId)
-      setPadsByProject(current => ({ ...current, [targetProjectId]: entries }))
-      // Reloading replaces local edits with the saved versions, so earlier save failures no longer apply.
-      for (const entry of entries) saveErrors.current.delete(entry.id)
-      setSaveStates(current => Object.fromEntries(Object.entries(current).filter(([id, state]) => state.status !== "error" || !entries.some(entry => entry.id === id))))
+      if (!isLatest()) return
+      const dirty = new Set<string>([...timers.current.keys(), ...queues.current.keys()])
+      const isLocallyNewer = (id: string) => dirty.has(id) || (mutatedAt.current.get(id) ?? 0) > startedAt
+      const isDeletedSinceStart = (id: string) => (deletedAt.current.get(id) ?? 0) > startedAt
+      setPadsByProject(current => {
+        const localList = current[targetProjectId] ?? []
+        const localById = new Map(localList.map(pad => [pad.id, pad]))
+        const merged: Scratchpad[] = []
+        const seen = new Set<string>()
+        for (const entry of entries) {
+          if (isDeletedSinceStart(entry.id)) continue
+          seen.add(entry.id)
+          const local = localById.get(entry.id)
+          merged.push(local && (isLocallyNewer(entry.id) || local.revision > entry.revision) ? local : entry)
+        }
+        for (const local of localList) {
+          if (!seen.has(local.id) && isLocallyNewer(local.id) && !isDeletedSinceStart(local.id)) merged.push(local)
+        }
+        merged.sort((a, b) => b.updatedAt - a.updatedAt)
+        return { ...current, [targetProjectId]: merged }
+      })
+      // Reloading replaces clean local entries with saved versions, so earlier save failures no longer apply to them.
+      const cleanIds = new Set(entries.filter(entry => !isLocallyNewer(entry.id) && !isDeletedSinceStart(entry.id)).map(entry => entry.id))
+      for (const id of cleanIds) saveErrors.current.delete(id)
+      setSaveStates(current => Object.fromEntries(Object.entries(current).filter(([id, state]) => state.status !== "error" || !cleanIds.has(id))))
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error))
+      if (forCurrent()) setLoadError(error instanceof Error ? error.message : String(error))
     } finally {
-      setLoading(false)
+      if (forCurrent()) setLoading(false)
     }
   }, [projectId])
 
@@ -104,7 +138,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
     const next = previous.catch(() => {}).then(async () => {
       const pad = padsRef.current[targetProjectId]?.find(entry => entry.id === padId)
       const save = runnerRef.current?.saveScratchpad
-      if (!pad || !save) return
+      if (!pad || !save || deletedAt.current.has(padId)) return
       const pending = pendingSnapshots.current.get(padId)
       const snapshots = pending?.board === pad.board ? pending.snapshots : undefined
       setSaveStates(current => ({ ...current, [padId]: { status: "saving" } }))
@@ -119,6 +153,8 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
           images: pad.images,
           expectedRevision: pad.revision,
         })
+        if (deletedAt.current.has(padId)) return
+        mutatedAt.current.set(padId, ++mutationSeq.current)
         setPadsByProject(current => {
           const list = current[targetProjectId] ?? []
           const nextList = list.map(entry => {
@@ -138,13 +174,16 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
         saveErrors.current.delete(padId)
         setSaveStates(current => ({ ...current, [padId]: { status: "saved" } }))
       } catch (error) {
+        if (deletedAt.current.has(padId)) return
         const message = error instanceof Error ? error.message : String(error)
         saveErrors.current.set(padId, message)
         setSaveStates(current => ({ ...current, [padId]: { status: "error", error: message } }))
         throw error
       }
     })
-    const tracked = next.catch(() => {})
+    const tracked = next.catch(() => {}).finally(() => {
+      if (queues.current.get(padId) === tracked) queues.current.delete(padId)
+    })
     queues.current.set(padId, tracked)
     return next
   }, [])
@@ -211,6 +250,8 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
       ...current,
       [targetProjectId]: (current[targetProjectId] ?? []).filter(entry => entry.draftId !== draftId),
     }))
+    deletedAt.current.delete(saved.id)
+    mutatedAt.current.set(saved.id, ++mutationSeq.current)
     setPadsByProject(current => ({
       ...current,
       [targetProjectId]: [saved, ...(current[targetProjectId] ?? []).filter(entry => entry.id !== saved.id)]
@@ -221,6 +262,9 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
   }, [])
 
   const updatePad = useCallback((targetProjectId: string, padId: string, patch: Partial<Pick<Scratchpad, "title" | "markdown" | "board" | "images">>) => {
+    if (deletedAt.current.has(padId)) return
+    if (!padsRef.current[targetProjectId]?.some(pad => pad.id === padId)) return
+    mutatedAt.current.set(padId, ++mutationSeq.current)
     setPadsByProject(current => ({
       ...current,
       [targetProjectId]: (current[targetProjectId] ?? []).map(pad =>
@@ -231,6 +275,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
 
   /** Saves rendered snapshots if they still show the pad's current board and differ from the saved ones. */
   const setSnapshots = useCallback((targetProjectId: string, padId: string, board: ScratchpadBoard, snapshots: NonNullable<SaveScratchpadInput["snapshots"]>) => {
+    if (deletedAt.current.has(padId)) return
     const pad = padsRef.current[targetProjectId]?.find(entry => entry.id === padId)
     if (!pad || pad.board !== board) return
     const current = pad.snapshots.filter(snapshot => snapshot.revision === pad.revision)
@@ -266,6 +311,7 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
         await queues.current.get(id)
       }
       // A failed save leaves unsaved edits that the hub would not supply, so hold the prompt until the user saves or reloads.
+      if (deletedAt.current.has(id)) return
       const failed = saveErrors.current.get(id)
       if (failed) {
         const title = padsRef.current[targetProjectId]?.find(pad => pad.id === id)?.title || "A mentioned scratchpad"
@@ -284,7 +330,17 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
       pendingIds.current.delete(padId)
     }
     await queues.current.get(padId)?.catch(() => {})
+    queues.current.delete(padId)
+    pendingSnapshots.current.delete(padId)
     await remove(targetProjectId, padId)
+    mutatedAt.current.delete(padId)
+    deletedAt.current.set(padId, ++mutationSeq.current)
+    const lateTimer = timers.current.get(padId)
+    if (lateTimer) {
+      window.clearTimeout(lateTimer)
+      timers.current.delete(padId)
+      pendingIds.current.delete(padId)
+    }
     setPadsByProject(current => ({
       ...current,
       [targetProjectId]: (current[targetProjectId] ?? []).filter(pad => pad.id !== padId),

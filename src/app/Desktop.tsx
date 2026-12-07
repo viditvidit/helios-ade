@@ -119,6 +119,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [chatDialog, setChatDialog] = useState<{ kind: "rename" | "delete"; projectId: string; id: string; title: string }>()
   const [removeWorktree, setRemoveWorktree] = useState(true)
   const [chatDialogError, setChatDialogError] = useState("")
+  const [deletingChat, setDeletingChat] = useState(false)
   const [chatName, setChatName] = useState("")
   const [projectDialog, setProjectDialog] = useState<{ action: "rename" | "folders" | "delete"; projectId: string; trigger: HTMLElement }>()
   const [folderRefresh, setFolderRefresh] = useState(0)
@@ -1002,7 +1003,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   async function confirmChatAction() {
-    if (!chatDialog) return
+    if (!chatDialog || deletingChat) return
     const { projectId: ownerId, id, kind } = chatDialog
     if (kind === "rename") {
       const title = chatName.trim()
@@ -1012,18 +1013,24 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       return
     }
     if (runner?.subscribe && running.has(id)) { setStorageError("Stop or reconcile this thread before deleting it."); setChatDialog(undefined); return }
+    let shellsClosed = false
     if (removeWorktree && runner?.chatWorktree?.(id) && runner.removeChatWorktree) {
       // Remove the worktree before the chat so a refusal, such as uncommitted changes, keeps both.
       setChatDialogError("")
+      setDeletingChat(true)
       try {
         await closeChatShells(ownerId, id)
+        shellsClosed = true
         await runner.removeChatWorktree(id)
       } catch (error) {
         setChatDialogError(error instanceof Error ? error.message : String(error))
         return
+      } finally {
+        setDeletingChat(false)
       }
     }
-    void closeChatShells(ownerId, id).then(() => removeChat(ownerId, id)).catch(error => setStorageError(String(error)))
+    if (shellsClosed) removeChat(ownerId, id)
+    else void closeChatShells(ownerId, id).then(() => removeChat(ownerId, id)).catch(error => setStorageError(String(error)))
     setChatDialog(undefined)
   }
 
@@ -1036,6 +1043,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   function removeChat(ownerId: string, id: string) {
     inflight.current.get(id)?.abort()
     inflight.current.delete(id)
+    const localShellIds = (chatTerminals[id]?.shells ?? []).filter(shell => shell.root.computerId === "local").map(shell => shell.id)
     forgetTerminals(id)
     if (preferences.sideChatComputers?.[id]) selectSideComputer(id)
     if (preferences.chatLifecycle[id] || preferences.chatGitWork[id]) updatePreferences(current => {
@@ -1048,7 +1056,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (isTauri()) {
       const target = desktop.projects.find((project) => projectKey(project) === ownerId)?.sessions.find((session) => session.id === id)
       const browserTabs = target ? workbenchTabs(target).filter((tab) => tab.kind === "browser") : []
-      void Promise.allSettled([...browserTabs.map((tab) => discardBrowser(tab.id)), invoke("terminal_discard", { sessionId: id })]).then((results) => {
+      const discardIds = [...new Set([id, ...localShellIds])]
+      void Promise.allSettled([
+        ...browserTabs.map((tab) => discardBrowser(tab.id)),
+        ...discardIds.map((sessionId) => invoke("terminal_discard", { sessionId })),
+      ]).then((results) => {
         if (results.some((result) => result.status === "rejected")) setCleanupError(true)
       })
     }
@@ -1614,9 +1626,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             </div>}
             {chatDialogError && <p role="alert" className="text-sm text-destructive">{chatDialogError}</p>}
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => setChatDialog(undefined)}>Cancel</Button>
-              <Button type="submit" variant={chatDialog?.kind === "rename" ? "default" : "destructive"}>
-                {chatDialog?.kind === "rename" ? "Save" : "Delete session"}
+              <Button type="button" variant="ghost" disabled={deletingChat} onClick={() => setChatDialog(undefined)}>Cancel</Button>
+              <Button type="submit" disabled={deletingChat} variant={chatDialog?.kind === "rename" ? "default" : "destructive"}>
+                {chatDialog?.kind === "rename" ? "Save" : deletingChat ? "Deleting…" : "Delete session"}
               </Button>
             </DialogFooter>
           </form>

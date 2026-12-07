@@ -1695,7 +1695,7 @@ export class Runtime {
       return
     }
     const run = [...this.runs.values()].find(r => r.accountId === accountId && r.nativeThreadId === p.threadId && activeRun(r.state))
-    if (!run) { if (frame.method && frame.id !== undefined) void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+    if (!run) { if (frame.method && frame.id !== undefined) void this.processes.get(accountId)?.then(rpc => rpc.reject(frame.id!)).catch(() => {}); return }
     if (frame.method === "thread/tokenUsage/updated") {
       const { last, modelContextWindow } = record(p.tokenUsage), used = record(last).totalTokens
       if (typeof used === "number") run.contextUsage = { usedTokens: used, ...(typeof modelContextWindow === "number" && modelContextWindow > 0 ? { maxTokens: modelContextWindow } : {}) }
@@ -1717,7 +1717,7 @@ export class Runtime {
       return
     }
     if (frame.id !== undefined && frame.method) {
-      if (!["item/commandExecution/requestApproval", "item/fileChange/requestApproval", codexPermissionRequest, "item/tool/requestUserInput"].includes(frame.method)) { void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+      if (!["item/commandExecution/requestApproval", "item/fileChange/requestApproval", codexPermissionRequest, "item/tool/requestUserInput"].includes(frame.method)) { void this.processes.get(accountId)?.then(rpc => rpc.reject(frame.id!)).catch(() => {}); return }
       const approval: PendingApproval = { id: randomUUID(), rpcId: frame.id, accountId, runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName, method: frame.method, details: JSON.stringify(p, null, 2), questions: frame.method === "item/tool/requestUserInput" ? p.questions as Approval["questions"] : undefined }
       if (frame.method === "item/commandExecution/requestApproval") {
         approval.options = commandApprovalChoices(p).map(({ id, label }) => ({ id, label }))
@@ -1731,7 +1731,7 @@ export class Runtime {
           recordApprovalActivity(run, approval, "denied by mode")
           this.persist(run, frame)
         }
-        void this.process(accountId).then(rpc => rpc.reply(frame.id!, { permissions: {}, scope: "turn" }))
+        void this.processes.get(accountId)?.then(rpc => rpc.reply(frame.id!, { permissions: {}, scope: "turn" })).catch(() => {})
         return
       }
       this.approvals.set(approval.id, approval)
@@ -1822,7 +1822,12 @@ export class Runtime {
       if (!(approval.providerKind && input.decision === "cancel")) for (const q of approval.questions) {
         const answers = input.answers?.[q.id]?.answers
         if (!Array.isArray(answers) || !answers.length || !answers.every(a => typeof a === "string" && a.length <= 100_000)) throw new Error("Answer each question")
-        if (q.options?.some(option => option.id !== undefined) && ((!q.multiple && answers.length !== 1) || new Set(answers).size !== answers.length || answers.some(a => !q.options!.some(option => option.id === a)))) throw new Error("Select the offered answers")
+        if (q.options?.some(option => option.id !== undefined)) {
+          const known = new Set(q.options.map(option => option.id).filter((id): id is string => id !== undefined))
+          const custom = answers.filter(a => !known.has(a))
+          const customAllowed = q.allowsOther ? custom.length <= 1 && custom.every(a => a.trim().length > 0) : custom.length === 0
+          if ((!q.multiple && answers.length !== 1) || new Set(answers).size !== answers.length || !customAllowed) throw new Error("Select the offered answers")
+        }
       }
       response = { answers: input.answers }
     } else if (approval.method === "item/commandExecution/requestApproval") {

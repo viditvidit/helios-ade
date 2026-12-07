@@ -211,10 +211,10 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
     const nodes: Node[] = []
     const mentions: typeof chips = []
     let offset = 0
-    for (const [index, mention] of tokens.entries()) {
+    for (const mention of tokens) {
       if (skipToken?.(mention, caret, value)) continue
       nodes.push(composerMarkdown(value.slice(offset, mention.start), offset === 0 || value[offset - 1] === "\n"))
-      const previous = chipHosts.current[index]
+      const previous = chipHosts.current[mentions.length]
       const host = previous?.mention.token === mention.token ? previous.host : document.createElement("span")
       host.dataset.token = mention.token
       host.contentEditable = "false"

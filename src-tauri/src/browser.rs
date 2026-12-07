@@ -265,17 +265,24 @@ fn attach(
     let view = window
         .add_child(view, rect.position, rect.size)
         .map_err(|error| error.to_string())?;
-    apply_cutouts(&view, cutouts).map_err(|error| error.to_string())?;
+    if let Err(error) = apply_cutouts(&view, cutouts) {
+        let _ = view.close();
+        return Err(error.to_string());
+    }
     #[cfg(target_os = "macos")]
     {
         extern "C" {
             fn helios_preview_observe_navigation(view: *mut std::ffi::c_void);
         }
-        view.with_webview(|platform| unsafe {
-            helios_preview_observe_navigation(platform.inner())
-        })
-        .and_then(|_| view.navigate(url))
-        .map_err(|error| error.to_string())?;
+        if let Err(error) = view
+            .with_webview(|platform| unsafe {
+                helios_preview_observe_navigation(platform.inner())
+            })
+            .and_then(|_| view.navigate(url))
+        {
+            let _ = view.close();
+            return Err(error.to_string());
+        }
     }
     Ok(view)
 }

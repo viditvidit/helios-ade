@@ -6,7 +6,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use super::{project_root, relative_path};
+use super::{project_root, relative_path, within_project};
 
 struct Editor {
     id: &'static str,
@@ -92,10 +92,14 @@ pub async fn editor_apps() -> Vec<String> {
 pub async fn open_in_editor(editor: String, directory: String, path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
-        let target = if path.is_empty() { root.clone() } else { root.join(relative_path(&path)?) };
-        if !target.exists() {
-            return Err("This file no longer exists.".into());
-        }
+        let target = if path.is_empty() {
+            root.clone()
+        } else {
+            if !root.join(relative_path(&path)?).exists() {
+                return Err("This file no longer exists.".into());
+            }
+            within_project(&root, &path)?
+        };
         if editor == "finder" {
             let mut command = Command::new("open");
             command.arg("-R").arg(&target);

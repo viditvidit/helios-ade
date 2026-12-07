@@ -11,7 +11,12 @@ type ReleaseStatus = { installation?: { state: "installing" | "installed" | "fai
 const toastId = "startup-updates"
 const agents = [["antigravity", "Antigravity"], ["claude", "Claude Code adapter"]] as const
 const openUpdates = () => window.dispatchEvent(new CustomEvent("helios:open-settings", { detail: "updates" }))
-const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
+  if (signal.aborted) { resolve(); return }
+  const onAbort = () => { clearTimeout(timer); resolve() }
+  const timer = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve() }, ms)
+  signal.addEventListener("abort", onAbort, { once: true })
+})
 const behind = (status: ReleaseStatus) => Boolean(status.managed !== false && status.installedVersion && status.latestVersion
   && status.installedVersion.localeCompare(status.latestVersion, "en", { numeric: true }) < 0)
 
@@ -40,22 +45,24 @@ export function useStartupUpdates(client: HubClient | undefined, controls: Contr
         const name = client.computerName(device.hostId) ?? device.hostId
         const blocked = Boolean(device.updateBlockers?.length)
         if (device.runtimeUpdate === "available") pending.push({ id: `${device.hostId}/runtime`, label: `${name} runtime`, blocked,
-          install: () => client.api("/devices/update", { hostId: device.hostId, stopProcesses: false }, AbortSignal.timeout(200_000)).then(() => {}) })
+          install: () => client.api("/devices/update", { hostId: device.hostId, stopProcesses: false }, AbortSignal.any([controller.signal, AbortSignal.timeout(200_000)])).then(() => {}) })
         else if (device.runtimeUpdate === "current" && device.detection?.codexUpdate) pending.push({ id: `${device.hostId}/codex`, label: `Codex on ${name}`, blocked,
-          install: () => client.api("/hosts/update", { id: device.hostId, stopProcesses: false }, AbortSignal.timeout(200_000)).then(() => {}) })
+          install: () => client.api("/hosts/update", { id: device.hostId, stopProcesses: false }, AbortSignal.any([controller.signal, AbortSignal.timeout(200_000)])).then(() => {}) })
       }
       for (const computer of computers) {
-        if (!computer.ready) continue
+        if (!computer.ready || controller.signal.aborted) continue
         for (const [agent, title] of agents) {
+          if (controller.signal.aborted) return
           const route = `/updates/${agent}`
           const status = await client.api<ReleaseStatus>(route, { hostId: computer.id, action: "status", checkUpdate: true }, AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)])).catch(() => undefined)
           if (!status || !behind(status)) continue
           pending.push({ id: `${computer.id}/${agent}`, label: computer.id === "local" ? title : `${title} on ${computer.name}`, blocked: false,
             install: async () => {
-              await client.api(route, { hostId: computer.id, action: "install" })
+              await client.api(route, { hostId: computer.id, action: "install" }, AbortSignal.any([controller.signal, AbortSignal.timeout(70_000)]))
               for (let attempt = 0; attempt < 120; attempt++) {
-                await pause(2500)
-                const next = await client.api<ReleaseStatus>(route, { hostId: computer.id, action: "status" })
+                await pause(2500, controller.signal)
+                if (controller.signal.aborted) return
+                const next = await client.api<ReleaseStatus>(route, { hostId: computer.id, action: "status" }, AbortSignal.any([controller.signal, AbortSignal.timeout(70_000)]))
                 if (next.installation?.state === "failed") throw new Error(next.installation.error || `${title} could not be installed.`)
                 if (next.installation?.state !== "installing") return
               }
@@ -74,9 +81,16 @@ export function useStartupUpdates(client: HubClient | undefined, controls: Contr
       const failed: string[] = []
       if (ready.length) {
         showToast({ id: toastId, tone: "info", persistent: true, title: "Updating Helios…", description: names(ready) })
-        for (const item of ready) await item.install().catch(() => { failed.push(item.label) })
-        publish(await client.api<DeviceCatalog>("/devices?check=1", undefined, AbortSignal.timeout(120_000)).catch(() => catalog))
+        for (const item of ready) {
+          if (controller.signal.aborted) return
+          await item.install().catch(() => { if (!controller.signal.aborted) failed.push(item.label) })
+        }
+        if (controller.signal.aborted) return
+        const latest = await client.api<DeviceCatalog>("/devices?check=1", undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)])).catch(() => catalog)
+        if (controller.signal.aborted) return
+        publish(latest)
       }
+      if (controller.signal.aborted) return
       const rest = [...failed, ...waiting.map(item => item.label)]
       if (rest.length) showToast({ id: toastId, tone: "warning", persistent: true, title: failed.length ? "Some updates didn’t install" : "Updates are waiting for running work",
         description: names(pending.filter(item => rest.includes(item.label))), actions: [{ label: "Later", run: () => {} }, { label: "Open Updates", run: openUpdates }] })
