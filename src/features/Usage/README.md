@@ -6,4 +6,4 @@
 
 Usage shares the standard Settings width. Each agent has its own card, and the quota bar grows within each compact row. Reset times align on the trailing edge. In narrow cards, the bar and reset time sit below the limit label and percentage.
 
-Helios prefetches usage after initial agent discovery and keeps the results for the hub connection. Each account’s quota loads independently. After a completed response, Helios checks the responding account in the background. Switching Settings tabs reads the cache. Existing values remain visible during a check.
+Helios prefetches usage after initial agent discovery and keeps the results for the hub connection. Each account’s quota loads independently. Dispatch, steering, and settlement check the responding account in the background. Opening usage or reconnecting checks readings older than one minute, and an open usage view checks at a reported reset. These are one-shot checks, not interval polling. Existing values remain visible during a check.

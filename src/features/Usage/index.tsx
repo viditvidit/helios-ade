@@ -10,6 +10,7 @@ import type { UsageAccount, UsageLimit, UsageSource } from "@/shared/usage"
 import { CursorUsageSignIn } from "./CursorUsageSignIn"
 import { UsageChart } from "./UsageChart"
 import { groupUsage, type AccountUsage, type AgentUsage } from "./usageData"
+import { useVisibleUsage } from "./useVisibleUsage"
 
 const checkTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 
@@ -87,7 +88,9 @@ function UsageComparison({ accounts, usage }: { accounts: UsageAccount[]; usage:
 }
 
 function UsageContent({ usage }: { usage: UsageSource }) {
-  const { accounts, checkedAt, error, refreshing } = useSyncExternalStore(usage.subscribe, usage.getSnapshot)
+  const snapshot = useSyncExternalStore(usage.subscribe, usage.getSnapshot)
+  useVisibleUsage(usage, true, snapshot)
+  const { accounts, checkedAt, error, refreshing } = snapshot
   return <>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-[13px] text-muted-foreground" role="status">{refreshing ? "Checking provider limits…" : checkedAt
