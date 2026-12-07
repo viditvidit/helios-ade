@@ -191,7 +191,7 @@ async function readPulse(connection: GitHubConnection, repo: string, number: num
 }
 
 const validBody = (body: unknown): body is string => typeof body === "string" && body.trim().length > 0 && body.length <= 65_536
-const validNode = (id: unknown): id is string => typeof id === "string" && /^[\w-]{1,120}$/.test(id)
+const validNode = (id: unknown): id is string => typeof id === "string" && /^[\w=+/-]{1,120}$/.test(id)
 const validNumber = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0
 
 /** Posts a comment or review reply, toggles a reaction, or resolves a review thread with the checkout computer's GitHub login. */

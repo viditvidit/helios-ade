@@ -1,5 +1,6 @@
 // Composio REST client. The Platform key stays in the hub; agents and child processes never receive it.
 import { createHash } from "node:crypto"
+import { record } from "./acp.ts"
 import { SshPasswords } from "./sshPasswords.ts"
 
 const base = "https://backend.composio.dev/api/v3.1"
@@ -29,7 +30,6 @@ export type ToolRecord = {
 
 type Query = Record<string, string | number | undefined>
 type Page<T> = { items?: T[]; next_cursor?: string | null }
-const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
 
 export class Composio {
   private vault: SshPasswords

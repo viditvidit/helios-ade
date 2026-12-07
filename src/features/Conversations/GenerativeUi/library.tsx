@@ -75,11 +75,11 @@ function StackView({ props, renderNode }: Props<typeof schemas.stack>) {
 
 function TabsView({ props, renderNode }: Props<typeof schemas.tabs>) {
   const items = props.items ?? []
-  if (!items.length) return null
   // A shorter panel would clamp the transcript's scroll position and shift the tab list, so keep the previous height.
   const panels = useRef<HTMLDivElement>(null)
   const [value, setValue] = useState("0")
   const [held, setHeld] = useState<number>()
+  if (!items.length) return null
   return <Tabs value={value} onValueChange={next => {
     setHeld((panels.current?.firstElementChild as HTMLElement | null)?.offsetHeight)
     setValue(next)

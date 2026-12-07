@@ -39,9 +39,13 @@ service, = services
 terminals = []
 for bridge in children(service):
     command = args(bridge)
-    if len(command) != 5 or command[1:4] != ["-u", "-c", bridge_source]:
+    if len(command) == 6 and command[1:5] == ["-I", "-u", "-c", bridge_source]:
+        payload = command[5]
+    elif len(command) == 5 and command[1:4] == ["-u", "-c", bridge_source]:
+        payload = command[4]
+    else:
         continue
-    directory = json.loads(base64.b64decode(command[4]))["directory"]
+    directory = json.loads(base64.b64decode(payload))["directory"]
     for shell in children(bridge):
         try:
             info = process_info(shell)

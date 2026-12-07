@@ -66,7 +66,8 @@ export function fileType(path: string): FileType {
   if (name === ".rprofile") return r
   if (name === ".gitignore") return { name: "Git ignore", grammar: "bash", icon: Git }
   if (name === ".bashrc" || name === ".zshrc") return shell
-  const extension = name.slice(name.lastIndexOf(".") + 1)
+  const dot = name.lastIndexOf(".")
+  const extension = dot > 0 ? name.slice(dot + 1) : ""
   return Object.hasOwn(byExtension, extension) ? byExtension[extension] : { name: "Plain text" }
 }
 

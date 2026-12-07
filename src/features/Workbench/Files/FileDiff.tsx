@@ -3,7 +3,6 @@ import { CodeLines } from "./CodeLines"
 import type { CodeLine, SourceMatch } from "./CodeLines"
 import { useProjectRead } from "../useProjectRead"
 import type { TextPreview } from "../useProjectRead"
-import { fileType } from "./FileTypeIcon"
 
 const HighlightedCodeLines = lazy(() => import("./FileSource").then(module => ({ default: module.HighlightedCodeLines })))
 
@@ -39,10 +38,6 @@ export function useFileDiff(directory: string, path: string, revision?: FileRevi
     }
   }, [data, reported, source, fullContext, revision?.commit, excerpt])
   return { view, error, refresh }
-}
-
-export function FileDiff({ directory, path, revision, wrap = false }: { directory: string; path: string; revision: FileRevision; wrap?: boolean }) {
-  return <DiffSource {...useFileDiff(directory, path, revision)} grammar={fileType(path).grammar} wrap={wrap} />
 }
 
 export function DiffSource({ view, error, wrap = false, match, grammar, viewer }: {

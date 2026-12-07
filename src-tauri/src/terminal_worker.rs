@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, DirBuilder},
     io::{self, BufRead, BufReader, Write},
-    os::fd::{FromRawFd, OwnedFd},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     os::unix::{
         fs::{DirBuilderExt, MetadataExt},
         net::{UnixListener, UnixStream},
@@ -13,6 +13,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
 };
@@ -140,6 +141,12 @@ pub(super) fn attach(
             ))
         }
     };
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .map_err(|e| e.to_string())?;
     send(
         &stream,
         &Request::Attach {
@@ -149,11 +156,19 @@ pub(super) fn attach(
         },
     )
     .map_err(|e| e.to_string())?;
-    let mut lines = BufReader::new(stream).lines();
-    for line in lines.by_ref() {
-        match decode(line)? {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let read = reader.read_line(&mut line).map_err(|e| e.to_string())?;
+        if read == 0 {
+            break;
+        }
+        match serde_json::from_str::<Reply>(&line).map_err(|e| e.to_string())? {
             Reply::Done(result) => {
                 result?;
+                let _ = reader.get_ref().set_read_timeout(None);
+                let lines = reader.lines();
                 thread::spawn(move || {
                     for line in lines {
                         match decode(line) {
@@ -193,6 +208,12 @@ pub(super) fn control(id: &str, owner: Option<u64>, action: TerminalAction) -> R
         }
         Err(e) => return Err(e.to_string()),
     };
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .map_err(|e| e.to_string())?;
     send(&stream, &Request::Control { owner, action }).map_err(|e| e.to_string())?;
     match decode(
         BufReader::new(stream)
@@ -215,6 +236,32 @@ pub(super) fn status(id: &str, owner: u64) -> Result<bool, String> {
     }
 }
 
+fn peer_closed(stream: &UnixStream) -> bool {
+    let mut byte = 0u8;
+    unsafe {
+        libc::recv(
+            stream.as_raw_fd(),
+            (&mut byte as *mut u8).cast(),
+            1,
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        ) == 0
+    }
+}
+
+type WriteJob = (Arc<Terminal>, UnixStream, Option<u64>, Vec<u8>);
+
+struct WorkerState {
+    closed: bool,
+    shell: Option<(String, Arc<Terminal>, mpsc::SyncSender<WriteJob>)>,
+}
+
+fn close_shell_session(terminal: &Terminal) -> Result<(), String> {
+    if let Some(pid) = *terminal.shell_pid.lock().map_err(|e| e.to_string())? {
+        end_session(pid)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn serve() {
     // The desktop passes an already-bound Unix listener as stdin at spawn.
     let listener = unsafe { UnixListener::from_raw_fd(0) };
@@ -229,7 +276,11 @@ pub(crate) fn serve() {
     unsafe {
         libc::fcntl(0, libc::F_SETFD, libc::FD_CLOEXEC);
     }
-    let mut shell: Option<(String, Terminal)> = None;
+    let state = Arc::new(Mutex::new(WorkerState {
+        closed: false,
+        shell: None,
+    }));
+    let init = Arc::new(Mutex::new(()));
     for incoming in listener.incoming() {
         let Ok(stream) = incoming else { break };
         let mut line = String::new();
@@ -241,76 +292,216 @@ pub(crate) fn serve() {
         let Ok(request) = serde_json::from_str(&line) else {
             continue;
         };
-        if let Request::Status { owner } = request {
-            let result = (|| {
-                let terminal = &shell.as_ref().ok_or("Terminal unavailable")?.1;
-                let output = terminal.output.lock().map_err(|e| e.to_string())?;
-                if output.owner != owner || output.exit.is_some() { return Err("Terminal owner unavailable".to_string()); }
-                drop(output);
-                let pid = terminal.shell_pid.lock().map_err(|e| e.to_string())?.ok_or("Terminal unavailable")?;
-                let list = Command::new("/bin/ps").args(["-axo", "pid=,stat="]).output().map_err(|e| e.to_string())?;
-                if !list.status.success() { return Err("Could not inspect terminal jobs".to_string()); }
-                Ok(String::from_utf8_lossy(&list.stdout).lines().any(|line| {
-                    let mut columns = line.split_whitespace();
-                    let candidate = columns.next().and_then(|value| value.parse::<i32>().ok());
-                    let state = columns.next().unwrap_or("Z");
-                    candidate.is_some_and(|id| id != pid && !state.starts_with('Z') && unsafe { libc::getsid(id) } == pid)
-                }))
-            })();
-            let _ = send(&stream, &Reply::Status(result));
-            continue;
-        }
-        let mut close = false;
-        let result = (|| -> Result<(), String> {
-            match request {
-                Request::Attach {
-                    directory,
-                    size,
-                    owner,
-                } => {
-                    let size = size.pty()?;
-                    if shell.is_none() {
-                        shell = Some((
-                            directory.clone(),
-                            Terminal::start(Path::new(&directory), size)?,
-                        ));
-                    }
-                    let (root, terminal) = shell.as_ref().unwrap();
-                    if *root != directory {
-                        return Err("Terminal belongs to another checkout.".into());
-                    }
-                    let channel = stream.try_clone().map_err(|e| e.to_string())?;
-                    terminal.attach(
-                        owner,
-                        size,
-                        Box::new(move |event| send(&channel, &Reply::Event(event.clone())).is_ok()),
-                    )
-                }
-                Request::Control { owner, action } => {
-                    if let Some((_, terminal)) = &shell {
-                        close = terminal.control(owner, action)?;
-                        if close {
-                            if let Some(pid) =
-                                *terminal.shell_pid.lock().map_err(|e| e.to_string())?
-                            {
-                                end_session(pid)?;
+        match request {
+            Request::Status { owner } => {
+                let state = Arc::clone(&state);
+                thread::spawn(move || {
+                    let result = (|| {
+                        let terminal = state
+                            .lock()
+                            .map_err(|e| e.to_string())?
+                            .shell
+                            .as_ref()
+                            .map(|(_, t, _)| Arc::clone(t))
+                            .ok_or("Terminal unavailable")?;
+                        let output = terminal.output.lock().map_err(|e| e.to_string())?;
+                        if output.owner != owner || output.exit.is_some() {
+                            return Err("Terminal owner unavailable".to_string());
+                        }
+                        drop(output);
+                        let pid = terminal
+                            .shell_pid
+                            .lock()
+                            .map_err(|e| e.to_string())?
+                            .ok_or("Terminal unavailable")?;
+                        let list = Command::new("/bin/ps")
+                            .args(["-axo", "pid=,stat="])
+                            .output()
+                            .map_err(|e| e.to_string())?;
+                        if !list.status.success() {
+                            return Err("Could not inspect terminal jobs".to_string());
+                        }
+                        Ok(String::from_utf8_lossy(&list.stdout).lines().any(|line| {
+                            let mut columns = line.split_whitespace();
+                            let candidate = columns.next().and_then(|value| value.parse::<i32>().ok());
+                            let state = columns.next().unwrap_or("Z");
+                            candidate.is_some_and(|id| {
+                                id != pid && !state.starts_with('Z') && unsafe { libc::getsid(id) } == pid
+                            })
+                        }))
+                    })();
+                    let _ = send(&stream, &Reply::Status(result));
+                });
+            }
+            // Enqueue PTY writes in arrival order on a single writer thread so blocked writes never stall Close.
+            Request::Control {
+                owner,
+                action: TerminalAction::Write { bytes },
+            } => {
+                let target = state
+                    .lock()
+                    .ok()
+                    .and_then(|s| s.shell.as_ref().map(|(_, t, tx)| (Arc::clone(t), tx.clone())));
+                let response = match target {
+                    None => Ok(()),
+                    Some((terminal, writer_tx)) => match terminal.check_write(owner, bytes.len()) {
+                        Ok(true) => match writer_tx.try_send((terminal, stream, owner, bytes)) {
+                            Ok(()) => continue,
+                            Err(mpsc::TrySendError::Full((_, stream, _, _))) => {
+                                let _ = send(
+                                    &stream,
+                                    &Reply::Done(Err("Terminal input buffer is full.".into())),
+                                );
+                                continue;
+                            }
+                            Err(mpsc::TrySendError::Disconnected((_, stream, _, _))) => {
+                                let _ = send(
+                                    &stream,
+                                    &Reply::Done(Err("Terminal writer stopped.".into())),
+                                );
+                                continue;
+                            }
+                        },
+                        Ok(false) => Ok(()),
+                        Err(error) => Err(error),
+                    },
+                };
+                let _ = send(&stream, &Reply::Done(response));
+            }
+            Request::Control {
+                owner,
+                action: TerminalAction::Close,
+            } => {
+                let (close, result) = (|| -> (bool, Result<(), String>) {
+                    let mut guard = match state.lock() {
+                        Ok(guard) => guard,
+                        Err(e) => return (false, Err(e.to_string())),
+                    };
+                    let mut terminal = guard.shell.as_ref().map(|(_, t, _)| Arc::clone(t));
+                    if !guard.closed {
+                        if let Some(terminal) = &terminal {
+                            if let Err(error) = terminal.control(owner, TerminalAction::Close) {
+                                return (false, Err(error));
                             }
                         }
                     }
-                    Ok(())
+                    guard.closed = true;
+                    drop(guard);
+                    if terminal.is_none() {
+                        // Wait for any in-flight shell launch to publish its terminal before closing.
+                        if let Err(error) = init.lock() {
+                            return (false, Err(error.to_string()));
+                        }
+                        terminal = match state.lock() {
+                            Ok(guard) => guard.shell.as_ref().map(|(_, t, _)| Arc::clone(t)),
+                            Err(error) => return (false, Err(error.to_string())),
+                        };
+                    }
+                    let result = terminal.as_deref().map_or(Ok(()), close_shell_session);
+                    (result.is_ok() || terminal.is_none(), result)
+                })();
+                if close {
+                    let _ = fs::remove_file(&path);
                 }
-                Request::Status { .. } => unreachable!(),
+                let _ = send(&stream, &Reply::Done(result));
+                if close {
+                    break;
+                }
             }
-        })();
-        close = (close && result.is_ok()) || shell.is_none();
-        if close {
-            let _ = fs::remove_file(&path);
-        }
-        // Serialize the acknowledgment with streaming output on this connection.
-        let _output = shell.as_ref().and_then(|(_, t)| t.output.lock().ok());
-        let _ = send(&stream, &Reply::Done(result));
-        if close {
-            break;
+            Request::Control { owner, action } => {
+                let state = Arc::clone(&state);
+                thread::spawn(move || {
+                    let result = (|| {
+                        let terminal = state
+                            .lock()
+                            .map_err(|e| e.to_string())?
+                            .shell
+                            .as_ref()
+                            .map(|(_, t, _)| Arc::clone(t));
+                        if let Some(terminal) = terminal {
+                            terminal.control(owner, action)?;
+                        }
+                        Ok(())
+                    })();
+                    let _ = send(&stream, &Reply::Done(result));
+                });
+            }
+            Request::Attach {
+                directory,
+                size,
+                owner,
+            } => {
+                let state = Arc::clone(&state);
+                let init = Arc::clone(&init);
+                let path = path.clone();
+                thread::spawn(move || {
+                    let mut attached: Option<Arc<Terminal>> = None;
+                    let result = (|| -> Result<(), String> {
+                        let size = size.pty()?;
+                        let (root, terminal) = {
+                            let _init = init.lock().map_err(|e| e.to_string())?;
+                            let existing = {
+                                let guard = state.lock().map_err(|e| e.to_string())?;
+                                if guard.closed {
+                                    return Err("Terminal closed.".into());
+                                }
+                                guard.shell.as_ref().map(|(r, t, _)| (r.clone(), Arc::clone(t)))
+                            };
+                            if let Some(pair) = existing {
+                                pair
+                            } else {
+                                // Spawn the writer thread before launching the shell so nothing fallible sits between start and publish.
+                                let (tx, rx) = mpsc::sync_channel::<WriteJob>(64);
+                                thread::Builder::new()
+                                    .name("helios-pty-write".into())
+                                    .spawn(move || {
+                                        for (writer, stream, owner, bytes) in rx {
+                                            if peer_closed(&stream) {
+                                                continue;
+                                            }
+                                            let result = match writer.check_write(owner, bytes.len()) {
+                                                Ok(true) => writer.write_bytes(&bytes),
+                                                Ok(false) => Ok(()),
+                                                Err(error) => Err(error),
+                                            };
+                                            let _ = send(&stream, &Reply::Done(result));
+                                        }
+                                    })
+                                    .map_err(|e| e.to_string())?;
+                                let terminal = Arc::new(Terminal::start(Path::new(&directory), size)?);
+                                let mut guard = state.lock().map_err(|e| e.to_string())?;
+                                guard.shell = Some((directory.clone(), Arc::clone(&terminal), tx));
+                                if guard.closed {
+                                    return Err("Terminal closed.".into());
+                                }
+                                (directory.clone(), terminal)
+                            }
+                        };
+                        if root != directory {
+                            return Err("Terminal belongs to another checkout.".into());
+                        }
+                        attached = Some(Arc::clone(&terminal));
+                        let channel = stream.try_clone().map_err(|e| e.to_string())?;
+                        let _ = channel.set_write_timeout(Some(Duration::from_secs(10)));
+                        terminal.attach(
+                            owner,
+                            size,
+                            Box::new(move |event| send(&channel, &Reply::Event(event.clone())).is_ok()),
+                        )
+                    })();
+                    let exit_empty = result.is_err()
+                        && state.lock().is_ok_and(|guard| !guard.closed && guard.shell.is_none());
+                    if exit_empty {
+                        let _ = fs::remove_file(&path);
+                    }
+                    // Serialize the acknowledgment with streaming output on this connection.
+                    let _output = attached.as_ref().and_then(|t| t.output.lock().ok());
+                    let _ = send(&stream, &Reply::Done(result));
+                    if exit_empty {
+                        std::process::exit(0);
+                    }
+                });
+            }
         }
     }
 }

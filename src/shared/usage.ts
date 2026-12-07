@@ -31,4 +31,5 @@ export interface UsageSource {
   refreshAccount: (id: string) => void
   cursorLogin: CursorUsageAction
   refresh: () => void
+  refreshStale: () => void
 }

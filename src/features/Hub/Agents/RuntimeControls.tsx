@@ -1,6 +1,6 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { OpenUpdates } from "@/features/Settings"
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -100,13 +100,16 @@ export function useRuntimeControls(client?: HubClient) {
     timer = setTimeout(() => void poll(), 1000)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [client, pendingDevices])
-  const pendingApprovals = new Map<string, ApprovalActivity>()
-  for (const approval of view.approvals) {
-    const response = client?.approvalResponse(approval.id)
-    const current = pendingApprovals.get(approval.threadId)
-    if (response === "sent" || (current && (!current.sending || response === "sending"))) continue
-    pendingApprovals.set(approval.threadId, { approval, sending: response === "sending" })
-  }
+  const pendingApprovals = useMemo(() => {
+    const map = new Map<string, ApprovalActivity>()
+    for (const approval of view.approvals) {
+      const response = client?.approvalResponse(approval.id)
+      const current = map.get(approval.threadId)
+      if (response === "sent" || (current && (!current.sending || response === "sending"))) continue
+      map.set(approval.threadId, { approval, sending: response === "sending" })
+    }
+    return map
+  }, [view, client])
   return { catalog, devices, setDevices, view, pendingApprovals, actionError, busy, checking, checkError, login, setLogin, refresh, action, changeAccount, renameAccount, removed, setRemoved }
 }
 

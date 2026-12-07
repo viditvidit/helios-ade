@@ -97,6 +97,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   connecting?: boolean
 }) {
   const [desktop, setDesktop] = useState(() => initialState ?? loadDesktop())
+  const desktopRef = useRef(desktop)
+  desktopRef.current = desktop
   const { preferences, update: updatePreferences } = usePreferences()
   const { sidebarVisible: sidebar, contextVisible, defaultMode, defaultModel, browserRemember } = preferences
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -117,6 +119,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [chatDialog, setChatDialog] = useState<{ kind: "rename" | "delete"; projectId: string; id: string; title: string }>()
   const [removeWorktree, setRemoveWorktree] = useState(true)
   const [chatDialogError, setChatDialogError] = useState("")
+  const [deletingChat, setDeletingChat] = useState(false)
   const [chatName, setChatName] = useState("")
   const [projectDialog, setProjectDialog] = useState<{ action: "rename" | "folders" | "delete"; projectId: string; trigger: HTMLElement }>()
   const [folderRefresh, setFolderRefresh] = useState(0)
@@ -1000,7 +1003,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   async function confirmChatAction() {
-    if (!chatDialog) return
+    if (!chatDialog || deletingChat) return
     const { projectId: ownerId, id, kind } = chatDialog
     if (kind === "rename") {
       const title = chatName.trim()
@@ -1010,18 +1013,24 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       return
     }
     if (runner?.subscribe && running.has(id)) { setStorageError("Stop or reconcile this thread before deleting it."); setChatDialog(undefined); return }
+    let shellsClosed = false
     if (removeWorktree && runner?.chatWorktree?.(id) && runner.removeChatWorktree) {
       // Remove the worktree before the chat so a refusal, such as uncommitted changes, keeps both.
       setChatDialogError("")
+      setDeletingChat(true)
       try {
         await closeChatShells(ownerId, id)
+        shellsClosed = true
         await runner.removeChatWorktree(id)
       } catch (error) {
         setChatDialogError(error instanceof Error ? error.message : String(error))
         return
+      } finally {
+        setDeletingChat(false)
       }
     }
-    void closeChatShells(ownerId, id).then(() => removeChat(ownerId, id)).catch(error => setStorageError(String(error)))
+    if (shellsClosed) removeChat(ownerId, id)
+    else void closeChatShells(ownerId, id).then(() => removeChat(ownerId, id)).catch(error => setStorageError(String(error)))
     setChatDialog(undefined)
   }
 
@@ -1034,6 +1043,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   function removeChat(ownerId: string, id: string) {
     inflight.current.get(id)?.abort()
     inflight.current.delete(id)
+    const localShellIds = (chatTerminals[id]?.shells ?? []).filter(shell => shell.root.computerId === "local").map(shell => shell.id)
     forgetTerminals(id)
     if (preferences.sideChatComputers?.[id]) selectSideComputer(id)
     if (preferences.chatLifecycle[id] || preferences.chatGitWork[id]) updatePreferences(current => {
@@ -1046,44 +1056,103 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (isTauri()) {
       const target = desktop.projects.find((project) => projectKey(project) === ownerId)?.sessions.find((session) => session.id === id)
       const browserTabs = target ? workbenchTabs(target).filter((tab) => tab.kind === "browser") : []
-      void Promise.allSettled([...browserTabs.map((tab) => discardBrowser(tab.id)), invoke("terminal_discard", { sessionId: id })]).then((results) => {
+      const discardIds = [...new Set([id, ...localShellIds])]
+      void Promise.allSettled([
+        ...browserTabs.map((tab) => discardBrowser(tab.id)),
+        ...discardIds.map((sessionId) => invoke("terminal_discard", { sessionId })),
+      ]).then((results) => {
         if (results.some((result) => result.status === "rejected")) setCleanupError(true)
       })
     }
   }
 
+  const [expiryRetry, setExpiryRetry] = useState(0)
+  const expiryRetryTimer = useRef<number>(undefined)
+  const deferredExpiry = useRef(new Map<string, number>())
+  const desktopMounted = useRef(true)
   useEffect(() => {
+    desktopMounted.current = true
+    return () => {
+      desktopMounted.current = false
+      if (expiryRetryTimer.current !== undefined) clearTimeout(expiryRetryTimer.current)
+    }
+  }, [])
+
+  const scheduleExpiryRetry = (id: string) => {
+    if (!desktopMounted.current) return
+    const now = Date.now()
+    deferredExpiry.current.set(id, now + 5_000)
+    let earliest = Infinity
+    for (const [chatId, until] of deferredExpiry.current) {
+      if (until <= now) deferredExpiry.current.delete(chatId)
+      else if (until < earliest) earliest = until
+    }
+    if (expiryRetryTimer.current !== undefined) clearTimeout(expiryRetryTimer.current)
+    if (earliest < Infinity) {
+      expiryRetryTimer.current = window.setTimeout(() => {
+        expiryRetryTimer.current = undefined
+        if (desktopMounted.current) setExpiryRetry(count => count + 1)
+      }, Math.max(0, earliest - now))
+    }
+  }
+
+  const nextExpiry = useMemo(() => {
+    if (connecting) return undefined
+    const now = Date.now()
     const busy = (id: string) => inflight.current.has(id) || running.has(id) || expiringChats.current.has(id) ||
-      runner?.delegations?.views().some(task => task.parentThreadId === id && delegationHoldsChat(task))
-    const candidates = desktop.projects.flatMap(owner => owner.sessions
-      .filter(chat => preferences.expiresAt[chat.id] && !busy(chat.id))
-      .map(chat => ({ owner, id: chat.id, expiry: preferences.expiresAt[chat.id] })))
-    if (!candidates.length || connecting) return
-    const { owner, id, expiry } = candidates.reduce((first, next) => next.expiry < first.expiry ? next : first)
-    const timer = window.setTimeout(async () => {
-      if (busy(id)) return
-      expiringChats.current.add(id)
-      try {
-        const ownerId = projectKey(owner)
-        await closeChatShells(ownerId, id)
-        const next = editProject(desktop, ownerId, current => deleteSession(current, id))
-        if (persistence) {
-          if (!await persistence.expireChat(next, id)) return
-        } else saveDesktop(next, false, browserRemember)
-        removeChat(ownerId, id)
-        updatePreferences(current => {
-          const expiresAt = { ...current.expiresAt }
-          delete expiresAt[id]
-          return { expiresAt }
-        })
-      } catch (error) {
-        setStorageError(String(error))
-      } finally {
-        expiringChats.current.delete(id)
+      (deferredExpiry.current.get(id) ?? 0) > now ||
+      delegations.some(task => task.parentThreadId === id && delegationHoldsChat(task))
+    let earliest: { ownerId: string; id: string; expiry: number } | undefined
+    for (const owner of desktop.projects) {
+      const ownerId = projectKey(owner)
+      for (const chat of owner.sessions) {
+        const expiry = preferences.expiresAt[chat.id]
+        if (expiry && !busy(chat.id) && (!earliest || expiry < earliest.expiry)) earliest = { ownerId, id: chat.id, expiry }
       }
-    }, Math.max(0, expiry - Date.now()))
+    }
+    return earliest
+  }, [desktop.projects, preferences.expiresAt, running, delegations, connecting, expiryRetry])
+
+  const expireScheduledChat = useEffectEvent(async (ownerId: string, id: string) => {
+    if (inflight.current.has(id) || running.has(id) || expiringChats.current.has(id) ||
+      delegations.some(task => task.parentThreadId === id && delegationHoldsChat(task))) {
+      scheduleExpiryRetry(id)
+      setExpiryRetry(count => count + 1)
+      return
+    }
+    expiringChats.current.add(id)
+    try {
+      await closeChatShells(ownerId, id)
+      const next = editProject(desktopRef.current, ownerId, current => deleteSession(current, id))
+      if (persistence) {
+        if (!await persistence.expireChat(next, id)) {
+          scheduleExpiryRetry(id)
+          setExpiryRetry(count => count + 1)
+          return
+        }
+      } else saveDesktop(next, false, browserRemember)
+      deferredExpiry.current.delete(id)
+      removeChat(ownerId, id)
+      updatePreferences(current => {
+        const expiresAt = { ...current.expiresAt }
+        delete expiresAt[id]
+        return { expiresAt }
+      })
+    } catch (error) {
+      setStorageError(String(error))
+      scheduleExpiryRetry(id)
+      setExpiryRetry(count => count + 1)
+    } finally {
+      expiringChats.current.delete(id)
+    }
+  })
+
+  useEffect(() => {
+    if (!nextExpiry) return
+    const { ownerId, id, expiry } = nextExpiry
+    const timer = window.setTimeout(() => { void expireScheduledChat(ownerId, id) }, Math.max(0, expiry - Date.now()))
     return () => clearTimeout(timer)
-  }, [desktop, chatTerminals, preferences.expiresAt, running, connecting, persistence, runner, browserRemember])
+  }, [nextExpiry?.ownerId, nextExpiry?.id, nextExpiry?.expiry, expiryRetry])
 
   function updateSession(projectId: string, id: string, update: (session: Session) => Session) {
     setDesktop((state) => editProject(state, projectId, (project) => editSession(project, id, update)))
@@ -1344,6 +1413,30 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }] : [],
   ]
 
+  const selectSessionRef = useRef(selectSession)
+  selectSessionRef.current = selectSession
+  const stableSelectSession = useCallback((id: string, target?: Project) => selectSessionRef.current(id, target), [])
+  const sidebarProjectsRef = useRef(sidebarProjects)
+  sidebarProjectsRef.current = sidebarProjects
+  const chatCatalogKey = sidebarProjects.flatMap(item => {
+    const owner = projectKey(item)
+    return item.sessions.filter(chat => summaryOf(chat).hasHistory || chat.importInfo || chat.participantId)
+      .map(chat => {
+        const parent = sideChatParent(item, chat)
+        return `${owner}:${projectName(item)}:${chat.id}:${chat.title}:${chat.updatedAt ?? 0}:${parent?.id ?? ""}:${parent?.title ?? ""}`
+      })
+  }).join("\n")
+  const chatCatalogValue = useMemo(() => chatMentionCatalog(sidebarProjectsRef.current, projectId ?? "", stableSelectSession), [chatCatalogKey, projectId, stableSelectSession])
+  const getScratchpadCatalog = useCallback(() => scratchpadCatalog, [scratchpadCatalog])
+  const flushForProject = useCallback((prompt: string) => projectId ? scratchpads.flushForPrompt(projectId, prompt) : Promise.resolve(), [projectId, scratchpads.flushForPrompt])
+  const findReferencedRef = useRef(findReferencedThread)
+  findReferencedRef.current = findReferencedThread
+  const importedThreadsKey = registeredProjects.flatMap(item => {
+    const owner = projectKey(item)
+    return item.sessions.filter(chat => chat.importInfo).map(chat => `${owner}:${chat.id}:${chatVisible(chat) ? 1 : 0}`)
+  }).join(",")
+  const stableFindReferencedThread = useCallback((nativeId: string) => findReferencedRef.current(nativeId), [importedThreadsKey, session?.importInfo?.sourceHost, session?.importInfo?.sourceHome])
+
   return (
     <ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><div className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" onDrop={event => {
       if (event.dataTransfer.types.includes("Files")) event.preventDefault()
@@ -1384,7 +1477,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             <div className="flex h-full min-w-0 flex-col">
               <main ref={settingsOpen ? undefined : mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 {settingsOpen ? null : showingPlugins ? pluginsPage : session && projectId && directory
-                  ? <ChatMentionCatalog.Provider value={chatMentionCatalog(sidebarProjects, projectId, selectSession)}><ScratchpadMentionCatalog.Provider value={() => scratchpadCatalog}><FlushScratchpads.Provider value={prompt => scratchpads.flushForPrompt(projectId, prompt)}><FindReferencedThread.Provider value={findReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} prWritingModelId={project?.prWritingModelId ?? undefined} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
+                  ? <ChatMentionCatalog.Provider value={chatCatalogValue}><ScratchpadMentionCatalog.Provider value={getScratchpadCatalog}><FlushScratchpads.Provider value={flushForProject}><FindReferencedThread.Provider value={stableFindReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} prWritingModelId={project?.prWritingModelId ?? undefined} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
                         <DropdownMenu.Trigger asChild><button type="button" className="inline cursor-pointer rounded-sm px-1 [font:inherit] text-inherit hover:bg-muted focus-visible:bg-muted" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>
                         <DropdownMenu.Portal><WorkspaceMenu align="center" sideOffset={5}>
@@ -1533,9 +1626,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             </div>}
             {chatDialogError && <p role="alert" className="text-sm text-destructive">{chatDialogError}</p>}
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => setChatDialog(undefined)}>Cancel</Button>
-              <Button type="submit" variant={chatDialog?.kind === "rename" ? "default" : "destructive"}>
-                {chatDialog?.kind === "rename" ? "Save" : "Delete session"}
+              <Button type="button" variant="ghost" disabled={deletingChat} onClick={() => setChatDialog(undefined)}>Cancel</Button>
+              <Button type="submit" disabled={deletingChat} variant={chatDialog?.kind === "rename" ? "default" : "destructive"}>
+                {chatDialog?.kind === "rename" ? "Save" : deletingChat ? "Deleting…" : "Delete session"}
               </Button>
             </DialogFooter>
           </form>

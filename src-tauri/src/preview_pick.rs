@@ -64,6 +64,13 @@ pub async fn browser_pick(
         }
         return Ok(Some(state));
     }
+    let _ = run(
+        &view,
+        &format!(
+            "(() => {{ const pick = globalThis[Symbol.for('helios.pick')]; if (pick && pick.token === '{token}') pick.cancel?.(); return true }})()"
+        ),
+    )
+    .await;
     Err("Element picking timed out.".into())
 }
 

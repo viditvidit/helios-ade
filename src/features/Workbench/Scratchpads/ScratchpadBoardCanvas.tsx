@@ -394,6 +394,8 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
   const [showMermaid, setShowMermaid] = useState(false)
   const [error, setError] = useState("")
   const [history, setHistory] = useState<{ past: ScratchpadBoard[]; future: ScratchpadBoard[] }>({ past: [], future: [] })
+  const historyRef = useRef(history)
+  historyRef.current = history
   const nodesRef = useRef(nodes)
   const edgesRef = useRef(edges)
   const committed = useRef(board)
@@ -420,7 +422,9 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
     const next = toBoard(nextNodes, nextEdges)
     if (record) {
       const previous = committed.current
-      setHistory(current => ({ past: [...current.past, previous].slice(-historyLimit), future: [] }))
+      const nextHistory = { past: [...historyRef.current.past, previous].slice(-historyLimit), future: [] }
+      historyRef.current = nextHistory
+      setHistory(nextHistory)
     }
     committed.current = next
     setChanges(count => count + 1)
@@ -442,23 +446,25 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
   }, [onChange])
 
   const undo = useCallback(() => {
-    setHistory(current => {
-      const previous = current.past.at(-1)
-      if (!previous) return current
-      const present = committed.current
-      queueMicrotask(() => restore(previous))
-      return { past: current.past.slice(0, -1), future: [present, ...current.future] }
-    })
+    const current = historyRef.current
+    const previous = current.past.at(-1)
+    if (!previous) return
+    const present = committed.current
+    const nextHistory = { past: current.past.slice(0, -1), future: [present, ...current.future] }
+    historyRef.current = nextHistory
+    setHistory(nextHistory)
+    restore(previous)
   }, [restore])
 
   const redo = useCallback(() => {
-    setHistory(current => {
-      const next = current.future[0]
-      if (!next) return current
-      const present = committed.current
-      queueMicrotask(() => restore(next))
-      return { past: [...current.past, present], future: current.future.slice(1) }
-    })
+    const current = historyRef.current
+    const next = current.future[0]
+    if (!next) return
+    const present = committed.current
+    const nextHistory = { past: [...current.past, present], future: current.future.slice(1) }
+    historyRef.current = nextHistory
+    setHistory(nextHistory)
+    restore(next)
   }, [restore])
 
   const recordTextEdit = useCallback((id: string) => {
@@ -823,7 +829,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
   // ---------- Freehand ----------
 
   const [liveStroke, setLiveStroke] = useState<number[][]>()
-  const drawing = useRef<{ points: number[][]; erased: Set<string> }>(undefined)
+  const drawing = useRef<{ mode: "draw" | "eraser"; points: number[][]; erased: Set<string> }>(undefined)
   const strokeFrame = useRef<number>(undefined)
   const previewStroke = useCallback(() => {
     if (strokeFrame.current !== undefined) return
@@ -874,7 +880,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
     strokeFrame.current = undefined
     setLiveStroke(undefined)
     if (!current) return
-    if (tool === "eraser") {
+    if (current.mode === "eraser") {
       if (current.erased.size) commit(nodesRef.current, edgesRef.current.filter(edge => !current.erased.has(edge.source) && !current.erased.has(edge.target)))
       return
     }
@@ -884,7 +890,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
     const minY = Math.min(...points.map(point => point[1])) - strokePadding
     const relative = points.map(([x, y, ...pressure]) => [round(x - minX), round(y - minY), ...pressure])
     addElements([{ id: `stroke-${uid().slice(0, 8)}`, kind: "stroke", points: relative, x: round(minX), y: round(minY), ...strokeExtent(relative) }], { select: false })
-  }, [addElements, commit, tool])
+  }, [addElements, commit])
 
   // ---------- Inspector ----------
 
@@ -1047,19 +1053,21 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
             if (event.button !== 0 || panning) return
             event.currentTarget.setPointerCapture(event.pointerId)
             const point = flowPoint(event)
-            drawing.current = { points: tool === "draw" ? [point] : [], erased: new Set() }
-            if (tool === "draw") previewStroke()
+            const mode = tool === "eraser" ? "eraser" : "draw"
+            drawing.current = { mode, points: mode === "draw" ? [point] : [], erased: new Set() }
+            if (mode === "draw") previewStroke()
             else eraseAt(point)
           }}
           onPointerMove={event => {
             const current = drawing.current
             if (!current) return
             const point = flowPoint(event)
-            if (tool === "eraser") {
+            if (current.mode === "eraser") {
               eraseAt(point)
               return
             }
-            const last = current.points.at(-1)!
+            const last = current.points.at(-1)
+            if (!last) return
             if (current.points.length >= strokePointLimit || Math.hypot(point[0] - last[0], point[1] - last[1]) < 1 / flow.getZoom()) return
             current.points.push(point)
             previewStroke()

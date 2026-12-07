@@ -156,12 +156,6 @@ fn destination(app: &AppHandle, value: &str) -> Result<Url, String> {
     }
 }
 
-#[tauri::command]
-pub fn open_codex_thread(id: String) -> Result<(), String> {
-    let id = uuid::Uuid::parse_str(&id).map_err(|_| "Invalid Codex thread ID")?;
-    open::that(format!("codex://threads/{id}")).map_err(|error| error.to_string())
-}
-
 fn loopback(url: &Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;
@@ -271,17 +265,24 @@ fn attach(
     let view = window
         .add_child(view, rect.position, rect.size)
         .map_err(|error| error.to_string())?;
-    apply_cutouts(&view, cutouts).map_err(|error| error.to_string())?;
+    if let Err(error) = apply_cutouts(&view, cutouts) {
+        let _ = view.close();
+        return Err(error.to_string());
+    }
     #[cfg(target_os = "macos")]
     {
         extern "C" {
             fn helios_preview_observe_navigation(view: *mut std::ffi::c_void);
         }
-        view.with_webview(|platform| unsafe {
-            helios_preview_observe_navigation(platform.inner())
-        })
-        .and_then(|_| view.navigate(url))
-        .map_err(|error| error.to_string())?;
+        if let Err(error) = view
+            .with_webview(|platform| unsafe {
+                helios_preview_observe_navigation(platform.inner())
+            })
+            .and_then(|_| view.navigate(url))
+        {
+            let _ = view.close();
+            return Err(error.to_string());
+        }
     }
     Ok(view)
 }

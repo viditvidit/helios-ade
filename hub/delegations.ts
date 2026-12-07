@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { join } from "node:path"
-import { accountDevice, modelRunsOn } from "../src/shared/devices.ts"
+import { modelRunsOn } from "../src/shared/devices.ts"
 import { activeRun, delegationHoldsChat, steerPosition, type RunRequest } from "../src/shared/runtime.ts"
 import { delegationContinuationId, delegationWait, parentPauseReason, responseTurnRoots, type DelegationAction, type DelegationInput, type DelegationView } from "../src/shared/delegation.ts"
 import { ensureDelegationSchema } from "./delegationSchema.ts"
@@ -319,13 +319,11 @@ export class Delegations {
       ...(defaults && defaults.mode !== "off" && { policy: { mode: defaults.mode, applied } }),
       target: { id, threadId: child.id, participantId, computerId, projectFolder, directory: projectDirectory, modelId, reasoningEffort, prompt: input.prompt.trim(), mode, permission, visualReplies: parent.request.visualReplies },
     }
-    this.store.db.exec("BEGIN IMMEDIATE")
-    try {
+    this.store.transaction(() => {
       if (!previous) this.store.writeThread(child, String(thread.id))
       this.store.db.prepare("INSERT INTO delegations(id,child_id,parent_thread_id,data) VALUES (?,?,?,?)").run(task.id, child.id, input.threadId, JSON.stringify(task))
       this.saves++
-      this.store.db.exec("COMMIT")
-    } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+    })
     this.runtime.touch()
     return this.view(task)
   }

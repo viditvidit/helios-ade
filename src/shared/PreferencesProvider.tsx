@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react"
 import type { PropsWithChildren } from "react"
 import type { DeviceKind } from "./devices"
 import type { Mode } from "./runner"
@@ -195,12 +195,13 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
     }
   }, [preferences])
 
+  const reset = useCallback(() => {
+    setPreferences(current => ({ ...defaults, reviewStartedAt: current.reviewStartedAt, readReplies: current.readReplies }))
+  }, [])
+  const value = useMemo(() => ({ preferences, dark, storageError, update, reset }), [preferences, dark, storageError, update, reset])
+
   return (
-    <PreferencesContext.Provider value={{
-      preferences, dark, storageError,
-      update,
-      reset: () => setPreferences(current => ({ ...defaults, reviewStartedAt: current.reviewStartedAt, readReplies: current.readReplies })),
-    }}>{children}</PreferencesContext.Provider>
+    <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>
   )
 }
 

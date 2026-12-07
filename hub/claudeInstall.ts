@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { createWriteStream } from "node:fs"
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
-import { Readable, Transform } from "node:stream"
+import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { promisify } from "node:util"
-import { record } from "./acp.ts"
+import { activateRelease, byteLimit, isLinuxMusl } from "./releaseInstall.ts"
 
 const execute = promisify(execFile)
 const maxBytes = 512 * 1024 * 1024
@@ -26,7 +26,7 @@ export const claudeRelease = {
 
 function asset() {
   const { platform, arch } = process
-  const musl = platform === "linux" && !record(record(process.report?.getReport()).header).glibcVersionRuntime
+  const musl = isLinuxMusl()
   const found = claudeRelease.assets[`${platform}-${arch}${musl ? "-musl" : ""}`]
   if (!found) throw new Error("Install the Claude Code ACP adapter manually on this platform and set its binary path")
   return found
@@ -54,7 +54,7 @@ export async function installClaude(directory: string, signal: AbortSignal) {
     const download = await fetch(`https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v${claudeRelease.version}/${name}`, { signal })
     if (!download.ok || !download.body) throw new Error("Could not download the Claude Code ACP adapter from GitHub")
     const hash = createHash("sha256")
-    await pipeline(Readable.fromWeb(download.body as Parameters<typeof Readable.fromWeb>[0]), limit(chunk => hash.update(chunk)),
+    await pipeline(Readable.fromWeb(download.body as Parameters<typeof Readable.fromWeb>[0]), byteLimit(maxBytes, "Claude Code ACP adapter download exceeds its size limit", chunk => hash.update(chunk)),
       createWriteStream(archive, { flags: "wx", mode: 0o600 }), { signal })
     if (hash.digest("hex") !== sha256) throw new Error("Claude Code ACP adapter download checksum mismatch")
     const zip = name.endsWith(".zip")
@@ -74,24 +74,7 @@ export async function installClaude(directory: string, signal: AbortSignal) {
     await writeFile(join(staging, "entry"), join("runtime", entry), { mode: 0o600 })
     await writeFile(join(staging, "version"), claudeRelease.version, { mode: 0o600 })
     signal.throwIfAborted()
-    const release = join(directory, sha256)
-    try { await rename(staging, release) } catch (error) {
-      if (!["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error
-    }
-    await writeFile(join(directory, "active.tmp"), sha256, { mode: 0o600 })
-    await rename(join(directory, "active.tmp"), join(directory, "active"))
+    await activateRelease(directory, staging, sha256)
     return claudeRelease.version
   } finally { await rm(staging, { recursive: true, force: true }) }
-}
-
-function limit(onChunk: (chunk: Buffer) => void) {
-  let bytes = 0
-  return new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      bytes += chunk.length
-      if (bytes > maxBytes) return callback(new Error("Claude Code ACP adapter download exceeds its size limit"))
-      onChunk(chunk)
-      callback(null, chunk)
-    },
-  })
 }

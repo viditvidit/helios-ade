@@ -247,7 +247,7 @@ export class ProviderHistory {
       selections.some(item => typeof item?.accountId !== "string" || typeof item.nativeId !== "string" || (item.projectId !== undefined && typeof item.projectId !== "string"))) throw new Error("Select up to 500 chats")
     const db = this.store.db
     const warnings: string[] = []
-    const sources = []
+    const sources: Parameters<ProviderHistory["insert"]>[0][] = []
     for (const accountId of new Set(selections.map(item => item.accountId))) {
       try {
         const { host, provider } = await this.source(accountId)
@@ -264,55 +264,41 @@ export class ProviderHistory {
         }
       } catch (error) { warnings.push(String(error instanceof Error ? error.message : error)) }
     }
-    db.exec("BEGIN IMMEDIATE")
-    try {
+    return this.store.transaction(() => {
       if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during import. Refresh before importing again.")
       let changed = false
       for (const source of sources) changed = this.insert(source) || changed
-      if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "history.synced", JSON.stringify(this.store.snapshot().projects), Date.now())
-      const snapshot = this.store.snapshot()
-      db.exec("COMMIT")
-      return { ...snapshot, warnings }
-    } catch (error) { db.exec("ROLLBACK"); throw error }
+      if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "history.synced", this.store.projectIdsPayload(), Date.now())
+      return { ...this.store.snapshot(), warnings }
+    })
   }
 
   /** Moves added chats into the sidebar. */
   async show(input: { threadIds: string[]; expectedRevision: number }) {
     if (!Number.isSafeInteger(input.expectedRevision) || !Array.isArray(input.threadIds) || input.threadIds.length > 1000 || input.threadIds.some(id => typeof id !== "string")) throw new Error("Invalid import request")
     const db = this.store.db
-    db.exec("BEGIN IMMEDIATE")
-    try {
+    return this.store.transaction(() => {
       if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during import. Refresh before importing again.")
       const update = db.prepare("UPDATE imports SET shown=1 WHERE thread_id=? AND shown=0")
       let changed = false
       for (const id of input.threadIds) changed = Number(update.run(id).changes) > 0 || changed
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "history.synced", this.store.projectIdsPayload(), Date.now())
-      const snapshot = this.store.snapshot()
-      db.exec("COMMIT")
-      return snapshot
-    } catch (error) { db.exec("ROLLBACK"); throw error }
-  }
-
-  async preview(input: { accountIds: string[]; directory?: string }) {
-    const { candidates, warnings } = await this.scan(input)
-    return { count: candidates.length, warnings }
+      return this.store.snapshot()
+    })
   }
 
   async sync(input: { accountIds: string[]; directory?: string; expectedRevision: number }) {
     if (!Number.isSafeInteger(input.expectedRevision)) throw new Error("Invalid history revision")
     const { candidates, warnings } = await this.scan(input)
     const db = this.store.db
-    db.exec("BEGIN IMMEDIATE")
-    try {
+    return this.store.transaction(() => {
       if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during history refresh")
       let changed = false
       for (const source of candidates.slice(0, 1000)) changed = this.insert(source) || changed
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
         .run(randomUUID(), "history.synced", this.store.projectIdsPayload(), Date.now())
-      const snapshot = this.store.snapshot()
-      db.exec("COMMIT")
-      return { ...snapshot, warnings }
-    } catch (error) { db.exec("ROLLBACK"); throw error }
+      return { ...this.store.snapshot(), warnings }
+    })
   }
 
   private sourceAccount(row: Record<string, unknown>) {
@@ -335,13 +321,12 @@ export class ProviderHistory {
     if (!modelId?.startsWith(`${account.id}/`)) throw new Error("Choose a model from the original account")
     const transcript = source.archive ? undefined : await this.read(threadId)
     const directory = this.store.threadFolder(threadId, host, source.source_directory ? String(source.source_directory) : undefined)
-    db.exec("BEGIN IMMEDIATE")
-    try {
+    return this.store.transaction(() => {
       const current = lookup.get(threadId)
       const snapshot = this.store.snapshot()
       if (!current || current.native_id !== nativeId || current.host !== host || snapshot.revision !== expectedRevision) throw new Conflict("The workspace changed. Try again.")
       const owner = db.prepare("SELECT p.id,p.thread_id,p.model_id FROM participants p JOIN orchestration_provider_threads b ON b.participant_id=p.id WHERE b.account_id=? AND b.native_id=?").get(account.id, nativeId)
-      if (current.archive && owner?.thread_id === threadId) { db.exec("COMMIT"); return { revision: snapshot.revision, participantId: String(owner.id), modelId } }
+      if (current.archive && owner?.thread_id === threadId) return { revision: snapshot.revision, participantId: String(owner.id), modelId }
       if (!transcript || owner) throw new Error("This native session already has a Helios participant")
       if (this.runtime.workspaceActive(directory, false, host === "local" ? undefined : host)) throw new Error("Resolve active work in this project before resuming the chat")
       const participantId = randomUUID()
@@ -354,9 +339,8 @@ export class ProviderHistory {
       db.prepare("UPDATE imports SET archive=? WHERE thread_id=?").run(this.store.putArtifact(Buffer.from(JSON.stringify({ turns: transcript.turns, gaps: transcript.gaps }))), threadId)
       this.store.writeThread({ ...JSON.parse(String(current.data)) as SavedThread, participantId, modelId, turns: [] }, String(current.project_id))
       const event = db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "history.resumed", this.store.projectIdsPayload(), Date.now())
-      db.exec("COMMIT")
       return { revision: Number(event.lastInsertRowid), participantId, modelId }
-    } catch (error) { db.exec("ROLLBACK"); throw error }
+    })
   }
 
   async read(id: string): Promise<SourceChat> {
