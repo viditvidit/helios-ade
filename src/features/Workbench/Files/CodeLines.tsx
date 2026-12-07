@@ -41,6 +41,23 @@ export function CodeLines({ lines, view = "source", viewer = false, label, wrap,
     }
   }, [lines, match, wrap])
 
+  // WebKit latches a wheel gesture to the diff's horizontal scroller and drops its vertical part,
+  // so the review only scrolled over file headers. Hand vertical movement to the scrolling pane.
+  const horizontal = !wrap && view === "diff"
+  useLayoutEffect(() => {
+    const node = viewport.current
+    if (!node || !horizontal) return
+    const forward = (event: WheelEvent) => {
+      if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+      const pane = node.parentElement?.closest<HTMLElement>("[data-review-scroll]")
+      if (!pane) return
+      event.preventDefault()
+      pane.scrollBy({ top: event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY })
+    }
+    node.addEventListener("wheel", forward, { passive: false })
+    return () => node.removeEventListener("wheel", forward)
+  }, [horizontal])
+
   const largest = lines.reduce((highest, line) => Math.max(highest, line.number ?? 0), 0)
   const gutter = Math.max(2, String(largest).length)
   let offset = 0
