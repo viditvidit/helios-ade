@@ -203,7 +203,6 @@ export class DeviceService {
         DO UPDATE SET result=excluded.result WHERE device_operations.result IS NULL`).run(input.id, directory, JSON.stringify({ inspected: true }))
       return { inspected: true }
     }
-    if (input.command === 'context') return { directory, head: (await git(directory, ['rev-parse', 'HEAD'])).trim(), status: await git(directory, ['status', '--short']) }
     if (input.command === 'removeWorktree') {
       // Plain `git worktree remove` refuses a checkout with uncommitted or untracked files and keeps its branch.
       const worktree = await realpath(String(input.worktree ?? ''))

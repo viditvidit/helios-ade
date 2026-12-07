@@ -109,8 +109,6 @@ export class HubClient implements WorkspaceRunner {
     if (run && directory) return { computerId: run.runtimeHostId ?? run.hostId ?? "local", directory }
   }
 
-  chatHasRuns = (id: string) => this.runtime.runs.some(run => run.threadId === id)
-
   lastChatRun = (id: string) => {
     const runs = this.runtime.runs
     let index = runs.length - 1
@@ -248,7 +246,6 @@ export class HubClient implements WorkspaceRunner {
       return result
     },
   }
-  readonly checkedImportSources = new Set<string>()
   private listeners = new Set<(runs: RunView[]) => void>()
   private socket?: WebSocket
   private reconnect?: ReturnType<typeof setTimeout>
@@ -592,22 +589,6 @@ export class HubClient implements WorkspaceRunner {
     return page
   }
 
-  /** Reads every page; callers must reconcile concurrent live updates before replacing renderer state. */
-  async readThreadHistory(threadId: string, signal?: AbortSignal) {
-    let before: string | undefined
-    let turns: Turn[] = []
-    const seen = new Set<string>()
-    do {
-      const page = await this.readThreadPage(threadId, before, signal)
-      for (const turn of page.turns) {
-        if (!turn || typeof turn.id !== "string" || seen.has(turn.id)) throw new Error("The transcript changed while loading. Try again.")
-        seen.add(turn.id)
-      }
-      turns = [...page.turns, ...turns]
-      before = page.before ?? undefined
-    } while (before !== undefined)
-    return turns
-  }
   forgetThreadHistory(threadId: string) { this.acknowledgedTurns.delete(threadId) }
   canUnloadThreadHistory(threadId: string, turns: Turn[]) {
     return this.pendingWorkspaceSaves === 0 && this.acknowledgedTurns.get(threadId) === turns
@@ -682,13 +663,6 @@ export class HubClient implements WorkspaceRunner {
     // The first save establishes the digest; do not retain a second copy of all transcripts.
     this.previous = ""
     return restored
-  }
-  async importCodex(local: DesktopState, accountId: string, selections: import("@/shared/imports").ImportSelection[], automatic = false, reconcile = false) {
-    await this.save(local)
-    const snapshot = await this.api<HubSnapshot & { warnings: string[] }>("/imports/codex", { accountId, selections, automatic, reconcile, expectedRevision: this.revision })
-    validateProjects(snapshot.projects)
-    this.revision = snapshot.revision
-    return { state: this.restore(snapshot, local), warnings: snapshot.warnings ?? [] }
   }
   // Snapshots queued while an expiry was in flight can still contain the deleted chat.
   private expiredChats = new Set<string>()

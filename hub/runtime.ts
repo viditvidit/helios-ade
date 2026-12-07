@@ -61,7 +61,7 @@ import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
 import type { AgentTerminalInput } from "./hostTerminals.ts"
-import type { AccountView, Approval, ApprovalAnswer, Catalog, ChatWorktreeView, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, HubRunView, HubRuntimeView, SteerRequest } from "../src/shared/runtime.ts"
+import type { AccountView, Approval, ApprovalAnswer, Catalog, ChatWorktreeView, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, HubRuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
 function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
@@ -205,8 +205,7 @@ export class Runtime {
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
       CREATE TABLE IF NOT EXISTS account_sources(account_id TEXT PRIMARY KEY REFERENCES accounts(id),home TEXT NOT NULL UNIQUE);
-      CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS run_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,data TEXT NOT NULL,created_at INTEGER NOT NULL);`)
+      CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);`)
     OrchestrationStore.runColumns(store.db)
     this.participants = new Participants(store)
     this.context = new SharedContext(store)

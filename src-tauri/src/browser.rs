@@ -156,12 +156,6 @@ fn destination(app: &AppHandle, value: &str) -> Result<Url, String> {
     }
 }
 
-#[tauri::command]
-pub fn open_codex_thread(id: String) -> Result<(), String> {
-    let id = uuid::Uuid::parse_str(&id).map_err(|_| "Invalid Codex thread ID")?;
-    open::that(format!("codex://threads/{id}")).map_err(|error| error.to_string())
-}
-
 fn loopback(url: &Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;

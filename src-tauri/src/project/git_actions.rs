@@ -233,9 +233,6 @@ pub enum GitAction {
     Commit {
         message: String,
     },
-    CreatePr {
-        draft: bool,
-    },
     Fetch,
     Pull,
     Push,
@@ -356,57 +353,6 @@ fn push_branch(root: &Path) -> Result<String, String> {
     Ok(destination.strip_prefix("refs/heads/").unwrap_or(destination).to_owned())
 }
 
-/// Names the PR from its commits: one commit gives its subject and message; several give the branch name and a commit list. None without a default branch to compare with.
-fn pr_text(root: &Path, branch: &str) -> Option<(String, String)> {
-    let base = ["origin/HEAD", "origin/main", "origin/master"].into_iter()
-        .find(|base| git_text(root, &["rev-parse", "--verify", "--quiet", base]).is_ok())?;
-    let log = git_text(root, &["log", "--reverse", "--format=%s%x1f%b%x1e", &format!("{base}..HEAD")]).ok()?;
-    let commits: Vec<(&str, &str)> = log.split('\x1e').filter_map(|entry| entry.trim().split_once('\x1f'))
-        .map(|(subject, body)| (subject.trim(), body.trim())).filter(|(subject, _)| !subject.is_empty()).collect();
-    let summary = match commits.as_slice() {
-        [] => return None,
-        [(_, body)] if !body.is_empty() => body.to_string(),
-        [(subject, _)] => format!("- {subject}"),
-        many => many.iter().take(20).map(|(subject, _)| format!("- {subject}")).collect::<Vec<_>>().join("\n"),
-    };
-    let title = match commits.as_slice() {
-        [(subject, _)] => subject.to_string(),
-        _ => {
-            let name = branch.rsplit('/').next().unwrap_or(branch).replace(['-', '_'], " ");
-            let mut chars = name.trim().chars();
-            chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_else(|| branch.to_owned())
-        }
-    };
-    let stat = git_text(root, &["diff", "--shortstat", &format!("{base}...HEAD")]).unwrap_or_default();
-    Some((title, format!("{summary}\n\n{}", stat.trim()).trim().to_owned()))
-}
-
-/// Pushes the current branch, then opens a pull request for it with the GitHub CLI and returns its URL.
-fn create_pr(root: &Path, draft: bool) -> Result<String, String> {
-    let branch = git_text(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .map_err(|_| "Switch to a branch before creating a pull request.".to_owned())?;
-    let branch = branch.trim_end();
-    if protected_branch_names(&branch_refs(root)?).contains(branch) {
-        return Err(format!("{branch} is a default branch. Create a feature branch first."));
-    }
-    let head = push_branch(root).map_err(|err| format!("Pull request not created. {err}"))?;
-    let mut command = gh_command(root);
-    command.args(["pr", "create", "--head", &head]);
-    match pr_text(root, branch) {
-        Some((title, body)) => command.args(["--title", &title, "--body", &body]),
-        None => command.arg("--fill"),
-    };
-    if draft { command.arg("--draft"); }
-    let output = command.output().map_err(|_| "The GitHub CLI (gh) is not available on this computer.".to_owned())?;
-    if !output.status.success() {
-        let error = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Pushed {branch}, but the pull request was not created. {}", error.trim()));
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.lines().rev().find(|line| line.starts_with("https://")).map(str::to_owned)
-        .ok_or_else(|| "Pull request created, but GitHub returned no link.".to_owned())
-}
-
 #[tauri::command]
 pub async fn project_git_action(directory: String, action: GitAction) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -503,7 +449,6 @@ pub async fn project_git_action(directory: String, action: GitAction) -> Result<
             GitAction::Push => {
                 push_branch(&root)?;
             }
-            GitAction::CreatePr { draft } => return create_pr(&root, draft).map(Some),
         }
         Ok(None)
     })

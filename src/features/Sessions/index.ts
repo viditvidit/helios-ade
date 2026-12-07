@@ -5,7 +5,7 @@ export { SessionExpiry, SessionSearch, SessionStatus, SessionTime, SessionIndica
 export { ThreadMenu } from "./components/ThreadMenu"
 export type { ThreadAction } from "./components/ThreadMenu"
 export {
-  activeWorkbenchTab, addSession, closeSession, copyTurns, deleteSession, editProject, editSession,
+  activeWorkbenchTab, closeSession, deleteSession, editProject, editSession,
   loadDesktop, openSession, projectKey, projectName, recentSessions, registeredProjectFolders, saveDesktop, sessionStatus, sideChatParent, summaryOf, uid, workbenchTabs,
 } from "./workspaceState"
 export type { Project, Session, SessionEdit, Turn, TurnReview, WorkbenchTab } from "./workspaceState"

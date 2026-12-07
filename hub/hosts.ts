@@ -13,7 +13,7 @@ import { createServer, connect } from "node:net"
 import { createHash } from "node:crypto"
 import type { Store } from "./store.ts"
 import type { Host, HostCatalog, HostInput } from "../src/shared/hosts.ts"
-import { remoteRuntime, quote } from "./remoteRuntime.ts"
+import { remoteRuntime } from "./remoteRuntime.ts"
 import { activeRun } from "../src/shared/runtime.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
 import { git } from "./gitWorktree.ts"
@@ -28,7 +28,6 @@ function gitOutcome(reply: GitReply | null) {
 }
 
 const execute = promisify(execFile)
-export { quote } from "./remoteRuntime.ts"
 export const sshArgs = (target: string) => ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", target]
 const script = readFileSync(new URL("./remoteWorkspace.mjs", import.meta.url), "utf8")
 const updateScript = readFileSync(new URL("./remoteUpdate.mjs", import.meta.url), "utf8")
@@ -183,7 +182,7 @@ export class Hosts {
     return this.catalog()
   }
   async update(id: string, version: string, activate: (binary: string) => Promise<void>) {
-    const host=this.host(id)
+    this.host(id)
     if(this.updating.has(id))throw new Error("This device is already updating")
     if(this.store.runtimeTurns().some(run=>run.hostId===id&&activeRun(run.state)))throw new Error("Stop or reconcile this device's active work before updating")
     this.updating.add(id)

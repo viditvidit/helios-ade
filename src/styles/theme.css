@@ -32,8 +32,6 @@
   --sidebar-accent-foreground: var(--foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
-  --theme-accent: var(--foreground);
-  --chat-tint: var(--secondary);
   --running: #754607;
   --running-background: #fff0d4;
   --attention: #b04900;

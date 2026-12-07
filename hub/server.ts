@@ -299,7 +299,7 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/preview", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/devices/bind", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/discover", "/imports/codex", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
@@ -349,9 +349,6 @@ const server = createServer(async (request, response) => {
           case "/devices/update": result = await devices.updateRuntime(input.hostId, input.stopProcesses === true); break
           case "/devices/setup-project":
             result = await setupProject(store, hosts, input.projectId, input.hostId, input.directory, input.sourceDirectory)
-            break
-          case "/devices/bind":
-            result = await devices.bind(input.projectId, input.hostId, input.directory)
             break
           case "/devices/workspace": result = await deviceWorkbench.operation(input); break
           case "/devices/editor": result = deviceWorkbench.editor(input); break
@@ -444,7 +441,6 @@ const server = createServer(async (request, response) => {
           case "/accounts/acp-registry": result = await runtime.registryAgent(input); break
           case "/catalog/acp-options": result = await runtime.acpModelOptions(input.modelId); break
           case "/accounts": result = await runtime.addAccount(input.name, input.kind, input.hostId, input.key, input.home, input.acp); break
-          case "/imports/preview": result = await history.preview(input); break
           case "/imports/sync": result = await history.sync(input); break
           case "/imports/list": result = await history.list(input); break
           case "/imports/view": result = await history.view(input); break
@@ -452,8 +448,6 @@ const server = createServer(async (request, response) => {
           case "/imports/show": result = await history.show(input); break
           case "/device/imports/discover": result = await history.discover(input.accountId, input.cwd); break
           case "/device/imports/read": result = await history.replay(input.accountId, input.cwd, input.nativeId); break
-          case "/imports/discover": result = await imports.discover(input.accountId); break
-          case "/imports/codex": result = await imports.import(input); break
           case "/accounts/configure": result = await runtime.configureAgent(input.id, input.settings); break
           case "/imports/resume": result = await resumeImport(input); break
           case "/accounts/rename": result = await runtime.renameAccount(input.id, input.name); break

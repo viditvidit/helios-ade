@@ -154,7 +154,6 @@ async function main() {
     return canonical
   }
   const text=async(path,limit=131072)=>{const file=await safe(path);const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{if(!(await handle.stat()).isFile())throw Error('Choose a regular file');const buffer=Buffer.alloc(limit+1),{bytesRead}=await handle.read(buffer,0,buffer.length,0),b=buffer.subarray(0,bytesRead);return {text:b.includes(0)?null:b.subarray(0,limit).toString('utf8'),truncated:bytesRead>limit}}finally{await handle.close()}}
-  if(input.command==='verify')return {directory:root}
   if (input.command === 'context' || input.command === 'project_changes') {
     const repository = await git(['rev-parse', '--is-inside-work-tree']).catch(error => {
       if (error.code === 'ENOENT' || error.stderr?.includes('not a git repository')) return ''

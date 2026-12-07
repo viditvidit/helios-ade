@@ -2,7 +2,6 @@ export type ImportCandidate = {
   key: string; nativeId: string; parentNativeId?: string; title: string; directory: string; updatedAt: number
   continuation: "history-only" | "source-unavailable"; gaps: string[]
 }
-export type ImportSelection = { key: string; directory: string }
 export type ImportedHistory = ImportCandidate & { turns: import("./hub.js").SavedTurn[] }
 export interface ProviderImporter {
   discover(home: string): Promise<{ conversations: ImportCandidate[]; warnings: string[] }>

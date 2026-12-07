@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { join } from "node:path"
-import { accountDevice, modelRunsOn } from "../src/shared/devices.ts"
+import { modelRunsOn } from "../src/shared/devices.ts"
 import { activeRun, delegationHoldsChat, steerPosition, type RunRequest } from "../src/shared/runtime.ts"
 import { delegationContinuationId, delegationWait, parentPauseReason, responseTurnRoots, type DelegationAction, type DelegationInput, type DelegationView } from "../src/shared/delegation.ts"
 import { ensureDelegationSchema } from "./delegationSchema.ts"
