@@ -1,22 +1,15 @@
 import syntax from "@/shared/highlightCode.module.css"
+import { markdownCodeComponents, renderCodeToken } from "@/components/CodeTokens"
 import { MarkdownSurface } from "@/components/MarkdownSurface"
-import { MermaidDiagram } from "@/components/MermaidDiagram"
 import { useFileScroll } from "../useWorkbenchViewState"
 import { highlightCode, type CodeNode } from "@/shared/highlightCode"
 import { Markdown } from "@tanstack/markdown/react"
-import { isValidElement, useLayoutEffect, useMemo, useRef } from "react"
-import type { ComponentPropsWithoutRef, ReactNode, RefObject } from "react"
+import { useLayoutEffect, useMemo, useRef } from "react"
+import type { ComponentPropsWithoutRef, RefObject } from "react"
 import { CodeLines, markMatch } from "./CodeLines"
 import type { CodeLine, SourceMatch } from "./CodeLines"
 
-export function renderToken(node: CodeNode, index: number, renderText: (value: string) => ReactNode) {
-  if (node.type === "text") return renderText(node.value)
-  if (node.type !== "element") return null
-  const classes = node.properties.className
-  return <span key={index} className={Array.isArray(classes) ? classes.join(" ") : undefined}>
-    {node.children.map((child, index) => renderToken(child, index, renderText))}
-  </span>
-}
+export { renderCodeToken as renderToken }
 
 function splitTokens(tokens: CodeNode[]) {
   const lines: { text: string; classes?: string }[][] = [[]]
@@ -84,21 +77,7 @@ export function HighlightedCodeLines({ grammar, diff, ...props }: Omit<Component
   }} />
 }
 
-const markdownComponents = {
-  pre({ children, ...props }: ComponentPropsWithoutRef<"pre"> & { "data-lang"?: string }) {
-    const code = <pre {...props}>{children}</pre>
-    if (props["data-lang"]?.toLowerCase() !== "mermaid" || !isValidElement<{ children?: ReactNode }>(children)) return code
-    const source = children.props.children
-    return typeof source === "string" ? <MermaidDiagram source={source} fallback={code} /> : code
-  },
-  code({ className, children, ...props }: ComponentPropsWithoutRef<"code">) {
-    const grammar = className?.match(/\blanguage-(\S+)/)?.[1]
-    const tokens = typeof children === "string" ? highlightCode(children, grammar) : undefined
-    return <code className={className} {...props}>
-      {tokens?.map((token, index) => renderToken(token, index, (value) => value)) ?? children}
-    </code>
-  },
-}
+const markdownComponents = markdownCodeComponents
 
 function markdownDestination(href: string, path: string) {
   if (!href || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return

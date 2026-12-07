@@ -1,7 +1,7 @@
 import { constants } from "node:fs"
 import { open, realpath } from "node:fs/promises"
 import { resolve, sep } from "node:path"
-import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff"
+import { createTextPatch } from "../src/shared/turnFileChanges.ts"
 import type { TurnFileChange } from "../src/shared/runner.ts"
 import { git } from "./gitWorktree.ts"
 
@@ -65,14 +65,9 @@ export async function captureAcpTurnFiles(directory: string, before: Snapshot, s
         await git(directory, ["show", `${before.head}:./${path}`]).then(value => text(Buffer.from(value))).catch(() => undefined)
       const newText = await workingFile(directory, path)
       if (oldText === undefined || newText === undefined || oldText === newText) continue
-      const diff = structuredPatch(path, path, oldText, newText, undefined, undefined, { maxEditLength: 16_384, timeout: 40 })
+      const diff = createTextPatch(path, oldText, newText)
       if (!diff) continue
-      let additions = 0, deletions = 0
-      for (const hunk of diff.hunks) for (const line of hunk.lines) {
-        if (line.startsWith("+")) additions++
-        if (line.startsWith("-")) deletions++
-      }
-      files.push({ path, additions, deletions, patch: savePatch(Buffer.from(formatPatch(diff, OMIT_HEADERS))) })
+      files.push({ path, additions: diff.additions, deletions: diff.deletions, patch: savePatch(Buffer.from(diff.patch)) })
     }
     return files
   } catch { /* Provider edit receipts still cover reported changes. */ }

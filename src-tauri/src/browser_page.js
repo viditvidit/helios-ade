@@ -13,10 +13,15 @@
       try {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 24;
-        const scale = 24 / Math.max(image.naturalWidth, image.naturalHeight);
-        const width = image.naturalWidth * scale;
-        const height = image.naturalHeight * scale;
-        canvas.getContext("2d").drawImage(image, (24 - width) / 2, (24 - height) / 2, width, height);
+        const maxSide = Math.max(image.naturalWidth, image.naturalHeight);
+        if (maxSide > 0) {
+          const scale = 24 / maxSide;
+          const width = image.naturalWidth * scale;
+          const height = image.naturalHeight * scale;
+          canvas.getContext("2d").drawImage(image, (24 - width) / 2, (24 - height) / 2, width, height);
+        } else {
+          canvas.getContext("2d").drawImage(image, 0, 0, 24, 24);
+        }
         cached.data = canvas.toDataURL("image/png");
       } catch {
         // The preview can only pass a favicon to the workspace when canvas can read it.

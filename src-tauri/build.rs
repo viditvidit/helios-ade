@@ -20,7 +20,6 @@ fn main() {
         "composer_spelling",
         "browser_control",
         "browser_pick",
-        "open_codex_thread",
         "open_external_url",
         "browser_external_preference",
         "dev_hub_token",
@@ -40,6 +39,7 @@ fn main() {
         "open_editor_url",
         "terminal_attach",
         "terminal_control",
+        "terminal_status",
         "terminal_discard",
     ];
     let manifest = tauri_build::AppManifest::new().commands(commands);

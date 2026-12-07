@@ -82,8 +82,7 @@ export class QueuedRuns {
     }
     const encode = () => JSON.stringify({ request, checkout, originRunId: previous.id })
     const db = this.store.db
-    db.exec("BEGIN IMMEDIATE")
-    try {
+    this.store.transaction(() => {
       const existing = db.prepare("SELECT request FROM orchestration_queue WHERE id=?").get(id)
       if (existing) {
         const { originalPrompt, ...saved } = readQueueTarget(existing.request)
@@ -103,8 +102,7 @@ export class QueuedRuns {
           .run(id, previous.threadId, after, encode(), held ? "held" : "waiting", held ? "Previous work is on hold." : null)
         this.store.orchestration.append(previous.threadId, previous.id, "queue.added", { request, checkout, after })
       }
-      db.exec("COMMIT")
-    } catch (error) { db.exec("ROLLBACK"); throw error }
+    })
     this.onChange()
   }
 
@@ -186,9 +184,6 @@ export class QueuedRuns {
   }
 
   private transaction(action: () => void) {
-    const db = this.store.db
-    db.exec("BEGIN IMMEDIATE")
-    try { action(); db.exec("COMMIT") }
-    catch (error) { db.exec("ROLLBACK"); throw error }
+    this.store.transaction(action)
   }
 }

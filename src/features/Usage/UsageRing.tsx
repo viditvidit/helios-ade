@@ -7,6 +7,7 @@ import { Icon } from "@/components/ui/icon"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import type { UsageAccount, UsageLimit, UsageSource } from "@/shared/usage"
 import { groupUsage, limitsForModel, resetLabel, usageLevel, usageTone } from "./usageData"
+import { useVisibleUsage } from "./useVisibleUsage"
 
 const radius = 7, circumference = 2 * Math.PI * radius
 const barTone = { ok: "bg-(--syntax-name)", warning: "bg-amber-600 dark:bg-amber-500", low: "bg-destructive" }
@@ -49,6 +50,7 @@ export function UsageRing({ usage, modelId, modelName, openUsageSettings }: { us
   const { preferences } = usePreferences()
   const thresholds = { warning: preferences.usageWarnAt, low: preferences.usageLowAt }
   const snapshot = useSyncExternalStore(usage?.subscribe ?? noSubscribe, usage?.getSnapshot ?? noSnapshot)
+  useVisibleUsage(usage, open, snapshot)
   const account = selectedAccount(snapshot?.accounts, modelId?.includes("/") ? modelId.split("/", 1)[0] : undefined)
   if (!usage || !account) return null
   const limits = limitsForModel(account, modelName)

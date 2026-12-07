@@ -18,6 +18,7 @@ import { overlappingDirectories, projectRelativePath, type ProjectReference } fr
 
 class ChatDeletionBusy extends Error {}
 class DuplicateProjectFolders extends Error {}
+class HubHttpError extends Error {}
 
 export class HubClient implements WorkspaceRunner {
   readonly usage = new HubUsage((path, timeout) => this.api(path, undefined, AbortSignal.timeout(timeout)),
@@ -108,8 +109,6 @@ export class HubClient implements WorkspaceRunner {
     const directory = run?.executionDirectory ?? run?.projectDirectory
     if (run && directory) return { computerId: run.runtimeHostId ?? run.hostId ?? "local", directory }
   }
-
-  chatHasRuns = (id: string) => this.runtime.runs.some(run => run.threadId === id)
 
   lastChatRun = (id: string) => {
     const runs = this.runtime.runs
@@ -248,7 +247,6 @@ export class HubClient implements WorkspaceRunner {
       return result
     },
   }
-  readonly checkedImportSources = new Set<string>()
   private listeners = new Set<(runs: RunView[]) => void>()
   private socket?: WebSocket
   private reconnect?: ReturnType<typeof setTimeout>
@@ -398,6 +396,7 @@ export class HubClient implements WorkspaceRunner {
         const message = JSON.parse(String(event.data))
         if (message.type === "hello") {
           this.socketDelay = 500
+          if (this.connectionError) this.usage.refreshStale()
           socket.send(JSON.stringify({ type: "subscribe", channel: "runtime", after: this.runtimeCursor }))
         } else if (message.type === "runtime") {
           this.socketUpdates++
@@ -487,7 +486,11 @@ export class HubClient implements WorkspaceRunner {
     void this.refreshRuntime()
     return new Promise<void>((resolve, reject) => {
       let lastSequence: number | undefined
+      let settled = false
+      let unsubscribe: (() => void) | undefined
+      const stop = () => { void this.stop(request.sessionId).catch(error => { this.connectionError = String(error) }) }
       const receive = (runs: RunView[]) => {
+        if (settled) return
         const run = runs.find(r => r.id === input.id)
         if (!run) return
         if (run.sequence !== lastSequence) {
@@ -496,12 +499,13 @@ export class HubClient implements WorkspaceRunner {
         }
         if (!activeRun(run.state) || run.state === "uncertain") {
           if (delegatedResponseInProgress(run, runs, this.delegations.views())) return
-          unsubscribe(); options.signal.removeEventListener("abort", stop)
+          settled = true
+          unsubscribe?.(); options.signal.removeEventListener("abort", stop)
           if (run.turn?.error) reject(new Error(run.turn.error)); else resolve()
         }
       }
-      const stop = () => { void this.stop(request.sessionId).catch(error => { this.connectionError = String(error) }) }
-      const unsubscribe = this.subscribe(receive)
+      unsubscribe = this.subscribe(receive)
+      if (settled) { unsubscribe(); return }
       options.signal.addEventListener("abort", stop, { once: true })
       if (options.signal.aborted) stop()
       receive(this.runtime.runs)
@@ -544,7 +548,7 @@ export class HubClient implements WorkspaceRunner {
       this.revision = snapshot.revision
       return { projects: changed, warnings: snapshot.warnings }
     })
-    this.queue = saved.then(() => refresh.then(() => {}, () => {}))
+    this.queue = saved.then(() => refresh, () => {}).then(() => {}, () => {})
     return refresh
   }
 
@@ -569,12 +573,12 @@ export class HubClient implements WorkspaceRunner {
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),
     })
-    if (response.status === 404) throw new Error("This hub does not support the requested action. Restart the hub to load the latest version.")
-    if (response.status === 401) throw new Error("Hub access was rejected. Reconnect with the current access token.")
+    if (response.status === 404) throw new HubHttpError("This hub does not support the requested action. Restart the hub to load the latest version.")
+    if (response.status === 401) throw new HubHttpError("Hub access was rejected. Reconnect with the current access token.")
     const result = await response.json()
     if (response.status === 409 && result.code === "chat_deletion_busy") throw new ChatDeletionBusy(result.error)
     if (response.status === 409 && result.code === "duplicate_project_folders") throw new DuplicateProjectFolders(result.error)
-    if (!response.ok) throw new Error(result.error ?? `Hub returned ${response.status}`)
+    if (!response.ok) throw new HubHttpError(result.error ?? `Hub returned ${response.status}`)
     validateProjects(result.projects)
     if (typeof result.hubId !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(result.hubId)) throw new Error("Invalid hub identity")
     if (!Number.isSafeInteger(result.revision) || result.revision < 0) throw new Error("Invalid hub revision")
@@ -592,22 +596,6 @@ export class HubClient implements WorkspaceRunner {
     return page
   }
 
-  /** Reads every page; callers must reconcile concurrent live updates before replacing renderer state. */
-  async readThreadHistory(threadId: string, signal?: AbortSignal) {
-    let before: string | undefined
-    let turns: Turn[] = []
-    const seen = new Set<string>()
-    do {
-      const page = await this.readThreadPage(threadId, before, signal)
-      for (const turn of page.turns) {
-        if (!turn || typeof turn.id !== "string" || seen.has(turn.id)) throw new Error("The transcript changed while loading. Try again.")
-        seen.add(turn.id)
-      }
-      turns = [...page.turns, ...turns]
-      before = page.before ?? undefined
-    } while (before !== undefined)
-    return turns
-  }
   forgetThreadHistory(threadId: string) { this.acknowledgedTurns.delete(threadId) }
   canUnloadThreadHistory(threadId: string, turns: Turn[]) {
     return this.pendingWorkspaceSaves === 0 && this.acknowledgedTurns.get(threadId) === turns
@@ -629,6 +617,7 @@ export class HubClient implements WorkspaceRunner {
   async connect(local: DesktopState): Promise<DesktopState> {
     let snapshot = await this.request("/desktop/session", { startedAt: desktopStartedAt, history: false })
     this.revision = snapshot.revision
+    this.uncertainSave = undefined
     for (const p of snapshot.projects) this.rememberProject(p)
     // Existing hub threads win. Local-only threads are imported once by identity.
     const importKey = `helios.imported.${snapshot.hubId}`
@@ -683,15 +672,9 @@ export class HubClient implements WorkspaceRunner {
     this.previous = ""
     return restored
   }
-  async importCodex(local: DesktopState, accountId: string, selections: import("@/shared/imports").ImportSelection[], automatic = false, reconcile = false) {
-    await this.save(local)
-    const snapshot = await this.api<HubSnapshot & { warnings: string[] }>("/imports/codex", { accountId, selections, automatic, reconcile, expectedRevision: this.revision })
-    validateProjects(snapshot.projects)
-    this.revision = snapshot.revision
-    return { state: this.restore(snapshot, local), warnings: snapshot.warnings ?? [] }
-  }
   // Snapshots queued while an expiry was in flight can still contain the deleted chat.
   private expiredChats = new Set<string>()
+  private uncertainSave?: { id: string; expiring?: string }
   async expireChat(state: DesktopState, id: string) {
     try { await this.save(state, id); return true }
     catch (error) { if (error instanceof ChatDeletionBusy) return false; throw error }
@@ -700,6 +683,15 @@ export class HubClient implements WorkspaceRunner {
     this.pendingWorkspaceSaves++
     const captured = this.historyEpoch
     const save = this.queue.then(async () => {
+      if (this.uncertainSave) {
+        const pending = this.uncertainSave
+        const check = await this.api<{ revision: number | null }>(`/workspace/receipt?id=${encodeURIComponent(pending.id)}`, undefined, AbortSignal.timeout(15_000))
+        this.uncertainSave = undefined
+        if (typeof check.revision === "number") {
+          this.revision = check.revision
+          if (pending.expiring) this.expiredChats.add(pending.expiring)
+        }
+      }
       for (const project of state.projects) for (const thread of project.sessions) {
         if (thread.history === "none" || thread.history === "partial") this.forgetThreadHistory(thread.id)
       }
@@ -718,7 +710,18 @@ export class HubClient implements WorkspaceRunner {
       const encoded = JSON.stringify(projects)
       const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(encoded))), byte => byte.toString(16).padStart(2, "0")).join("")
       if (digest === this.previous) { if (expiring) this.expiredChats.add(expiring); return }
-      const snapshot = await this.request("/workspace", { id: crypto.randomUUID(), expectedRevision: this.revision, projects })
+      const commandId = crypto.randomUUID()
+      let snapshot: HubSnapshot
+      try {
+        snapshot = await this.request("/workspace", { id: commandId, expectedRevision: this.revision, projects })
+      } catch (error) {
+        if (!(error instanceof HubHttpError || error instanceof ChatDeletionBusy || error instanceof DuplicateProjectFolders)) {
+          this.previous = ""
+          this.acknowledgedTurns.clear()
+          this.uncertainSave = { id: commandId, expiring }
+        }
+        throw error
+      }
       this.revision = snapshot.revision
       for (const project of snapshot.projects) this.rememberProject(project)
       if (expiring) this.expiredChats.add(expiring)
@@ -726,11 +729,9 @@ export class HubClient implements WorkspaceRunner {
       this.acknowledgedTurns = new Map(state.projects.flatMap(project => project.sessions.filter(thread => !this.expiredChats.has(thread.id) && thread.history !== "none" && thread.history !== "partial").map(thread => [thread.id, thread.turns] as const)))
       this.historyAdds = this.historyAdds.filter(addition => addition.epoch > captured)
     })
-    // Rejected folder duplicates and busy expirations leave the hub revision intact.
+    // Never leave the queue permanently rejected after a transient failure; callers still receive `finished`.
     const finished = save.finally(() => { this.pendingWorkspaceSaves-- })
-    this.queue = finished.catch(error => { if (!(error instanceof DuplicateProjectFolders || (expiring && error instanceof ChatDeletionBusy))) throw error })
-    // The caller receives the save failure even when the queue can continue.
-    void this.queue.catch(() => {})
+    this.queue = finished.catch(() => {})
     return finished
   }
 }

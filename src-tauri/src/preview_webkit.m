@@ -82,6 +82,7 @@ void helios_preview_clip(void *nativeView, const HeliosCutout *cutouts, size_t c
             [paths addObject:CFBridgingRelease(path)];
         }
         HeliosPreviewMask *mask = (HeliosPreviewMask *)clip.layer.mask ?: [HeliosPreviewMask layer];
+        mask.contentsScale = clip.window.backingScaleFactor ?: 2.0;
         mask.frame = clip.layer.bounds;
         mask.cutouts = paths;
         [mask setNeedsDisplay];

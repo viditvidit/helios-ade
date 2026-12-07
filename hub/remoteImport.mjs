@@ -36,9 +36,10 @@ try {
     if(typeof input.path!=='string'||!input.path||input.path.includes('\0'))throw Error('Invalid image path')
     const path=await realpath(resolve(root,input.path)),rel=relative(root,path),info=await stat(path)
     if(rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel)||!info.isFile()||info.size>8*1024*1024)throw Error('Image is outside the source project or exceeds 8 MB')
-    const bytes=await readFile(path),type=bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))?'png':bytes[0]===255&&bytes[1]===216&&bytes[2]===255?'jpeg':['GIF87a','GIF89a'].includes(bytes.subarray(0,6).toString())?'gif':bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP'?'webp':null
-    if(!type)throw Error('Only raster images can be displayed')
-    result={home,image:`data:image/${type};base64,${bytes.toString('base64')}`}
+    const {rasterMimeType}=await import(pathToFileURL(join(directory,'src/shared/chatImages.js')).href)
+    const bytes=await readFile(path),mime=rasterMimeType(bytes)
+    if(!mime)throw Error('Only raster images can be displayed')
+    result={home,image:`data:${mime};base64,${bytes.toString('base64')}`}
   }else throw Error('Unsupported source operation')
   const encoded=JSON.stringify({result});if(Buffer.byteLength(encoded)>24*1024*1024)throw Error('Source response exceeds 24 MB; this chat cannot be displayed in full')
   process.stdout.write(encoded)

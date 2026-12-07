@@ -3,8 +3,8 @@ import { accessSync, constants, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { delimiter, isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
-import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff"
 import { Acp, record, records, string } from "./acp.ts"
+import { createTextPatch } from "../src/shared/turnFileChanges.ts"
 import type { AcpMessage } from "./acp.ts"
 import { antigravityEnvironment, antigravityQuestion, antigravityResume, antigravitySteering, antigravityToolTitle } from "./acpAntigravity.ts"
 import { claudeEnvironment, claudePlan, claudeQuestion, claudeSteer, claudeUsageLimits } from "./acpClaude.ts"
@@ -25,6 +25,11 @@ const agents = {
   // Settings → Updates installs the managed adapter, which reuses the computer's Claude Code login.
   claude: { names: ["claude-agent-acp"], override: "HELIOS_CLAUDE_BIN", install: "the Claude Code ACP adapter", args: [] },
 } satisfies Record<Exclude<AcpProviderKind, "acp">, { names: string[]; override: string; install: string; args: string[] }>
+export function resolveAcpBinary(binary: string) {
+  try { return acpBinary({ id: "", home: "", name: binary, source: "managed", providerKind: "acp", binary }) }
+  catch { return undefined }
+}
+
 export function acpArgs(account: AcpAccount, additionalDirectories: string[] = []) {
   const kind = account.providerKind
   if (kind === "acp") return account.acpArgs ?? []
@@ -294,8 +299,10 @@ export class AcpAgent {
     if (!this.capabilities.modes.some(entry => entry.id === selected)) throw new Error("The selected agent mode is not available in this session")
     const modeOption = this.option("mode")
     if (modeOption) return this.setOption(modeOption, selected, force)
-    if (force || record(this.session.modes).currentModeId !== selected) {
+    const modes = record(this.session.modes)
+    if (force || modes.currentModeId !== selected) {
       await this.rpc.request("session/set_mode", { sessionId: this.sessionId, modeId: selected })
+      if (this.session.modes && typeof this.session.modes === "object") modes.currentModeId = selected
     }
     return selected
   }
@@ -362,8 +369,8 @@ function acpOutput(value: unknown) {
   const compact = value.map(part => {
     const edit = record(part)
     if (edit.type !== "diff" || typeof edit.path !== "string" || typeof edit.newText !== "string") return part
-    const diff = structuredPatch(edit.path, edit.path, typeof edit.oldText === "string" ? edit.oldText : "", edit.newText, undefined, undefined, { maxEditLength: 16_384, timeout: 40 })
-    return { type: "diff", path: edit.path, ...(diff ? { patch: formatPatch(diff, OMIT_HEADERS) } : {}) }
+    const diff = createTextPatch(edit.path, typeof edit.oldText === "string" ? edit.oldText : "", edit.newText)
+    return { type: "diff", path: edit.path, ...(diff ? { patch: diff.patch } : {}) }
   })
   const text = JSON.stringify(compact)
   return (text.length <= MAX_OUTPUT ? text : JSON.stringify(compact.map(part => ({ ...record(part), patch: undefined })))).slice(0, MAX_OUTPUT)

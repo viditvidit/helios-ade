@@ -1,4 +1,3 @@
-import { visibleConversationTurns } from "@/shared/conversationHistory"
 import type { Change, ChatPermission, Mode, TranscriptPart } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { sameGitHubRef, type GitHubItemStatus } from "@/shared/github"
@@ -269,13 +268,6 @@ export function uid() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16)).join("-")
 }
 
-export function copyTurns(turns: Turn[]) {
-  const visible = visibleConversationTurns(turns)
-  const ids = new Map(visible.map(turn => [turn.id, uid()]))
-  return visible.map(turn => ({ ...turn, id: ids.get(turn.id)!, replacesTurnId: undefined, participantId: undefined,
-    continuationOf: turn.continuationOf ? ids.get(turn.continuationOf) ?? turn.continuationOf : undefined }))
-}
-
 export function projectName(project: string | Pick<Project, "directory" | "name">) {
   if (typeof project !== "string" && project.name) return project.name
   const directory = typeof project === "string" ? project : project.directory
@@ -304,10 +296,6 @@ export function withNativeTitle(session: Session, previous: readonly Turn[]): Se
 
 export function newSessionDraft(id: string, defaults: Pick<Session, "mode" | "modelId">): Session {
   return { id, title: "New session", draft: "", ...defaults, history: "complete", turns: [], files: [] }
-}
-
-export function addSession(project: Project, id: string, defaults: Pick<Session, "mode" | "modelId">): Project {
-  return openSession({ ...project, sessions: [{ ...newSessionDraft(id, defaults), updatedAt: Date.now() }, ...project.sessions] }, id)
 }
 
 export function openSession(project: Project, id: string): Project {

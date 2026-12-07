@@ -216,7 +216,3 @@ export function useComputerWorkingTrees(checkouts: Checkout[]) {
   }, [trees, refresh])
   return { trees, refresh }
 }
-
-export function hasWorkingTreeChanges(trees: WorkingTree[], reported: Change[]) {
-  return trees.some((tree, index) => tree.error || workingTreeChangeCount(tree.data, index === 0 ? reported : []) > 0)
-}

@@ -20,7 +20,6 @@ export class HostTerminals {
     if(old){if(old.hostId!==location.hostId||old.directory!==location.directory||old.owner>input.owner)throw new Error("Terminal ownership changed");old.owner=input.owner;return {attached:true}}
     if(this.store.db.prepare("SELECT 1 FROM host_terminals WHERE id=? AND state='active'").get(input.sessionId))throw new Error("Hub restarted during this terminal session. Inspect remote processes, then choose Restart; no commands were replayed.")
     if (input.resumeOnly) throw new Error("This shell ended. Choose Restart to open a new shell.")
-    if(this.sessions.has(input.sessionId))return this.attach(input, launch)
     const args=Buffer.from(JSON.stringify({...input.size,directory:location.directory, argv:launch?.argv})).toString("base64")
     this.store.db.prepare("INSERT INTO host_terminals VALUES (?,?,?,'active') ON CONFLICT(id) DO UPDATE SET host_id=excluded.host_id,directory=excluded.directory,state='active'").run(input.sessionId,location.hostId,location.directory)
     const command=['python3','-I','-u','-c',['terminal_processes.py', 'remote_terminal.py'].map(file => readFileSync(new URL(file, import.meta.url), 'utf8')).join('\n'),args]
@@ -34,7 +33,7 @@ export class HostTerminals {
     const event=(value:Omit<Event,'sequence'>)=>{session.events.push({...value,sequence:++session.sequence});while(session.events.reduce((n,e)=>n+(e.bytes?.length??0),0)>1024*1024)session.events.shift();for(const wake of [...session.waiters])wake()}
     createInterface({input:child.stdout}).on('line',line=>{try{const value=JSON.parse(line);if(value.type==='status'){session.statuses.get(value.id)?.(value.error ? undefined : value.active);return}if(value.type==='exit')session.exitCode=value.code;event(value)}catch{child.kill()}})
     child.stderr.resume();child.stdin.on('error',()=>{})
-    const exit=()=>{if(session.ended)return;session.ended=true;for(const done of session.statuses.values())done();if(session.exitCode===undefined){session.exitCode=null;event({type:'exit',code:null})}if(this.sessions.get(input.sessionId)===session)this.store.db.prepare("UPDATE host_terminals SET state='ended' WHERE id=?").run(input.sessionId)}
+    const exit=()=>{if(session.ended)return;session.ended=true;for(const done of session.statuses.values())done();if(session.exitCode===undefined){session.exitCode=null;event({type:'exit',code:null})}else for(const wake of [...session.waiters])wake();if(this.sessions.get(input.sessionId)===session)this.store.db.prepare("UPDATE host_terminals SET state='ended' WHERE id=?").run(input.sessionId)}
     child.on('error',exit);child.on('close',exit);return {attached:true}
   }
   exitCode(id: string) { return this.sessions.get(id)?.exitCode }
@@ -68,7 +67,7 @@ export class HostTerminals {
     if(!s||s.owner!==input.owner)throw new Error("Terminal owner unavailable")
     if(input.action.kind==='close'){await this.stop(input.sessionId,s);return}
     if(s.commands.has(input.id))return
-    if(!['write','resize','detach','close'].includes(input.action.kind))throw new Error("Invalid terminal action")
+    if(!['write','resize','detach'].includes(input.action.kind))throw new Error("Invalid terminal action")
     if(input.action.kind==='detach')return
     if(input.action.kind==='write'&&(!Array.isArray(input.action.bytes)||input.action.bytes.length>65536||!input.action.bytes.every(n=>Number.isInteger(n)&&n>=0&&n<=255)))throw new Error("Invalid terminal input")
     s.commands.add(input.id)

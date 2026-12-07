@@ -38,9 +38,9 @@ async function seedState(source: string, target: string) {
     if (tables.has("orchestration_queue")) seeded.prepare("UPDATE orchestration_queue SET state='held',reason=? WHERE state IN ('waiting','ready')").run(held)
     if (tables.has("delegations")) seeded.prepare("UPDATE delegations SET data=json_set(data,'$.continuation','held','$.continuationError',?) WHERE json_extract(data,'$.continuation')='ready'").run(held)
   } finally { seeded.close() }
-  await rename(staged, copy)
-  // Content-addressed files are cloned (copy-on-write on APFS), so the copy costs almost no disk.
+  // Content-addressed files are cloned (copy-on-write on APFS) before publishing the DB copy so an interruption retries cleanly.
   for (const name of ["artifacts", "plugins", "app-logos"]) {
     if (existsSync(join(source, name))) await cp(join(source, name), join(target, name), { recursive: true, mode: constants.COPYFILE_FICLONE })
   }
+  await rename(staged, copy)
 }

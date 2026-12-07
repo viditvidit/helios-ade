@@ -46,7 +46,7 @@ The shared [AppLogo](../../components/AppLogo.tsx) draws an app's logo and resol
 
 The device workspace carries the registered project identity for new-session drafts, so files, Git, terminals, and previews resolve the selected remote folder before the first turn creates a chat.
 
-Local Git mutations use the hub when connected so they share checkout locks with agent commands. The branch menu checks the selected computer and folder against each active or uncertain run’s workspace roots. If the hub rejects a duplicate project folder set, the dialog can show the error and accept a correction while subsequent saves remain available. A busy-chat conflict also defers automatic expiry and leaves the workspace save queue available.
+Local Git mutations use the hub when connected so they share checkout locks with agent commands. The branch menu checks the selected computer and folder against each active or uncertain run’s workspace roots. If the hub rejects a duplicate project folder set, the dialog can show the error and accept a correction while subsequent saves remain available. A busy-chat conflict also defers automatic expiry and leaves the workspace save queue available. On an uncertain save failure (such as a lost reply or timeout), the client clears its cached digest and reconciles via read-only `GET /workspace/receipt` before the next save so committed revisions and confirmed chat expiries stay in sync without replaying the command.
 
 The model catalog loads independently of saved chats. The composer checks model availability after the hub returns its first compatible catalog.
 

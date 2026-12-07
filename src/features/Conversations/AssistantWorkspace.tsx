@@ -512,7 +512,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
           <InputGroupButton type="button" className="shrink-0 rounded-full text-muted-foreground" size="icon-sm" variant="ghost" disabled={!canAttach || attachments.busy}
             aria-label="Attach files" onClick={() => picker.current?.click()}><Icon icon={PlusSignIcon} /></InputGroupButton>
           {modeOptions.length > 0 && <Select open={selector === "mode"} onOpenChange={toggleSelector("mode")} value={commandModel ? modeValue : ""} disabled={!commandModel}
-            onValueChange={value => changeSettings(modeOptions.find(option => option.value === value)!.settings)}>
+            onValueChange={value => { const option = modeOptions.find(option => option.value === value); if (option) changeSettings(option.settings) }}>
             <ComposerSelectTrigger name="Agent mode" value={modeValue} label={commandModel ? modeOptions.find(option => option.value === modeValue)?.label ?? "Mode" : "Mode"}
               permission={commandModel && !native && modeValue !== "plan" ? modeValue as ChatPermission : undefined} />
             <SelectContent position="popper" className="rounded-xl [&_[data-slot=select-item]]:rounded-md"><SelectGroup>

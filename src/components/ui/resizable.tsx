@@ -8,5 +8,5 @@ export function ResizableGroup(props: ComponentProps<typeof Group>) {
 }
 
 export function ResizeHandle(props: ComponentProps<typeof Separator>) {
-  return <Separator className="pane-resize-handle" {...props} />
+  return <Separator {...props} />
 }

@@ -1,7 +1,7 @@
 import syntax from "@/shared/highlightCode.module.css"
+import { renderCodeToken } from "@/components/CodeTokens"
+import { highlightCode } from "@/shared/highlightCode"
 import { participantDisplayLabel } from "@/shared/runtime"
-import hljs from "highlight.js/lib/core"
-import bash from "highlight.js/lib/languages/bash"
 import { cn } from "cn"
 import type { ReactNode } from "react"
 import { AgentIcon } from "@/components/AgentIcon"
@@ -10,10 +10,9 @@ import { Button } from "@/components/ui/button"
 import { acpPermissionSummary, approvalFields, isAcpPermission } from "@/shared/approvalDetails"
 import type { Approval, ApprovalAnswer } from "@/shared/runtime"
 
-hljs.registerLanguage("bash", bash)
-
 export function CommandPreview({ command }: { command: string }) {
-  return <pre tabIndex={0} aria-label="Requested command" className={`bg-(--terminal-surface) ${syntax.syntax} max-h-[min(24dvh,9rem)] min-h-0 overflow-auto overscroll-contain rounded-md p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text`}><code dangerouslySetInnerHTML={{ __html: hljs.highlight(command, { language: "bash" }).value }} /></pre>
+  const tokens = highlightCode(command, "bash")
+  return <pre tabIndex={0} aria-label="Requested command" className={`bg-(--terminal-surface) ${syntax.syntax} max-h-[min(24dvh,9rem)] min-h-0 overflow-auto overscroll-contain rounded-md p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text`}><code>{tokens?.map((token, index) => renderCodeToken(token, index)) ?? command}</code></pre>
 }
 
 export function AcpApprovalCard({ approval, answer, error, sourceDetails }: { approval: Approval; answer: (body: ApprovalAnswer) => void; error?: string; sourceDetails: ReactNode }) {

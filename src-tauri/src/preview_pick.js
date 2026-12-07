@@ -108,7 +108,7 @@
       text: ["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName) ? "" : text(element.innerText ?? element.textContent, 300),
       html: markup(element), components: components(element), ancestors, styles,
       rect: { x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.round(bounds.width), height: Math.round(bounds.height) },
-      viewport: { width: innerWidth, height: innerHeight, scrollX: Math.round(scrollX), scrollY: Math.round(scrollY), pixelRatio: devicePixelRatio },
+      viewport: { width: innerWidth, height: innerHeight, scrollX: Math.round(scrollX), scrollY: Math.round(scrollY) },
     }
   }
 

@@ -68,8 +68,8 @@ export class RemoteImports {
     const selected:ImportCandidate[]=input.keys.map(key=>{const chat=conversations.find(c=>c.key===key);if(!chat)throw new Error("A selected source chat is unavailable; discover again");return chat})
     const validation=await this.call<{home:string;bindings:{key:string;continuation:string;reason:string}[]}>(source.hostId,{command:"validate",home:source.home,keys:input.keys})
     if(validation.home!==source.home||input.keys.some(key=>!validation.bindings.some(b=>b.key===key&&b.continuation==='history-only')))throw new Error("A selected source transcript is unavailable or unsupported. No chats were linked.")
-    const db=this.store.db;db.exec("BEGIN IMMEDIATE")
-    try{
+    const db=this.store.db
+    return this.store.transaction(()=>{
       if(this.store.snapshot().revision!==input.expectedRevision)throw new Conflict("Workspace changed while linking chats; reconnect before retrying")
       if(!db.prepare("SELECT 1 FROM projects WHERE id=?").get(input.projectId))throw new Error("Choose an existing Helios project")
       for(const chat of selected){
@@ -82,7 +82,7 @@ export class RemoteImports {
       const snapshot=this.store.snapshot();validateProjects(snapshot.projects)
       if(Buffer.byteLength(JSON.stringify(snapshot))>24*1024*1024)throw new Error("Workspace is too large; link fewer chats")
       db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(),"codex.linked",this.store.projectIdsPayload(),Date.now())
-      db.exec("COMMIT");return this.store.snapshot()
-    }catch(error){db.exec("ROLLBACK");throw error}
+      return this.store.snapshot()
+    })
   }
 }

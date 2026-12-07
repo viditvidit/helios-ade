@@ -61,7 +61,7 @@ import { skillMentions } from "../src/shared/skillMentions.ts"
 import { agentProjectPrompt } from "../src/shared/projectReference.ts"
 import { overlappingDirectories } from "./projectCommandRunner.ts"
 import type { AgentTerminalInput } from "./hostTerminals.ts"
-import type { AccountView, Approval, ApprovalAnswer, Catalog, ChatWorktreeView, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, HubRunView, HubRuntimeView, SteerRequest } from "../src/shared/runtime.ts"
+import type { AccountView, Approval, ApprovalAnswer, Catalog, ChatWorktreeView, NativeItem, QueuedTurnSettings, RunRequest, RunSteer, HubRuntimeView, SteerRequest } from "../src/shared/runtime.ts"
 
 function runOverlaps(run: StoredRun, directory: string) {
   return (run.workspaceRoots ?? [run.executionDirectory ?? run.request.directory]).some(root => overlappingDirectories(root, directory))
@@ -109,6 +109,7 @@ class ObservedMap<K, V> extends Map<K, V> {
 
 export class Runtime {
   private turnDiffs = new WeakMap<StoredRun, { turnId: string; diff: string }>()
+  private turnDiffTimers = new WeakMap<StoredRun, ReturnType<typeof setTimeout>>()
   projectContext: (run: StoredRun) => string = () => ""
   projectWorkspaceLock: (directory: string, hostId: string) => "busy" | "uncertain" | undefined = () => undefined
   projectRunEnded: (runId: string) => void = () => {}
@@ -205,8 +206,7 @@ export class Runtime {
     store.db.exec(`CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS removed_accounts(account_id TEXT PRIMARY KEY REFERENCES accounts(id));
       CREATE TABLE IF NOT EXISTS account_sources(account_id TEXT PRIMARY KEY REFERENCES accounts(id),home TEXT NOT NULL UNIQUE);
-      CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS run_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,data TEXT NOT NULL,created_at INTEGER NOT NULL);`)
+      CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,data TEXT NOT NULL);`)
     OrchestrationStore.runColumns(store.db)
     this.participants = new Participants(store)
     this.context = new SharedContext(store)
@@ -298,8 +298,7 @@ export class Runtime {
       this.turnDiffs.delete(run)
       if (run.dispatched && !this.recovering) run.turn.finishedAt ??= Date.now()
     }
-    this.store.db.exec("BEGIN IMMEDIATE")
-    try {
+    this.store.transaction(() => {
       if (run.nativeThreadId && run.participantId) this.participants.bind(run.participantId, run.nativeThreadId, run.replacedNativeThreadId)
       this.store.orchestration.saveRun(run, event)
       duringSave?.()
@@ -313,8 +312,7 @@ export class Runtime {
       }
       if (run.context?.delivery === "acknowledged" && run.participantId) this.participants.acknowledge(run.participantId, run.context.through, run.request.modelId)
       if (!this.recovering && !activeRun(run.state)) this.context.record(run.threadId, run.turn, run.participantId)
-      this.store.db.exec("COMMIT")
-    } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
+    })
     this.touch()
   }
   previewProcesses() {
@@ -443,12 +441,10 @@ export class Runtime {
       detection.homeFound = Boolean(home)
       if (home && !this.accountAtHome(home, this.accounts(true))) {
         const id = randomUUID()
-        this.store.db.exec("BEGIN IMMEDIATE")
-        try {
+        this.store.transaction(() => {
           this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, "Local Codex")
           this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
-          this.store.db.exec("COMMIT")
-        } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+        })
       }
     } catch (error) { detection.error = error instanceof Error ? error.message : String(error) }
     return detection
@@ -494,14 +490,12 @@ export class Runtime {
     const id = randomUUID()
     const home = location === undefined ? undefined : this.checkCodexHome(location)
     if (!home) mkdirSync(join(this.directory, "accounts", id), { recursive: true, mode: 0o700 })
-    this.store.db.exec("BEGIN IMMEDIATE")
-    try {
+    this.store.transaction(() => {
       this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name.trim())
       if (home) this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
       if (kind !== "codex") this.agentSetup.add(id, kind as AcpAccount["providerKind"], key)
       if (config) this.store.db.prepare("INSERT INTO generic_acp_accounts VALUES (?,?)").run(id, JSON.stringify(config))
-      this.store.db.exec("COMMIT")
-    } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+    })
     return { id }
   }
   private changingCodexHomes = new Set<string>()
@@ -581,8 +575,7 @@ export class Runtime {
       { ...account, id, home, name: account?.name ?? registryId, providerKind: "acp", source: "managed" },
       AbortSignal.any([controller.signal, AbortSignal.timeout(20 * 60_000)]), (config, name) => {
         requireIdle()
-        this.store.db.exec("BEGIN IMMEDIATE")
-        try {
+        this.store.transaction(() => {
           if (!account) {
             this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, name)
             this.agentSetup.add(id, "acp", undefined)
@@ -590,8 +583,7 @@ export class Runtime {
           const previous = storedAcpConfig(this.store.db.prepare("SELECT config FROM generic_acp_accounts WHERE account_id=?").get(id)?.config)
           const active = { ...config, authMethod: previous?.authMethod, keyNames: previous?.keyNames }
           this.store.db.prepare("INSERT INTO generic_acp_accounts VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET config=excluded.config").run(id, JSON.stringify(active))
-          this.store.db.exec("COMMIT")
-        } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+        })
       }).then(() => { operation.complete = true }, error => { operation.error = String(error).slice(0, 1800) }).finally(() => {
         operation.controller = undefined
         const timer = setTimeout(() => this.registryOperations.delete(input.operation!), 20 * 60_000)
@@ -782,13 +774,11 @@ export class Runtime {
       await agent.open(this.directory, [])
       if (agent.models.length && !this.accounts(true).some(account => account.providerKind === "antigravity" && account.source === "detected")) {
         const id = randomUUID()
-        this.store.db.exec("BEGIN IMMEDIATE")
-        try {
+        this.store.transaction(() => {
           this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, native.name)
           this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, native.home)
           this.agentSetup.add(id, "antigravity", undefined)
-          this.store.db.exec("COMMIT")
-        } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+        })
       }
     } catch (error) {
       if (agent.sessionId) throw error
@@ -814,13 +804,11 @@ export class Runtime {
     } catch { return }
     if (this.accounts(true).some(account => account.providerKind === "claude" && account.source === "detected")) return
     const id = randomUUID()
-    this.store.db.exec("BEGIN IMMEDIATE")
-    try {
+    this.store.transaction(() => {
       this.store.db.prepare("INSERT INTO accounts VALUES (?,?)").run(id, native.name)
       this.store.db.prepare("INSERT INTO account_sources VALUES (?,?)").run(id, home)
       this.agentSetup.add(id, "claude", undefined)
-      this.store.db.exec("COMMIT")
-    } catch (error) { this.store.db.exec("ROLLBACK"); throw error }
+    })
   }
   /**
    * Claude's models, found once per account, adapter release and login and shared by concurrent catalog requests. Every
@@ -1708,7 +1696,7 @@ export class Runtime {
       return
     }
     const run = [...this.runs.values()].find(r => r.accountId === accountId && r.nativeThreadId === p.threadId && activeRun(r.state))
-    if (!run) { if (frame.method && frame.id !== undefined) void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+    if (!run) { if (frame.method && frame.id !== undefined) void this.processes.get(accountId)?.then(rpc => rpc.reject(frame.id!)).catch(() => {}); return }
     if (frame.method === "thread/tokenUsage/updated") {
       const { last, modelContextWindow } = record(p.tokenUsage), used = record(last).totalTokens
       if (typeof used === "number") run.contextUsage = { usedTokens: used, ...(typeof modelContextWindow === "number" && modelContextWindow > 0 ? { maxTokens: modelContextWindow } : {}) }
@@ -1717,6 +1705,13 @@ export class Runtime {
     if (frame.method === "turn/diff/updated") {
       if (!run.goalStatus && typeof p.turnId === "string" && typeof p.diff === "string") {
         this.turnDiffs.set(run, { turnId: p.turnId, diff: p.diff })
+        clearTimeout(this.turnDiffTimers.get(run))
+        this.turnDiffTimers.set(run, setTimeout(() => {
+          const latest = this.turnDiffs.get(run)
+          if (!latest || !activeRun(run.state) || (run.nativeTurnId && run.nativeTurnId !== latest.turnId)) return
+          const files = codexTurnFiles(latest.diff)
+          if (files) { run.turn.fileChanges = files; this.persist(run) }
+        }, 300))
       }
       return
     }
@@ -1730,7 +1725,7 @@ export class Runtime {
       return
     }
     if (frame.id !== undefined && frame.method) {
-      if (!["item/commandExecution/requestApproval", "item/fileChange/requestApproval", codexPermissionRequest, "item/tool/requestUserInput"].includes(frame.method)) { void this.process(accountId).then(rpc => rpc.reject(frame.id!)); return }
+      if (!["item/commandExecution/requestApproval", "item/fileChange/requestApproval", codexPermissionRequest, "item/tool/requestUserInput"].includes(frame.method)) { void this.processes.get(accountId)?.then(rpc => rpc.reject(frame.id!)).catch(() => {}); return }
       const approval: PendingApproval = { id: randomUUID(), rpcId: frame.id, accountId, runId: run.id, threadId: run.threadId, participantId: run.participantId, participantName: run.participantName, method: frame.method, details: JSON.stringify(p, null, 2), questions: frame.method === "item/tool/requestUserInput" ? p.questions as Approval["questions"] : undefined }
       if (frame.method === "item/commandExecution/requestApproval") {
         approval.options = commandApprovalChoices(p).map(({ id, label }) => ({ id, label }))
@@ -1744,7 +1739,7 @@ export class Runtime {
           recordApprovalActivity(run, approval, "denied by mode")
           this.persist(run, frame)
         }
-        void this.process(accountId).then(rpc => rpc.reply(frame.id!, { permissions: {}, scope: "turn" }))
+        void this.processes.get(accountId)?.then(rpc => rpc.reply(frame.id!, { permissions: {}, scope: "turn" })).catch(() => {})
         return
       }
       this.approvals.set(approval.id, approval)
@@ -1790,6 +1785,8 @@ export class Runtime {
       // Reaching a usage limit ends the reply with Codex's notice rather than failing the turn.
       const limit = turn.status === "failed" && turn.error?.codexErrorInfo === "usageLimitExceeded" ? turn.error.message : undefined
       const latest = this.turnDiffs.get(run)
+      clearTimeout(this.turnDiffTimers.get(run))
+      if (turn.status !== "completed" && !limit) delete run.turn.fileChanges
       if ((turn.status === "completed" || limit) && latest?.turnId === turn.id) run.turn.fileChanges = codexTurnFiles(latest.diff, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
       run.nativeTurnId = turn.id
       if (run.goalStatus) {
@@ -1835,7 +1832,12 @@ export class Runtime {
       if (!(approval.providerKind && input.decision === "cancel")) for (const q of approval.questions) {
         const answers = input.answers?.[q.id]?.answers
         if (!Array.isArray(answers) || !answers.length || !answers.every(a => typeof a === "string" && a.length <= 100_000)) throw new Error("Answer each question")
-        if (q.options?.some(option => option.id !== undefined) && ((!q.multiple && answers.length !== 1) || new Set(answers).size !== answers.length || answers.some(a => !q.options!.some(option => option.id === a)))) throw new Error("Select the offered answers")
+        if (q.options?.some(option => option.id !== undefined)) {
+          const known = new Set(q.options.map(option => option.id).filter((id): id is string => id !== undefined))
+          const custom = answers.filter(a => !known.has(a))
+          const customAllowed = q.allowsOther ? custom.length <= 1 && custom.every(a => a.trim().length > 0) : custom.length === 0
+          if ((!q.multiple && answers.length !== 1) || new Set(answers).size !== answers.length || !customAllowed) throw new Error("Select the offered answers")
+        }
       }
       response = { answers: input.answers }
     } else if (approval.method === "item/commandExecution/requestApproval") {
@@ -2107,12 +2109,9 @@ export class Runtime {
     for (const id of affected) {
       const run = this.runs.get(id)
       if (run) {
-        const db = this.store.db
-        db.exec("BEGIN IMMEDIATE")
-        try {
+        this.store.transaction(() => {
           this.store.orchestration.syncRequests(run, this.view().approvals.filter(approval => approval.runId === id))
-          db.exec("COMMIT")
-        } catch (error) { db.exec("ROLLBACK"); throw error }
+        })
       }
     }
   }

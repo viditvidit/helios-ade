@@ -888,12 +888,66 @@ pub async fn project_diff(
         if let Some(previous) = previous {
             args.push(previous.as_os_str());
         }
-        let bytes = git_output(&root, &args)?;
-        let length = bytes.len().min(PREVIEW_LIMIT as usize);
+        let mut child = git(&root)
+            .arg("--literal-pathspecs")
+            .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        let stderr_reader = child.stderr.take().map(|err| {
+            std::thread::spawn(move || {
+                let mut err = err;
+                let mut buf = Vec::new();
+                let _ = err.by_ref().take(4096).read_to_end(&mut buf);
+                let _ = std::io::copy(&mut err, &mut std::io::sink());
+                String::from_utf8_lossy(&buf).into_owned()
+            })
+        });
+        let mut bytes = Vec::new();
+        let read = child
+            .stdout
+            .take()
+            .unwrap()
+            .take(PREVIEW_LIMIT + 1)
+            .read_to_end(&mut bytes);
+        let truncated = bytes.len() as u64 > PREVIEW_LIMIT;
+        if truncated || read.is_err() {
+            let _ = child.kill();
+        }
+        let stderr = stderr_reader
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        let status = child.wait().map_err(|error| error.to_string())?;
+        read.map_err(|error| error.to_string())?;
+        if !status.success() && !truncated {
+            let message = stderr.trim();
+            return Err(if message.is_empty() {
+                "Git command failed.".into()
+            } else {
+                message.to_owned()
+            });
+        }
+        bytes.truncate(PREVIEW_LIMIT as usize);
+        let mut end = bytes.len();
+        if truncated {
+            // Trim only a trailing incomplete UTF-8 sequence split at the 128 KiB cutoff.
+            let tail_start = end.saturating_sub(3);
+            for i in (tail_start..end).rev() {
+                if bytes[i] & 0b1100_0000 != 0b1000_0000 {
+                    if let Err(error) = std::str::from_utf8(&bytes[i..end]) {
+                        if error.error_len().is_none() {
+                            end = i;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
         Ok(GitDiff {
-            patch: String::from_utf8_lossy(&bytes[..length]).into_owned(),
+            patch: String::from_utf8_lossy(&bytes[..end]).into_owned(),
             preview: None,
-            truncated: length < bytes.len(),
+            truncated,
         })
     })
     .await

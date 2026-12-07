@@ -201,8 +201,9 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
       setPageUrl(current)
       liveAddresses.set(tabId, current)
       const active = proxy.current
-      const page = new URL(current)
-      if (active && page.origin === new URL(active.actual).origin) {
+      let page: URL | undefined
+      try { page = new URL(current) } catch { /* Ignore non-URL webview reports. */ }
+      if (active && page && page.origin === new URL(active.actual).origin) {
         const logical = new URL(active.route.url)
         logical.pathname = page.pathname
         logical.search = page.search

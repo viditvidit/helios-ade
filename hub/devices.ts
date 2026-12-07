@@ -177,7 +177,7 @@ export class Devices {
       child.stderr.on('data', b => { stderr = (stderr + b).slice(-2000) })
       child.stdin.on('error', () => {})
       child.on('error', e => { clearTimeout(timer); reject(e) })
-      child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve(stdout) : reject(new Error(stderr || 'SSH device setup failed')) })
+      child.once('close', code => { clearTimeout(timer); code === 0 ? resolve(stdout) : reject(new Error(stderr || 'SSH device setup failed')) })
       child.stdin.end(JSON.stringify({ coordinatorId: this.store.hubId, release, files, detectOnly, stopProcesses, deviceId: old?.deviceId, catalogVersion: CATALOG_VERSION, codex: binary ?? host.deviceCodex ?? host.codex }))
     })
     const result = JSON.parse(output) as { deviceId: string; protocol: number; port: number; token: string; health: DeviceHealth }
@@ -211,12 +211,5 @@ export class Devices {
     const host = this.hosts.host(hostId)
     if (this.connection(host.id).status !== 'connected') throw new Error('This computer is unavailable. Reconnect it in Devices.')
     return this.call(hostId, '/device/workspace', { command, directory })
-  }
-  async bind(projectId: string, hostId: string, directory: string) {
-    this.connection(hostId)
-    if (typeof directory !== 'string' || !directory.startsWith('/') || !this.store.db.prepare('SELECT 1 FROM projects WHERE id=?').get(projectId)) throw new Error('Select a project and an absolute path on the device')
-    const checked = await this.call<{ directory: string }>(hostId, '/device/workspace', { command: 'verify', directory })
-    this.hosts.linkWorkspace(projectId, hostId, checked.directory)
-    return this.catalog()
   }
 }

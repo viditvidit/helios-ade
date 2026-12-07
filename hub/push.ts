@@ -20,6 +20,8 @@ const digest = (value: string) => createHash("sha256").update(value).digest()
 export class Push {
   private peers = new Set<Peer>()
   private heartbeat?: ReturnType<typeof setInterval>
+  private cooldown?: ReturnType<typeof setTimeout>
+  private closed = false
   private scheduled = false
   private cooling = false
   private dirty = false
@@ -57,23 +59,34 @@ export class Push {
     this.heartbeat.unref()
   }
 
-  close() { for (const peer of this.peers) peer.socket.close() }
+  close() {
+    this.closed = true
+    clearInterval(this.heartbeat)
+    this.heartbeat = undefined
+    clearTimeout(this.cooldown)
+    this.cooldown = undefined
+    for (const peer of this.peers) peer.socket.close()
+  }
 
   /** Called whenever anything a subscriber can see may have changed. */
   notify() {
+    if (this.closed) return
     if (this.cooling) { this.dirty = true; return }
     if (this.scheduled) return
     this.scheduled = true
     // Changes are announced from inside transactions, so send once the current work has committed.
     setImmediate(() => {
       this.scheduled = false
+      if (this.closed) return
       this.options.flushed()
       for (const peer of this.peers) this.send(peer)
       this.cooling = true
-      setTimeout(() => {
+      this.cooldown = setTimeout(() => {
+        this.cooldown = undefined
         this.cooling = false
-        if (this.dirty) { this.dirty = false; this.notify() }
-      }, COOLDOWN_MS).unref()
+        if (!this.closed && this.dirty) { this.dirty = false; this.notify() }
+      }, COOLDOWN_MS)
+      this.cooldown.unref()
     })
   }
 

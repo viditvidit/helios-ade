@@ -10,12 +10,11 @@ import { Input } from "@/components/ui/input"
 import { MarkdownEditor } from "@/components/MarkdownEditor"
 import { Spinner } from "@/components/ui/spinner"
 import { ChatImage } from "@/features/Conversations"
-import { rasterMimeType } from "@/shared/chatImages"
+import { rasterImageMimeType, rasterMimeType, sanitizeAttachmentName } from "@/shared/chatImages"
 import type { WorkspaceRunner } from "@/shared/runner"
 import {
   scratchpadBoardImageBytesLimit,
   scratchpadBoardImageLimit,
-  scratchpadImageMimeTypes,
   type Scratchpad,
   type ScratchpadBoard,
   type ScratchpadImage,
@@ -25,22 +24,9 @@ import type { ScratchpadDraft, ScratchpadSaveState } from "./useProjectScratchpa
 
 const ScratchpadBoardCanvas = lazy(() => import("./ScratchpadBoardCanvas"))
 
-const imageExtensions: Record<ScratchpadImage["mimeType"], string> = {
-  "image/png": ".png",
-  "image/jpeg": ".jpg",
-  "image/gif": ".gif",
-  "image/webp": ".webp",
-}
-
 function imageMimeType(file: File): ScratchpadImage["mimeType"] {
-  const exact = scratchpadImageMimeTypes.find(type => type === file.type)
-  if (exact) return exact
-  if (!file.type || file.type === "application/octet-stream") {
-    const suffix = /\.(png|jpe?g|gif|webp)$/i.exec(file.name)?.[1].toLowerCase()
-    const normalized = suffix === "jpg" ? "jpeg" : suffix
-    const byName = scratchpadImageMimeTypes.find(type => type === `image/${normalized}`)
-    if (byName) return byName
-  }
+  const mimeType = rasterImageMimeType(file.type, file.name)
+  if (mimeType) return mimeType
   throw new Error(`${file.name} is unsupported. Choose a PNG, JPEG, GIF, or WebP image.`)
 }
 
@@ -104,10 +90,7 @@ export function ScratchpadPane({
         if (rasterMimeType(new Uint8Array(await file.slice(0, 12).arrayBuffer())) !== mimeType) {
           throw new Error(`${file.name} does not match its image format.`)
         }
-        const name = pasted && !/\.(?:png|jpe?g|gif|webp)$/i.test(file.name)
-          ? `Pasted image${imageExtensions[mimeType]}`
-          : file.name
-        return { file, name: name.replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 255), mimeType }
+        return { file, name: sanitizeAttachmentName(file.name, mimeType, pasted), mimeType }
       }))
       return await Promise.all(prepared.map(async ({ file, name, mimeType }) => await upload(file, name, mimeType) as ScratchpadImage))
     } finally {

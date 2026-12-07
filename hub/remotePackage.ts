@@ -1,5 +1,6 @@
 import * as modules from 'node:module'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, posix } from 'node:path'
 
 // Compile on the hub; the device only receives JavaScript and uses its own Node.
 export function remoteFiles(paths: string[]) {
@@ -11,9 +12,31 @@ export function remoteFiles(paths: string[]) {
   }))
 }
 
+function reachableShared(seeds: string[]) {
+  const seen = new Set(seeds)
+  const queue = [...seeds]
+  const shared = new Set<string>()
+  const pattern = /(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"'\n]+?\.(?:ts|js|mjs))["']/g
+  while (queue.length) {
+    const file = queue.shift()!
+    if (!/\.(ts|js|mjs)$/.test(file)) continue
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+    for (const match of source.matchAll(pattern)) {
+      let target = posix.normalize(posix.join(dirname(file), match[1]))
+      if (target.endsWith('.js') && existsSync(new URL(`../${target.slice(0, -3)}.ts`, import.meta.url))) target = `${target.slice(0, -3)}.ts`
+      if (seen.has(target) || !existsSync(new URL(`../${target}`, import.meta.url))) continue
+      seen.add(target)
+      if (target.startsWith('src/shared/') && /\.(ts|js|mjs)$/.test(target)) shared.add(target)
+      queue.push(target)
+    }
+  }
+  return [...shared].sort()
+}
+
 export function hubServiceFiles() {
-  const paths = ['hub', 'src/shared'].flatMap(folder => readdirSync(new URL(`../${folder}/`, import.meta.url)).sort()
-    .filter(name => /\.(ts|js|mjs|py)$/.test(name)).map(name => `${folder}/${name}`))
+  const hubPaths = readdirSync(new URL('../hub/', import.meta.url)).sort()
+    .filter(name => /\.(ts|js|mjs|py)$/.test(name)).map(name => `hub/${name}`)
+  const paths = [...hubPaths, ...reachableShared(hubPaths)]
   const files = { 'package.json': '{"type":"module"}', ...remoteFiles(paths) } as Record<string, string>
   const markdown = new URL('../', import.meta.resolve('@tanstack/markdown'))
   const markdownFiles = readdirSync(new URL('dist/', markdown), { recursive: true, encoding: 'utf8' }).filter(path => path.endsWith('.js'))

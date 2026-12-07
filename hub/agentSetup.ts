@@ -407,7 +407,7 @@ export class AgentSetup {
     await this.enterprise.get(id)?.rpc?.close()
   }
 
-  signingIn(id: string) { return this.logins.has(id) || this.enterprise.has(id) || this.genericLogins.has(id) }
+  signingIn(id: string) { return this.logins.has(id) || this.enterprise.has(id) || this.genericLogins.has(id) || this.terminalLogins.has(id) }
 
   active() { return this.installation?.state === "installing" || this.claudeInstallation?.state === "installing" || this.logins.size > 0 || this.enterprise.size > 0 || this.genericLogins.size > 0 || this.terminalLogins.size > 0 }
 

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs"
 import { basename, join, relative, sep } from "node:path"
 import { promisify } from "node:util"
+import { record } from "./acp.ts"
 import type { Store } from "./store.ts"
 import type { PluginSourceView, PluginView, SkillView } from "../src/shared/apps.ts"
 
@@ -12,7 +13,6 @@ type Source = { id: string; url: string; name: string; createdAt: number; fetche
 const run = promisify(execFile)
 const FILE_LIMIT = 256 * 1024
 const skillName = /^[a-z0-9][a-z0-9_-]{0,63}$/i
-const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
 
 /** Resolves a path inside root, refusing escapes through `..` or symbolic links. */
 function inside(root: string, path: string) {
@@ -165,12 +165,10 @@ export class PluginSkills {
     const known = new Set(this.sources().flatMap(source => source.plugins.map(plugin => plugin.key)))
     const chosen = [...new Set(keys as string[])]
     if (chosen.some(key => !known.has(key))) throw new Error("A selected plugin is no longer available.")
-    this.store.db.exec("BEGIN IMMEDIATE")
-    try {
+    this.store.transaction(() => {
       this.store.db.prepare("DELETE FROM project_plugins WHERE project_id=?").run(projectId)
       for (const key of chosen) this.store.db.prepare("INSERT INTO project_plugins VALUES (?, ?)").run(projectId, key)
-      this.store.db.exec("COMMIT")
-    } catch (error) { if (this.store.db.isTransaction) this.store.db.exec("ROLLBACK"); throw error }
+    })
     return this.projectPlugins(projectId)
   }
 
