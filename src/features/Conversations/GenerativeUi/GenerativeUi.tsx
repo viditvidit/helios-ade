@@ -40,5 +40,10 @@ export default function GenerativeUi({ source, fallback }: { source: string; fal
       <Renderer response={source} library={generativeUiLibrary} onAction={act} onParseResult={setParsed} />
     </div>
     {parsed !== undefined && !parsed?.root && fallback}
+    {/* Invalid components are dropped by the parser; keep their source reachable instead of leaving blank boxes. */}
+    {parsed?.root && !parsed.meta.incomplete && parsed.meta.errors.length > 0 && <details className="text-xs text-muted-foreground">
+      <summary className="cursor-pointer focus-visible:bg-accent">Some parts could not be shown · View source</summary>
+      {fallback}
+    </details>}
   </RenderBoundary>
 }
