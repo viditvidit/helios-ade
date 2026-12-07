@@ -109,6 +109,7 @@ class ObservedMap<K, V> extends Map<K, V> {
 
 export class Runtime {
   private turnDiffs = new WeakMap<StoredRun, { turnId: string; diff: string }>()
+  private turnDiffTimers = new WeakMap<StoredRun, ReturnType<typeof setTimeout>>()
   projectContext: (run: StoredRun) => string = () => ""
   projectWorkspaceLock: (directory: string, hostId: string) => "busy" | "uncertain" | undefined = () => undefined
   projectRunEnded: (runId: string) => void = () => {}
@@ -1704,6 +1705,13 @@ export class Runtime {
     if (frame.method === "turn/diff/updated") {
       if (!run.goalStatus && typeof p.turnId === "string" && typeof p.diff === "string") {
         this.turnDiffs.set(run, { turnId: p.turnId, diff: p.diff })
+        clearTimeout(this.turnDiffTimers.get(run))
+        this.turnDiffTimers.set(run, setTimeout(() => {
+          const latest = this.turnDiffs.get(run)
+          if (!latest || !activeRun(run.state) || (run.nativeTurnId && run.nativeTurnId !== latest.turnId)) return
+          const files = codexTurnFiles(latest.diff)
+          if (files) { run.turn.fileChanges = files; this.persist(run) }
+        }, 300))
       }
       return
     }
@@ -1777,6 +1785,8 @@ export class Runtime {
       // Reaching a usage limit ends the reply with Codex's notice rather than failing the turn.
       const limit = turn.status === "failed" && turn.error?.codexErrorInfo === "usageLimitExceeded" ? turn.error.message : undefined
       const latest = this.turnDiffs.get(run)
+      clearTimeout(this.turnDiffTimers.get(run))
+      if (turn.status !== "completed" && !limit) delete run.turn.fileChanges
       if ((turn.status === "completed" || limit) && latest?.turnId === turn.id) run.turn.fileChanges = codexTurnFiles(latest.diff, bytes => ({ runId: run.id, hash: this.store.putArtifact(bytes) }))
       run.nativeTurnId = turn.id
       if (run.goalStatus) {
