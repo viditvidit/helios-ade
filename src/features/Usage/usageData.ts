@@ -47,8 +47,33 @@ export function usageLevel(remaining: number, { warning, low } = usageThresholds
 /** Text and icon colors for each level; neutral until the allowance runs short. */
 export const usageTone: Record<UsageLevel, string> = {
   ok: "text-muted-foreground",
-  warning: "text-amber-700 dark:text-amber-500",
+  warning: "text-[color:color-mix(in_srgb,var(--attention)_80%,var(--foreground))]",
   low: "text-destructive",
+}
+
+/** Non-color status label for warning and low levels. */
+export const usageLevelLabel: Record<UsageLevel, string | undefined> = {
+  ok: undefined,
+  warning: "Warning",
+  low: "Low",
+}
+
+/** Compact window label for the composer dock (for example "5-hour limit" -> "5h", "Weekly limit" -> "Week"). */
+export function shortLimitLabel(label: string) {
+  const text = label.trim()
+  const duration = /^(\d+)[- ]?(minute|hour|day)s?(?:\s+limit)?$/i.exec(text)
+  if (duration) return `${duration[1]}${duration[2][0].toLowerCase()}`
+  if (/^hourly(?:\s+limit)?$/i.test(text)) return "1h"
+  if (/^daily(?:\s+limit)?$/i.test(text)) return "Day"
+  if (/^weekly(?:\s+limit)?$/i.test(text)) return "Week"
+  if (/^monthly(?:\s+limit)?$/i.test(text)) return "Month"
+  const weeklyModel = /^weekly\s+(.+?)(?:\s+limit)?$/i.exec(text)
+  if (weeklyModel) return `Week ${weeklyModel[1]}`
+  if (/^cursor models$/i.test(text)) return "Cursor"
+  if (/^other models$/i.test(text)) return "Other"
+  if (/^(?:usage|primary)\s+limit$/i.test(text)) return "Usage"
+  if (/^secondary\s+limit$/i.test(text)) return "Secondary"
+  return text.replace(/\s+limit$/i, "") || text
 }
 
 /** Limits that apply to the selected model. Per-model groups, as Antigravity reports, narrow to the matching one. */

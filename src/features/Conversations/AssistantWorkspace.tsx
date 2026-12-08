@@ -418,8 +418,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const composer = <div className={composerPosition} data-composer-position data-workspace-focus tabIndex={-1}>
     {runtimeRequests?.requests(inlinePlan?.id)}
     <div className="mx-2.5 -mb-2 flex min-w-0 flex-col gap-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] shadow-[0_2px_8px_rgb(0_0_0/.08)] empty:hidden">
-      {routeControls && !compact && <div className="flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} onKeyDownCapture={event => { if (event.key === "Enter" || event.key === " ") setSelector(undefined) }} role="group" aria-label="Execution computer and branch">{routeControls}
-        <span className="ms-auto flex shrink-0"><UsageRing usage={runner?.usage} modelId={memberModel} modelName={selectedModel?.name} openUsageSettings={openUsageSettings} /></span></div>}
+      {routeControls && !compact && <div className="@container/dock flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} onKeyDownCapture={event => { if (event.key === "Enter" || event.key === " ") setSelector(undefined) }} role="group" aria-label="Execution computer and branch">{routeControls}
+        <span className="ms-auto flex shrink-0 empty:hidden"><UsageRing usage={runner?.usage} modelId={memberModel} modelName={selectedModel?.name} openUsageSettings={openUsageSettings} /></span></div>}
       {visibleTask && <button type="button" className="flex min-w-0 items-center gap-1.5 rounded px-1 py-1 text-start hover:enabled:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         disabled={!openDelegation} onClick={() => openDelegation?.(visibleTask.child.id)} title={delegationStatus}>
         <span className="sr-only">Open delegated chat. </span>
