@@ -9,6 +9,7 @@ const CLOSE: &str = "helios-close";
 const CLOSE_WINDOW: &str = "helios-close-window";
 const COPY: &str = "helios-copy";
 const PASTE: &str = "helios-paste";
+const NEW_WINDOW: &str = "helios-new-window";
 const NEW_TAB: &str = "helios-new-tab";
 const NEXT_TAB: &str = "helios-next-tab";
 const PREVIOUS_TAB: &str = "helios-previous-tab";
@@ -34,6 +35,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
     let close = MenuItem::with_id(app, CLOSE, "Close", true, Some("Cmd+W"))?;
     let close_window = MenuItem::with_id(app, CLOSE_WINDOW, "Close Window", true, None::<&str>)?;
+    let new_window = MenuItem::with_id(app, NEW_WINDOW, "New Window", true, None::<&str>)?;
     let new_tab = MenuItem::with_id(app, NEW_TAB, "New Tab", true, Some("Cmd+T"))?;
     let copy = MenuItem::with_id(app, COPY, "Copy", true, Some("Cmd+C"))?;
     let paste = MenuItem::with_id(app, PASTE, "Paste", true, Some("Cmd+V"))?;
@@ -46,6 +48,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         match title.as_str() {
             "File" => {
                 submenu.insert(&new_tab, 0)?;
+                submenu.insert(&new_window, 0)?;
             }
             "Window" | "Edit" => {}
             _ => continue,
@@ -279,6 +282,11 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
                     let _ = renderer.set_focus();
                 }
             });
+        }
+        NEW_WINDOW => {
+            if let Some(window) = renderer(app) {
+                let _ = window.eval("window.dispatchEvent(new Event('helios-new-window'))");
+            }
         }
         NEW_TAB => {
             if let Some(main) = renderer(app) {

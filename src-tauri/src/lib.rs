@@ -64,7 +64,6 @@ pub fn run() {
             chat_windows::chat_window_handoff,
             chat_windows::chat_windows,
             chat_windows::focus_chat_window,
-            chat_windows::show_main_window,
             chat_windows::return_chat_window,
             preview_pick::browser_pick,
             browser::open_external_url,

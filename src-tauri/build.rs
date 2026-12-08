@@ -23,7 +23,6 @@ fn main() {
         "chat_window_handoff",
         "chat_windows",
         "focus_chat_window",
-        "show_main_window",
         "return_chat_window",
         "browser_pick",
         "open_external_url",
