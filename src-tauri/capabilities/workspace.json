@@ -10,6 +10,12 @@
     "dialog:allow-open",
     "core:window:allow-start-dragging",
     "allow-browser-control",
+    "allow-open-chat-window",
+    "allow-chat-window-handoff",
+    "allow-chat-windows",
+    "allow-focus-chat-window",
+    "allow-show-main-window",
+    "allow-return-chat-window",
     "allow-browser-pick",
     "allow-set-workspace-shortcuts",
     "allow-composer-spelling",
@@ -36,6 +42,7 @@
     "allow-terminal-discard"
   ],
   "webviews": [
-    "main"
+    "main",
+    "chat-*"
   ]
 }

@@ -4,6 +4,8 @@ Tauri hosts the React renderer and exposes native commands for local workspace o
 
 The main window passes file drops to the renderer so the composer can accept attachments through the webview.
 
+[Chat windows](src/chat_windows.rs) are secondary windows labeled `chat-<chat id>`, each holding one chat moved out of the main window. The native side keeps the state each window opened with (so a reload restores it), focuses an existing chat window instead of opening a second, and tells the main window when a chat window closes so its chat returns there. Closing the main window hides it while detached chats are open, so they can still save through it. Menu commands, Command+W, and the clipboard bridge act on the focused window. A browser preview reparents into the window that attaches it, so a moved chat keeps its open pages; closing a chat window closes the previews in it. Terminal shells outlive their window like a reload, and the next window to attach takes ownership of the same shell.
+
 On macOS, the [workspace menu](src/workspace_menu.rs) routes Command+T to the right sidebar and Command+W to the focused terminal or workbench. These commands also work when a native browser preview has focus. Command+W falls back to closing the window when neither pane handles it. The Workspace menu dispatches configurable actions to the renderer, including when a native preview has focus.
 
 The renderer updates the macOS Dock badge from pending agent input and uses the native notification plugin for the events enabled in Settings.
