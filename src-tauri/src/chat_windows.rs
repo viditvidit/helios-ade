@@ -1,5 +1,4 @@
-//! Secondary windows that each hold one chat moved out of the main window.
-//! The main window keeps the workspace; a chat window forwards its chat's edits there.
+//! Workspace windows share one hub and one owner per chat.
 
 use std::{collections::HashMap, sync::Mutex};
 
@@ -14,7 +13,7 @@ const HANDOFF_LIMIT: usize = 8 * 1024 * 1024;
 
 /// The state each open chat window started from, kept so a reload restores the same chat.
 #[derive(Default)]
-pub struct ChatWindows(Mutex<HashMap<String, Handoff>>);
+pub struct ChatWindows(Mutex<HashMap<String, Handoff>>, Mutex<HashMap<String, String>>);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,18 +26,11 @@ pub struct Handoff {
 #[serde(rename_all = "camelCase")]
 struct Returned {
     chat_id: String,
-    select: bool,
 }
 
-#[derive(Clone, Default, Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MainRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    action: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    select: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    settings: Option<String>,
+#[derive(Clone, Serialize)]
+struct MainRequest {
+    select: String,
 }
 
 fn chat_label(chat_id: &str) -> Result<String, String> {
@@ -65,6 +57,7 @@ fn reveal_main(app: &AppHandle) {
 #[tauri::command]
 pub async fn open_chat_window(
     app: AppHandle,
+    window: Window,
     windows: State<'_, ChatWindows>,
     chat_id: String,
     title: String,
@@ -72,12 +65,20 @@ pub async fn open_chat_window(
     state: String,
 ) -> Result<(), String> {
     let label = chat_label(&chat_id)?;
-    if let Some(window) = app.get_window(&label) {
-        reveal(&window);
-        return Ok(());
-    }
     if state.len() > HANDOFF_LIMIT {
-        return Err("This chat's draft is too large to move to a new window.".into());
+        return Err("This workspace is too large to move to a new window.".into());
+    }
+    {
+        let mut owners = windows.1.lock().map_err(|_| "Chat windows are unavailable.")?;
+        if let Some(owner) = owners.get(&chat_id).filter(|owner| owner.as_str() != window.label()) {
+            let owner = app.get_window(owner);
+            drop(owners);
+            if let Some(owner) = owner {
+                reveal(&owner);
+            }
+            return Ok(());
+        }
+        owners.insert(chat_id.clone(), label.clone());
     }
     windows
         .0
@@ -98,6 +99,9 @@ pub async fn open_chat_window(
     if let Err(error) = builder.build() {
         if let Ok(mut handoffs) = windows.0.lock() {
             handoffs.remove(&label);
+        }
+        if let Ok(mut owners) = windows.1.lock() {
+            owners.insert(chat_id, window.label().to_owned());
         }
         return Err(error.to_string());
     }
@@ -128,40 +132,32 @@ pub fn chat_windows(app: AppHandle) -> Vec<String> {
         .collect()
 }
 
-/// Brings a chat's own window forward. Returns false when the chat has none.
+/// Focuses the owning window, or reserves the chat for the caller when opening it.
 #[tauri::command]
-pub fn focus_chat_window(app: AppHandle, chat_id: String) -> Result<bool, String> {
-    let Some(window) = app.get_window(&chat_label(&chat_id)?) else {
-        return Ok(false);
-    };
-    reveal(&window);
-    Ok(true)
-}
-
-/// Brings the main window forward, optionally asking it to open a chat or a Settings section.
-#[tauri::command]
-pub fn show_main_window(app: AppHandle, request: Option<MainRequest>) -> Result<(), String> {
-    reveal_main(&app);
-    if let Some(request) = request {
-        app.emit_to(MAIN, "chat-window-request", request)
-            .map_err(|error| error.to_string())?;
+pub fn focus_chat_window(app: AppHandle, window: Window, windows: State<'_, ChatWindows>, chat_id: String, claim: Option<bool>) -> Result<bool, String> {
+    let mut owners = windows.1.lock().map_err(|_| "Chat windows are unavailable.")?;
+    if let Some(owner) = owners.get(&chat_id).filter(|owner| owner.as_str() != window.label()) {
+        let owner = app.get_window(owner);
+        drop(owners);
+        if let Some(owner) = owner {
+            reveal(&owner);
+            let _ = app.emit_to(owner.label(), "chat-window-request", MainRequest {
+                select: chat_id,
+            });
+        }
+        return Ok(true);
     }
-    Ok(())
+    if claim == Some(true) {
+        owners.insert(chat_id, window.label().to_owned());
+    }
+    Ok(false)
 }
 
 /// Closes a chat window after the renderer saves its latest edits.
 #[tauri::command]
-pub fn return_chat_window(app: AppHandle, window: Window, select: bool) -> Result<(), String> {
-    let chat_id = chat_of(window.label())
-        .ok_or("Only a chat window can move its chat back.")?
-        .to_owned();
-    window.destroy().map_err(|error| error.to_string())?;
-    if select {
-        reveal_main(&app);
-        app.emit_to(MAIN, "chat-window-closed", Returned { chat_id, select })
-            .map_err(|error| error.to_string())?;
-    }
-    Ok(())
+pub fn return_chat_window(window: Window) -> Result<(), String> {
+    chat_of(window.label()).ok_or("Only a secondary window can close this way.")?;
+    window.destroy().map_err(|error| error.to_string())
 }
 
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
@@ -175,6 +171,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         }
         // Closing a chat window, by any route, returns its chat to the main window without selecting it.
         WindowEvent::Destroyed => {
+            if let Ok(mut owners) = app.state::<ChatWindows>().1.lock() {
+                owners.retain(|_, owner| owner != window.label());
+            }
             let Some(chat_id) = chat_of(window.label()) else {
                 return;
             };
@@ -182,11 +181,10 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 handoffs.remove(window.label());
             }
             let _ = app.emit_to(
-                MAIN,
+                tauri::EventTarget::any(),
                 "chat-window-closed",
                 Returned {
                     chat_id: chat_id.to_owned(),
-                    select: false,
                 },
             );
             if !app.windows().keys().any(|label| label != window.label() && chat_of(label).is_some())

@@ -14,7 +14,6 @@
     "allow-chat-window-handoff",
     "allow-chat-windows",
     "allow-focus-chat-window",
-    "allow-show-main-window",
     "allow-return-chat-window",
     "allow-browser-pick",
     "allow-set-workspace-shortcuts",

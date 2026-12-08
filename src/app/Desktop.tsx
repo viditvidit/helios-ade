@@ -41,7 +41,7 @@ import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
 import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
 import { ComputerSelector } from "./ComputerSelector"
 import { useSideChatRoute } from "./useSideChatRoute"
-import { moveChatBack, ownChatWindow, showInMainWindow, useChatWindows } from "./useChatWindows"
+import { ownChatWindow, saveChatWindowLayout, useChatWindows } from "./useChatWindows"
 import type { WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { ChatOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
@@ -102,8 +102,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   desktopRef.current = desktop
   const { preferences, update: updatePreferences } = usePreferences()
   const { sidebarVisible, contextVisible, defaultMode, defaultModel, browserRemember } = preferences
-  // A chat window shows only its own chat, so it has no project sidebar.
-  const sidebar = sidebarVisible && !ownChatWindow
+  const sidebar = sidebarVisible
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pluginsOpen, setPluginsOpen] = useState(false)
   const showingPlugins = pluginsOpen && Boolean(pluginsPage)
@@ -147,12 +146,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
   const [runThreads, setRunThreads] = useState<ReadonlySet<string>>(new Set())
   const pendingApprovals = useContext(PendingApprovals)
-  const chatWindows = useChatWindows({ desktopRef, setDesktop, persistence, onError: setStorageError, request: ({ action, select, settings }) => {
-    if (action === "search") openSearch()
-    if (action === "browse") void browse()
-    if (action === "new") newSession()
-    if (action === "temporary") startTemporaryChat()
-    if (settings) openSettings(settings as SettingsSection)
+  const chatWindows = useChatWindows({ desktopRef, setDesktop, persistence, onError: setStorageError, request: ({ select }) => {
     const owner = select && desktopRef.current.projects.find(item => item.sessions.some(chat => chat.id === select))
     if (select && owner) selectSession(select, owner)
   } })
@@ -312,6 +306,18 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     })
   }, [projectId, draftIdTaken])
   const selectedSession = drafting ? undefined : visibleSelection
+  const visibleChatId = selectedSession?.id
+  const claimChatWindow = chatWindows.claim
+  useEffect(() => {
+    if (!visibleChatId || connecting) return
+    let current = true
+    void claimChatWindow(visibleChatId).then(ownedElsewhere => {
+      if (!current || !ownedElsewhere) return
+      setDesktop(state => ({ ...state, projects: state.projects.map(project => closeSession(project, visibleChatId)) }))
+    })
+    return () => { current = false }
+  }, [visibleChatId, connecting, claimChatWindow])
+
   const delegationByChild = new Map(delegations.map(task => [task.child.id, task]))
   const workingChats = new Set(running)
   for (const task of delegations) {
@@ -364,12 +370,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     return () => window.removeEventListener("helios:open-settings", open)
   }, [])
   useUsageAlerts(ownChatWindow ? undefined : runner?.usage, () => { setSettingsSection("usage"); setSettingsOpen(true) })
-  // Settings edit the whole workspace, which the main window owns.
-  useEffect(() => {
-    if (!ownChatWindow || !settingsOpen) return
-    setSettingsOpen(false)
-    showInMainWindow({ settings: settingsSection })
-  }, [settingsOpen, settingsSection])
   const scratchpads = useProjectScratchpads(projectId, runner)
   const { chats: chatTerminals, edit: editTerminalTabs, forget: forgetTerminals, reveal: revealTerminal } = useTerminalTabs(activeId, setStorageError)
   const terminalTabs = activeId ? chatTerminals[activeId] : undefined
@@ -503,7 +503,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const paneSource = useSourceChat(paneChat, readSource, !settingsOpen && paneChat?.history !== "none" && paneChat?.history !== "partial")
   const reviewChat = changesTab?.chatId && paneSource.session?.id === changesTab.chatId ? paneSource.session : undefined
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: "helios:projects", panelIds: sidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
+    id: ownChatWindow ? `helios:projects:${ownChatWindow}` : "helios:projects", panelIds: sidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
   })
 
   useEffect(() => {
@@ -535,7 +535,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [connecting])
 
   const openSearch = useCallback(() => {
-    if (ownChatWindow) return showInMainWindow({ action: "search" })
     if (document.activeElement instanceof HTMLElement) searchReturnFocus.current = document.activeElement
     setSearchOpen(true)
   }, [])
@@ -630,7 +629,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     function save() {
       function saveDevice(hubConnected: boolean, hubError = "") {
         try {
-          if ((!receipt || !hubError) && !ownChatWindow) saveDesktop(desktop, hubConnected, browserRemember)
+          if (!receipt || !hubError) {
+            if (ownChatWindow) saveChatWindowLayout(desktop, browserRemember)
+            else saveDesktop(desktop, hubConnected, browserRemember)
+          }
           setStorageError(hubError)
           if (!persistence) receipt?.resolve()
         } catch (error) {
@@ -684,7 +686,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   const browse = useCallback(() => {
-    if (ownChatWindow) return showInMainWindow({ action: "browse" })
     if (connecting || opening) return
     if (document.activeElement instanceof HTMLElement) projectReturnFocus.current = document.activeElement
     setFolderError("")
@@ -705,7 +706,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   const newSession = useCallback(() => {
-    if (ownChatWindow) return showInMainWindow({ action: "new" })
     setPluginsOpen(false)
     if (!projectId) return void browse()
     setDesktop(state => {
@@ -833,7 +833,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         if (event.altKey && !activeId) return
         event.preventDefault()
         if (event.altKey) toggleWorkbench()
-        else if (!ownChatWindow) updatePreferences({ sidebarVisible: !sidebar })
+        else updatePreferences({ sidebarVisible: !sidebar })
         return
       }
       // Command (Control elsewhere) plus 1-9 opens the nth chat in the sidebar as listed. Terminals keep Control chords.
@@ -900,14 +900,11 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }
   }, [activeId, browse, chatDialog, closeSettings, connecting, editCurrent, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
 
-  function selectSession(id: string, target = project) {
+  async function selectSession(id: string, target = project) {
     const selected = target?.sessions.find(chat => chat.id === id)
-    const selectedParent = selected && workbenchParent(target, selected, delegations)
-    // A chat window holds one chat and its side chats; the main window opens the rest.
-    if (ownChatWindow && id !== ownChatWindow && selectedParent?.id !== ownChatWindow) return showInMainWindow({ select: id })
-    // A chat with its own window, or a side chat of one, opens there.
-    const owner = ownChatWindow ? undefined : [id, selectedParent?.id].find(item => item && chatWindows.isMoved(item))
-    if (owner) return chatWindows.focus(owner)
+    if (!selected || !chatVisible(selected)) return
+    const owner = workbenchParent(target, selected, delegations)?.id ?? id
+    if (await chatWindows.claim(owner)) return
     setPluginsOpen(false)
     if (target) {
       const chat = target.sessions.find(chat => chat.id === id)
@@ -1223,6 +1220,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const ownerId = projectId
     const turn: Turn = { id: uid(), replacesTurnId, continuationOf: resumeOf, prompt, attachments, parts: [], providerKind: selected?.providerKind, startedAt: Date.now(), pendingAdmission: true }
     const firstMessage = draft?.id === id
+    if (firstMessage && await chatWindows.claim(id)) return
     const worktree = (firstMessage ? session.worktree ?? project?.defaultWorktree : session.worktree) === true
     const controller = new AbortController()
     inflight.current.set(id, controller)
@@ -1374,10 +1372,19 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 
   /** Top-level chats move to their own window. An imported chat moves once Helios continues it, since resuming it changes the workspace. */
   function chatMovable(chat: Session) {
-    return isTauri() && !!persistence && !connecting && !ownChatWindow && !chat.parentThreadId && !delegationByChild.has(chat.id) &&
+    return isTauri() && !!persistence && !connecting && !chat.parentThreadId && !delegationByChild.has(chat.id) &&
       !(chat.importInfo?.continuation === "history-only" && !chat.participantId)
   }
-  function moveToWindow(id: string) {
+  const openWorkspaceWindow = useEffectEvent(() => {
+    if (persistence && !connecting) moveToWindow()
+  })
+  useEffect(() => {
+    const open = () => openWorkspaceWindow()
+    window.addEventListener("helios-new-window", open)
+    return () => window.removeEventListener("helios-new-window", open)
+  }, [])
+
+  function moveToWindow(id?: string) {
     void chatWindows.move(id).catch(error => setStorageError(`Couldn’t open a new window. ${error instanceof Error ? error.message : String(error)}`))
   }
 
@@ -1387,7 +1394,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   function startTemporaryChat() {
-    if (ownChatWindow) return showInMainWindow({ action: "temporary" })
     if (!projectId) return
     newSession()
     setDesktop(state => {
@@ -1433,6 +1439,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       { id: "terminal", label: "Toggle terminal", icon: <Icon icon={ComputerTerminal01Icon} />, shortcut: mac ? chordLabel("mod+j") : "Ctrl+`", keywords: ["shell"], run: () => runSpotlight("terminal") },
       { id: "workbench", label: "Toggle right sidebar", icon: <Icon icon={LayoutRightIcon} />, shortcut: chordLabel("mod+alt+b"), keywords: ["workbench", "panel"], run: () => runSpotlight("workbench") },
     ] : [],
+    ...isTauri() && persistence && !connecting ? [{ id: "new-window", label: "New Window", icon: <Icon icon={SquareArrowUpRight02Icon} />, keywords: ["workspace"], run: () => moveToWindow() }] : [],
     ...inChat && selectedSession && chatMovable(selectedSession) ? [{ id: "window", label: "Move chat to new window", icon: <Icon icon={SquareArrowUpRight02Icon} />, keywords: ["window", "detach", "separate"], run: () => moveToWindow(selectedSession.id) }] : [],
     ...!settingsOpen ? [{ id: "sidebar", label: "Toggle project sidebar", icon: <Icon icon={SidebarLeftIcon} />, shortcut: chordLabel("mod+b"), keywords: ["projects"], run: () => runSpotlight("sidebar") }] : [],
     ...appearanceModes.map(({ value, label, icon, keywords }) => ({
@@ -1498,8 +1505,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         processing={project?.sessions.some(isChatWorking) ?? false}
         loading={connecting || opening || source.loading}
         nativeOverlay={nativeOverlay}
-        toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} sidePaneToggleRef={rightSidebarToggle}
-        moveBack={ownChatWindow ? () => { void moveChatBack(desktopRef.current).catch(error => setStorageError(`Couldn’t move the chat back. ${error instanceof Error ? error.message : String(error)}`)) } : undefined} />}
+        toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} sidePaneToggleRef={rightSidebarToggle} />}
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-clip">
         {/* Keep the group measurable so Settings navigation preserves the sidebar’s pixel width. */}
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}
