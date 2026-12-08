@@ -60,7 +60,7 @@ function VisibleDiff({ children, force }: { force: boolean; children: React.Reac
         // Parsing and highlighting a patch should yield to input while scrolling.
         startTransition(() => setVisible(true))
       }
-    }, { root: placeholder.current.closest("[data-review-scroll]"), rootMargin: "320px 0px" })
+    }, { root: placeholder.current.closest("[data-review-scroll]"), rootMargin: "1600px 0px" })
     observer.observe(placeholder.current)
     return () => observer.disconnect()
   }, [visible, force])
