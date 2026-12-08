@@ -1,10 +1,11 @@
 import type { PreviewRoute } from "@/shared/previewPorts"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { Add01Icon, ArrowExpand01Icon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
-import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { ReactNode } from "react"
 import { isTauri } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -18,6 +19,7 @@ import { FileTypeIcon, fileName } from "./Files/FileTypeIcon"
 import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { ProjectFile, ProjectFiles } from "./Files/ProjectFiles"
+import { fileEditDraft, fileEditDirty, fileEditDirtyRevision, setFileEditDraft, subscribeFileEdits } from "./Files/fileEditDrafts"
 import { activeWorkbenchTab, appendToChatDraft, projectName, SessionTime, summaryOf, ThreadMenu, uid, workbenchTabs } from "@/features/Sessions"
 import type { Session, SessionEdit, WorkbenchTab } from "@/features/Sessions"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
@@ -109,6 +111,16 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
   const focusTab = useRef(false)
   const [browserAddresses, setBrowserAddresses] = useState<Record<string, string>>({})
   const [browserPages, setBrowserPages] = useState<Record<string, BrowserPage | undefined>>({})
+  const [discardFile, setDiscardFile] = useState<Extract<WorkbenchTab, { kind: "file" }>>()
+  useSyncExternalStore(subscribeFileEdits, fileEditDirtyRevision)
+  const seenFileTabs = useRef<{ sessionId: string; ids: Set<string> }>({ sessionId: session.id, ids: new Set() })
+  useEffect(() => {
+    const current = new Set(tabs.filter(tab => tab.kind === "file").map(tab => tab.id))
+    if (seenFileTabs.current.sessionId === session.id) {
+      for (const id of seenFileTabs.current.ids) if (!current.has(id)) setFileEditDraft(id)
+    }
+    seenFileTabs.current = { sessionId: session.id, ids: current }
+  }, [session.id, tabs])
   const browserScope = inherited.id ?? inherited.label(directory)
 
   useLayoutEffect(() => {
@@ -145,7 +157,13 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
 
-  function close(tab: WorkbenchTab, restoreFocus: boolean, replaced = false) {
+  function close(tab: WorkbenchTab, restoreFocus: boolean, replaced = false, discard = false) {
+    if (tab.kind === "file") {
+      const draft = fileEditDraft(tab.id)
+      if (draft?.saving) return
+      if (!discard && fileEditDirty(draft)) { setDiscardFile(tab); return }
+      if (draft) setFileEditDraft(tab.id)
+    }
     focusTab.current = restoreFocus
     const closingLast = !replaced && tabsRef.current.length === 1 && tabsRef.current[0].id === tab.id
     edit(current => closeWorkbenchTab(current, tab.id, sideChats))
@@ -331,6 +349,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
           const page = tab.kind === "browser" ? browserPages[tab.id] : undefined
           const title = page?.title || (tab.kind === "browser" && tab.id === session.id && !url ? "Preview"
             : tabTitle(tab.kind === "browser" ? { ...tab, url: url ?? page?.url } : tab, chat, scratchpads))
+          const dirty = tab.kind === "file" && fileEditDirty(fileEditDraft(tab.id))
           const icon = tab.kind === "panel" ? tab.id === "changes" ? GitPullRequestIcon : Folder01Icon
             : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" || tab.kind === "scratchpad" ? Note01Icon
             : tab.kind === "github" ? "sha" in tab.ref ? GitCommitIcon : tab.pull === false ? CircleDotIcon : prIcons[tab.status ?? "open"]
@@ -345,13 +364,14 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
                 <span className="truncate">{title}</span>
               </TabsTrigger>
             </ThreadMenu> : <TabsTrigger className="min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
-              value={tab.id} title={title} aria-description={working ? "Working" : tab.kind === "file" ? [tab.root?.directory, tab.path].filter(Boolean).join("/") : tab.kind === "github" ? tab.status : url} aria-keyshortcuts="Delete"
+              value={tab.id} title={dirty ? `${title} · Unsaved` : title} aria-description={working ? "Working" : tab.kind === "file" ? [dirty ? "Unsaved changes" : undefined, [tab.root?.directory, tab.path].filter(Boolean).join("/")].filter(Boolean).join(". ") : tab.kind === "github" ? tab.status : url} aria-keyshortcuts="Delete"
               onKeyDown={(event) => { if (event.key === "Delete") { event.preventDefault(); close(tab, true) } }}>
               {working ? <span className="flex size-[14px] shrink-0 items-center justify-center [&>svg]:shrink-0"><HeliosMark size={24} cubesOnly decorative loading /></span>
                 : tab.kind === "file" ? <FileTypeIcon path={tab.path} />
                 : page?.favicon ? <img className="shrink-0 object-contain" width={14} height={14} src={page.favicon} alt="" draggable={false} />
                 : <Icon icon={icon} size={14} className={tab.kind === "github" && tab.status ? prColor(tab.status) : tab.kind === "scratchpad" && tab.scratchpadId ? "text-(--scratchpad-mention)" : undefined} />}
               <span className="truncate">{title}{tab.kind === "file" && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
+              {dirty && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />}
             </TabsTrigger>}
             {active === tab.id && chat && !runner?.delegations?.views().some(task => task.child.id === chat.id) && <IconButton
               className="shrink-0 text-muted-foreground" label={`Delete ${title}`} title="Delete side chat" size="icon-xs"
@@ -389,6 +409,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
           {access ? <WorkspaceAccessContext.Provider value={access}>
             <ProjectFile tabId={tab.id} active={active === tab.id} key={`${tab.staged}:${tab.fragment ?? ""}`} directory={tab.root?.directory ?? tab.directory ?? directory} path={tab.path} staged={tab.staged}
+              pinned={!!tab.root} onSaved={owner?.refresh}
               status={tab.directory ? undefined : owner?.data} readStatus={!!tab.root && !owner}
               report={!tab.directory && owner === workingTree ? session.files.find(file => file.file === tab.path && file.status !== "deleted") : undefined}
               refreshKey={owner?.revision ?? 0}
@@ -451,5 +472,20 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
         {tab.kind === "side-chat" && (chat ? renderSideChat(chat) : <p className="p-4 text-muted-foreground">This side chat is no longer available.</p>)}
       </TabsContent>
     })}
+    <Dialog open={!!discardFile} onOpenChange={open => { if (!open) setDiscardFile(undefined) }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Discard unsaved changes?</DialogTitle>
+          <DialogDescription>{discardFile?.path} has unsaved edits.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => setDiscardFile(undefined)}>Keep editing</Button>
+          <Button type="button" variant="destructive" onClick={() => {
+            if (discardFile) close(discardFile, true, false, true)
+            setDiscardFile(undefined)
+          }}>Discard and close</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </Tabs>
 }
