@@ -89,6 +89,51 @@ export const colorThemes = [
     light: { background: "#fbf1c7", foreground: "#3c3836", card: "#f9f5d7", settingsSurface: "#f2e5bc", primary: "#af3a03", primaryForeground: "#fbf1c7", secondary: "#ebdbb2", mutedForeground: "#5f5650", accent: "#e5d5ad", border: "#e0d0a8", input: "#d5c4a1", ring: "#d65d0e", sidebar: "#f2e5bc", terminalSurface: "#f2e5bc", terminalSelection: "#d5c4a1" },
     dark: { background: "#282828", foreground: "#ebdbb2", card: "#32302f", settingsSurface: "#32302f", primary: "#fabd2f", primaryForeground: "#282828", secondary: "#3c3836", mutedForeground: "#bdae93", accent: "#45403d", border: "#3c3836", input: "#504945", ring: "#fe8019", sidebar: "#1d2021", terminalSurface: "#1d2021", terminalSelection: "#504945" },
   },
+  {
+    id: "high-contrast", name: "High Contrast", description: "Strong outlines and crisp text",
+    light: {
+      background: "#ffffff", foreground: "#000000", card: "#ffffff", settingsSurface: "#f7f7f7",
+      primary: "#003780", primaryForeground: "#ffffff", secondary: "#efefef", mutedForeground: "#383838",
+      accent: "#e4edff", border: "#565656", input: "#565656", ring: "#003780",
+      sidebar: "#f7f7f7", terminalSurface: "#ffffff", terminalSelection: "#c8dcff",
+    },
+    dark: {
+      background: "#000000", foreground: "#ffffff", card: "#101010", settingsSurface: "#101010",
+      primary: "#a9ceff", primaryForeground: "#000000", secondary: "#1a1a1a", mutedForeground: "#cccccc",
+      accent: "#182744", border: "#a6a6a6", input: "#a6a6a6", ring: "#a9ceff",
+      sidebar: "#080808", terminalSurface: "#000000", terminalSelection: "#25416a",
+    },
+  },
+  {
+    id: "rose-pine", name: "Rosé Pine", description: "Warm neutrals and soft iris",
+    light: {
+      background: "#faf4ed", foreground: "#575279", card: "#fffaf3", settingsSurface: "#faf4ed",
+      primary: "#734870", primaryForeground: "#fffaf3", secondary: "#f4ece6", mutedForeground: "#625a76",
+      accent: "#f0e9e6", border: "#d8cdca", input: "#897a8a", ring: "#734870",
+      sidebar: "#f2e9e1", terminalSurface: "#faf4ed", terminalSelection: "#e5d7e8",
+    },
+    dark: {
+      background: "#191724", foreground: "#e0def4", card: "#1f1d2e", settingsSurface: "#1f1d2e",
+      primary: "#c4a7e7", primaryForeground: "#191724", secondary: "#26233a", mutedForeground: "#ada7c4",
+      accent: "#2a273f", border: "#403d52", input: "#79728c", ring: "#c4a7e7",
+      sidebar: "#171521", terminalSurface: "#161420", terminalSelection: "#433856",
+    },
+  },
+  {
+    id: "catppuccin", name: "Catppuccin", description: "Latte and Mocha with mauve accents",
+    light: {
+      background: "#f4f5f9", foreground: "#4c4f69", card: "#f9f9fb", settingsSurface: "#f5f6fa",
+      primary: "#7329ae", primaryForeground: "#ffffff", secondary: "#ebedf3", mutedForeground: "#595c73",
+      accent: "#e9ebf2", border: "#ccd0da", input: "#7e8197", ring: "#7329ae",
+      sidebar: "#e9ebf2", terminalSurface: "#eff1f5", terminalSelection: "#ded4f2",
+    },
+    dark: {
+      background: "#1e1e2e", foreground: "#cdd6f4", card: "#252537", settingsSurface: "#252537",
+      primary: "#cba6f7", primaryForeground: "#1e1e2e", secondary: "#2c2d41", mutedForeground: "#abb2cd",
+      accent: "#313244", border: "#45475a", input: "#7f849c", ring: "#cba6f7",
+      sidebar: "#181825", terminalSurface: "#181825", terminalSelection: "#44405e",
+    },
+  },
 ] as const satisfies readonly ColorTheme[]
 
 export type ColorThemeId = typeof colorThemes[number]["id"]
@@ -99,7 +144,7 @@ const fontStacks: Record<UiFont, string | null> = {
   system: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif',
 }
 
-export function colorTheme(id: string): ColorTheme {
+export function colorTheme(id: string): typeof colorThemes[number] {
   return colorThemes.find(theme => theme.id === id) ?? colorThemes[0]
 }
 
