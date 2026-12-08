@@ -151,28 +151,29 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   const [fullscreen, setFullscreen] = useState(false)
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
   const fullView = fullscreen && sidePane
+  const tabs = workbenchTabs(session, sideChats)
+  const activeKind = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind
+  const showFullViewComposer = fullView && activeKind !== "side-chat" && activeKind !== "panel" && activeKind !== "file"
   const chatPanel = useRef<HTMLDivElement>(null)
   const restorePromptFocus = useRef(false)
   const promptSelector = 'form[aria-label="Prompt composer"] [role="textbox"]'
   const toggleFullView = useCallback(() => {
-    const panel = fullView ? composerSlot : chatPanel.current
+    const panel = showFullViewComposer ? composerSlot : chatPanel.current
     restorePromptFocus.current = panel?.querySelector(promptSelector) === document.activeElement
     setFullscreen(open => !open)
-  }, [fullView, composerSlot])
+  }, [showFullViewComposer, composerSlot])
   useLayoutEffect(() => {
-    const panel = fullView ? composerSlot : chatPanel.current
+    const panel = showFullViewComposer ? composerSlot : chatPanel.current
     if (!panel || !restorePromptFocus.current) return
     restorePromptFocus.current = false
     panel.querySelector<HTMLElement>(promptSelector)?.focus({ preventScroll: true })
-  }, [fullView, composerSlot])
+  }, [showFullViewComposer, composerSlot])
   useEffect(() => { setFullscreen(false) }, [session.id, sidePane])
   // The Full view shortcut reaches this state through the window, like the search shortcut does for the Files tab.
   useEffect(() => {
     window.addEventListener("helios-toggle-full-view", toggleFullView)
     return () => window.removeEventListener("helios-toggle-full-view", toggleFullView)
   }, [toggleFullView])
-  const tabs = workbenchTabs(session, sideChats)
-  const activeKind = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind
   const terminalLayout = useDefaultLayout({ id: "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
 
   return <ProjectRoots.Provider value={{ roots, workingTrees: trees, accessFor, nameFor, open: (root, path) => openFile(path, undefined, root), offline: root => projectComputers?.find(target => target.id === root.computerId)?.available === false, reveal(root, path) {
@@ -193,7 +194,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         }}>
           <ResizablePanel id="chat" minSize={sidePane ? "25%" : 0}>
             <div ref={chatPanel} className="@container flex h-full min-h-0 min-w-0 flex-col">
-              <ComposerSlot.Provider value={fullView ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} session={session} runner={runner}
+              <ComposerSlot.Provider value={showFullViewComposer ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} session={session} runner={runner}
                 openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
                 loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
                 running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
@@ -209,7 +210,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
             <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : undefined} panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize="75%" groupResizeBehavior="preserve-pixel-size">
               <aside className="relative flex h-full min-h-0 min-w-0 flex-col bg-background" aria-label="Right sidebar">
                 <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
-                {fullView && <FullViewComposer chatId={session.id} hidden={activeKind === "side-chat"} docked={activeKind === "browser" && !navigator.platform.startsWith("Mac")} slot={setComposerSlot} />}
+                {fullView && <FullViewComposer chatId={session.id} hidden={!showFullViewComposer} docked={activeKind === "browser" && !navigator.platform.startsWith("Mac")} slot={setComposerSlot} />}
               </aside>
             </ResizablePanel>
           </>}
