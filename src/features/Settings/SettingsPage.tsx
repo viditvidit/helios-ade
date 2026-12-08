@@ -167,6 +167,9 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
               </header>}
               {id === "general" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
                 {isTauri() && <DefaultEditorSetting />}
+                <SettingRow id="file-open-mode" title="Open files in" description="Open project files ready to edit, or read-only with an Edit button.">
+                  <PreferenceSelect id="file-open-mode" value={prefs.fileOpenMode} options={[["edit", "Edit mode"], ["view", "View only"]]} onChange={fileOpenMode => update({ fileOpenMode })} />
+                </SettingRow>
                 <SettingRow id="sidebar-view" title="Sidebar view" description="Browse chats by project or see activity across projects.">
                   <PreferenceSelect id="sidebar-view" value={prefs.sidebarView} options={[["project", "Project"], ["activity", "Activity"]]} onChange={sidebarView => update({ sidebarView })} />
                 </SettingRow>

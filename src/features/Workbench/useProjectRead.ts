@@ -6,11 +6,11 @@ export type TextPreview = { text: string | null; truncated: boolean }
 type ReadResult<T> = { key: string; revision?: number } & ({ data: T } | { error: string })
 type ReadOptions = { branch?: string; commit?: string; staged?: boolean; untracked?: boolean; previousPath?: string; fullContext?: boolean; notebook?: boolean }
 
-// File previews and branch lists survive tab and chat unmounts, so reopening shows the last result while the read refreshes.
+// File previews, diffs, directory listings, and branch lists survive tab and chat unmounts, so reopening shows the last result while the read refreshes.
 // The native file read caps each preview at 128 KB, or 16 MiB for notebooks.
 // Larger previews stay out of the cache so a few notebooks can't hold hundreds of megabytes.
 const keptTextLimit = 1024 * 1024
-const kept = new Set(["project_file", "project_branches", "project_branch_prs"])
+const kept = new Set(["project_file", "project_files", "project_diff", "project_branches", "project_branch_prs"])
 const previews = new Map<string, { invoke: WorkspaceAccess["invoke"]; data?: unknown }>()
 
 export function useProjectRead<T>(command: string, directory: string | undefined, path = "", options?: ReadOptions, refreshKey?: number, access?: WorkspaceAccess) {

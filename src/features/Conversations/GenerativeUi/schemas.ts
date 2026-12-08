@@ -61,8 +61,8 @@ const picker = { name: "Picker", description: "Segmented choice bound to a $vari
 const gitHubItem = { name: "GitHubItem", description: "A pull request, issue, or commit on GitHub. Clicking opens it in the workbench. Use for items you worked on or are discussing.",
   props: z.object({ ref: z.string().describe("owner/repo#123 or a github.com URL"), title: z.string().optional(), detail: z.string().optional().describe("Status or why it matters") }) }
 
-const diffSummary = { name: "DiffSummary", description: "Changed files with line counts. Clicking a file opens it in the workbench. List only files you changed or reviewed. For files of a pull request or commit that are not in the checkout, pass its ref so a click opens that item's files on GitHub.",
-  props: z.object({ files: z.array(z.object({ path: z.string(), additions: z.number().optional(), deletions: z.number().optional(), note: z.string().optional() })), title: z.string().optional(), ref: z.string().optional().describe("owner/repo#123 or a github.com URL of the PR or commit these files come from") }) }
+const diffSummary = { name: "DiffSummary", description: "Files of a pull request or commit with line counts; ref is required and a click opens that item's files. Never list files this turn changed: the reply's files card already shows them.",
+  props: z.object({ files: z.array(z.object({ path: z.string(), additions: z.number().optional(), deletions: z.number().optional(), note: z.string().optional() })), title: z.string().optional(), ref: z.string().optional().describe("owner/repo#123 or a github.com URL of the PR or commit these files come from. Required.") }) }
 
 // A child slot lists the props schemas it accepts; OpenUI resolves each to its component by name.
 const leaves = [text.props, callout.props, stats.props, table.props, barChart.props, lineChart.props, breakdown.props, steps.props, tags.props,
@@ -95,11 +95,10 @@ card = Card("Where time goes", [latency, split], "Last 6 deploys", "indigo")
 latency = LineChart(["v1.8", "v1.9", "v2.0", "v2.1"], [{name: "API", values: [210, 198, 190, 182]}, {name: "Render", values: [95, 92, 80, 74]}], "ms")
 split = Breakdown([{label: "Network", value: 92}, {label: "Render", value: 74}, {label: "Parse", value: 16}], "ms")
 flow = Steps([{title: "Request", detail: "Router resolves the chat", status: "done"}, {title: "Dispatch", detail: "Hub starts the run", status: "current"}, {title: "Record", status: "pending"}])
-\`\`\``, `Work you did, with its links:
+\`\`\``, `A pull request you worked on:
 \`\`\`openui-lang
-root = Stack([pr, files])
+root = Stack([pr])
 pr = GitHubItem("acme/web#482", "Cache plugin skill scans", "Open, checks passing")
-files = DiffSummary([{path: "hub/pluginSkills.ts", additions: 41, deletions: 6}, {path: "hub/README.md", additions: 3, deletions: 1}], "Changed in this PR")
 \`\`\``]
 
 /** Shown only by the interactive section of helios_ui_guide. */

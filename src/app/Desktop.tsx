@@ -363,9 +363,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const activeView = tabs.find(tab => tab.id === activeTab)
   const visibleSideChatId = sidePane && activeView?.kind === "side-chat" ? activeView.chatId : undefined
   const hiddenDelegations = delegations.filter(task => task.child.id !== visibleSideChatId && relatedChats.some(chat => chat.id === task.child.id))
-  const changesTab = activeView?.kind === "panel" && activeView.id === "changes" ? activeView : undefined
-  const paneChat = sidePane ? relatedChats.find(chat => chat.id === visibleSideChatId ||
-    chat.id === changesTab?.chatId) : undefined
+  const changesTab = tabs.find((tab): tab is Extract<WorkbenchTab, { kind: "panel"; id: "changes" }> => tab.kind === "panel" && tab.id === "changes")
+  const paneChat = sidePane ? relatedChats.find(chat => chat.id === (visibleSideChatId ?? changesTab?.chatId)) : undefined
   useEffect(() => {
     const ids = new Set(running)
     for (const task of delegations) if (delegationWait(task) === "held") { ids.add(task.parentThreadId); ids.add(task.child.id) }
@@ -482,7 +481,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const treeByRoot = new Map(workingTrees.map(tree => [fileRootKey(tree.root), tree]))
   const paneTrees = paneRoute.checkouts.map(checkout => treeByRoot.get(fileRootKey(checkout.root))!)
   const paneSource = useSourceChat(paneChat, readSource, !settingsOpen && paneChat?.history !== "none" && paneChat?.history !== "partial")
-  const reviewChat = changesTab ? paneSource.session : undefined
+  const reviewChat = changesTab?.chatId && paneSource.session?.id === changesTab.chatId ? paneSource.session : undefined
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "helios:projects", panelIds: sidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
   })

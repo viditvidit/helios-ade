@@ -14,7 +14,7 @@ import type { ComponentProps, ReactNode } from "react"
 import { latestProposedPlan, PlanMessage } from "../Plans/PlanView"
 import { MessageFiles, MessageText, messageAttachments } from "./MessageText"
 import { SelectableText } from "../Selection/SelectionToChat"
-import { GenerativeUiReply, withoutGenerativeUi } from "../GenerativeUi/send"
+import { GenerativeUiChoicesSlot, GenerativeUiReply, withoutGenerativeUi } from "../GenerativeUi/send"
 import { SourcePrompt } from "./SourcePrompt"
 import { ChatImage } from "../Attachments/ChatImage"
 import { ChatAttachments } from "../Attachments/ChatAttachments"
@@ -60,6 +60,7 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
   delegationStatus?: string; renderDelegation?: (task: DelegationView) => ReactNode; readAttachment?: WorkspaceRunner["readAttachment"]
 }) {
   const [expanded, setExpanded] = useState(false)
+  const [choicesSlot, setChoicesSlot] = useState<HTMLDivElement | null>(null)
   const detailsId = useId()
   const hasWork = parts.some(part => part.type === "tool" || (part.type === "text" && part.phase === "reasoning" && part.text.trim()))
   const elapsed = durationMs !== undefined || runningSince !== undefined
@@ -118,7 +119,10 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
         trailing={<Icon icon={ArrowRight01Icon} className={expanded ? "rotate-90" : undefined} />} />
     </div> : elapsed && <span className="text-xs text-muted-foreground">{timeLabel}</span>}
     {status && <span role="status" className="text-xs text-muted-foreground">{status}</span>}
-    <div id={detailsId} className="flex min-w-0 flex-col gap-2.5 empty:hidden [&>:first-child>p:first-child]:mt-0! [&>:first-child>:first-child>p:first-child]:mt-0!">{rows}</div>
+    <GenerativeUiChoicesSlot.Provider value={choicesSlot}>
+      <div id={detailsId} className="flex min-w-0 flex-col gap-2.5 empty:hidden [&>:first-child>p:first-child]:mt-0! [&>:first-child>:first-child>p:first-child]:mt-0!">{rows}</div>
+    </GenerativeUiChoicesSlot.Provider>
+    <div ref={setChoicesSlot} className="mt-1.5 flex min-w-0 flex-col gap-3 empty:hidden" />
   </div>
 }
 
