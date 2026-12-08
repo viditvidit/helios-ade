@@ -50,6 +50,7 @@ export type Preferences = {
   /** Toast when an agent's remaining allowance falls to these percentages. */
   /** Install available runtime and agent updates when the hub connects instead of offering them. */
   autoUpdate: boolean
+  usageDisplay: "ring" | "percentages" | "off"
   usageAlerts: boolean
   usageWarnAt: number
   usageLowAt: number
@@ -97,6 +98,7 @@ const defaults: Preferences = {
   notifyForInput: false,
   notifyForReply: false,
   autoUpdate: false,
+  usageDisplay: "ring",
   usageAlerts: true,
   usageWarnAt: 30,
   usageLowAt: 15,
