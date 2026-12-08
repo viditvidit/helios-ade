@@ -1,5 +1,6 @@
 // Executed over SSH using the selected remote Node. Only a fixed operation vocabulary is accepted.
-import { realpath, readdir, readFile, stat, lstat, open } from 'node:fs/promises'
+import { realpath, readdir, readFile, stat, lstat, open, access, rename, unlink } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
 import { join, resolve, relative, dirname, isAbsolute, sep } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -8,10 +9,79 @@ const execute = promisify(execFile)
 class UnconfirmedPush extends Error {}
 const input = JSON.parse(Buffer.from(process.argv[2] ?? process.argv[1], 'base64').toString('utf8'))
 const localGit = process.argv[3] === '--local-git'
+const fileEditLimit = 128 * 1024
 const run = async (bin,args,cwd) => (await execute(bin,args,{cwd,timeout:15000,maxBuffer:8*1024*1024,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',LC_ALL:'C'}})).stdout
 let git = (args) => run('git',['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',...args],input.directory)
 const ignored = new Set(['.git','node_modules','target','.venv','dist'])
 const visible = name => !name.startsWith('.') && !ignored.has(name)
+
+async function editableFile(root, path) {
+  if (typeof path !== 'string' || path.split('/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) {
+    throw Error('Choose an existing file inside the selected folder.')
+  }
+  const file = join(root, path)
+  if (await realpath(file) !== file) throw Error('Symbolic links cannot be edited.')
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) throw Error('Choose a regular file.')
+    const bytes = Buffer.alloc(fileEditLimit + 1)
+    let length = 0
+    while (length < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, length, bytes.length - length, length)
+      if (!bytesRead) break
+      length += bytesRead
+    }
+    if (length > fileEditLimit) throw Error('Files over 128 KB can be opened in your external editor.')
+    const content = bytes.subarray(0, length)
+    let text
+    try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content) }
+    catch { throw Error('Only UTF-8 text files can be edited.') }
+    if (text.includes('\0')) throw Error('Only text files can be edited.')
+    const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
+    text = text.slice(bom.length)
+    const newline = text.includes('\r\n') ? '\r\n' : '\n'
+    const normalized = text.replaceAll('\r\n', '\n')
+    if (normalized.includes('\r') || (newline === '\r\n' && text.replaceAll('\r\n', '').includes('\n'))) {
+      throw Error('This file’s line endings require an external editor.')
+    }
+    return { file, text: normalized, hash: fileHash(content), info, bom, newline }
+  } finally { await handle.close() }
+}
+
+function fileHash(bytes) { return createHash('sha256').update(bytes).digest('hex') }
+
+async function editFile(root) {
+  const current = await editableFile(root, input.path)
+  if (input.command === 'project_edit_file') return { text: current.text, hash: current.hash }
+  const conflict = () => Error('The file changed on disk. Your draft is still open.')
+  if (current.hash !== input.expectedHash) throw conflict()
+  const chunks = []
+  let length = 0
+  for await (const chunk of process.stdin) {
+    length += chunk.length
+    if (length > fileEditLimit) throw Error('The edited file exceeds 128 KB.')
+    chunks.push(chunk)
+  }
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks))
+  if (/[\r\0]/.test(text)) throw Error('The edit contains unsupported characters.')
+  const bytes = Buffer.from(current.bom + text.replaceAll('\n', current.newline))
+  if (bytes.length > fileEditLimit) throw Error('The edited file exceeds 128 KB.')
+  await access(current.file, constants.W_OK)
+  const temporary = join(dirname(current.file), `.helios-edit-${randomUUID()}`)
+  const handle = await open(temporary, 'wx', 0o600)
+  try {
+    try {
+      await handle.writeFile(bytes)
+      await handle.chmod(current.info.mode & 0o777)
+      await handle.sync()
+    } finally { await handle.close() }
+    const latest = await editableFile(root, input.path)
+    if (latest.hash !== current.hash || latest.info.ino !== current.info.ino || latest.info.mode !== current.info.mode) throw conflict()
+    await rename(temporary, current.file)
+    return fileHash(bytes)
+  } finally { await unlink(temporary).catch(() => {}) }
+}
 // main, master, and each remote's HEAD target, matching the desktop's protected_branch_names.
 async function protectedBranches(git, strict = false) {
   const names = ['main', 'master']
@@ -144,6 +214,7 @@ async function main() {
   }
   const root=await realpath(input.directory)
   if(input.restrictRoot && root!==input.directory) throw Error('The registered folder has moved')
+  if (input.command === 'project_edit_file' || input.command === 'project_save_file') return editFile(root)
   // Keep Git discovery inside a copied project even if its parent is a repository.
   if (!localGit && await stat(resolve(root, '.helios/copy-source')).then(info => info.isFile(), () => false)) {
     process.env.GIT_CEILING_DIRECTORIES = dirname(root)
@@ -441,5 +512,5 @@ try {console.log(JSON.stringify({result:await main()}))}catch(error){
   const gitAction = input.command === 'project_git_action'
   console.log(JSON.stringify({error:gitAction ? error.stderr?.trim() || error.message : error.message, uncertain:error instanceof UnconfirmedPush || undefined}))
   // A normal Git rejection is a finished action. An interrupted helper cannot attest to the outcome.
-  if (!gitAction || error.killed || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') process.exitCode=1
+  if ((!gitAction && !['project_edit_file', 'project_save_file'].includes(input.command)) || error.killed || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') process.exitCode=1
 }

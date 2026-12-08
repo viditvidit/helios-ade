@@ -1,6 +1,6 @@
 import { accountDevice } from "../src/shared/devices.ts"
 import { pipeline } from "node:stream/promises"
-import type { Readable } from "node:stream"
+import { Readable } from "node:stream"
 import { SshPasswords } from "./sshPasswords.ts"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -19,6 +19,7 @@ import { overlappingDirectories } from "./projectCommandRunner.ts"
 import { git } from "./gitWorktree.ts"
 
 type GitReply = { result: string | null } | { error: string; uncertain?: true }
+type FileEditInput = { id?: string; directory: string; command: string; path?: unknown; expectedHash?: unknown; text?: unknown }
 
 function gitOutcome(reply: GitReply | null) {
   // Older remote receipts stored a successful Git action as null.
@@ -125,6 +126,38 @@ export class Hosts {
     }
     return this.call(location.hostId, request)
   }
+  async editFile(location: {hostId: string; directory: string}, input: FileEditInput, check: (directory: string) => void) {
+    const { hostId } = location
+    const local = hostId === "local"
+    const directory = local ? await realpath(location.directory) : location.directory
+    const request = { directory, command: input.command, path: input.path, expectedHash: input.expectedHash }
+    const call = async <T>(text?: string): Promise<{ result: T } | { error: string }> => {
+      if (!local) return this.remoteReply<T>(this.host(hostId), request, text === undefined ? undefined : Readable.from([text]))
+      const env = { ...process.env }
+      delete env.HELIOS_HUB_TOKEN
+      const scriptPath = fileURLToPath(new URL("./remoteWorkspace.mjs", import.meta.url))
+      const child = execute(process.execPath, [scriptPath, Buffer.from(JSON.stringify(request)).toString("base64")], { env, timeout: 30_000 })
+      child.child.stdin?.on("error", () => {})
+      child.child.stdin?.end(text)
+      return JSON.parse((await child).stdout)
+    }
+    if (input.command === "project_edit_file") {
+      const reply = await call<{text: string; hash: string}>()
+      if ("error" in reply) throw new Error(reply.error)
+      return reply.result
+    }
+    const { text, expectedHash } = input
+    if (input.command !== "project_save_file" || typeof text !== "string" || Buffer.byteLength(text) > 128 * 1024 ||
+        typeof expectedHash !== "string" || !/^[a-f0-9]{64}$/.test(expectedHash)) throw new Error("Invalid file save or the edit exceeds 128 KB.")
+    const checkout = local ? await git(directory, ["rev-parse", "--show-toplevel"]).then(path => path.trimEnd(), () => directory) : directory
+    const receipt = { ...request, id: input.id, contentHash: createHash("sha256").update(text).digest("hex") }
+    return this.write({ hostId, directory: checkout }, receipt, async () => {
+      try { return await call<string>(text) }
+      catch (error) {
+        return { uncertain: true, error: `The save could not be confirmed. Check the file and review the operation in Settings → Devices. ${error instanceof Error ? error.message : String(error)}` }
+      }
+    }, () => check(checkout))
+  }
   gitLock(directory: string, hostId: string) {
     const operations = this.pending().filter(op => (op.hostId ?? "local") === hostId && overlappingDirectories(op.directory, directory))
     if (operations.some(op => !this.runningGit.has(op.id))) return "uncertain"
@@ -154,12 +187,12 @@ export class Hosts {
     const old=this.store.db.prepare("SELECT * FROM host_commands WHERE id=?").get(id)
     if (old) {
       if (old.digest !== digest) throw new Error("Operation identity reused")
-      if (old.state === 'pending') throw new Error(this.runningGit.has(id) ? "This Git action is still running." : "Review this Git action in Settings → Devices.")
+      if (old.state === 'pending') throw new Error(this.runningGit.has(id) ? "This workspace operation is still running." : "Review this workspace operation in Settings → Devices.")
       return gitOutcome(JSON.parse(String(old.result)))
     }
     const lock = this.gitLock(location.directory, location.hostId)
-    if (lock === "busy") throw new Error("Wait for the active Git action to finish.")
-    if (lock === "uncertain") throw new Error("Review the previous Git action in Settings → Devices.")
+    if (lock === "busy") throw new Error("Wait for the active workspace operation to finish.")
+    if (lock === "uncertain") throw new Error("Review the previous workspace operation in Settings → Devices.")
     check?.()
     this.store.db.prepare("INSERT INTO host_commands VALUES (?,?,?,'pending',?)").run(id, location.directory, digest, JSON.stringify({ hostId: location.hostId }))
     this.runningGit.add(id)

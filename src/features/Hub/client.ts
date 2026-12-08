@@ -32,9 +32,11 @@ export class HubClient implements WorkspaceRunner {
   private deviceWorkspaces = new Map<string, WorkspaceAccess>()
   private localInvoke: WorkspaceAccess["invoke"] = (command, args) => command === "project_git_action"
     ? this.api("/project/git", { ...args, id: crypto.randomUUID() }, null)
+    : command === "project_edit_file" || command === "project_save_file"
+    ? this.api("/project/file-edit", { ...args, command }, null)
     : nativeInvoke(command, args)
   private localWorkspace: WorkspaceAccess = {
-    id: "local-checkout", remote: () => false, label: () => "This computer", preview: async url => url,
+    id: "local-checkout", fileEditing: true, remote: () => false, label: () => "This computer", preview: async url => url,
     invoke: this.localInvoke,
   }
   workspace = this.localWorkspace
