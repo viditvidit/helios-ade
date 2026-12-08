@@ -28,7 +28,8 @@ const sources = [
 ] as const
 type Source = typeof sources[number]["id"] | ReviewCommit
 
-export function ChangesReview({ session, prWritingModelId, review, runner, trees, openFile, activeRoot, chooseLastTurn }: {
+export function ChangesReview({ active = true, session, prWritingModelId, review, runner, trees, openFile, activeRoot, chooseLastTurn }: {
+  active?: boolean
   chooseLastTurn: () => void
   session?: Session
   prWritingModelId?: string
@@ -50,12 +51,13 @@ export function ChangesReview({ session, prWritingModelId, review, runner, trees
   if (polledTrees.current.length !== trees.length || trees.some((tree, index) => tree !== polledTrees.current[index])) polledTrees.current = trees
   const stableTrees = polledTrees.current
   useEffect(() => {
+    if (!active) return
     const poll = () => { if (!document.hidden) stableTrees.forEach(tree => tree.poll()) }
     poll()
     const timer = window.setInterval(poll, stableTrees.some(tree => tree.access.remote(tree.root.directory)) ? 3_000 : 1_500)
     document.addEventListener("visibilitychange", poll)
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", poll) }
-  }, [stableTrees])
+  }, [active, stableTrees])
   const [repositoryKey, setRepositoryKey] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
   const repository = repositories.find(tree => fileRootKey(tree.root) === repositoryKey)
