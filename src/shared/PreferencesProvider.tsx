@@ -67,6 +67,7 @@ export type Preferences = {
   browserHome: string
   browserSearch: "google" | "duckduckgo" | "off"
   browserRemember: boolean
+  fileOpenMode: "edit" | "view"
 }
 
 const defaults: Preferences = {
@@ -109,6 +110,7 @@ const defaults: Preferences = {
   browserHome: "",
   browserSearch: "google",
   browserRemember: true,
+  fileOpenMode: "edit",
 }
 
 const storageKey = "helios.preferences.v1"
