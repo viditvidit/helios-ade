@@ -249,7 +249,7 @@ function FolderDialog({ project, projects = [], editing, client, submit, close, 
           </li>)}
         </ul>}
         {error && <p role="alert" className="text-sm text-destructive wrap-anywhere">{error}</p>}
-        <DialogFooter className="m-0 border-0 bg-transparent p-0">
+        <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button>
           <Button type="submit" disabled={!canSave}>{busy ? "Working…" : action}</Button>
         </DialogFooter>
