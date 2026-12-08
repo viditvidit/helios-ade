@@ -47,6 +47,14 @@ export class DeviceWorkbench {
   async operation(input: Scope & { id?: string; directory: string; command: string; [key: string]: unknown }) {
     const location = this.target(input)
     if (this.devices.connection(location.hostId).status !== "connected") throw new Error("This computer is unavailable. Reconnect it in Devices.")
+    if (input.command === 'project_edit_file' || input.command === 'project_save_file') {
+      if (input.directory !== location.directory) throw new Error('Open the file from its original checkout before editing.')
+      return this.hosts.editFile(location, input, directory => {
+        if (this.runtime.workspaceActive(directory, false, location.hostId)) {
+          throw new Error('Wait for work on this checkout to finish before saving.')
+        }
+      })
+    }
     if (input.command !== 'project_git_action') return this.hosts.at(location, input)
     return this.hosts.at(location, input, () => {
       if (this.runtime.workspaceActive(location.directory, false, location.hostId)) throw new Error('Stop or reconcile work on this checkout before changing Git state')

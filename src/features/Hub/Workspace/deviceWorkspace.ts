@@ -9,6 +9,7 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
   const terminalId = async (id: unknown) => `${id}_${scope.hostId ? `checkout_${hostId}${folderKey ? "-" + await folderKey : ""}` : scope.participantId ?? hostId}`
   return {
     id: identity,
+    fileEditing: true,
     remote: () => true,
     label: () => client.hosts.hosts.find(h => h.id === hostId)?.name ?? 'Device unavailable',
     preview: url => client.api('/devices/preview', { ...scope, url }),
@@ -61,7 +62,7 @@ export function deviceWorkspace(client: HubClient, scope: { threadId: string; pa
         return client.api<T>('/devices/terminal/control', { ...args, sessionId, id: crypto.randomUUID() })
       }
       if (command === 'terminal_status') return client.api<T>('/devices/terminal/status', { sessionId, owner: args.owner })
-      return client.api<T>('/devices/workspace', { ...args, ...scope, command, ...(command === 'project_git_action' ? { id: crypto.randomUUID() } : {}) })
+      return client.api<T>('/devices/workspace', { ...args, ...scope, command, ...(command === 'project_git_action' ? { id: crypto.randomUUID() } : {}) }, command === 'project_save_file' ? null : undefined)
     },
   }
 }
