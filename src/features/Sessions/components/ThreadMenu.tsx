@@ -2,18 +2,20 @@ import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { useRef, useState } from "react"
 import type { ReactElement } from "react"
 import { DropdownMenu } from "radix-ui"
-import { Archive02Icon, ArchiveRestoreIcon, Cancel01Icon, Delete02Icon, Edit03Icon, PinIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Archive02Icon, ArchiveRestoreIcon, Cancel01Icon, Delete02Icon, Edit03Icon, PinIcon, SquareArrowUpRight02Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 
-export type ThreadAction = "rename" | "delete" | "close" | "archive" | "complete"
+export type ThreadAction = "rename" | "delete" | "close" | "archive" | "complete" | "window"
 
-export function ThreadMenu({ children, closeable, pin, archived, completable, bulkCompletion, deletable = true, onAction }: {
+export function ThreadMenu({ children, closeable, pin, archived, completable, bulkCompletion, deletable = true, movable, onAction }: {
   children: ReactElement
   archived?: boolean
   closeable: boolean
   completable?: boolean
   bulkCompletion?: { count: number; clear: () => void }
   deletable?: boolean
+  /** Offers Move to New Window for a top-level chat. */
+  movable?: boolean
   pin?: { pinned: boolean; toggle: () => void }
   onAction: (action: ThreadAction, trigger: HTMLElement) => void
 }) {
@@ -45,6 +47,7 @@ export function ThreadMenu({ children, closeable, pin, archived, completable, bu
         </> : <>
         {pin && <DropdownMenu.Item onSelect={pin.toggle}><Icon icon={PinIcon} className={pin.pinned ? "fill-current text-muted-foreground" : undefined} />{pin.pinned ? "Unpin" : "Pin"}</DropdownMenu.Item>}
         <DropdownMenu.Item onSelect={() => choose("rename")}><Icon icon={Edit03Icon} />Rename</DropdownMenu.Item>
+        {movable && <DropdownMenu.Item onSelect={() => choose("window")}><Icon icon={SquareArrowUpRight02Icon} />Move to New Window</DropdownMenu.Item>}
         {completable && <DropdownMenu.Item onSelect={() => choose("complete")}><Icon icon={Tick02Icon} />Mark as completed</DropdownMenu.Item>}
         {pin && <DropdownMenu.Item onSelect={() => choose("archive")}><Icon icon={archived ? ArchiveRestoreIcon : Archive02Icon} />{archived ? "Unarchive" : "Archive"}</DropdownMenu.Item>}
         {closeable && <DropdownMenu.Item onSelect={() => choose("close")}><Icon icon={Cancel01Icon} />Close session</DropdownMenu.Item>}

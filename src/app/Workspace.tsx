@@ -3,6 +3,7 @@ import type { ReactNode } from "react"
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
 import { WorkspaceDivider } from "./WorkspaceDivider"
+import { ownChatWindow } from "./useChatWindows"
 import { Spinner } from "@/components/ui/spinner"
 import { ChatPreviewLinks, PreviewLinks, type OpenPreview } from "@/shared/previewLinks"
 import { GitHubLinks, type OpenGitHub } from "@/shared/githubLinks"
@@ -135,7 +136,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   }
   const openedPlans = useMemo(() => new Set(workbenchTabs(session).flatMap(tab => tab.kind === "plan" ? [tab.markdown] : [])), [session])
   const contextPanel = usePanelRef()
-  const widthKey = "helios:workbench-width:" + session.id
+  const widthKey = `helios:workbench-width:${session.id}${ownChatWindow ? ":detached" : ""}`
   const [width, setWidth] = useState(() => {
     try { return Number(localStorage.getItem(widthKey)) || undefined } catch { return undefined }
   })
@@ -174,7 +175,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     window.addEventListener("helios-toggle-full-view", toggleFullView)
     return () => window.removeEventListener("helios-toggle-full-view", toggleFullView)
   }, [toggleFullView])
-  const terminalLayout = useDefaultLayout({ id: "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
+  const terminalLayout = useDefaultLayout({ id: ownChatWindow ? `helios:terminal:${ownChatWindow}` : "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
 
   return <ProjectRoots.Provider value={{ roots, workingTrees: trees, accessFor, nameFor, open: (root, path) => openFile(path, undefined, root), offline: root => projectComputers?.find(target => target.id === root.computerId)?.available === false, reveal(root, path) {
     setRevealedFolder({ root, path })

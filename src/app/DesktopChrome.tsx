@@ -1,7 +1,7 @@
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { TitleBar } from "@/components/TitleBar"
 import {
-  ArrowRight01Icon, Clock01Icon, MessageMultiple01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
+  ArrowRight01Icon, Clock01Icon, MessageMultiple01Icon, SidebarLeftIcon, SidebarRightIcon, SquareArrowDownLeftIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
 import type { Ref } from "react"
 import { DropdownMenu } from "radix-ui"
@@ -31,16 +31,20 @@ type TitlebarProps = {
   toggleSidebar: () => void
   toggleSidePane: () => void
   sidePaneToggleRef: Ref<HTMLButtonElement>
+  /** In a chat window, returns the chat to the main window in place of the project sidebar toggle. */
+  moveBack?: () => void
 }
 
-export function Titlebar({ newSession, project, session, temporary, trees, processing, loading, sidebar, nativeOverlay, sidePane, sideChats, visibleSideChatId, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef }: TitlebarProps) {
+export function Titlebar({ newSession, project, session, temporary, trees, processing, loading, sidebar, nativeOverlay, sidePane, sideChats, visibleSideChatId, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef, moveBack }: TitlebarProps) {
   const chat = session && (session.importInfo || summaryOf(session).hasHistory || session.title !== "New session") ? session : undefined
   const title = chat?.title ?? (session ? "New session" : project ? "Sessions" : "Workspace")
 
   return <TitleBar nativeOverlay={nativeOverlay} start={<>
-      <IconButton className="shrink-0 rounded-md" label={sidebar ? "Hide project sidebar" : "Show project sidebar"} onClick={toggleSidebar}>
+      {moveBack ? <IconButton className="shrink-0 rounded-md" label="Move back to main window" title="Move back to main window" onClick={moveBack}>
+        <Icon icon={SquareArrowDownLeftIcon} />
+      </IconButton> : <IconButton className="shrink-0 rounded-md" label={sidebar ? "Hide project sidebar" : "Show project sidebar"} onClick={toggleSidebar}>
         <Icon icon={SidebarLeftIcon} />
-      </IconButton>
+      </IconButton>}
       <div className="flex min-w-0 items-center gap-1.5" data-tauri-drag-region={nativeOverlay || undefined}>
         {project && <>
           <button type="button" className="max-w-[calc(100%-26px)] shrink-0 cursor-pointer wrap-anywhere font-medium hover:underline focus-visible:underline" onClick={newSession} title={`New session in ${projectName(project)}`}>{projectName(project)}</button>

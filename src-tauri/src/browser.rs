@@ -112,6 +112,7 @@ struct PageDetails {
 }
 
 fn report_page(app: AppHandle, view: &Webview, session_id: String, url: String) {
+    let owner = view.window().label().to_owned();
     let _ = view.eval_with_callback(include_str!("browser_page.js"), move |result| {
         if result.len() > 32_768 {
             return;
@@ -133,7 +134,7 @@ fn report_page(app: AppHandle, view: &Webview, session_id: String, url: String) 
                         })
                 })
         });
-        let _ = app.emit_to("main", "browser-page", (&session_id, page));
+        let _ = app.emit_to(owner.as_str(), "browser-page", (&session_id, page));
     });
 }
 
@@ -212,6 +213,7 @@ pub async fn open_external_url(app: AppHandle, url: String) -> Result<(), String
 
 fn attach(
     app: &AppHandle,
+    window: &tauri::Window,
     label: String,
     url: Url,
     rect: Rect,
@@ -219,6 +221,10 @@ fn attach(
     cutouts: Vec<Cutout>,
 ) -> Result<Webview, String> {
     if let Some(view) = app.get_webview(&label) {
+        // A chat moved to its own window keeps its open pages.
+        if view.window().label() != window.label() {
+            view.reparent(window).map_err(|error| error.to_string())?;
+        }
         if navigate {
             view.navigate(url).map_err(|error| error.to_string())?;
         }
@@ -240,8 +246,8 @@ fn attach(
     let initial = url;
     let view = WebviewBuilder::new(label, WebviewUrl::External(initial))
         .incognito(true)
-        .on_page_load(move |_, _| {
-            let _ = load_app.emit_to("main", "browser-load", &load_label);
+        .on_page_load(move |view, _| {
+            let _ = load_app.emit_to(view.window().label(), "browser-load", &load_label);
         })
         .on_navigation(move |url| allowed(url, dev.as_ref()))
         .on_permission_request(|_, _| PermissionResponse::Deny)
@@ -259,9 +265,6 @@ fn attach(
             NewWindowResponse::Deny
         });
 
-    let window = app
-        .get_window("main")
-        .ok_or("The workspace window is unavailable.")?;
     let view = window
         .add_child(view, rect.position, rect.size)
         .map_err(|error| error.to_string())?;
@@ -402,6 +405,7 @@ async fn snapshot(view: &Webview) -> Option<String> {
 #[tauri::command]
 pub async fn browser_control(
     app: AppHandle,
+    window: tauri::Window,
     session_id: String,
     action: Action,
 ) -> Result<Option<Response>, String> {
@@ -415,6 +419,7 @@ pub async fn browser_control(
         } => {
             attach(
                 &app,
+                &window,
                 label,
                 destination(&app, &url)?,
                 bounds.rect()?,
@@ -428,6 +433,9 @@ pub async fn browser_control(
     let Some(view) = app.get_webview(&label) else {
         return Ok(None);
     };
+    if view.window().label() != window.label() {
+        return Ok(None);
+    }
     let result = match action {
         Action::Navigate { url } => view.navigate(destination(&app, &url)?),
         Action::Layout {

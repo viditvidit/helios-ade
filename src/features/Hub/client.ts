@@ -616,8 +616,9 @@ export class HubClient implements WorkspaceRunner {
       })) }
     })
   }
-  async connect(local: DesktopState): Promise<DesktopState> {
-    let snapshot = await this.request("/desktop/session", { startedAt: desktopStartedAt, history: false })
+  /** `startedAt` is the main window's start time; a chat window shares it so the hub sees one desktop session. */
+  async connect(local: DesktopState, startedAt = desktopStartedAt): Promise<DesktopState> {
+    let snapshot = await this.request("/desktop/session", { startedAt, history: false })
     this.revision = snapshot.revision
     this.uncertainSave = undefined
     for (const p of snapshot.projects) this.rememberProject(p)

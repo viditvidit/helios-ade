@@ -1,10 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { PropsWithChildren } from "react"
 import type { DeviceKind } from "./devices"
 import type { Mode } from "./runner"
 import type { ShortcutOverrides } from "./workspaceShortcuts"
 import type { VisualReplies } from "./runtime"
 import { applyAppearance, colorTheme, type ColorThemeId, type UiFont } from "./colorThemes"
+import { saveShared, watchShared } from "./sharedStorage"
 
 export type ChatLifecycle = {
   state: "completed" | "reopened"
@@ -200,14 +201,21 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
     return () => scheme.removeEventListener("change", onChange)
   }, [])
 
+  const saved = useRef<Preferences>(undefined)
   useEffect(() => {
+    if (saved.current === preferences) return
     try {
-      localStorage.setItem(storageKey, JSON.stringify(preferences))
+      saved.current = saveShared(storageKey, saved.current, preferences, readPreferences)
+      if (saved.current !== preferences) setPreferences(saved.current)
       setStorageError(false)
     } catch {
       setStorageError(true)
     }
   }, [preferences])
+  useEffect(() => watchShared(storageKey, () => {
+    saved.current = readPreferences()
+    setPreferences(saved.current)
+  }), [])
 
   const reset = useCallback(() => {
     setPreferences(current => ({ ...defaults, reviewStartedAt: current.reviewStartedAt, readReplies: current.readReplies }))

@@ -134,10 +134,17 @@ pub fn set_workspace_shortcuts(
     Ok(())
 }
 
-fn close_window(app: &AppHandle) {
-    if let Some(window) = app.get_window("main") {
-        let _ = window.close();
-    }
+/// The renderer of the focused Helios window: the main window or a chat window.
+fn renderer(app: &AppHandle) -> Option<tauri::Webview> {
+    app.windows()
+        .into_values()
+        .find(|window| window.is_focused().unwrap_or(false))
+        .and_then(|window| app.get_webview(window.label()))
+        .or_else(|| app.get_webview("main"))
+}
+
+fn close_window(renderer: &tauri::Webview) {
+    let _ = renderer.window().close();
 }
 
 fn preview_has_focus(platform: &PlatformWebview) -> bool {
@@ -182,7 +189,7 @@ extern "C" {
 }
 
 fn edit_clipboard(app: &AppHandle, paste: bool) {
-    let Some(main) = app.get_webview("main") else {
+    let Some(main) = renderer(app) else {
         return;
     };
     if preview_focused(&main) {
@@ -227,17 +234,21 @@ fn edit_clipboard(app: &AppHandle, paste: bool) {
 
 pub fn on_event(app: &AppHandle, event: MenuEvent) {
     match event.id().as_ref() {
-        CLOSE_WINDOW => close_window(app),
+        CLOSE_WINDOW => {
+            if let Some(renderer) = renderer(app) {
+                close_window(&renderer);
+            }
+        }
         COPY => edit_clipboard(app, false),
         PASTE => edit_clipboard(app, true),
         SHOW_CONVERSATION | HIDE_CONVERSATION => {
-            if let Some(main) = app.get_webview("main") {
+            if let Some(main) = renderer(app) {
                 let action = if event.id().as_ref() == SHOW_CONVERSATION { "show" } else { "hide" };
                 let _ = main.eval(format!("window.dispatchEvent(new CustomEvent('helios-conversation-shortcut', {{ detail: '{action}' }}))"));
             }
         }
         BROWSER_ADDRESS | BROWSER_REFRESH => {
-            let Some(main) = app.get_webview("main") else {
+            let Some(main) = renderer(app) else {
                 return;
             };
             let address = event.id().as_ref() == BROWSER_ADDRESS;
@@ -253,7 +264,7 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             });
         }
         NEXT_TAB | PREVIOUS_TAB => {
-            let Some(main) = app.get_webview("main") else {
+            let Some(main) = renderer(app) else {
                 return;
             };
             let preview = preview_focused(&main);
@@ -270,7 +281,7 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             });
         }
         NEW_TAB => {
-            if let Some(main) = app.get_webview("main") {
+            if let Some(main) = renderer(app) {
                 let renderer = main.clone();
                 let _ = main.eval_with_callback(
                     "window.dispatchEvent(new Event('helios-new-workbench-tab', { cancelable: true }))",
@@ -283,10 +294,9 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             }
         }
         CLOSE => {
-            let Some(main) = app.get_webview("main") else {
+            let Some(main) = renderer(app) else {
                 return;
             };
-            let app = app.clone();
             let preview = preview_focused(&main);
             let script = format!(
                 "window.dispatchEvent(new CustomEvent('helios-close-workbench', {{ cancelable: true, detail: {preview} }}))"
@@ -294,7 +304,7 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             let renderer = main.clone();
             let _ = main.eval_with_callback(script, move |result| {
                 if result == "true" {
-                    close_window(&app);
+                    close_window(&renderer);
                 } else if result == "false" && preview {
                     let _ = renderer.set_focus();
                 }
@@ -304,7 +314,7 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             let Some((id, _)) = SHORTCUTS.iter().find(|(known, _)| *known == id) else {
                 return;
             };
-            let Some(main) = app.get_webview("main") else {
+            let Some(main) = renderer(app) else {
                 return;
             };
             let preview = preview_focused(&main);

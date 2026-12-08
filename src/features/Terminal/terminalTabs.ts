@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { saveShared, watchShared } from "@/shared/sharedStorage"
 import type { FileRoot } from "@/features/Sessions"
 import type { WorkspaceAccess } from "@/shared/hosts"
 
@@ -15,15 +16,26 @@ export async function closeShell(tab: ShellTab, access?: WorkspaceAccess) {
 }
 
 const storageKey = "helios.terminal-tabs.v1"
+function readTabs(): Record<string, TerminalTabs> {
+  try { return JSON.parse(localStorage.getItem(storageKey) ?? "{}") ?? {} }
+  catch { return {} }
+}
 export function useTerminalTabs(chat: string | undefined, onError: (error: string) => void) {
-  const [chats, setChats] = useState<Record<string, TerminalTabs>>(() => {
-    try { return JSON.parse(localStorage.getItem(storageKey) ?? "{}") ?? {} }
-    catch { return {} }
-  })
+  const [chats, setChats] = useState(readTabs)
+  // A chat window keeps its chat's tabs in the same storage, so each window saves only the chats it changed.
+  const saved = useRef<Record<string, TerminalTabs>>(undefined)
   useLayoutEffect(() => {
-    try { localStorage.setItem(storageKey, JSON.stringify(chats)) }
+    if (saved.current === chats) return
+    try {
+      saved.current = saveShared(storageKey, saved.current, chats, readTabs)
+      if (saved.current !== chats) setChats(saved.current)
+    }
     catch { onError("Could not save the terminal tabs on this computer.") }
   }, [chats, onError])
+  useEffect(() => watchShared(storageKey, () => {
+    saved.current = readTabs()
+    setChats(saved.current)
+  }), [])
   const edit = useCallback((change: (current: TerminalTabs) => TerminalTabs) => {
     if (chat) setChats(previous => ({ ...previous, [chat]: change(previous[chat] ?? {}) }))
   }, [chat])

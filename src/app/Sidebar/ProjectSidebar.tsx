@@ -86,6 +86,8 @@ type SidebarProps = {
   newProjectSession: (project: Project) => void
   onProjectAction: OnProjectAction
   onChatAction: (id: string, action: ThreadAction, trigger: HTMLElement, project: Project) => void
+  /** Whether a chat can move to its own window. */
+  movable?: (chat: Session) => boolean
   markCompleted: (ids: readonly string[]) => void
   openSettings: () => void
   /** Opens the Apps page, where apps and skills are shared by every agent. */
@@ -93,7 +95,7 @@ type SidebarProps = {
   pluginsOpen?: boolean
 }
 
-export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, markCompleted, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
+export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, markCompleted, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences, update } = usePreferences()
@@ -228,7 +230,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
         "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]),[data-previewing])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
         "hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
       )} data-slot="sidebar-chat-row" data-chat-row-id={session.id} data-selected={selected || undefined} data-current={isCurrent || undefined} data-previewing={previewChat === session.id || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
-      <ThreadMenu archived={archived.has(session.id)} closeable={false}
+      <ThreadMenu archived={archived.has(session.id)} closeable={false} movable={movable?.(session)}
         completable={activityRow?.canComplete}
         bulkCompletion={bulk ? { count: selectedCompletable.length, clear: selection.clear } : undefined}
         pin={temporary ? undefined : { pinned, toggle: togglePin }}
@@ -256,7 +258,9 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
             else selection.toggle(session.id)
           }}
           onClick={event => {
-            if (event.shiftKey) selection.selectRange(session.id)
+            if (event.altKey && movable?.(session)) {
+              onChatAction(session.id, "window", event.currentTarget, item)
+            } else if (event.shiftKey) selection.selectRange(session.id)
             else if (mac ? event.metaKey : event.ctrlKey) selection.toggle(session.id)
             else {
               selection.open(session.id)
