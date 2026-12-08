@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom"
 import { useCallback, useContext, useId, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react"
 import { createLibrary, defineComponent, useStateField, type ComponentRenderProps } from "@openuidev/react-lang"
 import { GitPullRequestIcon, AlertCircleIcon, Alert02Icon, CheckmarkCircle02Icon, CircleIcon, InformationCircleIcon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
@@ -16,9 +17,8 @@ import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
 import { ChatGitHubLinks } from "@/shared/githubLinks"
 import { PreviewLinkRun } from "@/shared/previewLinks"
 import { GitHubLink } from "../Transcript/GitHubLink"
-import { fileTarget, MessageFiles } from "../Transcript/MessageText"
 import { accents, generativeUiRoot, generativeUiSchemas as schemas } from "./schemas"
-import { GenerativeUiSend } from "./send"
+import { GenerativeUiChoicesSlot, GenerativeUiSend } from "./send"
 
 type Props<S extends { props: z.ZodObject }> = ComponentRenderProps<z.infer<S["props"]>>
 type Tone = "neutral" | "success" | "warning" | "error" | undefined
@@ -66,7 +66,7 @@ function Tag({ label, color, index = 0 }: { label: string; color?: Accent; index
 
 // Top-level groups sit 16px apart and items within a group 8px apart.
 function Children({ items, render, loose }: { items: unknown[]; render: (value: unknown) => ReactNode; loose?: boolean }) {
-  return <div className={cn("flex min-w-0 flex-col", loose ? "gap-4" : "gap-2")}>{items.map((item, index) => <div key={index} className="min-w-0">{render(item)}</div>)}</div>
+  return <div className={cn("flex min-w-0 flex-col", loose ? "gap-4" : "gap-2")}>{items.map((item, index) => <div key={index} className="min-w-0 empty:hidden">{render(item)}</div>)}</div>
 }
 
 function StackView({ props, renderNode }: Props<typeof schemas.stack>) {
@@ -159,7 +159,9 @@ function TableView({ props }: Props<typeof schemas.table>) {
       <tbody>{(props.rows ?? []).map((row, rowIndex) => <tr key={rowIndex} className="border-b border-border/30 last:border-0">
         {columns.map((_, index) => {
           const cell = row?.[index]
-          return <td key={index} className={cn("px-3 py-2 align-top", typeof cell === "number" && "text-right tabular-nums")}>
+          // Words never break mid-word; short labels stay on one line and long prose wraps between words.
+          return <td key={index} className={cn("px-3 py-2 align-top wrap-normal", typeof cell === "number" && "text-right tabular-nums",
+            typeof cell === "string" && (cell.length <= 28 ? "whitespace-nowrap" : "min-w-56"))}>
             {typeof cell === "number" ? number.format(cell) : typeof cell === "object" && cell ? cell.tag && <Tag label={cell.tag} color={cell.color} index={index} /> : cell}</td>
         })}
       </tr>)}</tbody>
@@ -300,30 +302,39 @@ function TagsView({ props }: Props<typeof schemas.tags>) {
   </ul>
 }
 
+// Items toggle locally so the user can tick them off; nothing is sent to the agent.
 function ChecklistView({ props }: Props<typeof schemas.checklist>) {
+  const [toggled, setToggled] = useState<Record<number, boolean>>({})
   return <ul className={cn(surface, "flex min-w-0 flex-col gap-2 px-3 py-2.5")}>
-    {(props.items ?? []).map((item, index) => <li key={index} className="flex min-w-0 gap-2">
-      <Icon icon={item.done ? CheckmarkCircle02Icon : CircleIcon} size={16} className={cn("mt-0.5 shrink-0", item.done ? "text-(--success)" : "text-muted-foreground")} />
-      <span className="sr-only">{item.done ? "Done: " : "Not done: "}</span>
+    {(props.items ?? []).map((item, index) => {
+      const done = toggled[index] ?? !!item.done
+      return <li key={index} className="flex min-w-0 gap-2">
+      <button type="button" role="checkbox" aria-checked={done} aria-label={item.label} onClick={() => setToggled(current => ({ ...current, [index]: !done }))}
+        className={cn(focusRing, "mt-0.5 size-4 shrink-0 rounded-full transition-colors", done ? "text-(--success)" : "text-muted-foreground hover:text-foreground")}>
+        <Icon icon={done ? CheckmarkCircle02Icon : CircleIcon} size={16} />
+      </button>
       <div className="min-w-0">
-        <p className={cn("text-pretty", item.done && "text-muted-foreground")}>{item.label}</p>
+        <p className={cn("text-pretty", done && "text-muted-foreground")}>{item.label}</p>
         {item.detail && <p className="text-xs text-muted-foreground text-pretty">{item.detail}</p>}
       </div>
-    </li>)}
+    </li>
+    })}
   </ul>
 }
 
 function ChoicesView({ props }: Props<typeof schemas.choices>) {
   const send = useContext(GenerativeUiSend)
+  // Choices are next steps, so a reply shows them after its prose and other visuals.
+  const slot = useContext(GenerativeUiChoicesSlot)
   const [sent, setSent] = useState<number>()
   const options = props.options ?? []
   const described = options.some(option => option.description)
-  return <div className="min-w-0" role="group" aria-label={props.prompt ?? "Choices"}>
+  const group = <div className="min-w-0 text-[length:13px]/5" role="group" aria-label={props.prompt ?? "Choices"}>
     {props.prompt && <p className="mb-2 font-medium text-pretty">{props.prompt}</p>}
     <div className={described ? "grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-2" : "flex flex-wrap gap-1.5"}>
       {options.map((option, index) => described
         ? <button key={index} type="button" disabled={!send} aria-pressed={sent === index} onClick={() => { setSent(index); send?.(option.message || option.label) }}
-          className={cn(surface, focusRing, "group/choice flex min-w-0 items-start gap-2 px-3 py-2.5 text-left transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60 aria-pressed:border-ring")}>
+          className={cn(surface, focusRing, "group/choice flex min-w-0 items-start gap-2 px-3 py-2.5 text-left transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60 aria-pressed:bg-muted")}>
           <span className="min-w-0 flex-1">
             <span className="block font-medium text-pretty">{option.label}</span>
             <span className="mt-0.5 block text-xs text-muted-foreground text-pretty">{option.description}</span>
@@ -331,11 +342,12 @@ function ChoicesView({ props }: Props<typeof schemas.choices>) {
           <Icon icon={sent === index ? CheckmarkCircle02Icon : ArrowRight01Icon} size={16} className={cn("mt-0.5 shrink-0", sent === index ? "text-(--success)" : "text-muted-foreground group-hover/choice:text-foreground")} />
         </button>
         : <Button key={index} type="button" variant="outline" size="sm" disabled={!send} aria-pressed={sent === index}
-          className={cn(focusRing, "aria-pressed:border-ring")} onClick={() => { setSent(index); send?.(option.message || option.label) }}>
+          className={cn(focusRing, "aria-pressed:bg-muted aria-pressed:text-foreground")} onClick={() => { setSent(index); send?.(option.message || option.label) }}>
           {sent === index && <Icon icon={CheckmarkCircle02Icon} size={14} className="text-(--success)" />}{option.label}</Button>)}
     </div>
     {!send && <p className="mt-1.5 text-xs text-muted-foreground">Choices can be sent from chats that Helios runs.</p>}
   </div>
+  return slot ? createPortal(group, slot) : group
 }
 
 function FormView({ props }: Props<typeof schemas.form>) {
@@ -401,28 +413,23 @@ function GitHubItemView({ props }: Props<typeof schemas.gitHubItem>) {
 }
 
 function DiffSummaryView({ props }: Props<typeof schemas.diffSummary>) {
-  const files = useContext(MessageFiles)
   const openGitHub = useContext(ChatGitHubLinks)
   const runId = useContext(PreviewLinkRun)
-  // A PR or commit's files may not exist in the checkout, so its rows open the item on GitHub instead.
   const reference = typeof props.ref === "string" ? gitHubRef(props.ref) : undefined
   const rows = (props.files ?? []).filter(file => typeof file?.path === "string" && file.path)
-  if (!rows.length) return null
+  // The reply's files card already lists the turn's changes, so only a PR's or commit's files render here, opening that item.
+  if (!rows.length || !reference) return null
   return <div className={cn(surface, "min-w-0 px-1 py-1")}>
     {props.title && <p className="px-2 py-1 text-xs font-medium text-muted-foreground">{props.title}</p>}
     <ul className="flex min-w-0 flex-col">
       {rows.map((file, index) => {
-        const target = !reference && files && fileTarget(file.path, files.directory)
         const content = <>
           <FileTypeIcon path={file.path} />
           <span className="min-w-0 flex-1 truncate text-left" title={file.path}>{fileName(file.path)}<span className="ms-1.5 text-xs text-muted-foreground">{file.note ?? file.path.slice(0, Math.max(0, file.path.length - fileName(file.path).length - 1))}</span></span>
           <DiffCounts additions={file.additions} deletions={file.deletions} compact />
         </>
-        return <li key={index} className="min-w-0">{reference && openGitHub
-          ? <button type="button" aria-label={`Open ${file.path} in the pull request`} onClick={() => openGitHub(reference, runId)}
-            className={cn(focusRing, "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted")}>{content}</button>
-          : target && files
-          ? <button type="button" aria-label={`Open ${file.path}`} onClick={() => files.open(target.path, target.directory)}
+        return <li key={index} className="min-w-0">{openGitHub
+          ? <button type="button" aria-label={`Open ${file.path} in ${props.ref}`} onClick={() => openGitHub(reference, runId)}
             className={cn(focusRing, "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted")}>{content}</button>
           : <div className="flex min-w-0 items-center gap-2 px-2 py-1.5">{content}</div>}</li>
       })}

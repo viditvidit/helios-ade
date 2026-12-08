@@ -30,28 +30,32 @@ import { fileRootKey, ProjectRoots, sameFileRoot } from "../projectRoots"
 import { isNotebookPath } from "./notebook"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { CopyButton } from "@/components/CopyButton"
+import { fileEditDirty, fileEditDraft, setFileEditDraft } from "./fileEditDrafts"
 
 const FileSource = lazy(() => import("./FileSource").then(({ FileSource }) => ({ default: FileSource })))
 const FileMarkdown = lazy(() => import("./FileSource").then(({ FileMarkdown }) => ({ default: FileMarkdown })))
 const FileNotebook = lazy(() => import("./FileNotebook").then(({ FileNotebook }) => ({ default: FileNotebook })))
+const FileEditor = lazy(() => import("./FileEditor"))
 
 type FileList = { entries: { name: string; directory: boolean; ignored?: boolean }[]; truncated: boolean }
 const folderContentClass = "invisible grid grid-rows-[0fr] opacity-0 data-expanded:visible data-expanded:grid-rows-[1fr] data-expanded:opacity-100 motion-safe:[transition:grid-template-rows_180ms_cubic-bezier(.2,0,0,1),opacity_140ms_ease-out,visibility_0s_180ms] motion-safe:data-expanded:delay-0"
 
-export function ProjectFile({ tabId, active, directory, path, status, readStatus, report, staged, refreshKey, fragment, openFile }: {
-  tabId: string; active: boolean; directory: string; path: string; status?: GitChanges; readStatus?: boolean; report?: Change; staged?: true; refreshKey: number; fragment?: string; openFile: (path: string, fragment?: string) => void
+export function ProjectFile({ tabId, active, directory, path, status, readStatus, report, staged, refreshKey, fragment, openFile, pinned, onSaved }: {
+  tabId: string; active: boolean; directory: string; path: string; status?: GitChanges; readStatus?: boolean; report?: Change; staged?: true; refreshKey: number; fragment?: string; openFile: (path: string, fragment?: string) => void; pinned: boolean; onSaved?: () => void
 }) {
-  const { dark } = usePreferences()
+  const access = useWorkspaceAccess()
+  const { dark, preferences } = usePreferences()
+  const defaultEdit = preferences.fileOpenMode === "edit"
+  const [explicitEditing, setExplicitEditing] = useState(() => !defaultEdit && !!fileEditDraft(tabId))
+  const [editUnsupportedKey, setEditUnsupportedKey] = useState<string>()
   const original = useProjectRead<GitChanges>("project_changes", readStatus && active ? directory : undefined)
   const tree = status ?? original.data
   const revision = tree?.repository ? (staged ? workingTreeFileRevision(tree, path, "staged") : undefined) ?? workingTreeFileRevision(tree, path, "unstaged")
     : report ? { stage: "unstaged" as const, reportedPatch: report.patch } : undefined
   const image = isImagePath(path) && !staged
   const notebook = isNotebookPath(path)
-  const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image ? undefined : directory, path, { staged: staged && revision?.stage === "staged", notebook: notebook || undefined }, refreshKey)
   const [diff, setDiff] = useWorkbenchViewState(tabId + ":diff", false)
   const showDiff = diff && revision !== undefined
-  const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data, refreshKey)
   const [wrap, setWrap] = useWorkbenchViewState(tabId + ":wrap", false)
   const [preview, setPreview] = useWorkbenchViewState(tabId + ":preview", true)
   const [match, setMatch] = useState<SourceMatch>()
@@ -61,21 +65,57 @@ export function ProjectFile({ tabId, active, directory, path, status, readStatus
   // Notebooks always open as cells; rendered text files can switch to their source.
   const showNotebook = notebook && !showDiff
   const showPreview = (markdown || html) && preview && !showDiff
+  const editable = pinned && access.fileEditing && !staged && !image && !notebook
+  const fileKey = `${directory}\0${path}\0${refreshKey}`
+  const editUnsupported = editUnsupportedKey === fileKey
+  const hasDirtyDraft = fileEditDirty(fileEditDraft(tabId))
+  const editing = editable && !showDiff && (explicitEditing || (!showPreview && (hasDirtyDraft || (defaultEdit && !editUnsupported))))
+  const explicit = !defaultEdit || explicitEditing
+
+  useEffect(() => {
+    if (!defaultEdit && !explicitEditing && !fileEditDirty(fileEditDraft(tabId))) setFileEditDraft(tabId)
+  }, [defaultEdit, explicitEditing, tabId])
+
+  const { data, error, refresh, revision: previewRevision } = useProjectRead<TextPreview>("project_file", image || editing ? undefined : directory, path, { staged: staged && revision?.stage === "staged", notebook: notebook || undefined }, refreshKey)
+  const diffSource = useFileDiff(directory, path, showDiff ? revision : undefined, true, data, refreshKey)
   const searchText = showDiff ? diffSource.view?.text ?? "" : data?.text ?? ""
   const loading = <p className="px-3 py-2 wrap-anywhere text-[12px] text-muted-foreground [&[role=alert]]:text-destructive" role="status">Opening file…</p>
+  const headerPath = <><FileTypeIcon path={path} /><span className="flex-[1_1_5rem] truncate text-foreground">{path}</span></>
+  const headerClass = "flex min-h-[38px] shrink-0 items-center gap-[7px] px-3 text-[12px] text-muted-foreground flex-wrap py-[3px]"
+  const diffButton = revision && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>
+  const previewButton = (markdown || html) && !showDiff && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>
+  const openInEditor = <OpenInEditor directory={directory} path={path} />
+  const copyPath = <CopyButton content="file path" text={path} />
+  const wrapButton = <IconButton label="Wrap lines" title="Wrap lines" size="icon-xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={!showPreview && wrap} disabled={!editing && !searchText} onClick={() => {
+    if (showPreview) setPreview(false)
+    setWrap(showPreview || !wrap)
+  }}><Icon icon={TextWrapIcon} /></IconButton>
+
+  if (editing) {
+    return <Suspense fallback={<><div className={headerClass}>{headerPath}{openInEditor}</div>{loading}</>}>
+      <FileEditor tabId={tabId} active={active} directory={directory} path={path} headerClass={headerClass} headerPath={headerPath} openInEditor={openInEditor}
+        explicit={explicit} wrap={wrap} refreshKey={refreshKey}
+        beforeActions={<>{diffButton}{previewButton}</>}
+        afterActions={<>{copyPath}{wrapButton}</>}
+        onUnsupported={() => setEditUnsupportedKey(fileKey)}
+        onDone={() => {
+          setFileEditDraft(tabId)
+          setExplicitEditing(false)
+          refresh()
+        }} onSaved={() => { refresh(); onSaved?.() }} />
+    </Suspense>
+  }
 
   return <>
-    <div className="flex min-h-[38px] items-center gap-[7px] px-3 text-[12px] text-muted-foreground flex-wrap py-[3px]">
-      <FileTypeIcon path={path} /><span className="flex-[1_1_5rem] truncate text-foreground">{path}</span>
-      {revision && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showDiff} onClick={() => setDiff(!diff)}>Show diff</Button>}
-      {(markdown || html) && !showDiff && <Button type="button" variant="ghost" size="xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={showPreview} onClick={() => setPreview(!preview)}>Preview</Button>}
-      <OpenInEditor directory={directory} path={path} />
-      <CopyButton content="file path" text={path} />
+    <div className={headerClass}>
+      {headerPath}
+      {diffButton}
+      {previewButton}
+      {editable && !defaultEdit && !showDiff && (fileEditDraft(tabId) || (typeof data?.text === "string" && !data.truncated)) && <Button type="button" variant="ghost" size="xs" onClick={() => setExplicitEditing(true)}>Edit</Button>}
+      {openInEditor}
+      {copyPath}
       {!showNotebook && !image && <>
-        <IconButton label="Wrap lines" title="Wrap lines" size="icon-xs" className="aria-pressed:bg-sidebar-accent aria-pressed:text-foreground" aria-pressed={!showPreview && wrap} disabled={!searchText} onClick={() => {
-          if (showPreview) setPreview(false)
-          setWrap(showPreview || !wrap)
-        }}><Icon icon={TextWrapIcon} /></IconButton>
+        {wrapButton}
         <FileFind text={searchText} showSource={() => { if (showPreview) setPreview(false) }} onMatch={setMatch} />
       </>}
       <IconButton label="Refresh file" title="Refresh file" size="icon-xs" onClick={() => {
