@@ -1,11 +1,12 @@
 import { ComputerIcon, Moon02Icon, Sun01Icon, SunriseIcon } from "@hugeicons/core-free-icons"
 import { RadioGroup } from "radix-ui"
+import { useState } from "react"
 import type { CSSProperties, ReactNode } from "react"
 import { FieldGroup } from "@/components/ui/field"
 import { Icon } from "@/components/ui/icon"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { colorThemes, type ColorTheme } from "@/shared/colorThemes"
-import { usePreferences, type Preferences } from "@/shared/PreferencesProvider"
+import { colorThemes, type ColorTheme, type ColorThemeId } from "@/shared/colorThemes"
+import { selectedColorTheme, usePreferences, type Preferences } from "@/shared/PreferencesProvider"
 import { SettingRow } from "./SettingRow"
 
 const modes = [
@@ -68,20 +69,37 @@ function ThemePreview({ theme, dark }: { theme: ColorTheme; dark: boolean }) {
 
 function ThemePicker() {
   const { preferences, update, dark } = usePreferences()
+  const [target, setTarget] = useState<"light" | "dark">()
+  const mode = target ?? (dark ? "dark" : "light")
+  const previewDark = mode === "dark"
+  const setting = previewDark ? "darkColorTheme" : "lightColorTheme"
   return (
-    <RadioGroup.Root aria-label="Color theme" value={preferences.colorTheme} onValueChange={(colorTheme) => update({ colorTheme: colorTheme as Preferences["colorTheme"] })}
-      className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3">
-      {colorThemes.map(theme => (
-        <RadioGroup.Item key={theme.id} value={theme.id}
-          className="group flex flex-col overflow-hidden rounded-lg border border-border/60 bg-(--settings-surface) text-start transition-[border-color,box-shadow] hover:border-foreground/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=checked]:border-foreground data-[state=checked]:shadow-[0_0_0_1px_var(--foreground)]">
-          <ThemePreview theme={theme} dark={dark} />
-          <span className="flex flex-col gap-0.5 px-3 py-2.5">
-            <span className="font-medium">{theme.name}</span>
-            <span className="text-[length:12px] text-muted-foreground">{theme.description}</span>
-          </span>
-        </RadioGroup.Item>
-      ))}
-    </RadioGroup.Root>
+    <>
+      <RadioGroup.Root aria-label="Theme appearance" orientation="horizontal" value={mode}
+        onValueChange={(value) => setTarget(value as "light" | "dark")}
+        className="inline-flex self-start gap-0.5 rounded-lg border bg-muted p-[3px]">
+        {(["light", "dark"] as const).map(value => (
+          <RadioGroup.Item key={value} value={value}
+            className="h-7 cursor-pointer rounded-sm px-3 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=checked]:bg-card data-[state=checked]:text-foreground data-[state=checked]:shadow-[0_1px_2px_rgb(0_0_0/.1)]">
+            {value === "light" ? "Light theme" : "Dark theme"}
+          </RadioGroup.Item>
+        ))}
+      </RadioGroup.Root>
+      <RadioGroup.Root aria-label={previewDark ? "Dark color theme" : "Light color theme"}
+        value={selectedColorTheme(preferences, previewDark)} onValueChange={(value) => update({ [setting]: value as ColorThemeId })}
+        className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3">
+        {colorThemes.map(theme => (
+          <RadioGroup.Item key={theme.id} value={theme.id}
+            className="group flex flex-col overflow-hidden rounded-lg border border-border/60 bg-(--settings-surface) text-start transition-[border-color,box-shadow] hover:border-foreground/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=checked]:border-foreground data-[state=checked]:shadow-[0_0_0_1px_var(--foreground)]">
+            <ThemePreview theme={theme} dark={previewDark} />
+            <span className="flex flex-col gap-0.5 px-3 py-2.5">
+              <span className="font-medium">{theme.name}</span>
+              <span className="text-[length:12px] text-muted-foreground">{theme.description}</span>
+            </span>
+          </RadioGroup.Item>
+        ))}
+      </RadioGroup.Root>
+    </>
   )
 }
 

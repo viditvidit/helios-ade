@@ -26,8 +26,8 @@ function remember(key: string, diagram: Rendered) {
 }
 
 export function MermaidDiagram({ source, fallback }: { source: string; fallback: ReactNode }) {
-  const { dark, preferences } = usePreferences()
-  const key = `${dark}:${preferences.colorTheme}:${source}`
+  const { dark, colorThemeId } = usePreferences()
+  const key = `${dark}:${colorThemeId}:${source}`
   return <Diagram key={key} cacheKey={key} source={source} dark={dark} fallback={fallback} />
 }
 

@@ -4,7 +4,7 @@ import type { DeviceKind } from "./devices"
 import type { Mode } from "./runner"
 import type { ShortcutOverrides } from "./workspaceShortcuts"
 import type { VisualReplies } from "./runtime"
-import { applyAppearance, type ColorThemeId, type UiFont } from "./colorThemes"
+import { applyAppearance, colorTheme, type ColorThemeId, type UiFont } from "./colorThemes"
 
 export type ChatLifecycle = {
   state: "completed" | "reopened"
@@ -20,7 +20,10 @@ export type Preferences = {
   /** Hours of the day when Auto mode switches to light and to dark. */
   autoLightAt: number
   autoDarkAt: number
+  /** Fallback for modes without their own palette, including preferences saved before per-mode picks. */
   colorTheme: ColorThemeId
+  lightColorTheme?: ColorThemeId
+  darkColorTheme?: ColorThemeId
   uiFont: UiFont
   density: "comfortable" | "compact"
   chatWidth: "normal" | "wide"
@@ -129,6 +132,11 @@ function scheduledDark(minute: number, lightAt: number, darkAt: number) {
 }
 const colorQuery = "(prefers-color-scheme: dark)"
 
+export function selectedColorTheme(preferences: Preferences, dark: boolean): ColorThemeId {
+  const override = dark ? preferences.darkColorTheme : preferences.lightColorTheme
+  return colorTheme(override ?? preferences.colorTheme).id
+}
+
 function readPreferences(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null")
@@ -149,6 +157,7 @@ function readPreferences(): Preferences {
 const PreferencesContext = createContext<{
   preferences: Preferences
   dark: boolean
+  colorThemeId: ColorThemeId
   storageError: boolean
   update: (patch: Partial<Preferences> | ((current: Preferences) => Partial<Preferences>)) => void
   reset: () => void
@@ -161,6 +170,7 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
   const [minute, setMinute] = useState(minuteOfDay)
   const dark = preferences.theme === "dark" || (preferences.theme === "system" && systemDark)
     || (preferences.theme === "auto" && scheduledDark(minute, preferences.autoLightAt, preferences.autoDarkAt))
+  const colorThemeId = selectedColorTheme(preferences, dark)
   const update = useCallback((patch: Partial<Preferences> | ((current: Preferences) => Partial<Preferences>)) => {
     setPreferences(current => {
       const next = typeof patch === "function" ? patch(current) : patch
@@ -173,8 +183,8 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
     root.classList.toggle("dark", dark)
     root.dataset.density = preferences.density
     root.dataset.chatWidth = preferences.chatWidth
-    applyAppearance(root, { themeId: preferences.colorTheme, dark, font: preferences.uiFont })
-  }, [dark, preferences.density, preferences.chatWidth, preferences.colorTheme, preferences.uiFont])
+    applyAppearance(root, { themeId: colorThemeId, dark, font: preferences.uiFont })
+  }, [dark, preferences.density, preferences.chatWidth, colorThemeId, preferences.uiFont])
 
   useEffect(() => {
     if (preferences.theme !== "auto") return
@@ -202,7 +212,7 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
   const reset = useCallback(() => {
     setPreferences(current => ({ ...defaults, reviewStartedAt: current.reviewStartedAt, readReplies: current.readReplies }))
   }, [])
-  const value = useMemo(() => ({ preferences, dark, storageError, update, reset }), [preferences, dark, storageError, update, reset])
+  const value = useMemo(() => ({ preferences, dark, colorThemeId, storageError, update, reset }), [preferences, dark, colorThemeId, storageError, update, reset])
 
   return (
     <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>
