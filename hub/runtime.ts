@@ -1667,6 +1667,8 @@ export class Runtime {
   private recordNativeTitle(run: StoredRun, title: unknown) {
     const text = typeof title === "string" ? title.replace(/\s+/g, " ").trim().slice(0, 120) : ""
     if (!text || run.assignmentId || !run.nativeThreadId || text === run.turn.nativeTitle) return false
+    // A delegated chat keeps its request title: its first native prompt opens with Helios context, which agents may title instead.
+    if (this.context.delegatedParent(run.threadId)) return false
     const runs = [...this.runs.values()].filter(other => other.threadId === run.threadId && !other.assignmentId)
     const first = runs.find(other => !runs.some(later => later.turn.replacesTurnId === other.id))
     if (first?.nativeThreadId !== run.nativeThreadId) return false

@@ -224,7 +224,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       const { [session.id]: _completed, ...chatLifecycle } = current.chatLifecycle
       return { pinnedChats: [...current.pinnedChats, session.id], chatLifecycle }
     })
-    return <ChatHoverDetails key={session.id} project={item} session={entry?.source ?? session} terminalChat={session} activity={entry?.status} lastChatRun={lastChatRun} readSource={readSource} workspaceFor={workspaceFor} chatTerminals={chatTerminals}
+    return <ChatHoverDetails key={session.id} project={item} session={session} terminalChat={session} delegations={delegations} activity={entry?.status} lastChatRun={lastChatRun} readSource={readSource} workspaceFor={workspaceFor} chatTerminals={chatTerminals}
       openPullRequest={openPullRequest && ((url, root) => openPullRequest(entry?.source.id ?? session.id, item, url, root))}
       open={previewChat === session.id} onOpenChange={open => {
         setPreviewChat(current => open ? session.id : current === session.id ? null : current)
@@ -278,7 +278,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
           {inSplit && <span className="sr-only">Open in split view</span>}
           {entry ? <span className={actionsBesideStatus ? "contents" : "flex min-w-0 flex-1 items-center gap-1.5"}>
             <ActivityRowText title={title} project={projectName(item)} message={entry.action}
-              messageClassName={entry.stopped ? "text-(--stopped)" : entry.status === "Needs Attention" ? "text-(--attention)" : undefined}
+              messageClassName={entry.status === "Needs Attention" ? "text-(--attention)" : undefined}
               device={<span role="img" aria-label={deviceLabel} title={deviceLabel} className="inline-flex shrink-0"><DeviceIcon computerId={activityDeviceId} kind={activityHost ? "server" : "computer"} size={12} className="size-3" /></span>} />
             <span className={cn("flex shrink-0 items-center gap-1.5",
               actionsBesideStatus && "ms-1.5 empty:hidden",
