@@ -17,13 +17,28 @@ import type { ReadSourceChat } from "@/shared/imports"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { chatTitleText } from "@/shared/previewText"
 import { usePreferences } from "@/shared/PreferencesProvider"
+import type { DelegationView } from "@/shared/delegation"
 
-export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, readSource, workspaceFor, chatTerminals, activity, open, onOpenChange, openPullRequest, children }: {
+/** The chat, its side chats, and its delegated chats, parent first. */
+function chatFamily(project: Project, root: Session, delegations: readonly DelegationView[]) {
+  const chats = new Set([root])
+  for (const parent of chats) {
+    for (const child of project.sessions) if (sideChatParent(project, child)?.id === parent.id) chats.add(child)
+    for (const task of delegations) if (task.parentThreadId === parent.id) {
+      const child = project.sessions.find(chat => chat.id === task.child.id)
+      if (child) chats.add(child)
+    }
+  }
+  return chats
+}
+
+export function ChatHoverDetails({ project, session, terminalChat, delegations = [], lastChatRun, readSource, workspaceFor, chatTerminals, activity, open, onOpenChange, openPullRequest, children }: {
   chatTerminals: Record<string, TerminalTabs>
   open: boolean; onOpenChange: (open: boolean) => void
   openPullRequest?: OpenPullRequest
   activity?: ActivityStatus
-  children: (indicator?: ReactElement) => ReactElement; project: Project; session: Session; terminalChat: Session; lastChatRun?: WorkspaceRunner["lastChatRun"]
+  children: (indicator?: ReactElement) => ReactElement; project: Project; session: Session; terminalChat: Session
+  delegations?: readonly DelegationView[]; lastChatRun?: WorkspaceRunner["lastChatRun"]
   workspaceFor?: WorkspaceRunner["workspaceFor"]
   readSource?: ReadSourceChat
 }) {
@@ -46,6 +61,13 @@ export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, 
       closePreview()
     }
   }, [])
+  // The card belongs to its row: close it as soon as the list (or page) scrolls.
+  useEffect(() => {
+    if (!open) return
+    const close = (event: Event) => { if (!card.current?.contains(event.target as Node)) onOpenChange(false) }
+    window.addEventListener("scroll", close, { capture: true, passive: true })
+    return () => window.removeEventListener("scroll", close, { capture: true })
+  }, [open, onOpenChange])
   const run = lastChatRun?.(session.id)
   const source = session.importInfo
   const device = run?.device ?? (source?.sourceHost === "local" ? "This computer" : source?.sourceHost)
@@ -67,6 +89,23 @@ export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, 
   const model = run?.model ?? recordedModelName(lastTurn?.modelId ?? imported?.modelId)
   const effort = run ? run.reasoningEffort : lastTurn?.reasoningEffort ?? imported?.reasoningEffort
   const modelLabel = model && effort ? `${model} ${effortLabel(effort)}` : model
+  // Every distinct agent that worked in this chat, its side chats, or its delegations.
+  const agents = useMemo(() => {
+    if (!open) return []
+    const seen = new Set<string>()
+    return [...chatFamily(project, session, delegations)].flatMap(chat => {
+      const chatRun = lastChatRun?.(chat.id)
+      const turn = summaryOf(chat).lastTurn
+      const agent = chatRun?.provider ?? turn?.providerKind ?? chat.importInfo?.providerKind
+      const identity = chatRun?.agentId ?? turn?.participantName
+      // One icon per agent, whatever account or profile ran it; custom ACP agents differ by identity.
+      if (!agent) return []
+      const key = agent === "acp" ? `acp:${identity ?? ""}` : agent
+      if (seen.has(key)) return []
+      seen.add(key)
+      return [{ key, agent, identity, label: participantLabel(turn?.participantName, agent) }]
+    })
+  }, [open, project, session, delegations, lastChatRun])
   const indicatorQuery = chatGitQueries(project, session, lastChatRun, chatGitWork[session.id], workspaceFor).indicator
   const { queries, terminals } = useMemo(() => {
     const queries = new Map<string, GitQuery>()
@@ -153,7 +192,11 @@ export function ChatHoverDetails({ project, session, terminalChat, lastChatRun, 
           {(!activity || activity === "Completed") && <SessionTime timestamp={session.updatedAt ?? lastTurn?.startedAt} />}
         </div>
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-muted-foreground">
-          {(provider || device) && <div className="flex min-w-0 items-center gap-2">
+          {agents.length > 1 ? <div className="flex min-w-0 items-center gap-2">
+            <span className="flex shrink-0 items-center gap-1.5">{agents.map(({ key, agent, identity, label }) =>
+              <span key={key} role="img" aria-label={label} title={label} className="flex"><AgentIcon agent={agent} identity={identity} size={16} /></span>)}</span>
+            {device && <span className="truncate">{device}</span>}
+          </div> : (provider || device) && <div className="flex min-w-0 items-center gap-2">
             {provider && <AgentIcon agent={provider} identity={run?.agentId ?? lastTurn?.participantName} size={16} />}
             <span className="truncate">{[modelLabel ?? (provider && participantLabel(undefined, provider)), device].filter(Boolean).join(" · ")}</span>
           </div>}

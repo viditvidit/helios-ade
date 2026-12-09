@@ -4,7 +4,7 @@
 
 A Helios chat is the conversation you see. A participant is an agent in that chat with its own account and native session. Each turn records its model and working folder. The native session is the conversation the provider's CLI opens and resumes. One chat can contain several of these sessions.
 
-Use **New session** to start another chat in the same project while an agent is working. Chats on the same computer and checkout see the same files and edits. The hub allows up to three active or uncertain runs at a time.
+Use **New session** to start another chat in the same project while an agent is working. Chats on the same computer and checkout see the same files and edits. There is no global cap on concurrent runs; provider and account limits surface as errors in the chat that hits them.
 
 ## Follow a turn
 

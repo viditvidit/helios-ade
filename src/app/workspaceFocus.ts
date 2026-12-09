@@ -27,8 +27,13 @@ export function cycleWorkspaceFocus(from: Element | null, direction: number) {
   return true
 }
 
+function activeChatWorkspace() {
+  return document.querySelector('[data-chat-pane][data-active]:not([inert]) [data-chat-workspace]')
+    ?? document.querySelector("[data-chat-workspace]")
+}
+
 export function openWorkspacePicker(from: Element | null, picker: "model" | "computer" | "permissions") {
-  const chat = from?.closest("[data-chat-workspace]") ?? document.querySelector("[data-chat-workspace]")
+  const chat = from?.closest("[data-chat-workspace]") ?? activeChatWorkspace()
   const trigger = chat?.querySelector<HTMLButtonElement>(`[data-workspace-picker="${picker}"]`)
   if (!trigger || trigger.disabled) return false
   trigger.focus({ preventScroll: true })
@@ -47,12 +52,12 @@ export function findInWorkspace(from: Element | null, previewFocused = false) {
   const workbench = previewFocused ? document.querySelector('[data-slot="workbench"]') : from?.closest('[data-slot="workbench"]')
   const pane = workbench?.querySelector('[data-slot="workbench-view"][data-state="active"]')
   const chat = from?.closest("[data-chat-workspace]")
-  const main = document.querySelector("[data-chat-workspace]")
+  const main = activeChatWorkspace()
   const scope = chat && (!workbench || pane?.contains(chat)) ? chat : pane ?? main
   const button = scope?.querySelector<HTMLButtonElement>("[data-workspace-find]:not(:disabled)")
   if (!button) return false
   if (button.getAttribute("data-state") === "open") {
-    document.querySelector<HTMLInputElement>('[data-slot="code-find"] input')?.select()
+    scope?.querySelector<HTMLInputElement>('[data-slot="code-find"] input')?.select()
   } else {
     button.click()
   }

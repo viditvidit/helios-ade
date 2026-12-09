@@ -15,11 +15,11 @@ Before launching a provider, the hub checks these boundaries.
 | Submission identity | The same run ID and request digest return the existing runtime view. A changed request with the same ID is rejected. |
 | Account and route | The account must be available on the selected route. Device-owned accounts use their owning device. New remote work uses an account on the destination computer. |
 | Workspace | The chat must belong to the saved project. The runtime records the workspace roots and checks them for conflicting runs, direct project commands, and remote workspace operations. Ordinary Codex turns use the registered roots on the execution computer. Delegated turns reserve their assigned checkout. |
-| Concurrency | Up to three active or uncertain runs per hub. Each chat and participant runs one turn at a time. Independent chats in the same project and runs in separate worktrees can proceed when slots are available. |
+| Concurrency | No global cap on concurrent runs per hub; provider and account limits surface as errors in the chat that hits them. Each chat and participant runs one turn at a time. Independent chats in the same project and runs in separate worktrees can proceed concurrently. |
 
 Independent chats in the same project can run together on a shared checkout with their selected permissions. On a paired device, the coordinator and project IDs identify which chats can share. Delegated runs keep their assigned checkout reservations. The scheduler also permits overlapping read-only Plan turns in the cases supported by the existing admission rules.
 
-An uncertain run can continue occupying both a slot and its checkout reservation. Direct project commands and managed Git operations keep checkout locks. Cursor and Antigravity native modes remain write-capable for those locks. [Admission and adapters](../../hub/runtime.ts) · [Delegation scheduler](../../hub/delegations.ts)
+An uncertain run continues holding its chat and checkout reservation. Direct project commands and managed Git operations keep checkout locks. Cursor and Antigravity native modes remain write-capable for those locks. [Admission and adapters](../../hub/runtime.ts) · [Delegation scheduler](../../hub/delegations.ts)
 
 ## First dispatch and continuation
 
@@ -61,7 +61,7 @@ For example, if a Cursor turn on **Dev Linux** asks for permission, changing the
 
 ## Queued follow-ups and child work
 
-A queued follow-up saves the model, agent settings, computer, and checkout chosen at submission. It keeps the preceding participant on the same account and checkout. When the target changes, normal run admission resolves a compatible participant. The hub checks the saved route again when preceding work completes and waits for capacity or a conflicting run. Acknowledging the queue entry and admitting its run happen in the same transaction. Stop, failure, uncertainty, or an unavailable target can hold the follow-up for manual action. Steering a queued message also requires its settings to match the active run.
+A queued follow-up saves the model, agent settings, computer, and checkout chosen at submission. It keeps the preceding participant on the same account and checkout. When the target changes, normal run admission resolves a compatible participant. The hub checks the saved route again when preceding work completes and waits for a conflicting run or checkout operation. Acknowledging the queue entry and admitting its run happen in the same transaction. Stop, failure, uncertainty, or an unavailable target can hold the follow-up for manual action. Steering a queued message also requires its settings to match the active run.
 
 Provider-reported child activity is part of the parent run. On normal completion, ACP waits while reported children are still active, so finishing the response text alone does not release the checkout. A delegated child has a separate chat, run, and bound route. Its known outcome becomes an attributed result and schedules a parent follow-up. [Queue implementation](../../hub/queuedRuns.ts)
 
