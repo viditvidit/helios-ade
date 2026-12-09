@@ -213,10 +213,10 @@ export function useChatWindows({ desktopRef, setDesktop, persistence, request, o
     void invoke("focus_chat_window", { chatId }).catch(console.error)
   }, [])
 
-  const claim = useCallback(async (chatId: string) => {
+  const claim = useCallback(async (chatId: string, claim = true) => {
     if (!isTauri()) return false
     try {
-      return await invoke<boolean>("focus_chat_window", { chatId, claim: true })
+      return await invoke<boolean>("focus_chat_window", { chatId, claim })
     } catch (error) {
       onError(String(error))
       return true

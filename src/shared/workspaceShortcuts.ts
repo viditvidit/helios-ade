@@ -4,6 +4,9 @@ export const workspaceShortcuts = {
   model: { label: "Select model and account", key: "mod+shift+m" },
   computer: { label: "Select computer", key: "mod+shift+h" },
   attention: { label: "Next needs attention", key: "" },
+  splitView: { label: "Toggle split view", key: "mod+\\" },
+  focusPrimaryPane: { label: "Focus primary chat pane", key: "mod+alt+1" },
+  focusSecondaryPane: { label: "Focus secondary chat pane", key: "mod+alt+2" },
   focusNext: { label: "Focus next workspace area", key: "f6" },
   find: { label: "Find in focused pane", key: "mod+f" },
   permissions: { label: "Select chat permissions", key: "mod+shift+a" },
@@ -23,7 +26,7 @@ export function eventShortcut(event: KeyboardEvent, mac: boolean) {
   const key = (event.altKey ? /^(?:Key|Digit)([A-Z0-9])$/.exec(event.code)?.[1] ?? event.key : event.key).toLowerCase()
   const primary = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
   if ((!primary && (event.metaKey || event.ctrlKey)) ||
-    (!/^f(?:[1-9]|1[0-2])$/.test(key) && !(primary && /^[a-z0-9,]$/.test(key)))) return ""
+    (!/^f(?:[1-9]|1[0-2])$/.test(key) && !(primary && /^[a-z0-9,\\]$/.test(key)))) return ""
   return [primary && "mod", event.altKey && "alt", event.shiftKey && "shift", key].filter(Boolean).join("+")
 }
 
@@ -41,6 +44,6 @@ export const reservedShortcuts = new Set([
 
 export function macMenuShortcut(key: string) {
   return key.split("+").map(part =>
-    ({ mod: "Cmd", alt: "Alt", shift: "Shift", ",": "Comma" })[part] ?? part.toUpperCase(),
+    ({ mod: "Cmd", alt: "Alt", shift: "Shift", ",": "Comma", "\\": "Backslash" })[part] ?? part.toUpperCase(),
   ).join("+")
 }

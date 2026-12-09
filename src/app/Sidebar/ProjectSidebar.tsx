@@ -1,3 +1,4 @@
+import type { StartChatDrag } from "../useSplitChatDrag"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { activityGroups, activityStatuses, type ActivityRow } from "./activityGroups"
 import { ActivityRowText } from "./ActivityRowText"
@@ -88,6 +89,9 @@ type SidebarProps = {
   onChatAction: (id: string, action: ThreadAction, trigger: HTMLElement, project: Project) => void
   /** Whether a chat can move to its own window. */
   movable?: (chat: Session) => boolean
+  splittable: (chat: Session, project: Project) => boolean
+  startChatDrag: StartChatDrag
+  splitChatId?: string
   markCompleted: (ids: readonly string[]) => void
   openSettings: () => void
   /** Opens the Apps page, where apps and skills are shared by every agent. */
@@ -95,7 +99,7 @@ type SidebarProps = {
   pluginsOpen?: boolean
 }
 
-export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, markCompleted, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
+export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, splittable, startChatDrag, splitChatId, markCompleted, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences, update } = usePreferences()
@@ -202,6 +206,8 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
     const actionsBesideStatus = !!entry && (!timeSlot || showComplete)
     const actionsOverTime = !showComplete && (entry ? Boolean(timeSlot) : !showProject || Boolean(expiry))
     const inlineActions = actionsBesideStatus || showComplete
+    const canSplit = splittable(session, item)
+    const inSplit = splitChatId === session.id
     const isCurrent = !drafting && project && projectKey(project) === projectKey(item) && project.active === session.id
     const chatRunning = running.has(session.id)
     const request = pendingApprovals.get(session.id)
@@ -223,14 +229,14 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       open={previewChat === session.id} onOpenChange={open => {
         setPreviewChat(current => open ? session.id : current === session.id ? null : current)
       }}>{prIndicator => <li id={`${id}-chat-${session.id}`} className={cn(
-        "group/chat relative flex min-w-0 items-center rounded-lg [&+li]:mt-0.5",
+        "group/chat relative flex min-w-0 items-center rounded-lg transition-opacity duration-150 data-chat-dragging:opacity-40 [&+li]:mt-0.5",
         actionsBesideStatus && "grid grid-cols-[minmax(0,1fr)_auto_auto] [&>div]:col-span-full [&>div]:row-start-1 [&>div]:grid [&>div]:grid-cols-subgrid",
         "data-current:bg-sidebar-accent data-current:text-sidebar-accent-foreground",
         "data-selected:bg-sidebar-accent data-selected:text-sidebar-accent-foreground data-selected:ring-1 data-selected:ring-inset data-selected:ring-ring",
         "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]),[data-previewing])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
         "hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
       )} data-slot="sidebar-chat-row" data-chat-row-id={session.id} data-selected={selected || undefined} data-current={isCurrent || undefined} data-previewing={previewChat === session.id || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
-      <ThreadMenu archived={archived.has(session.id)} closeable={false} movable={movable?.(session)}
+      <ThreadMenu archived={archived.has(session.id)} closeable={false} movable={movable?.(session)} splittable={canSplit}
         completable={activityRow?.canComplete}
         bulkCompletion={bulk ? { count: selectedCompletable.length, clear: selection.clear } : undefined}
         pin={temporary ? undefined : { pinned, toggle: togglePin }}
@@ -250,6 +256,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
           actionsBesideStatus && "col-span-full grid grid-cols-subgrid gap-0",
           !entry && actionsOverTime && "[@media(hover:hover)]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7",
         )} type="button" data-slot="sidebar-chat-select" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts={`${mac ? "Meta" : "Control"}+Enter Shift+Enter Shift+F10`}
+          onPointerDown={canSplit && !bulk ? event => startChatDrag(event, session, item, () => setPreviewChat(null)) : undefined}
           onKeyDown={event => {
             const toggle = mac ? event.metaKey : event.ctrlKey
             if (event.key !== "Enter" || (!event.shiftKey && !toggle)) return
@@ -268,6 +275,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
             }
           }}>
           {selected && <span className="sr-only">Selected</span>}
+          {inSplit && <span className="sr-only">Open in split view</span>}
           {entry ? <span className={actionsBesideStatus ? "contents" : "flex min-w-0 flex-1 items-center gap-1.5"}>
             <ActivityRowText title={title} project={projectName(item)} message={entry.action}
               messageClassName={entry.stopped ? "text-(--stopped)" : entry.status === "Needs Attention" ? "text-(--attention)" : undefined}
