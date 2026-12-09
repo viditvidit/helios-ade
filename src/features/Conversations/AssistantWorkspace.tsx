@@ -4,8 +4,8 @@ import { GitHubLinks } from "@/shared/githubLinks"
 import type { GitHubRef } from "@/shared/github"
 import { ToolOutput } from "./Transcript/ToolOutput"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
-import { delegationContinuationId, delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
-import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, turnPermission, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
+import { delegationWait, responseTurnRoots, type DelegationView } from "@/shared/delegation"
+import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, participantDisplayLabel, turnPermission, type Approval, type QueuedTurnSettings } from "@/shared/runtime"
 import { composerModes, composerModeValue, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
@@ -20,7 +20,7 @@ import { FlushScratchpads } from "./Composer/scratchpadMentionCatalog"
 import { nativeCommandPrompt } from "./Composer/promptTokens"
 import { useComposerCommands } from "./Composer/useComposerCommands"
 import { DelegationCard } from "./Transcript/DelegationControls"
-import { DelegationPreview } from "./DelegationPreview"
+import { AgentIcon } from "@/components/AgentIcon"
 import type { ReactNode } from "react"
 import { turnFileChanges } from "@/shared/turnFileChanges"
 import { TurnChangeCounts } from "./Transcript/TurnFiles"
@@ -238,14 +238,12 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     edit(settings)
     if (running) setComposerNotice({ text: "These settings apply to your next turn. Steer uses the current turn’s settings." })
   }
-  const returnedTask = nativeRunning && lastTurn && (lastTurn.runState === "starting" || lastTurn.runState === "running")
-    ? childTasks.filter(task => delegationContinuationId(task.id) === lastTurn.id || task.parentRunId === lastTurn.id && task.inlineResult).at(-1) : undefined
-  const visibleTask = pendingTask ?? returnedTask
-  const childRequest = visibleTask && approvals.get(visibleTask.child.id)
-  const childNeedsInput = childRequest && !childRequest.sending
-  const delegationStatus = childNeedsInput ? "Delegated agent needs your input." : pendingTask?.state === "uncertain" ? "Delegated work needs reconciliation." :
-    !pendingTask || pendingTask.continuation === "ready" ? "Continuing with the delegated result…" :
-    pendingTask.continuation === "held" ? "Pausing delegated work…" : parked ? "Waiting for delegated work. Follow-ups will queue." : "Delegated work in progress…"
+  const latestByChild = new Map<string, DelegationView>()
+  for (const task of childTasks) latestByChild.set(task.child.id, task)
+  const activeDelegations = [...latestByChild.values()].filter(task => {
+    const request = approvals.get(task.child.id)
+    return ["queued", "preparing", "starting", "running", "uncertain"].includes(task.state) || Boolean(request && !request.sending)
+  })
   const canRun = !!runner && !historyPending && (!childTask || session.turns.length > 0) && computer?.available !== false && participantReady && !running && !updatingFiles
   const sideChat = Boolean(isSideChat || session.parentThreadId)
   const commandModel = commandComputer?.available === false ? undefined :
@@ -325,30 +323,42 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const alternateFollowUp = preferences.runningMessageAction === "steer" ? "queue" : "steer"
   const canSubmit = canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
   const showPause = running && !canSubmit
-  const pauseTask = parked ? pendingTask : undefined
-  const pauseUnavailable = pauseTask?.state === "preparing" ? "Preparing the delegated checkout" :
-    pauseTask?.state === "uncertain" ? "Reconcile the delegated task first" : undefined
+  const roots = responseTurnRoots(session.turns, childTasks)
+  const responseRoot = lastTurn ? roots.get(lastTurn.id) ?? lastTurn.id : undefined
+  const responseActiveTasks = childTasks.filter(task =>
+    (task.state === "uncertain" || delegationWait(task) === "waiting") &&
+    (!responseRoot || (roots.get(task.parentRunId) ?? task.parentRunId) === responseRoot))
+  const pauseTargets = parked ? (responseActiveTasks.length ? responseActiveTasks : pendingTask ? [pendingTask] : []) : []
+  const pausableTasks = pauseTargets.filter(task => task.state !== "preparing" && task.state !== "uncertain")
+  const pauseUnavailable = pauseTargets.length && !pausableTasks.length
+    ? (pauseTargets[0].state === "preparing" ? "Preparing the delegated checkout" : "Reconcile the delegated task first")
+    : undefined
   const sendLabel = !running || canSend ? "Send prompt" : primaryFollowUp === "steer" ? "Steer current turn" : "Queue follow-up"
   const sendIcon = running && !canSend && primaryFollowUp === "steer" ? FlashIcon : ArrowUp02Icon
   const showResume = !running && !session.draft.trim() && !files.length
-  const roots = responseTurnRoots(session.turns, childTasks)
-  const heldTask = lastTurn && childTasks.find(task => task.continuation === "held" && task.result !== undefined &&
-    roots.get(task.parentRunId) === roots.get(lastTurn.id))
-  const resumableTask = showResume && pausedThisSession(heldTask?.id) ? heldTask : undefined
-  const resumableTurnId = showResume && !resumableTask && lastTurn?.stopped && pausedThisSession(lastTurn.id) ? lastTurn.id : undefined
-  async function controlDelegation(task: DelegationView, action: "pause" | "resume") {
-    if (changingDelegation || !runner?.delegations) return
+  const heldTasks = lastTurn ? childTasks.filter(task => task.continuation === "held" && task.result !== undefined &&
+    (roots.get(task.parentRunId) ?? task.parentRunId) === responseRoot) : []
+  const resumableTasks = showResume ? heldTasks.filter(task => pausedThisSession(task.id)) : []
+  const resumableTurnId = showResume && !resumableTasks.length && lastTurn?.stopped && pausedThisSession(lastTurn.id) ? lastTurn.id : undefined
+  async function controlDelegations(tasks: DelegationView[], action: "pause" | "resume") {
+    if (changingDelegation || !runner?.delegations || !tasks.length) return
     setChangingDelegation(true)
     setComposerNotice(undefined)
-    if (action === "pause") setSessionPause(task.id, true)
+    if (action === "pause") for (const task of tasks) setSessionPause(task.id, true)
     try {
-      await runner.delegations.action(task.id, action)
-      if (action === "resume") setSessionPause(task.id, false)
-    } catch (error) {
-      if (action === "pause") setSessionPause(task.id, false)
-      setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
-    }
-    finally { setChangingDelegation(false) }
+      const results = await Promise.allSettled(tasks.map(async task => {
+        await runner.delegations!.action(task.id, action)
+        if (action === "resume") setSessionPause(task.id, false)
+      }))
+      let firstError: string | undefined
+      results.forEach((result, index) => {
+        if (result.status === "rejected") {
+          if (action === "pause") setSessionPause(tasks[index].id, false)
+          firstError ??= result.reason instanceof Error ? result.reason.message : String(result.reason)
+        }
+      })
+      if (firstError) setComposerNotice({ text: firstError, error: true })
+    } finally { setChangingDelegation(false) }
   }
   function resumeResponse(turnId: string) {
     setComposerNotice(undefined)
@@ -356,7 +366,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
       setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true })
     })
   }
-  const resume = resumableTurnId ? () => resumeResponse(resumableTurnId) : resumableTask ? () => void controlDelegation(resumableTask, "resume") : undefined
+  const resume = resumableTurnId ? () => resumeResponse(resumableTurnId) : resumableTasks.length ? () => void controlDelegations(resumableTasks, "resume") : undefined
   async function submitFollowUp(action: "queue" | "steer") {
     if (sendingFollowUp || attachments.busy || (!followUp && !files.length)) return
     if (!lastTurn || !(action === "steer" ? canSteer : canQueue)) {
@@ -420,13 +430,33 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <div className="mx-2.5 -mb-2 flex min-w-0 flex-col gap-1 rounded-t-2xl border border-border/30 bg-sidebar px-1.5 pt-1 pb-[11px] shadow-[0_2px_8px_rgb(0_0_0/.08)] empty:hidden">
       {routeControls && !compact && <div className="@container/dock flex min-w-0 items-center gap-1.5" onPointerDownCapture={() => setSelector(undefined)} onKeyDownCapture={event => { if (event.key === "Enter" || event.key === " ") setSelector(undefined) }} role="group" aria-label="Execution computer and branch">{routeControls}
         <span className="ms-auto flex shrink-0 empty:hidden"><UsageRing usage={runner?.usage} modelId={memberModel} modelName={selectedModel?.name} openUsageSettings={openUsageSettings} /></span></div>}
-      {visibleTask && <button type="button" className="flex min-w-0 items-center gap-1.5 rounded px-1 py-1 text-start hover:enabled:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-        disabled={!openDelegation} onClick={() => openDelegation?.(visibleTask.child.id)} title={delegationStatus}>
-        <span className="sr-only">Open delegated chat. </span>
-        <span role="status" className="sr-only">{delegationStatus}</span>
-        {childNeedsInput || visibleTask.state === "uncertain" ? <Icon icon={HelpCircleIcon} className="shrink-0" size={16} /> : <HeliosMark cubesOnly size={16} decorative loading monochrome={sideChat} />}
-        <DelegationPreview task={visibleTask} run={runner?.delegations?.run(visibleTask)} models={runner?.models} computerName={delegationComputerName ?? runner?.computerName} />
-      </button>}
+      {activeDelegations.length > 0 && <div role="group" aria-label="Active delegated agents"
+        className="flex min-w-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <span role="status" className="sr-only">{activeDelegations.some(task => approvals.get(task.child.id) && !approvals.get(task.child.id)!.sending)
+          ? "Delegated agent needs your input." : `${activeDelegations.length} delegated ${activeDelegations.length === 1 ? "task" : "tasks"} in progress.`}</span>
+        {activeDelegations.map(task => {
+          const run = runner?.delegations?.run(task)
+          const modelId = run?.modelId ?? task.child.modelId
+          const model = runner?.models?.find(entry => entry.id === modelId)
+          const kind = run?.providerKind ?? model?.providerKind
+          const agentName = participantDisplayLabel(kind === "acp" ? run?.participantName ?? model?.provider : run?.participantName, kind)
+          const request = approvals.get(task.child.id)
+          const needsInput = Boolean(request && !request.sending)
+          const status = needsInput ? "needs input" : task.state === "uncertain" ? "needs reconciliation" :
+            task.continuation === "held" ? "pausing" : task.state
+          const description = `${task.child.title || task.prompt || "Delegated task"} (${status})`
+          return <button key={task.child.id} type="button" disabled={!openDelegation}
+            onClick={() => openDelegation?.(task.child.id)} title={description}
+            aria-label={`${agentName}: ${description}`}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border/30 bg-card px-2 py-1 text-xs font-medium text-foreground hover:enabled:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+            {needsInput || task.state === "uncertain"
+              ? <Icon icon={HelpCircleIcon} className="shrink-0" size={14} />
+              : <HeliosMark cubesOnly size={14} decorative loading monochrome={sideChat} />}
+            {kind && <AgentIcon agent={kind} identity={model?.agentId ?? model?.provider ?? run?.participantName} size={14} />}
+            <span className="whitespace-nowrap">{agentName}</span>
+          </button>
+        })}
+      </div>}
       {hubQueue && <QueuedFollowUps key={session.id} {...hubQueue} change={async input => {
         if (input.action === "steer" && (session.history === "partial" || session.history === "none")) {
           if (!history) throw new Error("Connect to the hub to load this conversation.")
@@ -524,11 +554,11 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }} />
           {showPause ? <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" type="button"
-            disabled={changingDelegation || Boolean(pauseUnavailable)} aria-label={pauseTask ? "Pause delegated work" : "Pause response"}
-            title={pauseUnavailable ?? (pauseTask ? "Pause delegated work" : "Interrupt the current turn")}
-            onClick={pauseTask ? () => void controlDelegation(pauseTask, "pause") : stop}><Icon icon={PauseIcon} /></InputGroupButton> : <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default"
+            disabled={changingDelegation || Boolean(pauseUnavailable)} aria-label={pauseTargets.length ? "Pause delegated work" : "Pause response"}
+            title={pauseUnavailable ?? (pauseTargets.length ? "Pause delegated work" : "Interrupt the current turn")}
+            onClick={pausableTasks.length ? () => void controlDelegations(pausableTasks, "pause") : stop}><Icon icon={PauseIcon} /></InputGroupButton> : <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default"
             type={resume ? "button" : "submit"} disabled={resume ? changingDelegation || attachments.busy || Boolean(resumableTurnId && !canRun) : !canSubmit}
-            aria-label={resumableTask ? "Resume parent response" : resume ? "Resume response" : sendLabel} title={resumableTask ? "Resume parent response" : running ? sendLabel : undefined}
+            aria-label={resumableTasks.length ? "Resume parent response" : resume ? "Resume response" : sendLabel} title={resumableTasks.length ? "Resume parent response" : running ? sendLabel : undefined}
             aria-description={!runner ? "Runner disconnected" : undefined}
             onClick={resume}>
             <Icon icon={resume ? PlayIcon : sendIcon} />
@@ -567,7 +597,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const canDecide = runner && commandModel?.capabilities?.readOnlyPlan && participantReady && !running &&
     lastTurn && (!lastTurn.providerKind || lastTurn.providerKind === "codex") &&
     !lastTurn.error && !lastTurn.stopped && lastTurn.id !== session.dismissedPlanTurnId
-  const ready = !heldTask && sessionStatus(session, running).tone === "success"
+  const ready = !heldTasks.length && sessionStatus(session, running).tone === "success"
   // Generative UI clicks send like the composer when idle; during a run they become a draft to queue or steer.
   const sendFromUi = session.importInfo || !runner ? undefined : (message: string) => {
     setComposerNotice(undefined)
