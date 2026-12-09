@@ -56,9 +56,11 @@ export function AcpApprovalCard({ approval, answer, error, sourceDetails }: { ap
         </div>
       </details>
     </div>
-    <div className={cn("flex shrink-0 flex-wrap items-center justify-end gap-2", !permission && "border-t border-border/30 pt-3")}>
+    <div className={cn("flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2", !permission && "border-t border-border/30 pt-3")}>
       <Button type="button" size="sm" variant="ghost" onClick={() => submit("cancel")}>Cancel request</Button>
-      {approval.options ? approval.options.map(option => <Button key={option.id} type="button" size="sm" variant={permission ? "secondary" : "outline"} onClick={() => submit(option.id)}>{option.label}</Button>) : <>
+      {approval.options ? approval.options.map(option => <Button key={option.id} type="button" size="sm" variant={permission ? "secondary" : "outline"}
+        className="min-w-0 max-w-full" title={option.label} aria-label={option.label}
+        onClick={() => submit(option.id)}><span className="truncate">{option.label}</span></Button>) : <>
         <Button type="button" size="sm" variant="outline" onClick={() => submit("decline")}>Decline</Button>
         <Button type="button" size="sm" onClick={() => submit("accept")}>Allow once</Button>
       </>}
