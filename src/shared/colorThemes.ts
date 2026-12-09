@@ -109,13 +109,13 @@ export const colorThemes = [
     light: {
       background: "#faf4ed", foreground: "#575279", card: "#fffaf3", settingsSurface: "#faf4ed",
       primary: "#734870", primaryForeground: "#fffaf3", secondary: "#f4ece6", mutedForeground: "#625a76",
-      accent: "#f0e9e6", border: "#d8cdca", input: "#897a8a", ring: "#734870",
+      accent: "#f0e9e6", border: "#e8ded9", input: "#897a8a", ring: "#734870",
       sidebar: "#f2e9e1", terminalSurface: "#faf4ed", terminalSelection: "#e5d7e8",
     },
     dark: {
       background: "#191724", foreground: "#e0def4", card: "#1f1d2e", settingsSurface: "#1f1d2e",
       primary: "#c4a7e7", primaryForeground: "#191724", secondary: "#26233a", mutedForeground: "#ada7c4",
-      accent: "#2a273f", border: "#403d52", input: "#79728c", ring: "#c4a7e7",
+      accent: "#2a273f", border: "#343145", input: "#79728c", ring: "#c4a7e7",
       sidebar: "#171521", terminalSurface: "#161420", terminalSelection: "#433856",
     },
   },
@@ -124,13 +124,13 @@ export const colorThemes = [
     light: {
       background: "#f4f5f9", foreground: "#4c4f69", card: "#f9f9fb", settingsSurface: "#f5f6fa",
       primary: "#7329ae", primaryForeground: "#ffffff", secondary: "#ebedf3", mutedForeground: "#595c73",
-      accent: "#e9ebf2", border: "#ccd0da", input: "#7e8197", ring: "#7329ae",
+      accent: "#e9ebf2", border: "#dfe2ea", input: "#7e8197", ring: "#7329ae",
       sidebar: "#e9ebf2", terminalSurface: "#eff1f5", terminalSelection: "#ded4f2",
     },
     dark: {
       background: "#1e1e2e", foreground: "#cdd6f4", card: "#252537", settingsSurface: "#252537",
       primary: "#cba6f7", primaryForeground: "#1e1e2e", secondary: "#2c2d41", mutedForeground: "#abb2cd",
-      accent: "#313244", border: "#45475a", input: "#7f849c", ring: "#cba6f7",
+      accent: "#313244", border: "#38394d", input: "#7f849c", ring: "#cba6f7",
       sidebar: "#181825", terminalSurface: "#181825", terminalSelection: "#44405e",
     },
   },

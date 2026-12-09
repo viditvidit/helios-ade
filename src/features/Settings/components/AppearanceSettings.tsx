@@ -1,4 +1,4 @@
-import { ComputerIcon, Moon02Icon, Sun01Icon, SunriseIcon } from "@hugeicons/core-free-icons"
+import { ComputerIcon, Moon02Icon, Sun01Icon, SunriseIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { RadioGroup } from "radix-ui"
 import { useState } from "react"
 import type { CSSProperties, ReactNode } from "react"
@@ -15,6 +15,9 @@ const modes = [
   { value: "dark", label: "Dark", icon: Moon02Icon },
   { value: "auto", label: "Auto by time of day", icon: SunriseIcon },
 ] as const
+
+const modeGroupClass = "inline-flex gap-0.5 rounded-lg border bg-muted p-[3px]"
+const modeItemClass = "grid h-7 w-8 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=checked]:bg-card data-[state=checked]:text-foreground data-[state=checked]:shadow-[0_1px_2px_rgb(0_0_0/.1)]"
 
 const hours = Array.from({ length: 24 }, (_, hour) => [String(hour), new Date(2000, 0, 1, hour).toLocaleTimeString([], { hour: "numeric" })] as const)
 
@@ -74,32 +77,37 @@ function ThemePicker() {
   const previewDark = mode === "dark"
   const setting = previewDark ? "darkColorTheme" : "lightColorTheme"
   return (
-    <>
-      <RadioGroup.Root aria-label="Theme appearance" orientation="horizontal" value={mode}
-        onValueChange={(value) => setTarget(value as "light" | "dark")}
-        className="inline-flex self-start gap-0.5 rounded-lg border bg-muted p-[3px]">
-        {(["light", "dark"] as const).map(value => (
-          <RadioGroup.Item key={value} value={value}
-            className="h-7 cursor-pointer rounded-sm px-3 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=checked]:bg-card data-[state=checked]:text-foreground data-[state=checked]:shadow-[0_1px_2px_rgb(0_0_0/.1)]">
-            {value === "light" ? "Light theme" : "Dark theme"}
+    <section className="flex flex-col gap-3" aria-labelledby="settings-color-theme">
+      <div className="flex items-center justify-between gap-3">
+        <h3 id="settings-color-theme" className="font-medium">Theme</h3>
+        <RadioGroup.Root aria-label="Theme appearance" orientation="horizontal" value={mode}
+          onValueChange={(value) => setTarget(value as "light" | "dark")} className={modeGroupClass}>
+          <RadioGroup.Item value="light" aria-label="Light theme" title="Light theme" className={modeItemClass}>
+            <Icon icon={Sun01Icon} size={16} />
           </RadioGroup.Item>
-        ))}
-      </RadioGroup.Root>
+          <RadioGroup.Item value="dark" aria-label="Dark theme" title="Dark theme" className={modeItemClass}>
+            <Icon icon={Moon02Icon} size={16} />
+          </RadioGroup.Item>
+        </RadioGroup.Root>
+      </div>
       <RadioGroup.Root aria-label={previewDark ? "Dark color theme" : "Light color theme"}
         value={selectedColorTheme(preferences, previewDark)} onValueChange={(value) => update({ [setting]: value as ColorThemeId })}
         className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3">
         {colorThemes.map(theme => (
           <RadioGroup.Item key={theme.id} value={theme.id}
-            className="group flex flex-col overflow-hidden rounded-lg border border-border/60 bg-(--settings-surface) text-start transition-[border-color,box-shadow] hover:border-foreground/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=checked]:border-foreground data-[state=checked]:shadow-[0_0_0_1px_var(--foreground)]">
+            className="group flex flex-col overflow-hidden rounded-lg border border-border/60 bg-(--settings-surface) text-start transition-colors hover:border-foreground/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=checked]:border-foreground/35">
             <ThemePreview theme={theme} dark={previewDark} />
             <span className="flex flex-col gap-0.5 px-3 py-2.5">
-              <span className="font-medium">{theme.name}</span>
+              <span className="flex items-start justify-between gap-1.5 font-medium">
+                {theme.name}
+                <Icon icon={Tick02Icon} size={14} aria-hidden="true" className="mt-0.5 shrink-0 invisible group-data-[state=checked]:visible" />
+              </span>
               <span className="text-[length:12px] text-muted-foreground">{theme.description}</span>
             </span>
           </RadioGroup.Item>
         ))}
       </RadioGroup.Root>
-    </>
+    </section>
   )
 }
 
@@ -113,15 +121,13 @@ function Section({ id, title, children }: { id: string; title: string; children:
 export function AppearanceSettings() {
   const { preferences, update } = usePreferences()
   return <>
-    <Section id="settings-color-theme" title="Theme">
-      <ThemePicker />
-    </Section>
+    <ThemePicker />
     <Section id="settings-customize" title="Customize">
       <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
         <SettingRow title="Mode" description="System follows your operating system. Auto switches between light and dark at the times you set.">
-          <RadioGroup.Root className="inline-flex gap-0.5 rounded-lg border bg-muted p-[3px]" aria-label="Mode" orientation="horizontal" value={preferences.theme}
+          <RadioGroup.Root className={modeGroupClass} aria-label="Mode" orientation="horizontal" value={preferences.theme}
             onValueChange={(theme) => update({ theme: theme as Preferences["theme"] })}>
-            {modes.map(({ value, label, icon }) => <RadioGroup.Item className="grid h-7 w-8 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=checked]:bg-card data-[state=checked]:text-foreground data-[state=checked]:shadow-[0_1px_2px_rgb(0_0_0/.1)]" key={value} value={value} aria-label={label}>
+            {modes.map(({ value, label, icon }) => <RadioGroup.Item className={modeItemClass} key={value} value={value} aria-label={label}>
               <Icon icon={icon} size={16} />
             </RadioGroup.Item>)}
           </RadioGroup.Root>
