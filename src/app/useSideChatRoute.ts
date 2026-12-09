@@ -16,11 +16,12 @@ export function useSideChatRoute({ chat, runner, projectId, directory, projectFo
 }) {
   const [attempt, setAttempt] = useState(0)
   const [resolved, setResolved] = useState<{ key: string; computer?: WorkspaceComputer; error?: string }>()
-  const explicitHost = delegatedDirectory ? undefined : selectedHost
+  const worktree = chat && runner?.chatWorktree?.(chat.id)
+  const explicitHost = delegatedDirectory || worktree ? undefined : selectedHost
   const follow = explicitHost === undefined
   const chatId = chat?.id
   const participant = chat?.participantId ?? (chat && summaryOf(chat).lastTurn?.participantId)
-  const key = JSON.stringify([projectId, directory, projectFolders, chatId, explicitHost, delegatedDirectory, attempt,
+  const key = JSON.stringify([projectId, directory, projectFolders, chatId, explicitHost, delegatedDirectory, worktree?.directory, worktree?.state, attempt,
     follow && [participant, chat?.modelId, (chat && summaryOf(chat).lastTurn?.id)]])
 
   const resolve = useEffectEvent(async () => {
@@ -59,13 +60,13 @@ export function useSideChatRoute({ chat, runner, projectId, directory, projectFo
   }, [chatId, computer, directory, projectId, runner, participant, chat?.modelId])
   const checkouts = useMemo(() => {
     if (!computer?.available || !access || !directory) return []
-    const folders = delegatedDirectory ? [computer.directory] : [...new Set([computer.directory, ...computer.folders ?? []])]
+    const folders = delegatedDirectory || worktree ? [computer.directory] : [...new Set([computer.directory, ...computer.folders ?? []])]
     return folders.flatMap(folder => {
       const root = { computerId: computer.id, directory: folder }
       const owner = folder === computer.directory ? access : checkoutAccess(runner, root, directory, projectId)
       return owner ? [{ root, access: owner }] : []
     })
-  }, [computer, access, directory, projectId, runner, delegatedDirectory])
+  }, [computer, access, directory, projectId, runner, delegatedDirectory, worktree])
   const error = route?.error ?? (computer?.available === false ? `${computer.name} is unavailable. Reconnect it or choose another computer.` : undefined)
   return { computer, access, checkouts, error, retry: () => setAttempt(value => value + 1) }
 }

@@ -90,12 +90,15 @@ function spotlightPage(actions: SpotlightAction[], path: string[]) {
 
 const actionIconClass = "grid size-7 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground group-data-selected/result:bg-background group-data-selected/result:text-foreground"
 
-export function SessionSearch({ project, actions = [], open, onOpenChange, select, restoreFocus, openSettings }: {
+export function SessionSearch({ project, actions = [], open, onOpenChange, select, selectSplit, splitMode, canSplit, restoreFocus, openSettings }: {
   project?: Project
   actions?: SpotlightAction[]
   open: boolean
   onOpenChange: (open: boolean) => void
   select: (id: string) => void
+  selectSplit?: (id: string) => void
+  splitMode?: boolean
+  canSplit?: (session: Session) => boolean
   restoreFocus: () => void
   openSettings: (section: SettingsSection) => void
 }) {
@@ -148,10 +151,17 @@ export function SessionSearch({ project, actions = [], open, onOpenChange, selec
         <span className="max-w-[30%] text-end text-[length:12px] wrap-anywhere text-muted-foreground">{section.id === "general" ? "General" : "Settings"}</span>
       </CommandPrimitive.Item>)}
   </CommandGroup>
+  function chooseChat(id: string, split: boolean) {
+    close()
+    if (split) selectSplit?.(id)
+    else select(id)
+  }
+
   const chats = <CommandGroup heading="Chats" className="p-0 **:[[cmdk-group-heading]]:px-3 **:[[cmdk-group-heading]]:pt-1 **:[[cmdk-group-heading]]:pb-2 **:[[cmdk-group-heading]]:font-normal">
-    {recentSessions(project?.sessions ?? []).map((session) => <CommandPrimitive.Item key={session.id}
+    {recentSessions(project?.sessions ?? []).filter(session => !splitMode || canSplit?.(session)).map((session) => <CommandPrimitive.Item key={session.id}
       value={session.id} keywords={[session.title]} className={spotlightResultClass}
-      onSelect={() => { select(session.id); close() }}>
+      data-split-chat={canSplit?.(session) ? session.id : undefined}
+      onSelect={() => chooseChat(session.id, Boolean(splitMode))}>
       <span className={actionIconClass}><Icon icon={BubbleChatIcon} /></span>
       <span className="min-w-0 flex-1 wrap-anywhere">{session.title}</span>
       {project && <span className="max-w-[30%] text-end text-[length:12px] wrap-anywhere text-muted-foreground">{projectName(project)}</span>}
@@ -160,28 +170,37 @@ export function SessionSearch({ project, actions = [], open, onOpenChange, selec
   </CommandGroup>
 
   return <CommandDialog open={open} onOpenChange={open => { if (!open) setQuery(""); onOpenChange(open) }}
-    title="Command palette"
-    description={project ? `Run a command, or search to find a chat in ${projectName(project)}.` : "Open a Settings page or run a command."}
+    title={splitMode ? "Open chat in split view" : "Command palette"}
+    description={splitMode ? "Find a chat in this project to open next to the primary chat." : project ? `Run a command, or search to find a chat in ${projectName(project)}.` : "Open a Settings page or run a command."}
     className="top-[22%] right-0 left-0 mx-auto w-[min(700px,calc(100%-2rem))] max-w-none translate-x-0 translate-y-0 rounded-[20px]! border-0 bg-popover ring-0 data-open:zoom-in-100 px-2 py-1.5 shadow-[0_14px_40px_rgb(0_0_0/.2)] sm:max-w-none motion-reduce:animate-none"
     overlayClassName="bg-black/60 supports-backdrop-filter:backdrop-blur-none motion-reduce:animate-none"
     onCloseAutoFocus={(event) => {
       event.preventDefault()
       restoreFocus()
     }}>
-    <Command className="min-w-0 bg-transparent p-0" filter={spotlightFilter}>
+    <Command className="min-w-0 bg-transparent p-0" filter={spotlightFilter} onKeyDownCapture={event => {
+      const mac = navigator.platform.startsWith("Mac")
+      if (event.key !== "Enter" || event.nativeEvent.isComposing || event.shiftKey || event.altKey ||
+          !(mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return
+      const chat = event.currentTarget.querySelector<HTMLElement>('[data-split-chat][data-selected="true"]')?.dataset.splitChat
+      if (!chat || !selectSplit) return
+      event.preventDefault()
+      event.stopPropagation()
+      chooseChat(chat, true)
+    }}>
       <div className="flex items-center gap-2 px-2 text-[length:13px]">
         <Icon icon={Search01Icon} size={17} className="shrink-0 text-muted-foreground" />
         {page && <button type="button" onClick={leavePage} className="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent ps-1.5 pe-2.5 text-[length:12px] font-medium hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-ring">
           <Icon icon={ArrowLeft01Icon} size={13} />{page.parent.label}</button>}
-        <CommandPrimitive.Input data-slot="command-input" aria-label="Search commands and chats" placeholder={page ? "Search…" : "Search commands and chats…"} value={query} onValueChange={setQuery}
+        <CommandPrimitive.Input data-slot="command-input" aria-label={splitMode ? "Search chats in this project" : "Search commands and chats"} placeholder={splitMode ? "Search chats in this project…" : page ? "Search…" : "Search commands and chats…"} value={query} onValueChange={setQuery}
           onKeyDown={event => { if (event.key === "Backspace" && !query && page) { event.preventDefault(); leavePage() } }}
           className="h-12 min-w-0 flex-1 bg-transparent text-[length:15px] outline-hidden placeholder:text-muted-foreground" />
       </div>
       <CommandList className="max-h-[min(34rem,calc(100dvh-9rem))] py-0.5 [&_[cmdk-group]]:p-0 [&_[cmdk-group]+[cmdk-group]]:mt-1 [&_[cmdk-group-heading]]:px-1.5 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-[length:12px] scroll-py-2 overscroll-contain">
         {failure && <p role="alert" className="px-1.5 py-1 text-[length:12px] wrap-anywhere text-destructive">{failure}</p>}
-        <CommandEmpty className="text-muted-foreground">No matching commands or chats.</CommandEmpty>
-        {commands}
-        {!page && query.trim() && chats}
+        <CommandEmpty className="text-muted-foreground">{splitMode ? "No matching chats." : "No matching commands or chats."}</CommandEmpty>
+        {!splitMode && commands}
+        {(splitMode || (!page && query.trim())) && chats}
       </CommandList>
     </Command>
   </CommandDialog>
