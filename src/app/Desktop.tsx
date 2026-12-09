@@ -7,7 +7,7 @@ import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/sha
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Alert02Icon, SquareArrowUpRight02Icon, ArrowExpand01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon, Sun01Icon, Moon02Icon, SunriseIcon } from "@hugeicons/core-free-icons"
-import { useDefaultLayout } from "react-resizable-panels"
+import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
@@ -559,8 +559,16 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const paneSource = reviewInSplit ? splitSource : workbenchSource
   const reviewChat = changesTab?.chatId && paneSource.session?.id === changesTab.chatId ? paneSource.session : undefined
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: ownChatWindow ? `helios:projects:${ownChatWindow}` : "helios:projects", panelIds: sidebar ? ["projects", "main"] : ["main"], onlySaveAfterUserInteractions: true,
+    id: ownChatWindow ? `helios:projects:${ownChatWindow}` : "helios:projects", panelIds: ["projects", "main"], onlySaveAfterUserInteractions: true,
   })
+  // The sidebar collapses instead of unmounting, so reopening it doesn't rebuild every row.
+  const sidebarPanel = usePanelRef()
+  useLayoutEffect(() => {
+    const panel = sidebarPanel.current
+    if (!panel || panel.isCollapsed() !== sidebar) return
+    if (sidebar) panel.expand()
+    else panel.collapse()
+  }, [sidebar, sidebarPanel])
 
   useEffect(() => {
     const keys = new Map<string, string[]>()
@@ -1741,8 +1749,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         {/* Keep the group measurable so Settings navigation preserves the sidebar’s pixel width. */}
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}
           className={settingsOpen ? "absolute inset-0 invisible" : undefined} inert={settingsOpen}>
-          {sidebar && <>
-            <ResizablePanel id="projects" defaultSize="250px" minSize="148px" maxSize="36%" groupResizeBehavior="preserve-pixel-size">
+          <ResizablePanel id="projects" panelRef={sidebarPanel} defaultSize="250px" minSize="148px" maxSize="36%" collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
+            onResize={size => { if (size.inPixels === 0 && sidebar) updatePreferences({ sidebarVisible: false }) }}>
+            <div className="contents" hidden={!sidebar} inert={!sidebar}>
               <ProjectSidebar lifecycle={lifecycle} planDecisions={planDecisions} delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
                 remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !summaryOf(chat).hasHistory ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}
                 connected={Boolean(runner)} running={workingChats}
@@ -1754,9 +1763,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                 }}
                 selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitChatId={splitVisible ? splitChat?.id : undefined} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setPluginsOpen(false); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} markCompleted={markCompleted} openSettings={() => openSettings()}
                 pluginsOpen={showingPlugins} openPlugins={pluginsPage ? () => setPluginsOpen(true) : undefined} />
-            </ResizablePanel>
-            <WorkspaceDivider aria-label="Resize project sidebar" />
-          </>}
+            </div>
+          </ResizablePanel>
+          <WorkspaceDivider aria-label="Resize project sidebar" hidden={!sidebar} />
           <ResizablePanel id="main">
             <div className="flex h-full min-w-0 flex-col">
               <main ref={settingsOpen ? undefined : mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
