@@ -99,7 +99,7 @@ export function activityGroups(projects: Project[], archived: Set<string>, runni
         : planDecision ? "Review plan"
         : uncertain ? "Check run status"
         : active ? "View progress"
-        : stopped ? paused ? "Review paused turn" : "Stopped"
+        : stopped && paused ? "Review paused turn"
         : failed ? "Review error"
         : blockedTask ? "Review held delegation"
         : heldFollowUp ? "Review held follow-up"

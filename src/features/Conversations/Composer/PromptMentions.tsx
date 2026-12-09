@@ -68,18 +68,26 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     editor.addEventListener("helios-insert-reference", insertReference)
     return () => editor.removeEventListener("helios-insert-reference", insertReference)
   }, [value, change, props.readOnly])
-  const [dismissed, setDismissed] = useState(false)
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null)
   const [active, setActive] = useState<string>()
   const [navigation, setNavigation] = useState<{ anchor: string; folders: MentionMatch[] }>()
   const [devices, setDevices] = useState<{ projectId: string; entries?: WorkspaceComputer[]; error?: true }>()
   const [skills, setSkills] = useState<{ load: typeof loadSkills; entries?: Skill[]; error?: true }>()
   const [apps, setApps] = useState<{ load: typeof loadApps; entries: AppMention[] }>()
   const [scratchpads, setScratchpads] = useState<{ load: typeof loadScratchpads; entries: ScratchpadMention[]; error?: true }>()
-  const prefix = caret === undefined || dismissed || props.readOnly ? undefined : value.slice(0, caret)
-  const mention = prefix === undefined ? null : /(?:^|\s)@((?:chat|scratchpad):[^{}\n@"]*)$/.exec(prefix) ?? /(?:^|\s)@((?:(?:file|folder|chat|scratchpad):)?"[^"\n]*"?|[^\s@"']*)$/.exec(prefix)
-  const slash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
+  const prefix = caret === undefined || props.readOnly ? undefined : value.slice(0, caret)
+  const rawMention = prefix === undefined ? null
+    : /(?:^|\s)@((?:chat|scratchpad):[^{}\n@"]*)$/.exec(prefix)
+      ?? /(?:^|\s)@((?:(?:file|folder|chat|scratchpad):)?"[^"\n]*"?|[^\s@"']*)$/.exec(prefix)
+      ?? /(?:^|\s)@((?!(?:device|file|folder|app):)[^\s@"'{}][^{}\n@"]*)$/.exec(prefix)
+  const mentionStart = rawMention && caret !== undefined ? caret - rawMention[1].length - 1 : undefined
+  const mention = mentionStart !== undefined && dismissedAt === mentionStart ? null : rawMention
+  const rawSlash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
+  const slashStart = rawSlash && caret !== undefined ? caret - rawSlash[1].length - 1 : undefined
+  const slash = slashStart !== undefined && dismissedAt === slashStart ? null : rawSlash
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
   const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
+  const triggerStart = trigger ? (mention ? mentionStart : slashStart) : undefined
   const skillList = skills?.load === loadSkills ? skills : undefined
   const skillNames = useMemo(() => skillList?.entries?.map(skill => skill.name), [skillList])
   const query = mention?.[1] ?? ""
@@ -90,13 +98,13 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const closedQuote = quoted && pathQuery.length > 1 && pathQuery.endsWith('"')
   const term = quoted ? pathQuery.slice(1, closedQuote ? -1 : undefined) : pathQuery
   const needle = term.toLowerCase()
-  const browsing = Boolean(mention && filter !== "device" && filter !== "chat" && filter !== "scratchpad" && filter !== "app")
+  const browsing = Boolean(mention && filter !== "device" && filter !== "chat" && filter !== "scratchpad" && filter !== "app" && (quoted || !/\s/.test(term)))
   const folders = navigation && navigation.anchor === prefix ? navigation.folders : undefined
   const within = folders?.at(-1)
   const { project, result, matches: found, typedMatch, typedPending } = useMentionMatches({
     directory, computerId: currentComputerId, projectId, term, kind: filter, browsing, within, recentFiles,
   })
-  const showDevices = Boolean(mention && !within && (!filter || filter === "device") && computers)
+  const showDevices = Boolean(mention && !within && (!filter || filter === "device") && computers && projectId)
   const listing = devices?.projectId === projectId ? devices : undefined
   const matchingDevices = showDevices ? (listing?.entries ?? []).filter(device =>
     device.name.toLowerCase().includes(needle) || device.id.toLowerCase().includes(needle)).slice(0, 4) : []
@@ -183,6 +191,13 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     })),
   ]
   const index = options.length ? Math.max(0, options.findIndex(option => option.token === active)) : -1
+  const loading = Boolean((browsing && (!result || result.pending > 0 || typedPending)) || (showDevices && !listing) || (wantScratchpads && !scratchpadList) || (wantSkills && !skillList))
+  const hasError = Boolean((browsing && result?.errors) || (showDevices && listing?.error) || (wantScratchpads && scratchpadList?.error) || (wantSkills && skillList?.error))
+  const menuOpen = Boolean(trigger && (options.length > 0 || loading || hasError || within))
+
+  useEffect(() => {
+    if (dismissedAt !== null && dismissedAt !== mentionStart && dismissedAt !== slashStart) setDismissedAt(null)
+  }, [dismissedAt, mentionStart, slashStart])
 
   useEffect(() => {
     // Reload each time the menu opens, so apps turned on in project settings appear without reopening the chat.
@@ -228,7 +243,6 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
 
   function track(position?: number) {
     if (position !== caret) {
-      setDismissed(false)
       setActive(undefined)
       setNavigation(undefined)
     }
@@ -237,9 +251,9 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
 
   function insert(option: Option) {
     if (!trigger || caret === undefined) return
-    setDismissed(true)
-    setNavigation(undefined)
     const start = caret - trigger[1].length - 1
+    setDismissedAt(option.select ? start : null)
+    setNavigation(undefined)
     const afterCaret = value.slice(caret)
     const suffix = mention && closedQuote ? afterCaret
       : afterCaret.replace(mention ? quoted ? /^[^"\n]*"?/ : /^[^\s@"']*/ : /^[\w.:-]*/, "")
@@ -253,7 +267,6 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
     if (token === "@chat:" || token === "@scratchpad:") {
       nextCaret.current = start + token.length
       change(before + token + suffix)
-      setDismissed(false)
       setCaret(nextCaret.current)
       return
     }
@@ -275,7 +288,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   }
 
   return <>
-    {trigger && <div ref={menu} data-browser-overlay onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} className="absolute inset-x-0 bottom-[calc(100%+4px)] z-10 max-h-[min(240px,32vh)] touch-pan-y overflow-auto overscroll-contain rounded-[16px] border bg-popover p-1 text-popover-foreground select-none">
+    {menuOpen && <div ref={menu} data-browser-overlay onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} className="absolute inset-x-0 bottom-[calc(100%+4px)] z-10 max-h-[min(240px,32vh)] touch-pan-y overflow-auto overscroll-contain rounded-[16px] border bg-popover p-1 text-popover-foreground select-none">
       {within && <div className="sticky -top-1 z-1 flex items-center gap-2 bg-popover px-1 py-0.5">
         <IconButton label="Back to previous folder or search" title="Back (←)" size="icon-xs" tabIndex={-1}
           onClick={leaveFolder}><Icon icon={ArrowLeft01Icon} className="translate-y-px" /></IconButton>
@@ -312,19 +325,18 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       {wantScratchpads && scratchpadList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load scratchpads. Close and reopen mentions to retry.</p>}
       {wantSkills && skillList?.error && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">Couldn’t load skills. Close and reopen the list to retry.</p>}
       {!options.length && !(within && result?.errors) && !(showDevices && listing?.error) && !(wantScratchpads && scratchpadList?.error) && !(wantSkills && skillList?.error) && <p className="px-2 py-[5px] text-[length:11px] text-muted-foreground" role="status">
-        {(browsing && (!result || result.pending > 0 || typedPending)) || (showDevices && !listing) || (wantScratchpads && !scratchpadList) || (wantSkills && !skillList)
-          ? "Searching…" : within ? "No visible files or folders" : "No matches"}
+        {loading ? "Searching…" : "No visible files or folders"}
       </p>}
     </div>}
     <PromptEditor {...props} skillNames={skillNames} field={field} nextCaret={nextCaret} value={value} change={change} track={track}
       onSelection={range => { selection.current = { ...range, value } }}
       computerName={id => listing?.entries?.find(device => device.id === id)?.name ?? computerName?.(id)}
       onBlur={event => { if (!menu.current?.contains(event.relatedTarget)) track() }}
-      aria-controls={trigger ? id : undefined}
-      aria-activedescendant={trigger && index >= 0 ? `${id}-${index}` : undefined}
+      aria-controls={menuOpen ? id : undefined}
+      aria-activedescendant={menuOpen && index >= 0 ? `${id}-${index}` : undefined}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-        if (trigger && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (menuOpen && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
           const arrow = composerArrow(event.key, event.code)
           const folder = options[index]?.folder
           if (arrow === "ArrowRight" && folder) {
@@ -346,10 +358,10 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
             }
             return
           }
-          if (event.key === "Escape" || (event.key === "Enter" && (mention || index >= 0))) {
+          if (event.key === "Escape" || ((event.key === "Enter" || event.key === "Tab") && index >= 0)) {
             event.preventDefault()
-            if (event.key === "Escape") { setDismissed(true); setNavigation(undefined) }
-            else if (index >= 0) insert(options[index])
+            if (event.key === "Escape") { setDismissedAt(triggerStart ?? null); setNavigation(undefined) }
+            else insert(options[index])
             return
           }
         }

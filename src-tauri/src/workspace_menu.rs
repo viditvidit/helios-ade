@@ -9,6 +9,7 @@ const CLOSE: &str = "helios-close";
 const CLOSE_WINDOW: &str = "helios-close-window";
 const COPY: &str = "helios-copy";
 const PASTE: &str = "helios-paste";
+const NEW_WINDOW: &str = "helios-new-window";
 const NEW_TAB: &str = "helios-new-tab";
 const NEXT_TAB: &str = "helios-next-tab";
 const PREVIOUS_TAB: &str = "helios-previous-tab";
@@ -23,6 +24,9 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("model", "Select Model and Account"),
     ("computer", "Select Computer"),
     ("attention", "Next Needs Attention"),
+    ("splitView", "Toggle Split View"),
+    ("focusPrimaryPane", "Focus Primary Chat Pane"),
+    ("focusSecondaryPane", "Focus Secondary Chat Pane"),
     ("focusNext", "Focus Next Workspace Area"),
     ("find", "Find in Focused Pane"),
     ("permissions", "Select Chat Permissions"),
@@ -34,6 +38,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
     let close = MenuItem::with_id(app, CLOSE, "Close", true, Some("Cmd+W"))?;
     let close_window = MenuItem::with_id(app, CLOSE_WINDOW, "Close Window", true, None::<&str>)?;
+    let new_window = MenuItem::with_id(app, NEW_WINDOW, "New Window", true, None::<&str>)?;
     let new_tab = MenuItem::with_id(app, NEW_TAB, "New Tab", true, Some("Cmd+T"))?;
     let copy = MenuItem::with_id(app, COPY, "Copy", true, Some("Cmd+C"))?;
     let paste = MenuItem::with_id(app, PASTE, "Paste", true, Some("Cmd+V"))?;
@@ -46,6 +51,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         match title.as_str() {
             "File" => {
                 submenu.insert(&new_tab, 0)?;
+                submenu.insert(&new_window, 0)?;
             }
             "Window" | "Edit" => {}
             _ => continue,
@@ -134,10 +140,17 @@ pub fn set_workspace_shortcuts(
     Ok(())
 }
 
-fn close_window(app: &AppHandle) {
-    if let Some(window) = app.get_window("main") {
-        let _ = window.close();
-    }
+/// The renderer of the focused Helios window: the main window or a chat window.
+fn renderer(app: &AppHandle) -> Option<tauri::Webview> {
+    app.windows()
+        .into_values()
+        .find(|window| window.is_focused().unwrap_or(false))
+        .and_then(|window| app.get_webview(window.label()))
+        .or_else(|| app.get_webview("main"))
+}
+
+fn close_window(renderer: &tauri::Webview) {
+    let _ = renderer.window().close();
 }
 
 fn preview_has_focus(platform: &PlatformWebview) -> bool {
@@ -182,7 +195,7 @@ extern "C" {
 }
 
 fn edit_clipboard(app: &AppHandle, paste: bool) {
-    let Some(main) = app.get_webview("main") else {
+    let Some(main) = renderer(app) else {
         return;
     };
     if preview_focused(&main) {
@@ -227,17 +240,21 @@ fn edit_clipboard(app: &AppHandle, paste: bool) {
 
 pub fn on_event(app: &AppHandle, event: MenuEvent) {
     match event.id().as_ref() {
-        CLOSE_WINDOW => close_window(app),
+        CLOSE_WINDOW => {
+            if let Some(renderer) = renderer(app) {
+                close_window(&renderer);
+            }
+        }
         COPY => edit_clipboard(app, false),
         PASTE => edit_clipboard(app, true),
         SHOW_CONVERSATION | HIDE_CONVERSATION => {
-            if let Some(main) = app.get_webview("main") {
+            if let Some(main) = renderer(app) {
                 let action = if event.id().as_ref() == SHOW_CONVERSATION { "show" } else { "hide" };
                 let _ = main.eval(format!("window.dispatchEvent(new CustomEvent('helios-conversation-shortcut', {{ detail: '{action}' }}))"));
             }
         }
         BROWSER_ADDRESS | BROWSER_REFRESH => {
-            let Some(main) = app.get_webview("main") else {
+            let Some(main) = renderer(app) else {
                 return;
             };
             let address = event.id().as_ref() == BROWSER_ADDRESS;
@@ -253,7 +270,7 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             });
         }
         NEXT_TAB | PREVIOUS_TAB => {
-            let Some(main) = app.get_webview("main") else {
+            let Some(main) = renderer(app) else {
                 return;
             };
             let preview = preview_focused(&main);
@@ -269,8 +286,13 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
                 }
             });
         }
+        NEW_WINDOW => {
+            if let Some(window) = renderer(app) {
+                let _ = window.eval("window.dispatchEvent(new Event('helios-new-window'))");
+            }
+        }
         NEW_TAB => {
-            if let Some(main) = app.get_webview("main") {
+            if let Some(main) = renderer(app) {
                 let renderer = main.clone();
                 let _ = main.eval_with_callback(
                     "window.dispatchEvent(new Event('helios-new-workbench-tab', { cancelable: true }))",
@@ -283,10 +305,9 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             }
         }
         CLOSE => {
-            let Some(main) = app.get_webview("main") else {
+            let Some(main) = renderer(app) else {
                 return;
             };
-            let app = app.clone();
             let preview = preview_focused(&main);
             let script = format!(
                 "window.dispatchEvent(new CustomEvent('helios-close-workbench', {{ cancelable: true, detail: {preview} }}))"
@@ -294,7 +315,7 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             let renderer = main.clone();
             let _ = main.eval_with_callback(script, move |result| {
                 if result == "true" {
-                    close_window(&app);
+                    close_window(&renderer);
                 } else if result == "false" && preview {
                     let _ = renderer.set_focus();
                 }
@@ -304,7 +325,7 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             let Some((id, _)) = SHORTCUTS.iter().find(|(known, _)| *known == id) else {
                 return;
             };
-            let Some(main) = app.get_webview("main") else {
+            let Some(main) = renderer(app) else {
                 return;
             };
             let preview = preview_focused(&main);

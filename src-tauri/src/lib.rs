@@ -1,4 +1,5 @@
 mod browser;
+mod chat_windows;
 mod managed_hub;
 mod preview_pick;
 mod project;
@@ -51,12 +52,19 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(terminal::Terminals::default())
         .manage(managed_hub::ManagedHub::default())
+        .manage(chat_windows::ChatWindows::default())
+        .on_window_event(chat_windows::on_window_event)
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "macos")]
             workspace_menu::set_workspace_shortcuts,
             #[cfg(target_os = "macos")]
             spelling::composer_spelling,
             browser::browser_control,
+            chat_windows::open_chat_window,
+            chat_windows::chat_window_handoff,
+            chat_windows::chat_windows,
+            chat_windows::focus_chat_window,
+            chat_windows::return_chat_window,
             preview_pick::browser_pick,
             browser::open_external_url,
             browser::browser_external_preference,

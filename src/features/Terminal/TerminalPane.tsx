@@ -200,7 +200,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
   const sessionId = tab.id
   const directory = tab.root.directory
   const control = (sessionId: string, owner: number, action: TerminalAction) => invoke<void>("terminal_control", {sessionId, pinned: true, owner, action})
-  const { preferences, dark } = usePreferences()
+  const { preferences, dark, colorThemeId } = usePreferences()
   const { terminalFont, terminalScrollback, terminalCursor, terminalBlink } = preferences
   const options = useRef<Pick<Terminal["options"], "theme" | "fontSize" | "scrollback" | "cursorStyle" | "cursorBlink">>({})
   const live = useRef<{ terminal: Terminal; fit: () => void }>(undefined)
@@ -234,7 +234,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
     if (!live.current) return
     Object.assign(live.current.terminal.options, options.current)
     live.current.fit()
-  }, [dark, preferences.colorTheme, terminalFont, terminalScrollback, terminalCursor, terminalBlink])
+  }, [dark, colorThemeId, terminalFont, terminalScrollback, terminalCursor, terminalBlink])
 
   useEffect(() => {
     const element = host.current

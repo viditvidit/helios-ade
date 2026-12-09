@@ -1,8 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
-import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
+import { useDefaultLayout, useGroupRef, usePanelRef } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
 import { WorkspaceDivider } from "./WorkspaceDivider"
+import { CHAT_PANE_MIN, type ChatPane, type SplitSide } from "./useSplitView"
+import { ownChatWindow } from "./useChatWindows"
 import { Spinner } from "@/components/ui/spinner"
 import { ChatPreviewLinks, PreviewLinks, type OpenPreview } from "@/shared/previewLinks"
 import { GitHubLinks, type OpenGitHub } from "@/shared/githubLinks"
@@ -24,6 +26,7 @@ import { ComposerSlot, MessageFiles } from "@/features/Conversations"
 import type { TerminalTabs } from "@/features/Terminal"
 
 const DEFAULT_WORKBENCH_WIDTH = 494
+const activePaneClass = "relative flex h-full min-h-0 min-w-0 flex-col data-active:after:pointer-events-none data-active:after:absolute data-active:after:inset-x-0 data-active:after:top-0 data-active:after:z-10 data-active:after:h-0.5 data-active:after:bg-ring/60"
 const TerminalPane = lazy(() => import("@/features/Terminal/TerminalPane"))
 
 type WorkspaceProps = {
@@ -50,6 +53,19 @@ type WorkspaceProps = {
   sourceLoading?: boolean
   retrySource?: () => void
   runtimeRequests?: RuntimeComposerPanels
+  split?: {
+    id: string
+    side: SplitSide
+    width: number
+    ratio: number
+    activePane: ChatPane
+    content: ReactNode
+    /** Header for the primary chat, matching the secondary pane's. */
+    header: ReactNode
+    activate: (pane: ChatPane) => void
+    resize: (ratio: number) => void
+  }
+  accessSplitRoot?: (root: FileRoot) => ReturnType<typeof checkoutAccess>
   sidePane: boolean
   sideChats: Session[]
   sideChatAction: (id: string, action: "rename" | "delete", trigger: HTMLElement) => void
@@ -83,7 +99,7 @@ function FullViewComposer({ chatId, hidden, docked, slot }: { chatId: string; hi
   </div>
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, sidePane, sideChats, sideChatAction, isChatWorking, createSideChat, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, sidePane, sideChats, sideChatAction, isChatWorking, createSideChat, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
@@ -103,13 +119,15 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
       accessFor(root: FileRoot) {
         if (!rootMap.has(fileRootKey(root))) {
           if (sameFileRoot(root, activeRoot)) return workspaceAccess
+          const splitAccess = accessSplitRoot?.(root)
+          if (splitAccess) return splitAccess
           const child = runner?.delegations?.views().find(task => task.computerId === root.computerId && task.directory === root.directory && sideChats.some(chat => chat.id === task.child.id))
           return child && runner?.workspaceFor?.(child.child.id, undefined, child.child.modelId)
         }
         return checkoutAccess(runner, root, directory, projectId)
       },
     }
-  }, [activeRoot, directory, projectComputers, projectFolders, projectId, runner, sideChats, workspaceAccess])
+  }, [accessSplitRoot, activeRoot, directory, projectComputers, projectFolders, projectId, runner, sideChats, workspaceAccess])
   const openPreview: OpenPreview = (preview) => {
     edit(current => openWorkbenchTab(current, { id: uid(), kind: "browser", url: preview.url, preview }))
     showWorkbench()
@@ -134,23 +152,45 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     showWorkbench()
   }
   const openedPlans = useMemo(() => new Set(workbenchTabs(session).flatMap(tab => tab.kind === "plan" ? [tab.markdown] : [])), [session])
+  const hasSplit = Boolean(split)
   const contextPanel = usePanelRef()
-  const widthKey = "helios:workbench-width:" + session.id
+  const chatGroup = useGroupRef()
+  const widthKey = `helios:workbench-width:${session.id}${ownChatWindow ? ":detached" : ""}`
   const [width, setWidth] = useState(() => {
     try { return Number(localStorage.getItem(widthKey)) || undefined } catch { return undefined }
   })
   useLayoutEffect(() => {
     const panel = contextPanel.current
-    if (!sidePane || !width || !panel) return
+    if (hasSplit || !sidePane || !width || !panel) return
     const frame = requestAnimationFrame(() => {
       if (Math.abs(panel.getSize().inPixels - width) > 1) panel.resize(width)
     })
     return () => cancelAnimationFrame(frame)
-  }, [sidePane, contextPanel, width])
+  }, [sidePane, contextPanel, width, hasSplit])
   // Full view lets the right sidebar cover the chat, which stays mounted beneath it.
   const [fullscreen, setFullscreen] = useState(false)
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
   const fullView = fullscreen && sidePane
+  const splitWidth = split?.width ?? 0
+  const splitRatio = split?.ratio
+  const maxContextWidth = splitWidth - CHAT_PANE_MIN * 2 - 2
+  const contextSize = sidePane && splitRatio ? Math.min(width ?? DEFAULT_WORKBENCH_WIDTH, maxContextWidth) / (splitWidth - 2) * 100 : 0
+  const splitLayout = useMemo(() => {
+    if (!splitRatio) return
+    const chatWidth = 100 - contextSize
+    const layout = { chat: chatWidth * (1 - splitRatio), split: chatWidth * splitRatio }
+    return { ...(split?.side === "left" ? { split: layout.split, chat: layout.chat } : layout), ...(sidePane && { context: contextSize }) }
+  }, [contextSize, sidePane, split?.side, splitRatio])
+  useLayoutEffect(() => {
+    if (!splitLayout) return
+    const frame = requestAnimationFrame(() => {
+      const group = chatGroup.current
+      const layout = group?.getLayout()
+      if (layout && Object.keys(layout).length === Object.keys(splitLayout).length) group?.setLayout(splitLayout)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [chatGroup, splitLayout])
+
   const tabs = workbenchTabs(session, sideChats)
   const activeKind = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind
   const showFullViewComposer = fullView && activeKind !== "side-chat" && activeKind !== "panel" && activeKind !== "file"
@@ -168,13 +208,53 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     restorePromptFocus.current = false
     panel.querySelector<HTMLElement>(promptSelector)?.focus({ preventScroll: true })
   }, [showFullViewComposer, composerSlot])
-  useEffect(() => { setFullscreen(false) }, [session.id, sidePane])
+  useEffect(() => { setFullscreen(false) }, [session.id, sidePane, split?.id])
   // The Full view shortcut reaches this state through the window, like the search shortcut does for the Files tab.
   useEffect(() => {
     window.addEventListener("helios-toggle-full-view", toggleFullView)
     return () => window.removeEventListener("helios-toggle-full-view", toggleFullView)
   }, [toggleFullView])
-  const terminalLayout = useDefaultLayout({ id: "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
+  const terminalLayout = useDefaultLayout({ id: ownChatWindow ? `helios:terminal:${ownChatWindow}` : "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
+
+  const primary = <ResizablePanel key="chat" id="chat" minSize={split ? `${CHAT_PANE_MIN}px` : sidePane ? "25%" : 0}>
+    <div ref={chatPanel} data-chat-pane="primary" tabIndex={-1}
+      data-active={split?.activePane === "primary" || undefined}
+      onPointerDownCapture={() => split?.activate("primary")} onFocusCapture={() => split?.activate("primary")}
+      inert={fullView && hasSplit} className={`@container ${activePaneClass}`}>
+      {split?.header}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <ComposerSlot.Provider value={showFullViewComposer ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} session={session} runner={runner}
+        openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
+        loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
+        running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
+        runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} /></PreviewLinks.Provider></ComposerSlot.Provider>
+      </div>
+    </div>
+  </ResizablePanel>
+  const secondary = split && <ResizablePanel key="split" id="split" minSize={`${CHAT_PANE_MIN}px`}>
+    <section data-chat-pane="secondary" tabIndex={-1} aria-label="Secondary chat pane"
+      data-active={split.activePane === "secondary" || undefined}
+      onPointerDownCapture={event => {
+        if (!event.currentTarget.contains(document.activeElement) && event.target instanceof Element &&
+            !event.target.closest("button, a, input, textarea, select, [contenteditable]")) {
+          event.currentTarget.focus({ preventScroll: true })
+        }
+        split.activate("secondary")
+      }}
+      onFocusCapture={() => split.activate("secondary")}
+      inert={fullView} className={activePaneClass}>
+      <PreviewLinks.Provider value={openPreview}>{split.content}</PreviewLinks.Provider>
+    </section>
+  </ResizablePanel>
+  const splitDivider = split && <WorkspaceDivider key="split-divider" id="split-divider" aria-label="Resize chat panes"
+    disableDoubleClick onDoubleClick={() => {
+      const group = chatGroup.current
+      const layout = group?.getLayout()
+      if (!layout?.chat || !layout.split) return
+      const half = (layout.chat + layout.split) / 2
+      group?.setLayout({ ...layout, chat: half, split: half })
+      split.resize(0.5)
+    }} />
 
   return <ProjectRoots.Provider value={{ roots, workingTrees: trees, accessFor, nameFor, open: (root, path) => openFile(path, undefined, root), offline: root => projectComputers?.find(target => target.id === root.computerId)?.available === false, reveal(root, path) {
     setRevealedFolder({ root, path })
@@ -183,32 +263,34 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   } }}><MessageFiles.Provider value={{ directory: computer?.directory || commandComputer?.directory || directory, open: openFile }}><GitHubLinks.Provider value={openGitHub}><OpenPlan.Provider value={openPlan}><OpenedPlans.Provider value={openedPlans}><SessionRouteFrame>
     <ResizableGroup orientation="vertical" defaultLayout={terminalLayout.defaultLayout} onLayoutChanged={terminalLayout.onLayoutChanged}>
       <ResizablePanel id="workspace" minSize={terminal ? "38%" : 0}>
-        <ResizableGroup className="relative" orientation="horizontal" onLayoutChanged={(layout, { isUserInteraction }) => {
+        <ResizableGroup data-split-area id={split?.side === "left" ? "chat-layout-left" : "chat-layout-right"} className="relative"
+          groupRef={chatGroup} defaultLayout={splitLayout} orientation="horizontal" onLayoutChanged={(layout, { isUserInteraction }) => {
+          if (!isUserInteraction) return
+          if (split && layout.chat && layout.split) {
+            const ratio = layout.split / (layout.chat + layout.split)
+            split.resize(Math.abs(ratio - 0.5) < 0.025 ? 0.5 : ratio)
+            if (Math.abs(ratio - 0.5) < 0.025 && ratio !== 0.5) {
+              const half = (layout.chat + layout.split) / 2
+              chatGroup.current?.setLayout({ ...layout, chat: half, split: half })
+            }
+          }
           const panel = contextPanel.current
-          if (!isUserInteraction || !panel) return
-          if (Math.abs(layout.context - 50) < 2.5) panel.resize("50%")
+          if (!panel) return
+          if (!split && Math.abs(layout.context - 50) < 2.5) panel.resize("50%")
           const pixels = panel.getSize().inPixels
           if (pixels <= 0) return
           setWidth(pixels)
           try { localStorage.setItem(widthKey, String(pixels)) } catch { /* Keep the in-memory width. */ }
         }}>
-          <ResizablePanel id="chat" minSize={sidePane ? "25%" : 0}>
-            <div ref={chatPanel} className="@container flex h-full min-h-0 min-w-0 flex-col">
-              <ComposerSlot.Provider value={showFullViewComposer ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} session={session} runner={runner}
-                openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
-                loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
-                running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
-                runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} /></PreviewLinks.Provider></ComposerSlot.Provider>
-            </div>
-          </ResizablePanel>
+          {split?.side === "left" ? [secondary, splitDivider, primary] : [primary, splitDivider, secondary]}
           {sidePane && <>
             <WorkspaceDivider aria-label="Resize right sidebar" hidden={fullView} onDoubleClick={() => {
               contextPanel.current?.resize(DEFAULT_WORKBENCH_WIDTH)
               setWidth(undefined)
               try { localStorage.removeItem(widthKey) } catch { /* Keep the default in this view. */ }
             }} />
-            <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : undefined} panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize="75%" groupResizeBehavior="preserve-pixel-size">
-              <aside className="relative flex h-full min-h-0 min-w-0 flex-col bg-background" aria-label="Right sidebar">
+            <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : undefined} panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize={split ? maxContextWidth : "75%"} groupResizeBehavior="preserve-pixel-size">
+              <aside data-workbench-full-view={fullView || undefined} className="relative flex h-full min-h-0 min-w-0 flex-col bg-background" aria-label="Right sidebar">
                 <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
                 {fullView && <FullViewComposer chatId={session.id} hidden={!showFullViewComposer} docked={activeKind === "browser" && !navigator.platform.startsWith("Mac")} slot={setComposerSlot} />}
               </aside>

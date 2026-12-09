@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import type { ClipboardEvent, ComponentProps, KeyboardEvent, ReactNode, RefObject } from "react"
 import { isTauri } from "@tauri-apps/api/core"
 import { createPortal } from "react-dom"
-import { backspaceOverDelimiters, composerCaret, composerMarkdown, listContinuation } from "./inlineMarkdown"
+import { backspaceOverDelimiters, composerCaret, composerMarkdown, hiddenDelimiters, listContinuation } from "./inlineMarkdown"
 import { codeBodyEnd, codeFences, inCodeFence } from "@/shared/codeFences"
 
 const arrowKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const
@@ -184,6 +184,8 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
   const composing = useRef(false)
   const editKind = useRef<"typing" | "edit" | undefined>(undefined)
   const history = useRef({ items: [{ text: value, caret: value.length }], index: 0, lastTyping: 0 })
+  // Formatting chosen with nothing selected applies to the next typed text, so no empty `****` ever shows.
+  const pendingFormat = useRef<{ delimiter: string; caret: number; value: string }>(undefined)
 
   useLayoutEffect(() => { if (autoFocus) field.current?.focus() }, [autoFocus, field])
   useLayoutEffect(() => {
@@ -288,11 +290,10 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
         addCodeBlock()
         return
       }
-      const delimiter = key === "b" ? "**" : key === "i" ? "*" : key === "e" ? "`" : key === "h" && event.shiftKey ? "==" : undefined
+      const delimiter = event.shiftKey ? undefined : key === "b" ? "**" : key === "i" ? "*" : key === "e" ? "`" : undefined
       if (delimiter) {
         event.preventDefault()
-        const { start, end } = selectionRange(event.currentTarget)
-        replaceSource(start, end, delimiter + value.slice(start, end) + delimiter, end + delimiter.length)
+        toggleFormat(event.currentTarget, delimiter)
         return
       }
     }
@@ -430,6 +431,27 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
     return true
   }
 
+  /** Notion-style formatting: wraps or unwraps a selection, or turns the format on or off for the next typed text. */
+  function toggleFormat(editor: HTMLDivElement, delimiter: string) {
+    const { start, end } = selectionRange(editor)
+    const size = delimiter.length
+    const wrapped = value.slice(start - size, start) === delimiter && value.slice(end, end + size) === delimiter
+    if (start !== end) {
+      if (wrapped) replaceSource(start - size, end + size, value.slice(start, end), end - size)
+      else replaceSource(start, end, delimiter + value.slice(start, end) + delimiter, end + size)
+      return
+    }
+    const pending = pendingFormat.current
+    pendingFormat.current = undefined
+    if (pending?.delimiter === delimiter && pending.caret === start && pending.value === value) return
+    // At the end of formatted text, step past its closing delimiter to stop formatting.
+    if (value.slice(start, start + size) === delimiter && hiddenDelimiters(value).some(span => span.end === start + size && span.close === size)) {
+      placeCaret(editor, start + size)
+      return
+    }
+    pendingFormat.current = { delimiter, caret: start, value }
+  }
+
   function replaceSource(start: number, end: number, text: string, caret = start + text.length) {
     const updated = value.slice(0, start) + text + value.slice(end)
     if (updated === value) { if (field.current) placeCaret(field.current, caret); return }
@@ -465,6 +487,17 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
       history.current.lastTyping = 0
       if (!leaveCode(editor, arrow)) moveCaret(editor, arrow)
       return
+    }
+    const pending = pendingFormat.current
+    if (pending && event.inputType === "insertText" && event.cancelable) {
+      pendingFormat.current = undefined
+      const current = editorSelection(editor)
+      if (current?.selection.isCollapsed && current.caret === pending.caret && pending.value === value) {
+        event.preventDefault()
+        const { delimiter } = pending
+        replaceSource(current.caret, current.caret, delimiter + event.data + delimiter, current.caret + delimiter.length + event.data.length)
+        return
+      }
     }
     if (event.inputType !== "insertText" || !event.cancelable || (event.data !== " " && event.data !== "`")) return
     const current = editorSelection(editor)

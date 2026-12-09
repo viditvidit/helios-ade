@@ -39,7 +39,6 @@ export type DelegationView = {
   continuationError?: string
   /** Set when the project's delegation policy filled in the target. `applied` names the fields it chose. */
   policy?: { mode: "suggest" | "read-only" | "auto"; applied: string[] }
-  takenOver?: true
 }
 
 export function delegationWait(task: DelegationView): "waiting" | "held" | undefined {
@@ -68,7 +67,7 @@ export function delegatedResponseInProgress(run: RunView, runs: readonly RunView
     chatRuns.some(other => roots.get(other.id) === root && (other.state === "starting" || other.state === "running"))
 }
 
-export type DelegationAction = "stop" | "pause" | "reconcile" | "resume" | "discard" | "takeover"
+export type DelegationAction = "stop" | "pause" | "reconcile" | "resume" | "discard"
 export type DelegationAccess = {
   views: () => DelegationView[]
   run: (task: DelegationView) => import("./runtime.js").RunView | undefined

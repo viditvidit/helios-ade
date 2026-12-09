@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Desktop } from "@/app/Desktop"
+import { chatWindowHandoff, chatWindowPersistence, ownChatWindow } from "@/app/useChatWindows"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { editProject, loadDesktop, projectKey } from "@/features/Sessions"
@@ -27,9 +28,11 @@ import { useStartupUpdates } from "./Updates/useStartupUpdates"
 
 const managedHubPort = 1422
 
-async function connectHub(token: string, state: DesktopState, port?: number) {
+async function connectHub(token: string, port?: number) {
   const client = new HubClient(token, port)
-  return { client, state: await client.connect(state) }
+  // A chat window starts from the chat the main window handed it, in the main window's desktop session.
+  const handoff = ownChatWindow ? await chatWindowHandoff() : undefined
+  return { client, state: await client.connect(handoff?.state ?? loadDesktop(), handoff?.startedAt) }
 }
 
 export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
@@ -44,7 +47,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const [error, setError] = useState("")
   const [, hostChanged] = useState(0)
   const controls = useRuntimeControls(client)
-  useStartupUpdates(client, controls)
+  useStartupUpdates(ownChatWindow ? undefined : client, controls)
   const approvalDrafts = useApprovalDrafts(controls.view.approvals)
   const { preferences } = usePreferences()
   useEffect(() => { if (client) client.visualReplies = preferences.visualReplies }, [client, preferences.visualReplies])
@@ -57,7 +60,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   useEffect(() => {
     if (!automaticHub) return
     let cancelled = false
-    void invoke<string>(hubTokenCommand).then(token => connectHub(token, loadDesktop(), devHub ? undefined : managedHubPort)).then(({ client, state }) => {
+    void invoke<string>(hubTokenCommand).then(token => connectHub(token, devHub ? undefined : managedHubPort)).then(({ client, state }) => {
       if (cancelled) return
       setInitialState(state); setClient(client)
     }).catch(error => {
@@ -78,7 +81,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     <Button type="button" variant="outline" onClick={retry}>Retry</Button>
   </div>
 
-  const desktop = <Desktop pluginsPage={client && <PluginsPage client={client} />} queuedRuns={controls.view.queued} initialState={initialState} runner={runner ?? client} persistence={client} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
+  const desktop = <Desktop pluginsPage={client && <PluginsPage client={client} />} queuedRuns={controls.view.queued} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? (thread, hiddenDelegations) => ({
       requests: inlinePlanId => <RuntimeRequests key={thread.id} client={client} view={controls.view} inlinePlanId={inlinePlanId}
         approvalDrafts={approvalDrafts} thread={thread} hiddenDelegations={hiddenDelegations} />,

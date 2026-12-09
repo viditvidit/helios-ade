@@ -189,14 +189,11 @@ img{max-width:100%;height:auto}
 
 /** Static HTML output, such as a pandas table, in a sandboxed frame that mounts only near the viewport. */
 function HtmlOutput({ html, label, scroller }: { html: string; label: string; scroller: RefObject<HTMLElement | null> }) {
-  const { dark, preferences } = usePreferences()
+  const { dark, colorThemeId, preferences } = usePreferences()
   const holder = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const [near, setNear] = useState(false)
   const [height, setHeight] = useState<number>()
-  const source = useMemo(() => near ? frameDocument(html, dark) : "",
-    // The color theme changes the tokens read into the frame, so it rebuilds the document too.
-    [html, dark, near, preferences.colorTheme])
 
   useEffect(() => {
     const node = holder.current
@@ -223,7 +220,12 @@ function HtmlOutput({ html, label, scroller }: { html: string; label: string; sc
     }
   }, [near])
 
+  useEffect(() => {
+    // Read the tokens after the appearance provider applies them to the document.
+    if (frame.current) frame.current.srcdoc = frameDocument(html, dark)
+  }, [html, dark, near, colorThemeId, preferences.uiFont])
+
   return <div ref={holder} style={{ minHeight: height ?? 64 }}>
-    {near && <iframe ref={frame} title={label} sandbox="allow-same-origin" srcDoc={source} className="block w-full border-0" style={{ height: height ?? 64 }} />}
+    {near && <iframe ref={frame} title={label} sandbox="allow-same-origin" className="block w-full border-0" style={{ height: height ?? 64 }} />}
   </div>
 }
