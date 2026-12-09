@@ -9,7 +9,8 @@ import {
 } from "@/features/Sessions"
 
 export type ChatWindowRequest = { select?: string }
-type Sync = { requestId: string; windowLabel: string; before: Project[]; after: Project[] }
+type Drafts = NonNullable<DesktopState["newDrafts"]>
+type Sync = { requestId: string; windowLabel: string; before: Project[]; after: Project[]; drafts?: Drafts }
 type Synced = { requestId: string; error?: string }
 type Closed = { chatId: string }
 const windowStateKey = "helios.window-workspace.v1"
@@ -51,6 +52,12 @@ function mergeProjects(current: Project[], before: Project[], after: Project[]) 
   })
 }
 
+/** New-chat drafts with something typed or attached; they live only in renderer state until sent. */
+function unsentDrafts(state: DesktopState): Drafts | undefined {
+  const entries = Object.entries(state.newDrafts ?? {}).filter(([, draft]) => draft.draft?.trim() || draft.draftAttachments?.length)
+  return entries.length ? Object.fromEntries(entries) : undefined
+}
+
 const chatProject = (state: DesktopState, chatId: string) => state.projects.find(project => project.sessions.some(chat => chat.id === chatId))
 
 /** Restores this window’s layout around the shared workspace. */
@@ -67,18 +74,18 @@ let baseline: Project[] | undefined
 let forwarding: Promise<void> = Promise.resolve()
 
 /** Sends workspace edits to the main window and waits for the hub save. */
-function forward(state: DesktopState): Promise<void> {
+function forward(state: DesktopState, drafts?: Drafts): Promise<void> {
   const after = sharedProjects(state)
   forwarding = forwarding.catch(() => {}).then(async () => {
     const before = baseline ?? after
-    if (JSON.stringify(before) === JSON.stringify(after)) return
+    if (!drafts && JSON.stringify(before) === JSON.stringify(after)) return
     syncedListener ??= listen<Synced>("chat-window-synced", ({ payload }) => waiting.get(payload.requestId)?.(payload))
     await syncedListener
     const requestId = uid()
     const result = await new Promise<Synced>((resolve, reject) => {
       const timer = window.setTimeout(() => { waiting.delete(requestId); reject(new Error("The main Helios window did not save this chat. Check that it is open.")) }, 30_000)
       waiting.set(requestId, result => { window.clearTimeout(timer); waiting.delete(requestId); resolve(result) })
-      emitTo("main", "chat-window-sync", { requestId, windowLabel: label, before, after } satisfies Sync).catch(error => {
+      emitTo("main", "chat-window-sync", { requestId, windowLabel: label, before, after, drafts } satisfies Sync).catch(error => {
         window.clearTimeout(timer); waiting.delete(requestId); reject(error)
       })
     })
@@ -93,7 +100,7 @@ export function saveChatWindowLayout(state: DesktopState, browserRemember: boole
   sessionStorage.setItem(windowStateKey, JSON.stringify(desktopForStorage(state, true, browserRemember)))
 }
 
-export const chatWindowPersistence = { save: forward, expireChat: async () => false }
+export const chatWindowPersistence = { save: (state: DesktopState) => forward(state), expireChat: async () => false }
 
 export function useChatWindows({ desktopRef, setDesktop, persistence, request, onError }: {
   desktopRef: RefObject<DesktopState>
@@ -144,8 +151,10 @@ export function useChatWindows({ desktopRef, setDesktop, persistence, request, o
     return () => { stopped = true; unlisten?.() }
   }, [desktopRef])
 
-  const applySync = useEffectEvent(async ({ requestId, windowLabel, before, after }: Sync) => {
-    const update = (state: DesktopState) => ({ ...state, projects: mergeProjects(state.projects, before, after) })
+  const applySync = useEffectEvent(async ({ requestId, windowLabel, before, after, drafts }: Sync) => {
+    // A closing window hands over its unsent new-chat drafts; a draft already typed in this window wins.
+    const update = (state: DesktopState) => ({ ...state, projects: mergeProjects(state.projects, before, after),
+      ...drafts && { newDrafts: { ...state.newDrafts, ...drafts, ...unsentDrafts(state) } } })
     let error: string | undefined
     try {
       const next = update(desktopRef.current)
@@ -228,9 +237,9 @@ export function useChatWindows({ desktopRef, setDesktop, persistence, request, o
 
 let returning: Promise<void> | undefined
 
-/** Returns the chat after saving its latest draft and settings. */
+/** Returns the chat after saving its latest draft and settings, and hands unsent new-chat drafts to the main window. */
 function closeWorkspaceWindow(state: DesktopState) {
-  return returning ??= forward(state)
+  return returning ??= forward(state, unsentDrafts(state))
     .then(() => invoke<void>("return_chat_window"))
     .finally(() => { returning = undefined })
 }
