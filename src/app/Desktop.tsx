@@ -359,13 +359,19 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const chatVisibility = preferences.chatContextVisible
   const tabs = session ? workbenchTabs(session, relatedChats) : []
   const hasWorkbenchTabs = tabs.length > 0
-  function canSplit(chat: Session, owner: Project) {
-    return Boolean(visibleChatId && projectKey(owner) === projectId && chatVisible(chat) &&
+  function canSplit(chat: Session, _owner: Project) {
+    return Boolean(visibleChatId && chatVisible(chat) &&
       !preferences.archivedChats.includes(chat.id) && !chat.parentThreadId && !chat.importInfo?.parentNativeId &&
       !delegationByChild.has(chat.id) && !chat.id.startsWith("delegate-"))
   }
-  const splitCandidate = split?.projectId === projectId ? chatProject?.sessions.find(chat => chat.id === split?.secondaryId) : undefined
-  const validSplitId = splitCandidate && project && canSplit(splitCandidate, project) && splitCandidate.id !== visibleChatId &&
+  const splitProject = split ? registeredProjects.find(item => projectKey(item) === split.projectId) : undefined
+  const splitProjectId = splitProject && projectKey(splitProject)
+  const splitDirectory = splitProject?.directory
+  const splitRecordedHost = splitProject?.hostId ?? "local"
+  const splitFolders = useMemo(() => splitDirectory
+    ? [{ hostId: splitRecordedHost, directory: splitDirectory }, ...splitProject?.folders ?? []].sort(compareProjectFolders) : [], [splitDirectory, splitRecordedHost, splitProject?.folders])
+  const splitCandidate = splitProject?.sessions.find(chat => chat.id === split?.secondaryId)
+  const validSplitId = splitCandidate && splitProject && canSplit(splitCandidate, splitProject) && splitCandidate.id !== visibleChatId &&
     !chatWindows.moved.has(splitCandidate.id) ? splitCandidate.id : undefined
   const splitChat = validSplitId && claimedSplitId === validSplitId ? splitCandidate : undefined
   const splitVisible = Boolean(splitChat && workspaceWidth >= CHAT_PANE_MIN * 2 + 1)
@@ -429,9 +435,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const visibleSideChatId = sidePane && activeView?.kind === "side-chat" ? activeView.chatId : undefined
   const hiddenDelegations = delegations.filter(task => task.child.id !== visibleSideChatId && relatedChats.some(chat => chat.id === task.child.id))
   const changesTab = tabs.find((tab): tab is Extract<WorkbenchTab, { kind: "panel"; id: "changes" }> => tab.kind === "panel" && tab.id === "changes")
-  const paneChat = sidePane ? chatProject?.sessions.find(chat => chat.id === (visibleSideChatId ?? changesTab?.chatId)) : undefined
+  const paneChat = sidePane ? (chatProject?.sessions.find(chat => chat.id === (visibleSideChatId ?? changesTab?.chatId)) ?? (changesTab?.chatId === splitChat?.id ? splitChat : undefined)) : undefined
   const splitHost = splitChat && preferences.sideChatComputers?.[splitChat.id]
-  const splitRoute = useSideChatRoute({ chat: splitChat, runner, projectId, directory, projectFolders, selectedHost: splitHost })
+  const splitRoute = useSideChatRoute({ chat: splitChat, runner, projectId: splitProjectId, directory: splitDirectory, projectFolders: splitFolders, selectedHost: splitHost })
   const splitComputer = splitRoute.computer
   useEffect(() => {
     const ids = new Set(running)
@@ -1011,29 +1017,31 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   function maximizeSplit() {
-    if (!splitChat || !projectId) return
+    if (!splitChat || !splitProjectId) return
     const id = splitChat.id
     const target = splitHost ? splitComputer ?? {
       id: splitHost, name: computerName(splitHost), kind: splitHost === "local" ? "local" as const : "device" as const,
-      directory: "", projectId, available: false,
+      directory: "", projectId: splitProjectId, available: false,
     } : undefined
-    setSelection({ projectId, computer: target })
-    setDesktop(state => editProject({ ...state, draftProjectId: undefined }, projectId, owner => openSession(owner, id)))
+    setSelection({ projectId: splitProjectId, computer: target })
+    setDesktop(state => editProject({ ...state, projectId: splitProjectId, draftProjectId: undefined }, splitProjectId, owner => openSession(owner, id)))
     closeSplit()
   }
 
   async function openSplit(id: string, owner = project, side?: SplitSide) {
     const chat = owner?.sessions.find(chat => chat.id === id)
-    if (!owner || !chat || !projectId || !canSplit(chat, owner)) {
-      setSplitFeedback("Choose a top-level chat in this project to open a split.")
+    const ownerId = owner && projectKey(owner)
+    if (!owner || !ownerId || !chat || !projectId || !canSplit(chat, owner)) {
+      setSplitFeedback("Choose a top-level chat to open a split.")
       return
     }
     const request = ++splitRequest.current
     const active = project?.active
     const fits = (mainRef.current?.clientWidth ?? 0) >= CHAT_PANE_MIN * 2 + 1
     if (await chatWindows.claim(id, fits || id === visibleChatId) || request !== splitRequest.current) return
-    const currentOwner = desktopRef.current.projects.find(item => projectKey(item) === projectId)
-    if (desktopRef.current.projectId !== projectId || currentOwner?.active !== active || !currentOwner?.sessions.some(chat => chat.id === id)) return
+    const currentPrimary = desktopRef.current.projects.find(item => projectKey(item) === projectId)
+    const currentOwner = desktopRef.current.projects.find(item => projectKey(item) === ownerId)
+    if (desktopRef.current.projectId !== projectId || currentPrimary?.active !== active || !currentOwner?.sessions.some(chat => chat.id === id)) return
     setPluginsOpen(false)
     setSettingsOpen(false)
     if (id === visibleChatId || (!side && splitVisible && id === splitChat?.id)) {
@@ -1048,7 +1056,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (!splitVisible && wantsWorkbench && workspaceWidth < SPLIT_WORKBENCH_BREAKPOINT) setWorkbenchVisible(false)
     setSplitFeedback("")
     setClaimedSplitId(id)
-    setSplit(current => ({ projectId, secondaryId: id, activePane: "secondary",
+    setSplit(current => ({ projectId: ownerId, secondaryId: id, activePane: "secondary",
       side: side ?? current?.side ?? "right", ratio: side ? 0.5 : current?.ratio ?? 0.5 }))
     requestAnimationFrame(() => focusChatPane("secondary"))
   }
@@ -1384,17 +1392,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
 
-  async function editFrom(chat: Session, turnId: string, prompt: string, target: WorkspaceComputer | null | undefined) {
+  async function editFrom(chat: Session, turnId: string, prompt: string, target: WorkspaceComputer | null | undefined, targetProjectId = projectId, targetDirectory = directory) {
     if (chat.history === "none" || chat.history === "partial") chat = await loadComplete(chat.id)
     const turn = visibleConversationTurns(chat.turns).find(turn => turn.id === turnId)
     if (!turn || chat.importInfo || chat.queued) throw new Error("This message can no longer be resent.")
-    await run(chat, prompt, undefined, target, undefined, true, turn.attachments, turnId)
+    await run(chat, prompt, undefined, target, undefined, true, turn.attachments, turnId, undefined, chat.temporary, targetProjectId, targetDirectory)
   }
 
-  async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ChatOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string, resumeOf?: string, temporary = session.temporary) {
+  async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ChatOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string, resumeOf?: string, temporary = session.temporary, targetProjectId = projectId, targetDirectory = directory) {
     if (session.history === "none" || session.history === "partial") session = await loadComplete(session.id)
     const executionTrees = session.id === activeId ? trees : session.id === splitChat?.id ? splitTrees : session.id === paneChat?.id ? paneTrees : []
-    if (!projectId || !directory || !runner || executionTrees.some(tree => tree.updatingFiles) || inflight.current.has(session.id) || running.has(session.id)) {
+    if (!targetProjectId || !targetDirectory || !runner || executionTrees.some(tree => tree.updatingFiles) || inflight.current.has(session.id) || running.has(session.id)) {
       if (replacesTurnId) throw new Error("Wait for the chat and checkout to finish their current work.")
       return
     }
@@ -1410,7 +1418,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const mode = isAcp ? "build" : requestedMode ?? session.mode
     const agentMode = isAcp && !requestedMode && selected.capabilities?.modes.some(mode => mode.id === session.agentMode) ? session.agentMode : undefined
     const id = session.id
-    const ownerId = projectId
+    const ownerId = targetProjectId
+    const runDirectory = targetDirectory
     const turn: Turn = { id: uid(), replacesTurnId, continuationOf: resumeOf, prompt, attachments, parts: [], providerKind: selected?.providerKind, startedAt: Date.now(), pendingAdmission: true }
     const firstMessage = draft?.id === id
     if (firstMessage && await chatWindows.claim(id)) return
@@ -1494,14 +1503,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const modelId = binding?.modelId ?? session.modelId
       const permission = mode === "build" && !operation ? session.permission : undefined
       const participantId = binding?.participantId ?? session.participantId
-      const executionComputer = target ?? await runner.computerFor?.(directory, id, participantId ?? summaryOf(session).lastTurn?.participantId, modelId)
+      const executionComputer = target ?? await runner.computerFor?.(runDirectory, id, participantId ?? summaryOf(session).lastTurn?.participantId, modelId)
       if (controller.signal.aborted) return
       if (executionComputer?.available === false) throw new Error(`${executionComputer.name} is unavailable. Reconnect it to continue.`)
       const computerId = executionComputer?.id ?? (modelId ? accountDevice(modelId.split("/")[0])?.hostId ?? "local" : session.importInfo?.sourceHost === "local" ? "local" : undefined)
       const projectFolder = executionComputer?.projectFolder ?? (binding ? session.importInfo?.sourceDirectory : undefined)
       const references = requestedMode || operation ? [] : mentionedChatIds(prompt)
       await scratchpads.flushForPrompt(ownerId, prompt)
-      await runner.run({ worktree: worktree && runner.chatWorktree?.(id)?.state !== "ready", mentionedChatIds: references.length ? references : undefined, directory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, replacesTurnId, resumeOf, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
+      await runner.run({ worktree: worktree && runner.chatWorktree?.(id)?.state !== "ready", mentionedChatIds: references.length ? references : undefined, directory: runDirectory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, replacesTurnId, resumeOf, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if ((replacesTurnId || resumeOf) && !admitted) throw error
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, pendingAdmission: undefined, error: error instanceof Error ? error.message : String(error) }))
@@ -1524,8 +1533,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }
   }
 
-  function stopChat(session: Session) {
-    if (session.queued && projectId) updateSession(projectId, session.id, current => ({ ...current, queued: current.queued && { ...current.queued, held: true } }))
+  function stopChat(session: Session, ownerId = projectId) {
+    if (session.queued && ownerId) updateSession(ownerId, session.id, current => ({ ...current, queued: current.queued && { ...current.queued, held: true } }))
     stop(session)
   }
 
@@ -1572,6 +1581,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   function renderChatPane(chat: Session, secondary = false) {
+    const paneOwner = secondary ? splitProject : chatProject
+    const paneProjectId = secondary ? splitProjectId : projectId
+    const paneDirectory = secondary ? splitDirectory : directory
     const route = secondary ? splitRoute : paneRoute
     const source = secondary ? splitSource : paneSource
     const trees = secondary ? splitTrees : paneTrees
@@ -1580,29 +1592,29 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const delegation = secondary ? undefined : paneDelegation
     const worktree = !delegation ? runner?.chatWorktree?.(chat.id) : undefined
     const controls = !delegation && <>
-      {!worktree && <ComputerSelector projectId={projectId ?? ""} computerId={computer?.id} label={computer?.name ?? "Follow active agent"}
+      {!worktree && <ComputerSelector projectId={paneProjectId ?? ""} computerId={computer?.id} label={computer?.name ?? "Follow active agent"}
         unavailable={Boolean(route.error)} selected={host ? { id: host, name: computer?.name ?? computerName(host) } : undefined}
         list={listComputers} workspaceFor={runner?.workspaceFor} canFollow onSelect={target => selectSideComputer(chat.id, target?.id)} />}
       {trees.some(tree => tree.data?.repository) && <GitMenu key={computer?.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
         checkout={worktree ? { editable: false, worktree, chosen: true, onChange: () => {} } : undefined} />}
     </>
     const requests = secondary ? delegations.filter(task => task.parentThreadId === chat.id ||
-      sideChatParent(chatProject, chatProject?.sessions.find(parent => parent.id === task.parentThreadId))?.id === chat.id)
+      sideChatParent(paneOwner, paneOwner?.sessions.find(parent => parent.id === task.parentThreadId))?.id === chat.id)
       : hiddenDelegations.filter(task => task.parentThreadId === chat.id)
     return <div key={chat.id} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {secondary && splitHeader(chat, "secondary", computer)}
       <div className="min-h-0 min-w-0 flex-1">
-        <SideChatPane session={chat} directory={directory!} source={source} runner={runner} computer={computer}
-          split={secondary} access={route.access} workingTrees={trees} delegation={delegation} routeControls={controls} openDelegation={selectSession}
+        <SideChatPane session={chat} directory={paneDirectory!} source={source} runner={runner} computer={computer}
+          split={secondary} access={route.access} workingTrees={trees} delegation={delegation} routeControls={controls} openDelegation={id => selectSession(id, paneOwner)}
           targetPending={!computer?.available} targetError={route.error} retryTarget={route.error ? route.retry : undefined}
           running={running.has(chat.id) || inflight.current.has(chat.id)} updatingFiles={trees.some(tree => tree.updatingFiles)}
           runtimeRequests={runtimeRequests?.(chat, requests)} changeCount={chat.files.length} reviewChanges={review => showChanges(review, chat.id)}
-          edit={update => updateSession(projectId!, chat.id, current => ({ ...current, ...(typeof update === "function" ? update(current) : update) }))}
+          edit={update => updateSession(paneProjectId!, chat.id, current => ({ ...current, ...(typeof update === "function" ? update(current) : update) }))}
           send={async (prompt, mode, operation, keepDraft, attachments, resumeOf) => {
-            if (computer?.available) await run(chat, prompt, mode, computer, operation, keepDraft, attachments, undefined, resumeOf)
+            if (computer?.available) await run(chat, prompt, mode, computer, operation, keepDraft, attachments, undefined, resumeOf, chat.temporary, paneProjectId, paneDirectory)
           }}
-          editFrom={computer?.available ? (turnId, prompt) => editFrom(chat, turnId, prompt, computer) : undefined}
-          stop={() => stopChat(chat)} />
+          editFrom={computer?.available ? (turnId, prompt) => editFrom(chat, turnId, prompt, computer, paneProjectId, paneDirectory) : undefined}
+          stop={() => stopChat(chat, paneProjectId)} />
       </div>
     </div>
   }
@@ -1705,6 +1717,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }] : [],
   ]
 
+  const splitSidebar = splitVisible && split && splitChat && selectedSession && chatProject ? (() => {
+    const primary = { pane: "primary" as const, side: (split.side === "left" ? "right" : "left") as SplitSide, chat: selectedSession, active: split.activePane === "primary", close: maximizeSplit }
+    const secondary = { pane: "secondary" as const, side: split.side, chat: splitChat, active: split.activePane === "secondary", close: closeSplit }
+    return {
+      panes: split.side === "left" ? [secondary, primary] : [primary, secondary],
+      focus: (pane: ChatPane) => { focusChatPane(pane) },
+      closeAll: () => { if (split.activePane === "secondary") maximizeSplit(); else closeSplit() },
+    }
+  })() : undefined
   const selectSessionRef = useRef(selectSession)
   selectSessionRef.current = selectSession
   const stableSelectSession = useCallback((id: string, target?: Project) => selectSessionRef.current(id, target), [])
@@ -1761,7 +1782,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                     setSettingsProjectId(projectKey(project))
                   } else setProjectDialog({ action, projectId: projectKey(project), trigger })
                 }}
-                selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitChatId={splitVisible ? splitChat?.id : undefined} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setPluginsOpen(false); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} markCompleted={markCompleted} openSettings={() => openSettings()}
+                selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitView={splitSidebar} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setPluginsOpen(false); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} markCompleted={markCompleted} openSettings={() => openSettings()}
                 pluginsOpen={showingPlugins} openPlugins={pluginsPage ? () => setPluginsOpen(true) : undefined} />
             </div>
           </ResizablePanel>

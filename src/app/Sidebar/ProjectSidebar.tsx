@@ -1,4 +1,5 @@
 import type { StartChatDrag } from "../useSplitChatDrag"
+import type { ChatPane, SplitSide } from "../useSplitView"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { activityGroups, activityStatuses, type ActivityRow } from "./activityGroups"
 import { ActivityRowText } from "./ActivityRowText"
@@ -6,7 +7,7 @@ import { ScrollEdges } from "@/components/ScrollEdges"
 import { cn } from "@/lib/utils"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import {
-  Add01Icon, Clock01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
+  Add01Icon, Cancel01Icon, Clock01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
   DashboardSquare01Icon, MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
 import { ChatHoverDetails } from "./ChatHoverDetails"
@@ -91,7 +92,11 @@ type SidebarProps = {
   movable?: (chat: Session) => boolean
   splittable: (chat: Session, project: Project) => boolean
   startChatDrag: StartChatDrag
-  splitChatId?: string
+  splitView?: {
+    panes: readonly { pane: ChatPane; side: SplitSide; chat: Session; active: boolean; close: () => void }[]
+    focus: (pane: ChatPane) => void
+    closeAll: () => void
+  }
   markCompleted: (ids: readonly string[]) => void
   openSettings: () => void
   /** Opens the Apps page, where apps and skills are shared by every agent. */
@@ -99,7 +104,7 @@ type SidebarProps = {
   pluginsOpen?: boolean
 }
 
-export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, splittable, startChatDrag, splitChatId, markCompleted, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
+export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, splittable, startChatDrag, splitView, markCompleted, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences, update } = usePreferences()
@@ -207,8 +212,11 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
     const actionsOverTime = !showComplete && (entry ? Boolean(timeSlot) : !showProject || Boolean(expiry))
     const inlineActions = actionsBesideStatus || showComplete
     const canSplit = splittable(session, item)
-    const inSplit = splitChatId === session.id
-    const isCurrent = !drafting && project && projectKey(project) === projectKey(item) && project.active === session.id
+    const inSplit = Boolean(splitView?.panes.some(pane => pane.chat.id === session.id))
+    const activeSplitChatId = splitView?.panes.find(pane => pane.active)?.chat.id
+    const isCurrent = activeSplitChatId
+      ? activeSplitChatId === session.id
+      : !drafting && project && projectKey(project) === projectKey(item) && project.active === session.id
     const chatRunning = running.has(session.id)
     const request = pendingApprovals.get(session.id)
     const pending = request?.sending ? undefined : request?.approval
@@ -255,17 +263,23 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
           entry && "group-data-show-project/chat:min-h-[49px]",
           actionsBesideStatus && "col-span-full grid grid-cols-subgrid gap-0",
           !entry && actionsOverTime && "[@media(hover:hover)]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7",
-        )} type="button" data-slot="sidebar-chat-select" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts={`${mac ? "Meta" : "Control"}+Enter Shift+Enter Shift+F10`}
+        )} type="button" data-slot="sidebar-chat-select" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts={`${mac ? "Meta" : "Control"}+Enter Shift+Enter ${mac ? "Meta" : "Control"}+Shift+Enter Shift+F10`}
           onPointerDown={canSplit && !bulk ? event => startChatDrag(event, session, item, () => setPreviewChat(null)) : undefined}
           onKeyDown={event => {
             const toggle = mac ? event.metaKey : event.ctrlKey
             if (event.key !== "Enter" || (!event.shiftKey && !toggle)) return
             event.preventDefault()
-            if (event.shiftKey) selection.selectRange(session.id)
+            if ((event.metaKey || event.ctrlKey) && event.shiftKey) {
+              selection.clear()
+              onChatAction(session.id, "split", event.currentTarget, item)
+            } else if (event.shiftKey) selection.selectRange(session.id)
             else selection.toggle(session.id)
           }}
           onClick={event => {
-            if (event.altKey && movable?.(session)) {
+            if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey) {
+              selection.clear()
+              onChatAction(session.id, "split", event.currentTarget, item)
+            } else if (event.altKey && movable?.(session)) {
               onChatAction(session.id, "window", event.currentTarget, item)
             } else if (event.shiftKey) selection.selectRange(session.id)
             else if (mac ? event.metaKey : event.ctrlKey) selection.toggle(session.id)
@@ -359,6 +373,46 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       {project && <IconButton label="New temporary chat" title="New temporary chat" onClick={temporarySession} disabled={opening}><Icon icon={Clock01Icon} /></IconButton>}
     </header>
     <ScrollEdges sidebar transcriptFade role="navigation" label={activityRows ? "Activity" : "Projects"} viewportClassName="scroll-py-6 px-2.5 py-2">
+      {splitView && <section aria-label="Open in split view" className="mb-3">
+        <div className="flex min-h-7 items-center justify-between ps-2 text-[length:12px] font-medium text-muted-foreground">
+          <h2>Open in split view</h2>
+          <IconButton label="Close split view" title="Close split view" onClick={splitView.closeAll}><Icon icon={Cancel01Icon} size={14} /></IconButton>
+        </div>
+        <ul className="space-y-0.5">
+          {splitView.panes.map(({ pane, side, chat, active, close }) => {
+            const title = chat.titleRenamed ? chat.title : chatTitleText(chat.title)
+            const chatRunning = running.has(chat.id)
+            const request = pendingApprovals.get(chat.id)
+            const pending = request?.sending ? undefined : request?.approval
+            const processing = chatRunning && !pending || runningSideChatParents.has(chat.id)
+            const needsInput = Boolean(pending || planDecisions.has(chat.id) || waitingSideChatParents.has(chat.id))
+            const sideLabel = side === "left" ? "Left" : "Right"
+            return <li key={pane} data-slot="sidebar-split-row" data-current={active || undefined} className={cn(
+              "group/split relative flex min-w-0 items-center rounded-lg",
+              "data-current:bg-sidebar-accent data-current:text-sidebar-accent-foreground",
+              "[&:not([data-current]):is(:focus-within)]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
+              "hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
+            )}>
+              <Button type="button" variant="ghost" aria-current={active ? "page" : undefined}
+                onClick={() => {
+                  selection.clear()
+                  splitView.focus(pane)
+                }}
+                className="h-[30px] w-full min-w-0 flex-1 justify-start gap-2 px-[9px] font-normal hover:bg-transparent aria-[current=page]:font-medium in-data-[density=compact]:h-7 [@media(hover:hover)]:group-hover/split:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/split:pe-7">
+                <span className="min-w-0 flex-1 truncate text-start" title={title}>{title}</span>
+                {(processing || needsInput) && <span role="img" aria-label={processing ? "Running" : "Needs attention"} className="grid size-4 shrink-0 place-items-center">
+                  {processing ? <HeliosMark size={22} cubesOnly decorative loading /> : <Icon icon={HelpCircleIcon} size={14} className="text-(--attention)" />}
+                </span>}
+                <span className="shrink-0 text-[length:11px] font-normal text-muted-foreground [@media(hover:hover)]:group-hover/split:hidden [@media(hover:hover)]:group-has-[:focus-visible]/split:hidden">{sideLabel}</span>
+              </Button>
+              <IconButton label={`Close ${sideLabel.toLowerCase()} pane · ${title}`} title={`Close ${sideLabel.toLowerCase()} pane`} onClick={close}
+                className="shrink-0 text-muted-foreground hover:bg-transparent focus-visible:ring-inset [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:end-0 [@media(hover:hover)]:opacity-0 group-hover/split:pointer-events-auto group-hover/split:opacity-100 group-has-[:focus-visible]/split:pointer-events-auto group-has-[:focus-visible]/split:opacity-100">
+                <Icon icon={Cancel01Icon} size={13} />
+              </IconButton>
+            </li>
+          })}
+        </ul>
+      </section>}
       {activityRows ? <>
         {activityStatuses.map((group, index) => {
           const rows = activityRows.filter(row => row.status === group)
