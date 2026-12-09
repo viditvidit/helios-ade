@@ -1094,10 +1094,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   })
 
   const closeFocusedSplit = useEffectEvent((event: Event) => {
-    if (event.defaultPrevented || (event instanceof CustomEvent && event.detail) ||
-        !document.activeElement?.closest('[data-chat-pane="secondary"]')) return
+    if (event.defaultPrevented || (event instanceof CustomEvent && event.detail) || !splitVisible || !split || settingsOpen || showingPlugins) return
+    const focused = document.activeElement
+    if (focused?.closest('[data-slot="session-bottom-pane"], [data-slot="workbench"]')) return
+    const pane = (focused?.closest<HTMLElement>('[data-chat-pane]')?.dataset.chatPane as ChatPane | undefined) ?? split.activePane
     event.preventDefault()
-    closeSplit()
+    if (pane === "primary") maximizeSplit()
+    else closeSplit()
   })
   useEffect(() => {
     function closeNative(event: Event) { closeFocusedSplit(event) }

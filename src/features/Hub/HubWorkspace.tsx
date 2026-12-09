@@ -2,8 +2,8 @@ import { useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Desktop } from "@/app/Desktop"
 import { chatWindowHandoff, chatWindowPersistence, ownChatWindow } from "@/app/useChatWindows"
+import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
 import { editProject, loadDesktop, projectKey } from "@/features/Sessions"
 import type { DesktopState } from "@/features/Sessions"
 import type { WorkspaceRunner } from "@/shared/runner"
@@ -73,7 +73,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     setError(""); setStarting(true); setAttempt(value => value + 1)
   }
 
-  if (starting) return <div role="status" className="flex h-screen items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner className="motion-reduce:animate-none" />Connecting to Helios hub…</div>
+  if (starting) return <div role="status" aria-label="Connecting to Helios hub" className="flex h-screen items-center justify-center"><HeliosMark cubesOnly size={64} decorative loading /></div>
 
   if (automaticHub && !client && error) return <div role="alert" className="flex h-screen flex-col items-center justify-center gap-3 px-6 text-center">
     <p className="text-sm font-medium">The Helios hub did not start</p>
