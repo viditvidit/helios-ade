@@ -136,15 +136,6 @@ export class Runtime {
   /** Live run records without building the public view; callers must not mutate them. */
   recordedRuns(): StoredRun[] { return [...this.runs.values()] }
   recordedTurns(threadId: string) { return [...this.runs.values()].filter(run => run.threadId === threadId && !run.assignmentId).map(run => run.turn) }
-  /** A run blocked inside a delegation wait does no work, so it leaves its slot to the children it waits for. */
-  private delegationWaits = new Map<string, number>()
-  holdsRunSlot(run: StoredRun) { return activeRun(run.state) && (run.state !== "running" || !this.delegationWaits.has(run.id)) }
-  setDelegationWait(runId: string, waiting: boolean) {
-    const count = (this.delegationWaits.get(runId) ?? 0) + (waiting ? 1 : -1)
-    if (count > 0) this.delegationWaits.set(runId, count)
-    else this.delegationWaits.delete(runId)
-  }
-  get hasRunCapacity() { return [...this.runs.values()].filter(run => this.holdsRunSlot(run)).length < 3 }
 
   workspaceLockState: (directory: string) => "busy" | "uncertain" | undefined = () => undefined
   workspaceLocked(directory: string) { return this.workspaceLockState(directory) !== undefined }
@@ -1145,7 +1136,6 @@ export class Runtime {
       if (delegation === "waiting") throw new AdmissionBusyError("Waiting for delegated work. Queue your follow-up in this chat.")
       if (delegation === "held") throw new Error("Reconcile the uncertain delegated task before starting another turn.")
     }
-    if (!this.hasRunCapacity) throw new AdmissionBusyError("Three runs are already active or awaiting reconciliation")
     const thread = this.store.db.prepare("SELECT p.directory,p.host_id,t.project_id,t.data FROM threads t JOIN projects p ON p.id=t.project_id WHERE t.id=?").get(input.threadId)
     if (!thread || (thread.directory !== input.directory && (thread.host_id !== "local" || realpathSync(String(thread.directory)) !== realpathSync(input.directory)))) throw new Error("Save this thread in its project before running")
     const { parentThreadId } = JSON.parse(String(thread.data)) as { parentThreadId?: string }
