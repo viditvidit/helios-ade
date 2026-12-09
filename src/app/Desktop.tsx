@@ -364,12 +364,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       !preferences.archivedChats.includes(chat.id) && !chat.parentThreadId && !chat.importInfo?.parentNativeId &&
       !delegationByChild.has(chat.id) && !chat.id.startsWith("delegate-"))
   }
+  function projectFoldersOf(item?: Project) {
+    if (!item?.directory) return []
+    return [{ hostId: item.hostId ?? "local", directory: item.directory }, ...item.folders ?? []].sort(compareProjectFolders)
+  }
   const splitProject = split ? registeredProjects.find(item => projectKey(item) === split.projectId) : undefined
   const splitProjectId = splitProject && projectKey(splitProject)
   const splitDirectory = splitProject?.directory
-  const splitRecordedHost = splitProject?.hostId ?? "local"
-  const splitFolders = useMemo(() => splitDirectory
-    ? [{ hostId: splitRecordedHost, directory: splitDirectory }, ...splitProject?.folders ?? []].sort(compareProjectFolders) : [], [splitDirectory, splitRecordedHost, splitProject?.folders])
+  const splitFolders = useMemo(() => projectFoldersOf(splitProject), [splitProject?.directory, splitProject?.hostId, splitProject?.folders])
   const splitCandidate = splitProject?.sessions.find(chat => chat.id === split?.secondaryId)
   const validSplitId = splitCandidate && splitProject && canSplit(splitCandidate, splitProject) && splitCandidate.id !== visibleChatId &&
     !chatWindows.moved.has(splitCandidate.id) ? splitCandidate.id : undefined
@@ -435,7 +437,20 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const visibleSideChatId = sidePane && activeView?.kind === "side-chat" ? activeView.chatId : undefined
   const hiddenDelegations = delegations.filter(task => task.child.id !== visibleSideChatId && relatedChats.some(chat => chat.id === task.child.id))
   const changesTab = tabs.find((tab): tab is Extract<WorkbenchTab, { kind: "panel"; id: "changes" }> => tab.kind === "panel" && tab.id === "changes")
-  const paneChat = sidePane ? (chatProject?.sessions.find(chat => chat.id === (visibleSideChatId ?? changesTab?.chatId)) ?? (changesTab?.chatId === splitChat?.id ? splitChat : undefined)) : undefined
+  const paneChatId = sidePane ? (visibleSideChatId ?? changesTab?.chatId) : undefined
+  const paneMatch = paneChatId ? (() => {
+    const local = chatProject?.sessions.find(chat => chat.id === paneChatId)
+    if (local && chatProject) return { project: chatProject, chat: local }
+    for (const item of registeredProjects) {
+      const found = item.sessions.find(chat => chat.id === paneChatId && chatVisible(chat))
+      if (found) return { project: item, chat: found }
+    }
+  })() : undefined
+  const paneChat = paneMatch?.chat
+  const paneProject = paneMatch?.project
+  const paneProjectId = paneProject && projectKey(paneProject)
+  const paneDirectory = paneProject?.directory
+  const paneFolders = useMemo(() => projectFoldersOf(paneProject), [paneProject?.directory, paneProject?.hostId, paneProject?.folders])
   const splitHost = splitChat && preferences.sideChatComputers?.[splitChat.id]
   const splitRoute = useSideChatRoute({ chat: splitChat, runner, projectId: splitProjectId, directory: splitDirectory, projectFolders: splitFolders, selectedHost: splitHost })
   const splitComputer = splitRoute.computer
@@ -490,7 +505,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const paneDelegation = paneChat && delegationByChild.get(paneChat.id)
   const paneHost = paneChat && preferences.sideChatComputers?.[paneChat.id]
   const reviewInSplit = paneChat?.id != null && paneChat.id === splitChat?.id
-  const workbenchRoute = useSideChatRoute({ chat: reviewInSplit ? undefined : paneChat, runner, projectId, directory, projectFolders,
+  const workbenchRoute = useSideChatRoute({ chat: reviewInSplit ? undefined : paneChat, runner,
+    projectId: paneProjectId, directory: paneDirectory, projectFolders: paneFolders,
     selectedHost: paneHost, delegatedDirectory: paneDelegation?.directory })
   const paneRoute = reviewInSplit ? splitRoute : workbenchRoute
   const [delegatedComputer, setDelegatedComputer] = useState<{ id: string; directory: string; computer?: WorkspaceComputer; error?: string }>()
@@ -558,9 +574,12 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const paneTrees = paneRoute.checkouts.map(checkout => treeByRoot.get(fileRootKey(checkout.root))!)
   const splitTrees = splitRoute.checkouts.map(checkout => treeByRoot.get(fileRootKey(checkout.root))!)
   const splitSource = useSourceChat(splitChat, readSource, !settingsOpen && splitChat?.history !== "none" && splitChat?.history !== "partial")
-  const splitRootAccess = useCallback((root: FileRoot) =>
-    [...splitRoute.checkouts, ...paneRoute.checkouts].find(checkout => fileRootKey(checkout.root) === fileRootKey(root))?.access,
-  [splitRoute.checkouts, paneRoute.checkouts])
+  const splitRootAccess = useCallback((root: FileRoot) => {
+    const direct = [...splitRoute.checkouts, ...paneRoute.checkouts].find(checkout => fileRootKey(checkout.root) === fileRootKey(root))?.access
+    if (direct) return direct
+    const owner = registeredProjects.find(item => projectFoldersOf(item).some(folder => folder.hostId === root.computerId && folder.directory === root.directory))
+    return owner ? checkoutAccess(runner, root, owner.directory, projectKey(owner)) : undefined
+  }, [paneRoute.checkouts, registeredProjects, runner, splitRoute.checkouts])
   const workbenchSource = useSourceChat(reviewInSplit ? undefined : paneChat, readSource, !settingsOpen && paneChat?.history !== "none" && paneChat?.history !== "partial")
   const paneSource = reviewInSplit ? splitSource : workbenchSource
   const reviewChat = changesTab?.chatId && paneSource.session?.id === changesTab.chatId ? paneSource.session : undefined
@@ -1605,7 +1624,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       {secondary && splitHeader(chat, "secondary", computer)}
       <div className="min-h-0 min-w-0 flex-1">
         <SideChatPane session={chat} directory={paneDirectory!} source={source} runner={runner} computer={computer}
-          split={secondary} access={route.access} workingTrees={trees} delegation={delegation} routeControls={controls} openDelegation={id => selectSession(id, paneOwner)}
+          split={secondary} projectRoots={secondary && paneProjectId && paneDirectory ? { projectId: paneProjectId, directory: paneDirectory, folders: splitFolders } : undefined} access={route.access} workingTrees={trees} delegation={delegation} routeControls={controls} openDelegation={id => selectSession(id, paneOwner)}
           targetPending={!computer?.available} targetError={route.error} retryTarget={route.error ? route.retry : undefined}
           running={running.has(chat.id) || inflight.current.has(chat.id)} updatingFiles={trees.some(tree => tree.updatingFiles)}
           runtimeRequests={runtimeRequests?.(chat, requests)} changeCount={chat.files.length} reviewChanges={review => showChanges(review, chat.id)}

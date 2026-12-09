@@ -2,9 +2,10 @@ import { DeviceIcon } from "@/components/DeviceIcon"
 import { AssistantWorkspace } from "@/features/Conversations"
 import { useContext, useState, type ComponentProps } from "react"
 import { MessageFiles } from "@/features/Conversations"
-import { ProjectRoots, sameFileRoot, type WorkingTree } from "@/features/Workbench"
+import { ProjectRoots, fileRootKey, sameFileRoot, type WorkingTree } from "@/features/Workbench"
 import type { FileRoot } from "@/features/Sessions"
-import { WorkspaceAccessContext } from "../Workspace/workspaceAccess"
+import type { ProjectFolder } from "@/shared/hub"
+import { checkoutAccess, WorkspaceAccessContext } from "../Workspace/workspaceAccess"
 import type { DelegationView } from "@/shared/delegation"
 import type { WorkspaceAccess } from "@/shared/hosts"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button"
 
 type Props = Pick<ComponentProps<typeof AssistantWorkspace>, "session" | "directory" | "computer" | "runner" | "running" | "updatingFiles" | "runtimeRequests" | "changeCount" | "reviewChanges" | "edit" | "editFrom" | "send" | "stop" | "openDelegation" | "routeControls"> & {
   split?: boolean
+  projectRoots?: { projectId: string; directory: string; folders: readonly ProjectFolder[] }
   delegation?: DelegationView
   access?: WorkspaceAccess
   workingTrees: WorkingTree[]
@@ -26,18 +28,31 @@ const unavailable = async () => { throw new Error("The side chat’s computer is
 const unavailableAccess: WorkspaceAccess = { id: "side-chat-unavailable", remote: () => true,
   invoke: unavailable, preview: unavailable, label: () => "Computer unavailable" }
 
-export function SideChatPane({ session, source, split, delegation, access, workingTrees, targetPending, targetError, retryTarget, routeControls, ...workspace }: Props) {
+export function SideChatPane({ session, source, split, projectRoots, delegation, access, workingTrees, targetPending, targetError, retryTarget, routeControls, ...workspace }: Props) {
   const roots = useContext(ProjectRoots)
   const [fileError, setFileError] = useState("")
   const computer = workspace.computer
   const checkout = delegation ? { computerId: delegation.computerId, directory: delegation.directory }
     : computer?.directory ? { computerId: computer.id, directory: computer.directory } : undefined
+  const ownRoots = projectRoots ? (() => {
+    const registered = [
+      ...projectRoots.folders.map(folder => ({ computerId: folder.hostId, directory: folder.directory })),
+      ...(computer ? (computer.folders ?? []).map(directory => ({ computerId: computer.id, directory })) : []),
+    ]
+    const map = new Map(registered.map(root => [fileRootKey(root), root]))
+    return {
+      map,
+      list: checkout && !map.has(fileRootKey(checkout)) ? [checkout, ...map.values()] : [...map.values()],
+    }
+  })() : undefined
   const project = roots && {
     ...roots,
-    roots: checkout && !roots.roots.some(root => sameFileRoot(root, checkout)) ? [checkout, ...roots.roots] : roots.roots,
-    workingTrees: [...workingTrees, ...roots.workingTrees ?? []],
-    offline: (root: FileRoot) => computer?.id === root.computerId ? !computer.available : roots.offline(root),
-    accessFor: (root: FileRoot) => sameFileRoot(root, checkout) ? access : roots.accessFor(root),
+    roots: ownRoots ? ownRoots.list : checkout && !roots.roots.some(root => sameFileRoot(root, checkout)) ? [checkout, ...roots.roots] : roots.roots,
+    workingTrees: ownRoots ? workingTrees : [...workingTrees, ...roots.workingTrees ?? []],
+    offline: (root: FileRoot) => computer?.id === root.computerId ? !computer.available : ownRoots ? false : roots.offline(root),
+    accessFor: (root: FileRoot) => sameFileRoot(root, checkout) ? access
+      : ownRoots ? (ownRoots.map.has(fileRootKey(root)) ? checkoutAccess(workspace.runner, root, projectRoots!.directory, projectRoots!.projectId) : undefined)
+      : roots.accessFor(root),
   }
   const files = checkout && project ? {
     directory: checkout.directory,
