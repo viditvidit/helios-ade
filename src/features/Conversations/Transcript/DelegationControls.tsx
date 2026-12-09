@@ -16,6 +16,17 @@ import { TurnDiffTotals } from "@/features/Workbench"
 
 const policyModes = { suggest: "Ask first", "read-only": "Reviews and investigation", auto: "Automatic" }
 
+function permissionLabel(task: DelegationView) {
+  if (task.child.mode === "plan") return "Plan"
+  switch (task.child.permission) {
+    case "workspace-auto":
+    case "auto": return "Auto"
+    case "auto-review": return "Auto-review"
+    case "full": return "Full access"
+    default: return "Ask"
+  }
+}
+
 function Elapsed({ task }: { task: DelegationView }) {
   const start = task.child.updatedAt
   if (!start) return null
@@ -63,6 +74,7 @@ export function DelegationCard({ access, task, open, models, computerName }: {
           <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground group-data-[stoppable]:flex-nowrap group-data-[stoppable]:overflow-hidden group-data-[stoppable]:whitespace-nowrap">
             <span className="inline-flex items-center gap-1">{agent && <AgentIcon agent={agent} identity={model?.agentId ?? model?.provider} size={13} />}{agent ? participantLabel(undefined, agent) : model?.provider ?? "Agent"}</span>
             {modelId && <span>{[model?.name ?? modelId.split("/").at(-1), effort && effortLabel(effort)].filter(Boolean).join(" · ")}</span>}
+            <span>{permissionLabel(task)}</span>
             <span className="inline-flex items-center gap-1"><DeviceIcon computerId={task.computerId} size={13} />{computer}</span>
             {run?.branch && <span className="min-w-0 truncate" title={run.branch}><WorkspaceBranch branch={run.branch} /></span>}
           </span>
@@ -87,8 +99,7 @@ export function DelegationCard({ access, task, open, models, computerName }: {
     {actionError && <p role="alert" className="px-3 pb-2 text-xs text-destructive">{actionError}</p>}
     {task.continuation === "stopped" && <p className="px-3 pb-2 text-xs text-muted-foreground">Parent response stopped</p>}
     {held && <p className="px-3 pb-2 text-xs text-muted-foreground">{task.continuationError ?? "Parent follow-up is held."}</p>}
-    {(task.state === "uncertain" || held || canStop) && <div className="flex flex-wrap gap-2 px-2 pb-1">
-      {canStop && <Button size="xs" variant="ghost" disabled={busy} onClick={() => void act("takeover")}>Take over here</Button>}
+    {(task.state === "uncertain" || held) && <div className="flex flex-wrap gap-2 px-2 pb-1">
       {task.state === "uncertain" && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act("reconcile")}>Reconcile</Button>}
       {held && <>
         <Button size="xs" variant="outline" disabled={busy} onClick={() => void act("resume")}>Resume parent</Button>

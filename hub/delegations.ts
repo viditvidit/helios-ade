@@ -22,7 +22,6 @@ type Delegation = DelegationView & {
 }
 
 const continuationPrompt = "Continue the original request, including the user's steering, using the delegated result. Carry out the remaining work within that scope before giving the final answer. For a request to compare checkouts, report what matches and what differs without changing them."
-const takeoverNote = " The user took this task back. Finish its remaining work in this chat yourself using any partial result, and do not delegate it again."
 const stoppedParentReason = "The originating turn did not complete"
 
 const maxResult = 12_000
@@ -168,7 +167,7 @@ export class Delegations {
   }
 
   private resultForCaller(task: Delegation) {
-    return { ...this.view(task), resultReceipt: resultReceipt(task), ...(task.takenOver && { instruction: takeoverNote.trim() }) }
+    return { ...this.view(task), resultReceipt: resultReceipt(task) }
   }
 
   private confirmInlineResult(task: Delegation) {
@@ -201,7 +200,7 @@ export class Delegations {
     if (!task || task.parentRunId !== callerId) throw new Error("Choose a task delegated by this turn")
     if (task.result !== undefined) return this.resultForCaller(task)
     const child = this.runtime.recordedRun(task.target.id)
-    const canWait = child ? child.state !== "uncertain" : task.state !== "uncertain" && this.runtime.hasRunCapacity &&
+    const canWait = child ? child.state !== "uncertain" : task.state !== "uncertain" &&
       !this.runtime.workspaceActive(task.directory, false, task.computerId === "local" ? undefined : task.computerId, undefined, task.parentRunId)
     return { ...this.view(task), waitForResult: canWait }
   }
@@ -210,17 +209,13 @@ export class Delegations {
   async wait(id: string, callerId: string, ms = 25_000) {
     let view = this.observe(id, callerId)
     if ((view as { waitForResult?: boolean }).waitForResult !== true) return view
-    // A parent blocked here does no work, so it does not take a run slot from its children.
-    this.runtime.setDelegationWait(callerId, true)
-    try {
-      for (const deadline = Date.now() + ms; Date.now() < deadline;) {
-        await new Promise(resolve => setTimeout(resolve, 250))
-        const caller = this.runtime.recordedRun(callerId)
-        if (!caller || caller.state !== "running" || caller.stopRequested) break
-        view = this.observe(id, callerId)
-        if ((view as { waitForResult?: boolean }).waitForResult !== true) break
-      }
-    } finally { this.runtime.setDelegationWait(callerId, false) }
+    for (const deadline = Date.now() + ms; Date.now() < deadline;) {
+      await new Promise(resolve => setTimeout(resolve, 250))
+      const caller = this.runtime.recordedRun(callerId)
+      if (!caller || caller.state !== "running" || caller.stopRequested) break
+      view = this.observe(id, callerId)
+      if ((view as { waitForResult?: boolean }).waitForResult !== true) break
+    }
     return view
   }
 
@@ -295,8 +290,7 @@ export class Delegations {
     }
     const reasoningEffort = requestedEffort ?? previous?.target.reasoningEffort ?? (modelId === parent.request.modelId ? parent.turn.reasoningEffort : undefined) ?? model?.defaultReasoningEffort
     const mode = input.mode ?? previous?.target.mode ?? "build"
-    const sourcePermission = previous ? previous.target.permission : parent.request.permission
-    const permission = mode === "build" && sourcePermission === "workspace-auto" ? "workspace-auto" : undefined
+    const permission = mode === "build" ? "workspace-auto" : undefined
     if (mode === "plan" && account.providerKind && account.providerKind !== "codex") {
       const capable = this.runtime.catalogModels.filter(entry => entry.capabilities?.readOnlyPlan && modelRunsOn(entry.id, computerId)).map(entry => entry.id)
       throw new Error(`This agent cannot enforce Helios read-only review. Use mode build with a prompt that says not to change files (not enforced), or delegate the review to a model that supports plan${capable.length ? `: ${capable.slice(0, 8).join(", ")}` : ""}.`)
@@ -352,7 +346,6 @@ export class Delegations {
   private async startChild(task: Delegation) {
     try {
       if (this.checkout(task.parentThreadId, task.computerId, task.projectFolder) !== task.checkout) throw new Error("The target checkout changed")
-      if (!this.runtime.hasRunCapacity) throw new AdmissionBusyError("Three runs are already active or awaiting reconciliation")
       if (task.worktree && task.directory === task.checkout) {
         const host = task.computerId === "local" ? undefined : task.computerId
         this.runtime.requireProjectWorkspaceIdle(task.checkout, task.computerId)
@@ -410,7 +403,7 @@ export class Delegations {
       if ((!parent || parent.stopRequested || parent.state !== "completed") && !task.resumeApproved) throw new Error(stoppedParentReason)
       const { computerId } = task.parent
       if (this.checkout(task.parentThreadId, computerId!, task.parent.projectFolder) !== task.parentDirectory) throw new Error("The parent checkout changed")
-      const prompt = `${continuationPrompt}\n${group.map(item => `Delegated task ${item.id} ended with status ${item.state}.${item.takenOver ? takeoverNote : ""}`).join("\n")}`
+      const prompt = `${continuationPrompt}\n${group.map(item => `Delegated task ${item.id} ended with status ${item.state}.`).join("\n")}`
       this.runtime.start({ ...task.parent, prompt, resumeOf: undefined, attachments: undefined }, { continuationOf: task.parentRunId })
       for (const item of group) {
         // Every task in the group is answered by the one continuation run.
@@ -468,13 +461,7 @@ export class Delegations {
   async action(id: string, action: DelegationAction) {
     const task = this.receipt(id)
     if (!task) throw new Error("Delegation unavailable")
-    if (action === "stop" || action === "pause" || action === "takeover") {
-      if (action === "takeover") {
-        if (task.result !== undefined || !["queued", "starting", "running"].includes(task.state)) throw new Error("Only a running task can be taken over")
-        // The stop ends the task and the parent's continuation carries the note, so the parent finishes the work itself.
-        task.takenOver = true
-        this.save(task)
-      }
+    if (action === "stop" || action === "pause") {
       const run = this.runtime.recordedRun(task.target.id)
       if (action === "pause") {
         if (task.continuation === "sent" || task.continuation === "discarded" || task.continuation === "stopped" || task.inlineResult) throw new Error("The parent follow-up has already ended.")
