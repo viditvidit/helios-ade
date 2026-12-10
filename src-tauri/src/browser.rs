@@ -280,6 +280,13 @@ fn attach(
     let initial = url;
     let view = WebviewBuilder::new(label, WebviewUrl::External(initial))
         .incognito(true)
+        .initialization_script(r#"
+            (() => {
+                const stopBounce = () => document.documentElement.style.setProperty('overscroll-behavior-y', 'none', 'important');
+                if (document.documentElement) stopBounce();
+                else document.addEventListener('DOMContentLoaded', stopBounce, { once: true });
+            })();
+        "#)
         .on_page_load(move |view, _| {
             let _ = load_app.emit_to(view.window().label(), "browser-load", &load_label);
         })
