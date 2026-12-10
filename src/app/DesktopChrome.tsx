@@ -1,29 +1,112 @@
-import { WorkspaceMenu } from "@/components/WorkspaceMenu"
-import { TitleBar } from "@/components/TitleBar"
 import {
-  ArrowRight01Icon, Clock01Icon, MessageMultiple01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
+  Add01Icon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, FolderAddIcon,
+  MessageMultiple01Icon, Search01Icon, Settings01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
-import type { Ref } from "react"
+import type { ReactNode, Ref } from "react"
 import { DropdownMenu } from "radix-ui"
+import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { TitlebarNotices } from "@/components/TitlebarNotices"
 import { Icon } from "@/components/ui/icon"
-import type { WorkingTree } from "@/features/Workbench"
-import { TitlebarBrand } from "@/components/Brand/HeliosMark"
 import { IconButton } from "@/components/IconButton"
 import { FadingText } from "@/components/FadingText"
-import { projectName, SessionTime, summaryOf } from "@/features/Sessions"
+import { projectKey, projectName, SessionTime, summaryOf } from "@/features/Sessions"
 import type { Project, Session } from "@/features/Sessions"
+import { cn } from "@/lib/utils"
 
-type TitlebarProps = {
-  newSession: () => void
+const navButtonClass = "size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-35 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+
+export function NavHistoryButtons({ canGoBack, canGoForward, onBack, onForward }: {
+  canGoBack: boolean
+  canGoForward: boolean
+  onBack: () => void
+  onForward: () => void
+}) {
+  const mac = navigator.platform.startsWith("Mac")
+  return <div className="flex shrink-0 items-center gap-0.5">
+    <IconButton className={navButtonClass} label="Back" title={`Back (${mac ? "⌘[" : "Ctrl+["})`} disabled={!canGoBack} onClick={onBack}>
+      <Icon icon={ArrowLeft01Icon} size={15} />
+    </IconButton>
+    <IconButton className={navButtonClass} label="Forward" title={`Forward (${mac ? "⌘]" : "Ctrl+]"})`} disabled={!canGoForward} onClick={onForward}>
+      <Icon icon={ArrowRight01Icon} size={15} />
+    </IconButton>
+  </div>
+}
+
+export function ProjectBreadcrumbPicker({
+  projects,
+  project,
+  onSelectProject,
+  onNewChat,
+  onProjectSettings,
+  onOpenProject,
+  pill = false,
+}: {
+  projects: Project[]
+  project?: Project
+  onSelectProject: (project: Project) => void
+  onNewChat?: () => void
+  onProjectSettings?: (project: Project) => void
+  onOpenProject?: () => void
+  pill?: boolean
+}) {
+  const currentKey = project ? projectKey(project) : undefined
+  const label = project ? projectName(project) : "Select project"
+  return <DropdownMenu.Root modal={false}>
+    <DropdownMenu.Trigger asChild>
+      <button
+        type="button"
+        aria-label={`Project menu, ${label}`}
+        className={cn(
+          "inline-flex max-w-[22ch] min-w-0 shrink-0 items-center gap-1 rounded-full text-[length:13px] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          pill
+            ? "h-7 border border-border/30 bg-background/85 px-2.5 text-muted-foreground shadow-xs backdrop-blur-md hover:text-foreground"
+            : "px-1 py-0.5 text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <span className="truncate">{label}</span>
+        <Icon icon={ArrowDown01Icon} size={13} className="shrink-0 opacity-75" />
+      </button>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <WorkspaceMenu align="start" sideOffset={6} className="border-border/30">
+        {projects.length > 0 && <>
+          <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Projects</DropdownMenu.Label>
+          {projects.map(item => {
+            const key = projectKey(item)
+            const active = key === currentKey
+            return <DropdownMenu.Item key={key} onSelect={() => onSelectProject(item)}>
+              <span className="min-w-0 flex-1 truncate">{projectName(item)}</span>
+              {active && <Icon icon={Tick02Icon} size={14} className="shrink-0" />}
+            </DropdownMenu.Item>
+          })}
+        </>}
+        {(onNewChat || (project && onProjectSettings) || onOpenProject) && <>
+          {projects.length > 0 && <DropdownMenu.Separator />}
+          {onNewChat && project && <DropdownMenu.Item onSelect={onNewChat}><Icon icon={Add01Icon} />New chat</DropdownMenu.Item>}
+          {project && onProjectSettings && <DropdownMenu.Item onSelect={() => onProjectSettings(project)}><Icon icon={Settings01Icon} />Project settings</DropdownMenu.Item>}
+          {onOpenProject && <DropdownMenu.Item onSelect={onOpenProject}><Icon icon={FolderAddIcon} />Open project…</DropdownMenu.Item>}
+        </>}
+      </WorkspaceMenu>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>
+}
+
+type HomeFloatingHeaderProps = {
+  projects: Project[]
   project?: Project
   session?: Session
   temporary?: boolean
-  trees: WorkingTree[]
-  processing: boolean
-  loading: boolean
   sidebar: boolean
   nativeOverlay: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  onBack: () => void
+  onForward: () => void
+  onSearch: () => void
+  onSelectProject: (project: Project) => void
+  onNewChat: () => void
+  onProjectSettings: (project: Project) => void
+  onOpenProject: () => void
   sidePane: boolean
   sideChats: Session[]
   visibleSideChatId?: string
@@ -33,46 +116,118 @@ type TitlebarProps = {
   sidePaneToggleRef: Ref<HTMLButtonElement>
 }
 
-export function Titlebar({ newSession, project, session, temporary, trees, processing, loading, sidebar, nativeOverlay, sidePane, sideChats, visibleSideChatId, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef }: TitlebarProps) {
+export function HomeFloatingHeader({
+  projects, project, session, temporary, sidebar, nativeOverlay,
+  canGoBack, canGoForward, onBack, onForward, onSearch,
+  onSelectProject, onNewChat, onProjectSettings, onOpenProject,
+  sidePane, sideChats, visibleSideChatId, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef,
+}: HomeFloatingHeaderProps) {
+  const mac = navigator.platform.startsWith("Mac")
   const chat = session && (session.importInfo || summaryOf(session).hasHistory || session.title !== "New session") ? session : undefined
-  const title = chat?.title ?? (session ? "New session" : project ? "Sessions" : "Workspace")
+  const title = chat?.title ?? (session ? "New chat" : project ? "Chats" : "Workspace")
 
-  return <TitleBar nativeOverlay={nativeOverlay} start={<>
-      <IconButton className="shrink-0 rounded-md" label={sidebar ? "Hide project sidebar" : "Show project sidebar"} onClick={toggleSidebar}>
-        <Icon icon={SidebarLeftIcon} />
-      </IconButton>
-      <div className="flex min-w-0 items-center gap-1.5" data-tauri-drag-region={nativeOverlay || undefined}>
+  return <header
+    className={cn(
+      "pointer-events-auto absolute inset-x-0 top-0 z-20 flex h-[44px] min-w-0 items-center gap-2 pe-3 select-none",
+      !sidebar && nativeOverlay ? "ps-[34px]" : "ps-3",
+    )}
+    data-tauri-drag-region={nativeOverlay || undefined}
+  >
+    <div className="flex min-w-0 items-center gap-1.5" data-tauri-drag-region={nativeOverlay || undefined}>
+      {!sidebar && <>
+        <IconButton className={navButtonClass} label="Show sidebar" title={`Show sidebar (${mac ? "⌘B" : "Ctrl+B"})`} onClick={toggleSidebar}>
+          <Icon icon={SidebarLeftIcon} size={16} />
+        </IconButton>
+        <NavHistoryButtons canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />
+        <IconButton className={navButtonClass} label="Search chats and commands" title={`Search (${mac ? "⌘K" : "Ctrl+K"})`} onClick={onSearch}>
+          <Icon icon={Search01Icon} size={15} />
+        </IconButton>
+      </>}
+      {(project || session) && <div className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 rounded-full border border-border/30 bg-background/85 px-2.5 text-[length:13px] shadow-xs backdrop-blur-md">
         {project && <>
-          <button type="button" className="max-w-[calc(100%-26px)] shrink-0 cursor-pointer wrap-anywhere font-medium hover:underline focus-visible:underline" onClick={newSession} title={`New session in ${projectName(project)}`}>{projectName(project)}</button>
-          <Icon icon={ArrowRight01Icon} size={14} className="shrink-0 text-muted-foreground" />
+          <ProjectBreadcrumbPicker
+            projects={projects}
+            project={project}
+            onSelectProject={onSelectProject}
+            onNewChat={onNewChat}
+            onProjectSettings={onProjectSettings}
+            onOpenProject={onOpenProject}
+          />
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">/</span>
         </>}
-        {temporary && <span role="img" aria-label="Temporary chat" title="Temporary chat" className="shrink-0 text-muted-foreground"><Icon icon={Clock01Icon} size={14} /></span>}
-        <FadingText className="max-w-[36ch] text-muted-foreground" aria-current={chat ? "page" : undefined}>{title}</FadingText>
-      </div>
-    </>}>
-    <TitlebarBrand nativeOverlay={nativeOverlay} loading={loading || processing || trees.some(tree => tree.busy)} />
-    <div className="flex min-w-0 items-center justify-end gap-1">
+        {temporary && <span role="img" aria-label="Temporary chat" title="Temporary chat" className="shrink-0 text-muted-foreground"><Icon icon={Clock01Icon} size={13} /></span>}
+        <FadingText className="max-w-[32ch] font-medium text-foreground" aria-current={chat ? "page" : undefined}>{title}</FadingText>
+      </div>}
+    </div>
+    <div className="min-w-4 flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
+    <div className="flex shrink-0 items-center gap-1">
       <TitlebarNotices />
       {sideChats.length > 0 && <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild>
-          <IconButton className="shrink-0 rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" label="Side chats" title="Side chats"><Icon icon={MessageMultiple01Icon} /></IconButton>
+          <IconButton className={navButtonClass} label="Side chats" title="Side chats"><Icon icon={MessageMultiple01Icon} size={16} /></IconButton>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <WorkspaceMenu align="end" sideOffset={5} className="border-border/30">
             <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Side chats</DropdownMenu.Label>
             <DropdownMenu.RadioGroup value={visibleSideChatId ?? ""} onValueChange={openSideChat}>
-              {sideChats.map(chat => <DropdownMenu.RadioItem key={chat.id} value={chat.id} textValue={chat.title}>
-                <span className="min-w-0 flex-1 truncate" title={chat.title}>{chat.title}</span>
+              {sideChats.map(item => <DropdownMenu.RadioItem key={item.id} value={item.id} textValue={item.title}>
+                <span className="min-w-0 flex-1 truncate" title={item.title}>{item.title}</span>
                 <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
-                <SessionTime timestamp={chat.updatedAt ?? summaryOf(chat).lastTurn?.startedAt} />
+                <SessionTime timestamp={item.updatedAt ?? summaryOf(item).lastTurn?.startedAt} />
               </DropdownMenu.RadioItem>)}
             </DropdownMenu.RadioGroup>
           </WorkspaceMenu>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>}
-      {session &&
-        <IconButton className="shrink-0 rounded-md aria-[pressed=false]:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" ref={sidePaneToggleRef} label="Toggle right sidebar" aria-pressed={sidePane} onClick={toggleSidePane}><Icon icon={SidebarRightIcon} /></IconButton>
-      }
+      {session && <IconButton
+        className="size-7 shrink-0 rounded-md aria-[pressed=false]:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        ref={sidePaneToggleRef}
+        label="Toggle right sidebar"
+        title={`Toggle right sidebar (${mac ? "⌘⌥B" : "Ctrl+Alt+B"})`}
+        aria-pressed={sidePane}
+        onClick={toggleSidePane}
+      >
+        <Icon icon={SidebarRightIcon} size={16} />
+      </IconButton>}
     </div>
-  </TitleBar>
+  </header>
+}
+
+export function DestinationHeader({
+  nativeOverlay,
+  canGoBack,
+  canGoForward,
+  onBack,
+  onForward,
+  start,
+  end,
+  floating = false,
+}: {
+  nativeOverlay: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  onBack: () => void
+  onForward: () => void
+  start?: ReactNode
+  end?: ReactNode
+  floating?: boolean
+}) {
+  return <header
+    className={cn(
+      "flex h-[44px] min-w-0 shrink-0 items-center gap-2 pe-3 select-none",
+      nativeOverlay ? "ps-[34px]" : "ps-3",
+      floating && "pointer-events-auto absolute inset-x-0 top-0 z-20",
+    )}
+    data-tauri-drag-region={nativeOverlay || undefined}
+  >
+    <div className="flex min-w-0 items-center gap-1.5" data-tauri-drag-region={nativeOverlay || undefined}>
+      <NavHistoryButtons canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />
+      {start}
+    </div>
+    <div className="min-w-4 flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
+    <div className="flex shrink-0 items-center gap-1.5">
+      {end}
+      <TitlebarNotices />
+    </div>
+  </header>
 }

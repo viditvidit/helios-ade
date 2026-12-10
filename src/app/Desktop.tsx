@@ -6,7 +6,7 @@ import { closeShell, useTerminalTabs, type SavedTerminalTab } from "@/features/T
 import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/shared/hub"
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { Alert02Icon, SquareArrowUpRight02Icon, ArrowExpand01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon, Sun01Icon, Moon02Icon, SunriseIcon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, SquareArrowUpRight02Icon, ArrowExpand01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon, Sun01Icon, Moon02Icon, SunriseIcon } from "@hugeicons/core-free-icons"
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
@@ -35,8 +35,10 @@ import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
-import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberLastEditor, useLastEditor, useComputerWorkingTrees, useProjectScratchpads, type EditorId } from "@/features/Workbench"
-import { Titlebar } from "./DesktopChrome"
+import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberLastEditor, useLastEditor, useComputerWorkingTrees, useProjectScratchpads, ScratchpadsPage, type EditorId, type OpenScratchpadTarget } from "@/features/Workbench"
+import { DestinationHeader, HomeFloatingHeader, ProjectBreadcrumbPicker } from "./DesktopChrome"
+import { DestinationStrip } from "./DestinationStrip"
+import { useNavigationHistory, type Destination, type NavigationEntry } from "./useNavigationHistory"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
 import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
 import { ComputerSelector } from "./ComputerSelector"
@@ -78,7 +80,7 @@ function chatVisible(chat: Session) {
 
 type SaveProjectFolders = (projectId: string, folders: ProjectFolder[]) => Promise<void>
 
-const workspaceIcons = { files: File01Icon, contents: Search01Icon, model: ArtificialIntelligence04Icon, computer: ComputerIcon, permissions: Shield01Icon, attention: Alert02Icon, fullView: ArrowExpand01Icon, splitView: LayoutRightIcon, focusPrimaryPane: BubbleChatIcon, focusSecondaryPane: BubbleChatIcon }
+const workspaceIcons = { files: File01Icon, contents: Search01Icon, model: ArtificialIntelligence04Icon, computer: ComputerIcon, permissions: Shield01Icon, attention: Alert02Icon, fullView: ArrowExpand01Icon, splitView: LayoutRightIcon, focusPrimaryPane: BubbleChatIcon, focusSecondaryPane: BubbleChatIcon, navigateBack: ArrowLeft01Icon, navigateForward: ArrowRight01Icon }
 
 const appearanceModes = [
   { value: "light", label: "Light mode", icon: Sun01Icon, keywords: ["bright", "day"] },
@@ -106,9 +108,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const { preferences, update: updatePreferences } = usePreferences()
   const { sidebarVisible, contextVisible, defaultMode, defaultModel, browserRemember } = preferences
   const sidebar = sidebarVisible
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [pluginsOpen, setPluginsOpen] = useState(false)
-  const showingPlugins = pluginsOpen && Boolean(pluginsPage)
+  const [destination, setDestination] = useState<Destination>("home")
+  const inHome = destination === "home"
+  const settingsOpen = destination === "settings"
+  const scratchpadsOpen = destination === "scratchpads"
+  const appsOpen = destination === "apps"
+  const [scratchpadsProjectId, setScratchpadsProjectId] = useState<string>()
+  const [openScratchpad, setOpenScratchpad] = useState<OpenScratchpadTarget>()
   const [settingsProjectId, setSettingsProjectId] = useState<string>()
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general")
   const [themeSheet, setThemeSheet] = useState(false)
@@ -128,13 +134,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const mainRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const main = mainRef.current
-    if (!main || settingsOpen) return
+    if (!main || !inHome) return
     const measure = () => setWorkspaceWidth(main.clientWidth)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(main)
     return () => observer.disconnect()
-  }, [settingsOpen])
+  }, [inHome])
   const rightSidebarToggle = useRef<HTMLButtonElement>(null)
   const [chatDialog, setChatDialog] = useState<{ kind: "rename" | "delete"; projectId: string; id: string; title: string }>()
   const [removeWorktree, setRemoveWorktree] = useState(true)
@@ -418,12 +424,16 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   // The main window alone sets the Dock badge and sends notifications.
   useDesktopActivity(sidebarProjects, pendingInput, preferences, workingChats, connecting || Boolean(ownChatWindow), mac && !ownChatWindow)
   useEffect(() => {
-    const open = (event: Event) => { const section = (event as CustomEvent<SettingsSection>).detail; setSettingsSection(section); setSettingsOpen(true) }
+    const open = (event: Event) => { const section = (event as CustomEvent<SettingsSection>).detail; setSettingsSection(section); setDestination("settings") }
     window.addEventListener("helios:open-settings", open)
     return () => window.removeEventListener("helios:open-settings", open)
   }, [])
-  useUsageAlerts(ownChatWindow ? undefined : runner?.usage, () => { setSettingsSection("usage"); setSettingsOpen(true) })
+  useUsageAlerts(ownChatWindow ? undefined : runner?.usage, () => { setSettingsSection("usage"); setDestination("settings") })
   const scratchpads = useProjectScratchpads(projectId, runner)
+  const effectiveScratchpadsProjectId = (scratchpadsProjectId && registeredProjects.some(item => projectKey(item) === scratchpadsProjectId))
+    ? scratchpadsProjectId
+    : projectId ?? (registeredProjects[0] ? projectKey(registeredProjects[0]) : undefined)
+  const scratchpadsProject = registeredProjects.find(item => projectKey(item) === effectiveScratchpadsProjectId)
   const { chats: chatTerminals, edit: editTerminalTabs, forget: forgetTerminals, reveal: revealTerminal } = useTerminalTabs(activeId, setStorageError)
   const terminalTabs = activeId ? chatTerminals[activeId] : undefined
   const terminal = Boolean(terminalTabs?.visible)
@@ -610,18 +620,110 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const openSettings = useCallback((section: SettingsSection = "general") => {
     if (!settingsOpen && document.activeElement instanceof HTMLElement) settingsReturnFocus.current = document.activeElement
     setSettingsProjectId(undefined)
-    setSettingsSection(section); setSettingsOpen(true)
+    setSettingsSection(section)
+    setDestination("settings")
   }, [settingsOpen])
+
+  const openDestination = useCallback((next: Destination) => {
+    if (next === "settings") {
+      openSettings(settingsSection)
+      return
+    }
+    if (next === "scratchpads") {
+      if (destination === "scratchpads" && openScratchpad) setOpenScratchpad(undefined)
+      else if (!scratchpadsProjectId && projectId) setScratchpadsProjectId(projectId)
+      setDestination("scratchpads")
+      return
+    }
+    setDestination(next)
+  }, [destination, openScratchpad, openSettings, projectId, scratchpadsProjectId, settingsSection])
+
+  const currentNavEntry = useMemo<NavigationEntry>(() => {
+    if (destination === "settings") return { destination: "settings", section: settingsSection, projectId: settingsProjectId }
+    if (destination === "apps") return { destination: "apps" }
+    if (destination === "scratchpads") {
+      return {
+        destination: "scratchpads",
+        projectId: effectiveScratchpadsProjectId,
+        scratchpadId: openScratchpad?.kind === "pad" ? openScratchpad.id : undefined,
+        draftId: openScratchpad?.kind === "draft" ? openScratchpad.draftId : undefined,
+      }
+    }
+    return { destination: "home", projectId, sessionId: drafting ? undefined : selectedSession?.id, drafting }
+  }, [destination, settingsSection, settingsProjectId, effectiveScratchpadsProjectId, openScratchpad, projectId, selectedSession?.id, drafting])
+
+  const restoreNavigation = useCallback((entry: NavigationEntry): boolean => {
+    if (entry.destination === "settings") {
+      setSettingsSection(entry.section)
+      setSettingsProjectId(entry.projectId)
+      setDestination("settings")
+      return true
+    }
+    if (entry.destination === "apps") {
+      setDestination("apps")
+      return true
+    }
+    if (entry.destination === "scratchpads") {
+      const targetProject = entry.projectId
+        ? desktopRef.current.projects.find(item => projectKey(item) === entry.projectId && projectVisible(item))
+        : undefined
+      if (entry.projectId && !targetProject) return false
+      setScratchpadsProjectId(entry.projectId)
+      if (entry.scratchpadId) {
+        const exists = scratchpads.padsFor(entry.projectId).some(pad => pad.id === entry.scratchpadId)
+        setOpenScratchpad(exists ? { kind: "pad", id: entry.scratchpadId } : undefined)
+      } else if (entry.draftId) {
+        const exists = scratchpads.draftsFor(entry.projectId).some(item => item.draftId === entry.draftId)
+        setOpenScratchpad(exists ? { kind: "draft", draftId: entry.draftId } : undefined)
+      } else {
+        setOpenScratchpad(undefined)
+      }
+      setDestination("scratchpads")
+      return true
+    }
+    const targetProject = entry.projectId
+      ? desktopRef.current.projects.find(item => projectKey(item) === entry.projectId && projectVisible(item))
+      : undefined
+    if (entry.projectId && !targetProject) return false
+    if (entry.drafting && entry.projectId) {
+      setDesktop(state => ({ ...state, projectId: entry.projectId, draftProjectId: entry.projectId }))
+      setDestination("home")
+      return true
+    }
+    if (entry.sessionId && targetProject) {
+      const chat = targetProject.sessions.find(item => item.id === entry.sessionId && chatVisible(item))
+      if (!chat) return false
+      const ownerId = projectKey(targetProject)
+      const parent = workbenchParent(targetProject, chat, delegations)
+      const openInWorkbench = parent && chatVisible(parent)
+      if (openInWorkbench) setWorkbenchVisible(true, parent.id)
+      setDesktop(state => editProject({ ...state, projectId: ownerId, draftProjectId: undefined }, ownerId, current =>
+        openInWorkbench ? openChat(current, chat.id, delegations) : openSession(current, chat.id)))
+      setDestination("home")
+      return true
+    }
+    if (entry.projectId) {
+      setDesktop(state => ({ ...state, projectId: entry.projectId, draftProjectId: undefined }))
+    }
+    setDestination("home")
+    return true
+  }, [delegations, scratchpads, setWorkbenchVisible])
+
+  const navHistory = useNavigationHistory(
+    currentNavEntry,
+    restoreNavigation,
+    !connecting && !opening && !searchOpen && !chatDialog && !projectDialog,
+  )
 
   const closeSettings = useCallback(() => {
     if (connecting) return
-    setSettingsOpen(false)
+    if (!navHistory.goBack()) setDestination("home")
     requestAnimationFrame(() => {
       const trigger = settingsReturnFocus.current
       if (trigger?.isConnected) trigger.focus()
       else mainRef.current?.focus()
     })
-  }, [connecting])
+  }, [connecting, navHistory])
 
   const openSearch = useCallback((forSplit = false) => {
     if (document.activeElement instanceof HTMLElement) searchReturnFocus.current = document.activeElement
@@ -657,24 +759,70 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }, [editCurrent, hasWorkbenchTabs, setWorkbenchVisible, sidePane, splitVisible, workspaceWidth])
 
   const openWorkbenchBrowser = useCallback(() => {
-    if (!activeId || connecting || settingsOpen || searchOpen || chatDialog || opening) return false
+    if (!activeId || connecting || !inHome || searchOpen || chatDialog || opening) return false
     if (document.querySelector('[data-slot="dialog-content"][data-state="open"], [role="listbox"][data-state="open"]')) return false
     const tab = { id: uid(), kind: "browser" } as const
     editCurrent(current => openWorkbenchTab(current, tab))
     setWorkbenchVisible(true)
     requestAnimationFrame(() => mainRef.current?.querySelector<HTMLButtonElement>('[data-slot="workbench"] [role="tab"][data-state="active"]')?.focus({ preventScroll: true }))
     return true
-  }, [activeId, chatDialog, connecting, editCurrent, opening, searchOpen, settingsOpen, setWorkbenchVisible])
+  }, [activeId, chatDialog, connecting, editCurrent, inHome, opening, searchOpen, setWorkbenchVisible])
 
   const openNewScratchpad = useCallback(() => {
-    if (!activeId || !projectId || connecting || settingsOpen || searchOpen || chatDialog || opening) return false
+    if (connecting || searchOpen || chatDialog || opening) return false
+    if (scratchpadsOpen) {
+      if (!effectiveScratchpadsProjectId) return false
+      const created = scratchpads.createDraft(effectiveScratchpadsProjectId)
+      if (!created) return false
+      setOpenScratchpad({ kind: "draft", draftId: created.draftId })
+      return true
+    }
+    if (!activeId || !projectId || !inHome) return false
     const created = scratchpads.createDraft(projectId)
     if (!created) return false
     editCurrent(current => openWorkbenchTab(current, { id: `scratchpad-draft:${created.draftId}`, kind: "scratchpad", draftId: created.draftId }))
     setWorkbenchVisible(true)
     requestAnimationFrame(() => mainRef.current?.querySelector<HTMLButtonElement>('[data-slot="workbench"] [role="tab"][data-state="active"]')?.focus({ preventScroll: true }))
     return true
-  }, [activeId, projectId, connecting, settingsOpen, searchOpen, chatDialog, opening, scratchpads, editCurrent, setWorkbenchVisible])
+  }, [activeId, projectId, connecting, inHome, scratchpadsOpen, effectiveScratchpadsProjectId, searchOpen, chatDialog, opening, scratchpads, editCurrent, setWorkbenchVisible])
+
+  const addScratchpadToChat = useCallback((targetProjectId: string, padId: string) => {
+    const targetProject = desktopRef.current.projects.find(item => projectKey(item) === targetProjectId)
+    if (!targetProject) return
+    const token = `@scratchpad:{${padId}} `
+    const targetChatId = targetProject.active && targetProject.sessions.some(chat => chat.id === targetProject.active && chatVisible(chat))
+      ? targetProject.active
+      : undefined
+    setDestination("home")
+    if (targetChatId) {
+      setDesktop(state => editProject({ ...state, projectId: targetProjectId, draftProjectId: undefined }, targetProjectId, current =>
+        editSession(openSession(current, targetChatId), targetChatId, chat => ({
+          ...chat,
+          draft: chat.draft.trim() ? `${chat.draft.trimEnd()}\n\n${token}` : token,
+        }))))
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const field = document.querySelector<HTMLElement>(`[data-chat-id="${CSS.escape(targetChatId)}"] [role="textbox"]`)
+        field?.focus({ preventScroll: true })
+      }))
+    } else {
+      setDesktop(state => {
+        const existing = state.newDrafts?.[targetProjectId] ?? newSessionDraft(uid(), {
+          mode: targetProject.defaultMode ?? defaultMode,
+          modelId: targetProject.agentDefaults?.[selectedHostId ?? "local"] ?? compatibleDefault,
+        })
+        const draftText = existing.draft.trim() ? `${existing.draft.trimEnd()}\n\n${token}` : token
+        return {
+          ...state,
+          projectId: targetProjectId,
+          draftProjectId: targetProjectId,
+          newDrafts: { ...state.newDrafts, [targetProjectId]: { ...existing, draft: draftText } },
+        }
+      })
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        mainRef.current?.querySelector<HTMLElement>('[data-slot="session-start"] [role="textbox"]')?.focus({ preventScroll: true })
+      }))
+    }
+  }, [compatibleDefault, defaultMode, selectedHostId])
 
   const openScratchpadTab = useCallback((scratchpadId: string) => {
     if (!activeId) return
@@ -797,24 +945,31 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     setSelection(undefined)
     setDesktop(state => ({ ...state, projectId: projectKey(next), draftProjectId: undefined }))
     setOpening(false)
-    setSettingsOpen(false)
+    setDestination("home")
   }
 
   const newSession = useCallback(() => {
-    setPluginsOpen(false)
     if (!projectId) return void browse()
     setDesktop(state => {
       const saved = state.newDrafts?.[projectId]
       return { ...state, draftProjectId: projectId, newDrafts: saved?.temporary
         ? { ...state.newDrafts, [projectId]: { ...saved, temporary: false } } : state.newDrafts }
     })
-    setSettingsOpen(false)
+    setDestination("home")
     requestAnimationFrame(() => mainRef.current?.querySelector<HTMLElement>('[data-slot="session-start"] [role="textbox"]')?.focus())
   }, [browse, projectId])
 
   function runWorkspaceShortcut(id: WorkspaceShortcut, from: Element | null, previewFocused = false) {
+    if (id === "navigateBack") {
+      if (!mac && from?.closest('[data-slot="session-bottom-pane"]')) return false
+      return navHistory.goBack()
+    }
+    if (id === "navigateForward") {
+      if (!mac && from?.closest('[data-slot="session-bottom-pane"]')) return false
+      return navHistory.goForward()
+    }
     if (id === "splitView") {
-      if (settingsOpen || showingPlugins || !visibleChatId) return false
+      if (!inHome || !visibleChatId) return false
       if (split) closeSplit()
       else openSearch(true)
       return true
@@ -844,7 +999,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       return true
     }
     // Terminals own Ctrl+letter chords on non-Mac platforms, so only chat-wide actions remain available there.
-    if (settingsOpen || !activeId || from?.closest('[data-slot="session-bottom-pane"]') && (!mac || id !== "files" && id !== "contents" && id !== "fullView")) return false
+    if (!inHome || !activeId || from?.closest('[data-slot="session-bottom-pane"]') && (!mac || id !== "files" && id !== "contents" && id !== "fullView")) return false
     if (id === "fullView") {
       // Full view applies to an open right sidebar; with it hidden, the shortcut opens the sidebar first.
       if (sidePane) window.dispatchEvent(new Event("helios-toggle-full-view"))
@@ -895,7 +1050,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
 
   useEffect(() => {
     function browserShortcut(action: "address" | "refresh") {
-      if (!sidePane || connecting || settingsOpen || chatDialog || searchOpen ||
+      if (!sidePane || connecting || !inHome || chatDialog || searchOpen ||
           document.querySelector('[role="dialog"][data-state="open"], [role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) return false
       const browser = mainRef.current?.querySelector('[data-slot="workbench-view"][data-state="active"] [data-slot="browser-address"]')
       if (action === "address") {
@@ -931,7 +1086,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         event.preventDefault()
         return
       }
-      if (!settingsOpen && command && !event.shiftKey && (event.code === "KeyB" || key === "b")) {
+      if (inHome && command && !event.shiftKey && (event.code === "KeyB" || key === "b")) {
         if (event.altKey && !activeId) return
         event.preventDefault()
         if (event.altKey) toggleWorkbench()
@@ -939,7 +1094,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         return
       }
       // Command (Control elsewhere) plus 1-9 opens the nth chat in the sidebar as listed. Terminals keep Control chords.
-      if (command && !event.altKey && !event.shiftKey && /^[1-9]$/.test(key) && !(!mac && document.activeElement?.closest('[data-slot="session-bottom-pane"]'))) {
+      if (inHome && command && !event.altKey && !event.shiftKey && /^[1-9]$/.test(key) && !(!mac && document.activeElement?.closest('[data-slot="session-bottom-pane"]'))) {
         const row = document.querySelectorAll<HTMLElement>('[data-slot="sidebar-chat-select"]')[Number(key) - 1]
         if (row) {
           event.preventDefault()
@@ -963,7 +1118,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         void browse()
       } else if (command && !event.shiftKey && key === "t") {
         if (openWorkbenchBrowser()) event.preventDefault()
-      } else if (key === "tab" && event.ctrlKey && !event.metaKey && sidePane && projectId && activeId) {
+      } else if (inHome && key === "tab" && event.ctrlKey && !event.metaKey && sidePane && projectId && activeId) {
         event.preventDefault()
         editCurrent(current => {
           const tabs = workbenchTabs(current, relatedChats)
@@ -974,7 +1129,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           return selectWorkbenchTab(current, order[(index + offset + order.length) % order.length])
         })
         requestAnimationFrame(() => mainRef.current?.querySelector<HTMLButtonElement>('[data-slot="workbench"] [role="tab"][data-state="active"]')?.focus({ preventScroll: true }))
-      } else if (!event.shiftKey && activeId && (
+      } else if (inHome && !event.shiftKey && activeId && (
         (mac && command && key === "j") || (event.ctrlKey && !event.metaKey && key === "`")
       )) {
         event.preventDefault()
@@ -1000,7 +1155,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       window.removeEventListener("helios-new-workbench-tab", onNewWorkbenchTab)
       window.removeEventListener("helios-browser-shortcut", onBrowserShortcut)
     }
-  }, [activeId, browse, chatDialog, closeSettings, connecting, editCurrent, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
+  }, [activeId, browse, chatDialog, closeSettings, connecting, editCurrent, inHome, projectId, mac, newSession, openSearch, openSettings, openWorkbenchBrowser, preferences.shortcuts, relatedChats, searchOpen, settingsOpen, sidePane, sidebar, toggleTerminal, toggleWorkbench, updatePreferences])
 
   function activatePane(activePane: ChatPane) {
     setSplit(current => current && current.activePane !== activePane ? { ...current, activePane } : current)
@@ -1061,8 +1216,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     const currentPrimary = desktopRef.current.projects.find(item => projectKey(item) === projectId)
     const currentOwner = desktopRef.current.projects.find(item => projectKey(item) === ownerId)
     if (desktopRef.current.projectId !== projectId || currentPrimary?.active !== active || !currentOwner?.sessions.some(chat => chat.id === id)) return
-    setPluginsOpen(false)
-    setSettingsOpen(false)
+    setDestination("home")
     if (id === visibleChatId || (!side && splitVisible && id === splitChat?.id)) {
       setSplitFeedback("")
       requestAnimationFrame(() => focusChatPane(id === visibleChatId ? "primary" : "secondary"))
@@ -1094,7 +1248,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   })
 
   const closeFocusedSplit = useEffectEvent((event: Event) => {
-    if (event.defaultPrevented || (event instanceof CustomEvent && event.detail) || !splitVisible || !split || settingsOpen || showingPlugins) return
+    if (event.defaultPrevented || (event instanceof CustomEvent && event.detail) || !splitVisible || !split || !inHome) return
     const focused = document.activeElement
     if (focused?.closest('[data-slot="session-bottom-pane"], [data-slot="workbench"]')) return
     const pane = (focused?.closest<HTMLElement>('[data-chat-pane]')?.dataset.chatPane as ChatPane | undefined) ?? split.activePane
@@ -1121,10 +1275,9 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (!selected || !chatVisible(selected)) return
     const owner = workbenchParent(target, selected, delegations)?.id ?? id
     if (await chatWindows.claim(owner)) return
-    setPluginsOpen(false)
     setSplitFeedback("")
     if (!forcePrimary && splitVisible && (id === splitChat?.id || id === visibleChatId)) {
-      setSettingsOpen(false)
+      setDestination("home")
       requestAnimationFrame(() => focusChatPane(id === splitChat?.id ? "secondary" : "primary"))
       return
     }
@@ -1138,7 +1291,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       setDesktop(state => editProject({ ...state, projectId: idOfProject, draftProjectId: undefined }, idOfProject, current =>
         openInWorkbench ? openChat(current, id, delegations) : openSession(current, id)))
     }
-    setSettingsOpen(false)
+    setDestination("home")
   }
 
   function openPullRequest(id: string, target: Project, url: string, root: FileRoot) {
@@ -1691,7 +1844,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const [desktopEditors, setDesktopEditors] = useState<EditorId[]>([])
   useEffect(() => { if (searchOpen) void installedEditors().then(setDesktopEditors) }, [searchOpen])
   const chordLabel = (chord: string) => shortcutLabel(chord, mac)
-  const inChat = Boolean(activeId && !settingsOpen)
+  const inChat = Boolean(activeId && inHome)
   const preferredEditor = useLastEditor()
   const openableFolders = project ? projectFolders.flatMap(folder => {
     const access = checkoutAccess(runner, { computerId: folder.hostId, directory: folder.directory }, project.directory, projectId)
@@ -1707,14 +1860,21 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     ...projectId ? [{ id: "temporary", label: "New temporary chat", icon: <Icon icon={Clock01Icon} />, shortcut: chordLabel("mod+shift+n"), keywords: ["temporary", "expiring"], pinned: true, run: () => runSpotlight("temporary") }] : [],
     ...inChat ? [
       { id: "browser", label: "Open browser tab", icon: <Icon icon={GlobalIcon} />, shortcut: chordLabel("mod+t"), keywords: ["web", "preview", "url"], pinned: true, run: () => runSpotlight("browser") },
-      { id: "scratchpad", label: "New scratchpad", icon: <Icon icon={Note01Icon} />, keywords: ["note", "markdown", "diagram", "mermaid", "scratchpad"], run: () => runSpotlight("scratchpad") },
       { id: "terminal", label: "Toggle terminal", icon: <Icon icon={ComputerTerminal01Icon} />, shortcut: mac ? chordLabel("mod+j") : "Ctrl+`", keywords: ["shell"], run: () => runSpotlight("terminal") },
       { id: "workbench", label: "Toggle right sidebar", icon: <Icon icon={LayoutRightIcon} />, shortcut: chordLabel("mod+alt+b"), keywords: ["workbench", "panel"], run: () => runSpotlight("workbench") },
+    ] : [],
+    ...(inChat || (scratchpadsOpen && effectiveScratchpadsProjectId)) ? [
+      { id: "scratchpad", label: "New scratchpad", icon: <Icon icon={Note01Icon} />, keywords: ["note", "markdown", "diagram", "mermaid", "scratchpad"], run: () => runSpotlight("scratchpad") },
     ] : [],
     ...isTauri() && persistence && !connecting ? [{ id: "new-window", label: "New Window", icon: <Icon icon={SquareArrowUpRight02Icon} />, keywords: ["workspace"], run: () => moveToWindow() }] : [],
     ...inChat && selectedSession ? [{ id: "open-split", label: "Open chat in split view", icon: <Icon icon={LayoutRightIcon} />, run: () => runSpotlight("open-split") }] : [],
     ...inChat && selectedSession && chatMovable(selectedSession) ? [{ id: "window", label: "Move chat to new window", icon: <Icon icon={SquareArrowUpRight02Icon} />, keywords: ["window", "detach", "separate"], run: () => moveToWindow(selectedSession.id) }] : [],
-    ...!settingsOpen ? [{ id: "sidebar", label: "Toggle project sidebar", icon: <Icon icon={SidebarLeftIcon} />, shortcut: chordLabel("mod+b"), keywords: ["projects"], run: () => runSpotlight("sidebar") }] : [],
+    ...inHome ? [{ id: "sidebar", label: "Toggle project sidebar", icon: <Icon icon={SidebarLeftIcon} />, shortcut: chordLabel("mod+b"), keywords: ["projects"], run: () => runSpotlight("sidebar") }] : [],
+    ...(["navigateBack", "navigateForward"] as const).map(id => ({
+      id, label: workspaceShortcuts[id].label, icon: <Icon icon={workspaceIcons[id]} />,
+      shortcut: shortcutKey(id, preferences.shortcuts) ? chordLabel(shortcutKey(id, preferences.shortcuts)) : undefined,
+      run: () => runSpotlight(id),
+    })),
     ...appearanceModes.map(({ value, label, icon, keywords }) => ({
       id: `mode:${value}`, label, icon: <Icon icon={icon} />, hint: preferences.theme === value ? "Current" : undefined,
       keywords: ["appearance", "theme", "mode", ...keywords], run: () => updatePreferences({ theme: value }),
@@ -1773,7 +1933,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const stableFindReferencedThread = useCallback((nativeId: string) => findReferencedRef.current(nativeId), [importedThreadsKey, session?.importInfo?.sourceHost, session?.importInfo?.sourceHome])
 
   return (
-    <ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><div className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" onDrop={event => {
+    <ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><div className="flex h-full min-h-0 min-w-0 flex-row overflow-clip" onDrop={event => {
       if (event.dataTransfer.types.includes("Files")) event.preventDefault()
     }} onDragOver={event => {
       if (!event.defaultPrevented && event.dataTransfer.types.includes("Files")) {
@@ -1781,18 +1941,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         event.dataTransfer.dropEffect = "none"
       }
     }}>
-      {!settingsOpen && <Titlebar newSession={newSession} project={project} session={showingPlugins ? undefined : session} temporary={!showingPlugins && Boolean(session?.temporary || (session && preferences.expiresAt[session.id]))} sidebar={sidebar} sidePane={!showingPlugins && sidePane}
-        sideChats={showingPlugins ? [] : relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} visibleSideChatId={visibleSideChatId} openSideChat={id => selectSession(id)}
-        trees={trees}
-        processing={project?.sessions.some(isChatWorking) ?? false}
-        loading={connecting || opening || source.loading}
+      <DestinationStrip
+        destination={destination}
+        select={openDestination}
+        loading={connecting || opening || source.loading || (project?.sessions.some(isChatWorking) ?? false) || trees.some(tree => tree.busy)}
         nativeOverlay={nativeOverlay}
-        toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })} toggleSidePane={toggleWorkbench} sidePaneToggleRef={rightSidebarToggle} />}
+      />
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-clip">
-        {/* Keep the group measurable so Settings navigation preserves the sidebar’s pixel width. */}
+        {/* Keep the Home group measurable so switching destinations preserves sidebar width and chat scroll state. */}
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}
-          className={settingsOpen ? "absolute inset-0 invisible" : undefined} inert={settingsOpen}>
-          <ResizablePanel id="projects" panelRef={sidebarPanel} defaultSize="250px" minSize="148px" maxSize="36%" collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
+          className={!inHome ? "absolute inset-0 invisible" : undefined} inert={!inHome}>
+          <ResizablePanel id="projects" panelRef={sidebarPanel} defaultSize="256px" minSize="180px" maxSize="36%" collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
             onResize={size => { if (size.inPixels === 0 && sidebar) updatePreferences({ sidebarVisible: false }) }}>
             <div className="contents" hidden={!sidebar} inert={!sidebar}>
               <ProjectSidebar lifecycle={lifecycle} planDecisions={planDecisions} delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
@@ -1804,21 +1963,53 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                     setSettingsProjectId(projectKey(project))
                   } else setProjectDialog({ action, projectId: projectKey(project), trigger })
                 }}
-                selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitView={splitSidebar} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setPluginsOpen(false); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} markCompleted={markCompleted} openSettings={() => openSettings()}
-                pluginsOpen={showingPlugins} openPlugins={pluginsPage ? () => setPluginsOpen(true) : undefined} />
+                selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitView={splitSidebar} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setDestination("home"); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} markCompleted={markCompleted}
+                nativeOverlay={nativeOverlay} toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })}
+                canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward}
+                openSearch={() => openSearch()} />
             </div>
           </ResizablePanel>
           <WorkspaceDivider aria-label="Resize project sidebar" hidden={!sidebar} />
           <ResizablePanel id="main">
             <div className="flex h-full min-w-0 flex-col">
-              <main ref={settingsOpen ? undefined : mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-                {!showingPlugins && (splitFeedback || (splitChat && !splitVisible) || (splitVisible && wantsWorkbench && !sidePane)) && <div role="status" className="flex shrink-0 items-center justify-between gap-3 border-b border-border/30 px-3 py-1.5 text-xs text-muted-foreground">
+              <main ref={inHome ? mainRef : undefined} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+                <HomeFloatingHeader
+                  projects={registeredProjects}
+                  project={project}
+                  session={session}
+                  temporary={Boolean(session?.temporary || (session && preferences.expiresAt[session.id]))}
+                  sidebar={sidebar}
+                  nativeOverlay={nativeOverlay}
+                  canGoBack={navHistory.canGoBack}
+                  canGoForward={navHistory.canGoForward}
+                  onBack={navHistory.goBack}
+                  onForward={navHistory.goForward}
+                  onSearch={() => openSearch()}
+                  onSelectProject={item => {
+                    const key = projectKey(item)
+                    setDesktop(state => ({ ...state, projectId: key, draftProjectId: item.active ? undefined : key }))
+                  }}
+                  onNewChat={newSession}
+                  onProjectSettings={item => {
+                    openSettings("project")
+                    setSettingsProjectId(projectKey(item))
+                  }}
+                  onOpenProject={browse}
+                  sidePane={sidePane}
+                  sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))}
+                  visibleSideChatId={visibleSideChatId}
+                  openSideChat={id => selectSession(id)}
+                  toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })}
+                  toggleSidePane={toggleWorkbench}
+                  sidePaneToggleRef={rightSidebarToggle}
+                />
+                {(splitFeedback || (splitChat && !splitVisible) || (splitVisible && wantsWorkbench && !sidePane)) && <div role="status" className="mt-[44px] flex shrink-0 items-center justify-between gap-3 border-b border-border/30 px-3 py-1.5 text-xs text-muted-foreground">
                   <span>{splitFeedback || (splitVisible ? "Widen the workspace or close the split to show the right sidebar." : "Widen the workspace to restore the second chat.")}</span>
                   {splitFeedback
                     ? <Button size="xs" variant="ghost" onClick={() => setSplitFeedback("")}>Dismiss</Button>
                     : <Button size="xs" variant="ghost" onClick={closeSplit}>Close split</Button>}
                 </div>}
-                {settingsOpen ? null : showingPlugins ? pluginsPage : session && projectId && directory
+                {session && projectId && directory
                   ? <ChatMentionCatalog.Provider value={chatCatalogValue}><ScratchpadMentionCatalog.Provider value={getScratchpadCatalog}><FlushScratchpads.Provider value={flushForProject}><FindReferencedThread.Provider value={stableFindReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} prWritingModelId={project?.prWritingModelId ?? undefined} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
                       projectSelector={<DropdownMenu.Root modal={false}>
                         <DropdownMenu.Trigger asChild><button type="button" className="inline cursor-pointer rounded-sm px-1 [font:inherit] text-inherit hover:bg-muted focus-visible:bg-muted" aria-label={`Change project, currently ${projectName(project!)}`}>{projectName(project!)}</button></DropdownMenu.Trigger>
@@ -1828,7 +2019,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                           }}>{projectName(item)}</DropdownMenu.Item>)}
                         </WorkspaceMenu></DropdownMenu.Portal>
                       </DropdownMenu.Root>}
-                      openAgentSettings={() => { setSettingsSection("agent"); setSettingsOpen(true) }} openUsageSettings={() => { setSettingsSection("usage"); setSettingsOpen(true) }}
+                      openAgentSettings={() => { setSettingsSection("agent"); setDestination("settings") }} openUsageSettings={() => { setSettingsSection("usage"); setDestination("settings") }}
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session, hiddenDelegations.filter(task => task.parentThreadId !== visibleSideChatId))}
                       loading={connecting || opening || source.loading || loadingReview}
@@ -1863,14 +2054,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                       closeTerminal={toggleTerminal} /></FindReferencedThread.Provider></FlushScratchpads.Provider></ScratchpadMentionCatalog.Provider></ChatMentionCatalog.Provider>
                   : <SessionRouteFrame>
                       <SessionPanelFrame>
-                        <div className="flex flex-1 flex-col items-center px-5 py-8">
+                        <div className="flex flex-1 flex-col items-center px-5 pt-16 pb-8">
                           <Empty>
                             <EmptyHeader>
                               <EmptyTitle className="text-[length:22px] tracking-[-.035em]">{project ? "Start a conversation" : "Open a project"}</EmptyTitle>
                               <EmptyDescription className="max-w-80">{project ? "Create a new session to plan or work on this project." : "Choose folders on this computer or a connected device."}</EmptyDescription>
                             </EmptyHeader>
                             <EmptyContent><Button onClick={project ? newSession : browse} disabled={opening}>
-                              {project ? "New session" : "Open project"}
+                              {project ? "New chat" : "Open project"}
                             </Button></EmptyContent>
                           </Empty>
                         </div>
@@ -1880,13 +2071,87 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             </div>
           </ResizablePanel>
         </ResizableGroup>
-        {settingsOpen && <main ref={mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} close={closeSettings} nativeOverlay={nativeOverlay} connecting={connecting} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" ? settingsTerminalTabs() : [])} />
+        {scratchpadsOpen && <main ref={mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+          <ScratchpadsPage
+            project={scratchpadsProject}
+            projectId={effectiveScratchpadsProjectId}
+            scratchpads={scratchpads}
+            runner={runner}
+            nativeOverlay={nativeOverlay}
+            openTarget={openScratchpad}
+            galleryHeader={<DestinationHeader
+              nativeOverlay={nativeOverlay}
+              canGoBack={navHistory.canGoBack}
+              canGoForward={navHistory.canGoForward}
+              onBack={navHistory.goBack}
+              onForward={navHistory.goForward}
+              start={registeredProjects.length > 0 && <ProjectBreadcrumbPicker
+                pill
+                projects={registeredProjects}
+                project={scratchpadsProject}
+                onSelectProject={item => {
+                  setScratchpadsProjectId(projectKey(item))
+                  setOpenScratchpad(undefined)
+                }}
+                onOpenProject={browse}
+              />}
+            />}
+            openProjectPicker={<ProjectBreadcrumbPicker
+              projects={registeredProjects}
+              project={scratchpadsProject}
+              onSelectProject={item => {
+                setScratchpadsProjectId(projectKey(item))
+                setOpenScratchpad(undefined)
+              }}
+              onOpenProject={browse}
+            />}
+            onOpenPad={id => setOpenScratchpad({ kind: "pad", id })}
+            onOpenDraft={draftId => setOpenScratchpad({ kind: "draft", draftId })}
+            onCloseOpen={() => {
+              const prev = navHistory.previousEntry
+              if (prev?.destination === "scratchpads" && !prev.scratchpadId && !prev.draftId && prev.projectId === effectiveScratchpadsProjectId) {
+                navHistory.goBack()
+              } else {
+                setOpenScratchpad(undefined)
+              }
+            }}
+            onSavedDraft={padId => setOpenScratchpad({ kind: "pad", id: padId })}
+            onDeletePad={async (targetProjectId, padId) => {
+              await scratchpads.deletePad(targetProjectId, padId)
+              removeScratchpadTabs(targetProjectId, tab => tab.kind === "scratchpad" && tab.scratchpadId === padId)
+            }}
+            onDiscardDraft={(targetProjectId, draftId) => {
+              scratchpads.discardDraft(targetProjectId, draftId)
+              removeScratchpadTabs(targetProjectId, tab => tab.kind === "scratchpad" && tab.draftId === draftId)
+            }}
+            onAddToChat={addScratchpadToChat}
+            onOpenProject={browse}
+          />
+        </main>}
+        {appsOpen && <main ref={mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+          <DestinationHeader
+            nativeOverlay={nativeOverlay}
+            canGoBack={navHistory.canGoBack}
+            canGoForward={navHistory.canGoForward}
+            onBack={navHistory.goBack}
+            onForward={navHistory.goForward}
+          />
+          {pluginsPage ?? <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Connect to the hub to browse apps and skills.</div>}
+        </main>}
+        {settingsOpen && <main ref={mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+          <DestinationHeader
+            nativeOverlay={nativeOverlay}
+            canGoBack={navHistory.canGoBack}
+            canGoForward={navHistory.canGoForward}
+            onBack={navHistory.goBack}
+            onForward={navHistory.goForward}
+          />
+          <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" ? settingsTerminalTabs() : [])} />
         </main>}
       </div>
       {dragOverlay}
       <ThemeSheet open={themeSheet} onClose={() => setThemeSheet(false)} />
-      <SessionSearch project={chatProject} actions={spotlightActions} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setSettingsOpen(false); void selectSidebarChat(id) }}
+      <SessionSearch project={chatProject} actions={spotlightActions} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setDestination("home"); void selectSidebarChat(id) }}
         splitMode={splitSearch} canSplit={chat => Boolean(project && canSplit(chat, project) && (!splitSearch || chat.id !== visibleChatId))}
         selectSplit={id => void openSplit(id)} openSettings={section => {
         searchOpenedSettings.current = true

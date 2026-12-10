@@ -290,7 +290,7 @@ export function PluginsPage({ client }: { client: HubClient }) {
   return <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
     <ScrollEdges label="Apps and skills" viewportClassName="px-6 pb-12 sm:px-10" bottom={false}>
       <div className="mx-auto max-w-6xl">
-        <header className="pt-10">
+        <header className="pt-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0"><h1 className="text-2xl font-semibold tracking-tight">Apps</h1>
               <p className="mt-1 text-sm text-muted-foreground">Connect apps and add skills that every agent can use.</p></div>
