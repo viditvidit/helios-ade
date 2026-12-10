@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import {
   Add01Icon, Cancel01Icon, Clock01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
-  MoreHorizontalIcon, PinIcon, Search01Icon, Settings01Icon, SidebarLeftIcon, Edit03Icon, Delete02Icon, HelpCircleIcon, Tick02Icon,
+  MoreHorizontalIcon, PinIcon, Settings01Icon, SidebarLeftIcon, Edit03Icon, Delete02Icon, HelpCircleIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
 import { NavHistoryButtons } from "../DesktopChrome"
 import { ChatHoverDetails } from "./ChatHoverDetails"
@@ -105,10 +105,9 @@ type SidebarProps = {
   canGoForward: boolean
   onBack: () => void
   onForward: () => void
-  openSearch: () => void
 }
 
-export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, splittable, startChatDrag, splitView, markCompleted, nativeOverlay, toggleSidebar, canGoBack, canGoForward, onBack, onForward, openSearch }: SidebarProps) {
+export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, splittable, startChatDrag, splitView, markCompleted, nativeOverlay, toggleSidebar, canGoBack, canGoForward, onBack, onForward }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences, update } = usePreferences()
@@ -387,18 +386,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       <div className="min-w-2 flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
       <NavHistoryButtons canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />
     </div>
-    <div className="flex items-center justify-between px-3.5 pt-2 pb-1">
-      <h1 className="text-[length:14px] font-semibold tracking-tight text-sidebar-foreground">Chats</h1>
-      <IconButton
-        className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-        label="Search chats and commands"
-        title={`Search (${modifier}K)`}
-        onClick={openSearch}
-      >
-        <Icon icon={Search01Icon} size={15} />
-      </IconButton>
-    </div>
-    <header className="flex items-center gap-1 px-2.5 pt-1 pb-1">
+    <header className="flex items-center gap-1 px-2.5 pt-2 pb-1">
       <Button className="h-[34px] w-full min-w-0 flex-1 justify-start gap-2 px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" onClick={project ? addSession : browse} disabled={opening}>
         <Icon icon={project ? Add01Icon : FolderAddIcon} /><span>{project ? "New chat" : "Open project"}</span>
         {!project && <Kbd className={cn(sidebarShortcut, "@max-[230px]:hidden")}>{modifier} ⇧ O</Kbd>}
