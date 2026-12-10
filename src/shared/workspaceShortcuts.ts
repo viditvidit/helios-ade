@@ -12,6 +12,8 @@ export const workspaceShortcuts = {
   permissions: { label: "Select chat permissions", key: "mod+shift+a" },
   fullView: { label: "Toggle sidebar full view", key: "mod+shift+f" },
   theme: { label: "Change theme", key: "mod+shift+t" },
+  navigateBack: { label: "Navigate back", key: "mod+[" },
+  navigateForward: { label: "Navigate forward", key: "mod+]" },
 } as const
 
 export type WorkspaceShortcut = keyof typeof workspaceShortcuts
@@ -26,7 +28,7 @@ export function eventShortcut(event: KeyboardEvent, mac: boolean) {
   const key = (event.altKey ? /^(?:Key|Digit)([A-Z0-9])$/.exec(event.code)?.[1] ?? event.key : event.key).toLowerCase()
   const primary = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
   if ((!primary && (event.metaKey || event.ctrlKey)) ||
-    (!/^f(?:[1-9]|1[0-2])$/.test(key) && !(primary && /^[a-z0-9,\\]$/.test(key)))) return ""
+    (!/^f(?:[1-9]|1[0-2])$/.test(key) && !(primary && /^[a-z0-9,\\[\]]$/.test(key)))) return ""
   return [primary && "mod", event.altKey && "alt", event.shiftKey && "shift", key].filter(Boolean).join("+")
 }
 
@@ -44,6 +46,6 @@ export const reservedShortcuts = new Set([
 
 export function macMenuShortcut(key: string) {
   return key.split("+").map(part =>
-    ({ mod: "Cmd", alt: "Alt", shift: "Shift", ",": "Comma", "\\": "Backslash" })[part] ?? part.toUpperCase(),
+    ({ mod: "Cmd", alt: "Alt", shift: "Shift", ",": "Comma", "\\": "Backslash", "[": "BracketLeft", "]": "BracketRight" })[part] ?? part.toUpperCase(),
   ).join("+")
 }

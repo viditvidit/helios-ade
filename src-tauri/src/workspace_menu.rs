@@ -32,6 +32,8 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("permissions", "Select Chat Permissions"),
     ("fullView", "Toggle Sidebar Full View"),
     ("theme", "Change Theme"),
+    ("navigateBack", "Navigate Back"),
+    ("navigateForward", "Navigate Forward"),
 ];
 
 pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
