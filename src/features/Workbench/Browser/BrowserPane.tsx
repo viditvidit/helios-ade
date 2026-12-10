@@ -530,8 +530,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   const addressFeedback = toolbarError && <p role="alert" className="px-3 py-1 text-xs text-destructive wrap-anywhere">{toolbarError}</p>
 
   return (
-    <div className="relative flex min-h-full min-w-0 flex-[1_0_auto] flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)]" data-slot="browser-pane" data-start={!requested || undefined}>
-      {requested ? <><div className="flex items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{picker}{fullViewButton}{external}</div>
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)] data-start:overflow-y-auto" data-slot="browser-pane" data-start={!requested || undefined}>
+      {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{picker}{fullViewButton}{external}</div>
         {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
         {addressFeedback}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
@@ -548,7 +548,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         {launcher}
         {fullViewButton && <div className="absolute end-2 top-1">{fullViewButton}</div>}
       </div>}
-      {requested && pageFailed && <div className="flex min-h-[60px] flex-1 flex-col items-center justify-center gap-4 border-t border-border/30 bg-background p-6 text-center">
+      {requested && pageFailed && <div className="flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-4 overflow-y-auto border-t border-border/30 bg-background p-6 text-center">
         <div role="alert" className="flex max-w-sm flex-col items-center gap-2">
           <Icon icon={Alert02Icon} className="size-7 text-muted-foreground" />
           <h2 className="text-base font-medium">Couldn’t load this page</h2>
@@ -556,7 +556,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         </div>
         {(loadFailed || address.trim()) && <Button type="button" size="sm" variant="outline" onClick={retry}>Retry</Button>}
       </div>}
-      <div className="relative min-h-[60px] flex-1 overflow-hidden bg-background data-open:border-t data-open:border-border/30" ref={host} hidden={!requested || pageFailed} data-open={requested || undefined}>
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-background data-open:border-t data-open:border-border/30" ref={host} hidden={!requested || pageFailed} data-open={requested || undefined}>
         {still && <img src={still} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full object-cover object-left-top" />}
       </div>
     </div>
