@@ -149,7 +149,8 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     }
   }, [slot, isSideChat, session.id, session.parentThreadId])
   const conversationId = useId()
-  const { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events } = useChatScroll(session.id, empty, reply, expanded)
+  const historyLoading = historyPending || Boolean(sourceLoading && !session.turns.length)
+  const { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events } = useChatScroll(session.id, empty, reply, expanded, historyLoading)
   const models = commandComputer?.available === false ? [] : (runner?.models ?? []).filter(model => !computer || modelRunsOn(model.id, computer.id))
   const [composerNotice, setComposerNotice] = useState<{ text: string; error?: boolean }>()
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -619,7 +620,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} loadFull={session.history === "partial" && history ? () => history.loadComplete(session.id) : undefined} />
     <MessageOutline key={session.id} turns={session.turns} partial={session.history === "partial"} delegations={childTasks}
       sourceChat={Boolean(session.importInfo)} computerName={delegationComputerName ?? runner?.computerName} transcript={transcript} pauseAutoFollow={pauseAutoFollow} />
-    <div data-workspace-focus data-focus-default className={`min-h-0 min-w-0 flex-1 overflow-auto overscroll-none ${sideChat || expanded ? "scroll-pt-6" : "scroll-pt-14"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={() => { events.onScroll(); if ((scroller.current?.scrollTop ?? 1) <= 1) void pageOlder() }}>
+    <div data-workspace-focus data-focus-default className={`min-h-0 min-w-0 flex-1 overflow-auto overscroll-none ${sideChat || expanded ? "scroll-pt-6" : "scroll-pt-14"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={() => { events.onScroll(); if (!historyLoading && (scroller.current?.scrollTop ?? 1) <= 1) void pageOlder() }}>
       <div className={`mx-auto w-[min(100%,calc(max(var(--thread-fill),var(--thread-width))+var(--thread-gutter)*2))] ps-(--thread-gutter) pe-[max(var(--thread-gutter),var(--message-outline-inset,0px))] ${sideChat || expanded ? "pt-6" : "pt-13"} pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]`} ref={transcript}>
         {loadingOlder && <p role="status" className="text-xs text-muted-foreground">Loading earlier messages…</p>}
         {hasEarlier && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}
@@ -631,7 +632,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
             implement={() => void send(`PLEASE IMPLEMENT THIS PLAN:\n${plan}`, "build")}
             revise={feedback => void send(`Please revise the proposed plan.\n\n${feedback}`, "plan")}
             cancel={() => edit({ dismissedPlanTurnId: lastTurn.id })} /> : undefined} /></StableChatContexts>
-        {(historyPending || sourceLoading && !session.turns.length) && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+        {historyLoading && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <HeliosMark cubesOnly size={36} decorative loading monochrome={sideChat} />
           <span>{historyPending ? "Loading conversation…" : "Loading linked conversation…"}</span>
           {historyPending && session.historyError && history && <Button size="xs" variant="outline" onClick={() => { void history.ensureHistory(session.id).catch(() => {}) }}>Retry</Button>}

@@ -672,13 +672,13 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         ? desktopRef.current.projects.find(item => projectKey(item) === entry.projectId && projectVisible(item))
         : undefined
       if (entry.projectId && !targetProject) return false
+      if (entry.scratchpadId && !scratchpads.padsFor(entry.projectId).some(pad => pad.id === entry.scratchpadId)) return false
+      if (entry.draftId && !scratchpads.draftsFor(entry.projectId).some(draft => draft.draftId === entry.draftId)) return false
       setScratchpadsProjectId(entry.projectId)
       if (entry.scratchpadId) {
-        const exists = scratchpads.padsFor(entry.projectId).some(pad => pad.id === entry.scratchpadId)
-        setOpenScratchpad(exists ? { kind: "pad", id: entry.scratchpadId } : undefined)
+        setOpenScratchpad({ kind: "pad", id: entry.scratchpadId })
       } else if (entry.draftId) {
-        const exists = scratchpads.draftsFor(entry.projectId).some(item => item.draftId === entry.draftId)
-        setOpenScratchpad(exists ? { kind: "draft", draftId: entry.draftId } : undefined)
+        setOpenScratchpad({ kind: "draft", draftId: entry.draftId })
       } else {
         setOpenScratchpad(undefined)
       }
@@ -1021,6 +1021,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   }
 
   const readWorkspaceKey = useEffectEvent((id: WorkspaceShortcut) => shortcutKey(id, preferences.shortcuts))
+  function historyIndentTarget(id: WorkspaceShortcut | undefined, from: Element | null, chord: string) {
+    if ((id !== "navigateBack" && id !== "navigateForward") || chord !== workspaceShortcuts[id].key) return null
+    return from?.closest('.cm-content[contenteditable="true"]')
+  }
   const dispatchWorkspaceShortcut = useEffectEvent((id: WorkspaceShortcut | undefined, from: Element | null, previewFocused = false) => {
     if (!id || connecting || chatDialog || opening || searchOpen ||
       document.querySelector('[data-slot="dialog-content"][data-state="open"], [data-slot="thread-menu"], [data-slot="workspace-menu"], [data-slot="git-menu"], [role="listbox"][data-state="open"]')) return false
@@ -1035,9 +1039,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const target = document.activeElement
       if (target?.hasAttribute("data-shortcut-recording")) {
         target.dispatchEvent(new CustomEvent("helios-record-shortcut", { bubbles: true, detail: readWorkspaceKey(detail.id) }))
-      } else if (dispatchWorkspaceShortcut(detail.id, target, detail.preview)) {
-        event.preventDefault()
+        return
       }
+      const editor = !detail.preview && historyIndentTarget(detail.id, target, readWorkspaceKey(detail.id))
+      if (editor) {
+        const back = detail.id === "navigateBack"
+        // AppKit consumed the key equivalent. Give CodeMirror its original shortcut locally.
+        editor.dispatchEvent(new KeyboardEvent("keydown", {
+          key: back ? "[" : "]", code: back ? "BracketLeft" : "BracketRight", metaKey: true, cancelable: true,
+        }))
+        event.preventDefault()
+      } else if (dispatchWorkspaceShortcut(detail.id, target, detail.preview)) event.preventDefault()
     }
     window.addEventListener("helios-workspace-shortcut", onNativeShortcut)
     return () => {
@@ -1074,6 +1086,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       if (chatDialog || event.defaultPrevented || event.repeat || event.isComposing) return
       const chord = eventShortcut(event, mac)
       const action = chord ? workspaceShortcutIds.find(id => shortcutKey(id, preferences.shortcuts) === chord) : undefined
+      if (historyIndentTarget(action, document.activeElement, chord)) return
       if (dispatchWorkspaceShortcut(action, document.activeElement)) { event.preventDefault(); return }
       if (!event.metaKey && !event.ctrlKey) return
       const key = event.key.toLowerCase()
@@ -2151,7 +2164,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           <SwipeIndicator />
         </main>}
         {(appsOpen || appsVisited) && <main ref={appsOpen ? mainRef : undefined} tabIndex={-1} hidden={!appsOpen} inert={!appsOpen}
-          className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+          className={`relative min-h-0 min-w-0 flex-1 flex-col bg-background ${appsOpen ? "flex" : "hidden"}`}>
           {pluginsPage ? pluginsPage(
             <SidebarHeader nativeOverlay={nativeOverlay} canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />,
             <><DestinationHeader nativeOverlay={nativeOverlay} />{appsOpen && <SwipeIndicator />}</>,

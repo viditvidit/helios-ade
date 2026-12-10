@@ -88,15 +88,14 @@ export function useNavigationHistory(
     entries: [current],
     index: 0,
   }))
-  const restoring = useRef(false)
+  const restoring = useRef<NavigationEntry | undefined>(undefined)
   const stackRef = useRef(stack)
   stackRef.current = stack
 
   useEffect(() => {
-    if (restoring.current) {
-      restoring.current = false
-      return
-    }
+    const target = restoring.current
+    restoring.current = undefined
+    if (target && sameNavigationEntry(target, current)) return
     setStack(previous => {
       const head = previous.entries[previous.index]
       if (head && sameNavigationEntry(head, current)) return previous
@@ -112,16 +111,18 @@ export function useNavigationHistory(
     let nextIndex = index + direction
     while (nextIndex >= 0 && nextIndex < entries.length) {
       const target = entries[nextIndex]
-      restoring.current = true
-      if (restore(target)) {
-        setStack(previous => ({ ...previous, index: nextIndex }))
-        return true
+      if (!sameNavigationEntry(target, current)) {
+        restoring.current = target
+        if (restore(target)) {
+          setStack(previous => ({ ...previous, index: nextIndex }))
+          return true
+        }
+        restoring.current = undefined
       }
-      restoring.current = false
       nextIndex += direction
     }
     return false
-  }, [restore])
+  }, [current, restore])
 
   const goBack = useCallback(() => step(-1), [step])
   const goForward = useCallback(() => step(1), [step])
