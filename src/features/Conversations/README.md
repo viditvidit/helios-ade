@@ -18,6 +18,8 @@ Type `/` inside a prompt, including after a mention, to toggle supported Codex F
 
 Each turn has a collapsible elapsed-time header with a small gap before the first response block. During the run, compact action summaries appear where they occurred between paragraphs. Expand the header for the recorded tools and reasoning summaries in conversation order. Expand a task for command output and full targets. Running tasks use the animated Helios mark. Other task rows use an icon for the action, such as a pencil for an edit or a terminal for a command. Finished turn headers show the recorded work time and a chevron. Viewing the latest completed reply in the focused window marks it read for the Activity sidebar. The jump-to-latest control shows unread replies and uses the Helios mark while the turn is active.
 
+[MessageOutline](Transcript/MessageOutline.tsx) places one dot per user message on the transcript's leading edge. The dots fade in, sit close together, mark the message scrolled into view, and in long threads scroll themselves to keep that dot centered; the list takes no wheel scrolling. Hovering a dot previews its prompt and selecting it jumps there.
+
 [TurnFiles](Transcript/TurnFiles.tsx) lists the files changed by a completed reply in main, side, and delegated chats. Each row shows its file type, filename, and available nonzero line counts. Long lists scroll inside the card beneath its header, with the transcript fade at scrolled edges. **Review** opens the first file in workbench Changes. Selecting a row opens that file’s recorded patch. Both use the turn’s saved diffs or provider edit records.
 
 A plan card says **Currently open** while its workbench tab exists. Selecting the card focuses that tab.

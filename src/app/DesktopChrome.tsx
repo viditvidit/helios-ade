@@ -14,7 +14,7 @@ import { projectKey, projectName, SessionTime, summaryOf, ThreadMenuItems } from
 import type { Project, Session, ThreadAction, ThreadMenuOptions } from "@/features/Sessions"
 import { cn } from "@/lib/utils"
 
-const navButtonClass = "size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-35 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+export const navButtonClass = "size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-35 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 const historyButtonClass = `${navButtonClass} hover:bg-transparent disabled:bg-transparent`
 
 export function NavHistoryButtons({ canGoBack, canGoForward, onBack, onForward }: {
@@ -194,14 +194,16 @@ export function HomeFloatingHeader({
   </header>
 }
 
-export function HomeHeaderActions({ sideChats, visibleSideChatId, openSideChat, children }: {
+export function HomeHeaderActions({ sideChats, visibleSideChatId, openSideChat, quickActions, children }: {
   sideChats: Session[]
+  quickActions?: ReactNode
   visibleSideChatId?: string
   openSideChat: (id: string) => void
   children?: ReactNode
 }) {
   return <div className="flex shrink-0 items-center gap-1">
     <TitlebarNotices />
+    {quickActions}
     {sideChats.length > 0 && <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
         <IconButton className={navButtonClass} label="Side chats" title="Side chats"><Icon icon={MessageMultiple01Icon} size={16} /></IconButton>
