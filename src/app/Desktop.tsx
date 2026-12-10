@@ -38,6 +38,7 @@ import type { Dispatch, ReactNode, SetStateAction } from "react"
 import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberLastEditor, useLastEditor, useComputerWorkingTrees, useProjectScratchpads, ScratchpadsPage, type EditorId, type OpenScratchpadTarget } from "@/features/Workbench"
 import { DestinationHeader, HomeFloatingHeader, ProjectBreadcrumbPicker } from "./DesktopChrome"
 import { DestinationStrip } from "./DestinationStrip"
+import { SwipeIndicator } from "./SwipeIndicator"
 import { useNavigationHistory, type Destination, type NavigationEntry } from "./useNavigationHistory"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
 import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
@@ -2150,6 +2151,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         </main>}
       </div>
       {dragOverlay}
+      <SwipeIndicator />
       <ThemeSheet open={themeSheet} onClose={() => setThemeSheet(false)} />
       <SessionSearch project={chatProject} actions={spotlightActions} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setDestination("home"); void selectSidebarChat(id) }}
         splitMode={splitSearch} canSplit={chat => Boolean(project && canSplit(chat, project) && (!splitSearch || chat.id !== visibleChatId))}
