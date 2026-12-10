@@ -1,5 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react"
 
+// Preserves non-bottom scroll positions in memory when navigating away and back between chats.
+const savedScrollPositions = new Map<string, { scrollTop: number; following: boolean }>()
+
 export function useChatScroll(id: string, empty: boolean, reply?: string, expanded = false) {
   const scroller = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
@@ -28,8 +31,10 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
     const scroll = scroller.current, content = transcript.current, dock = footer.current
     const thread = dock?.parentElement
     if (!scroll || !content || (!expanded && (!dock || !thread))) return
-    following.current = true
+    const saved = savedScrollPositions.get(id)
+    following.current = saved ? saved.following : true
     setUnread(false)
+    if (saved && !saved.following) scroll.scrollTop = saved.scrollTop
     const follow = () => {
       if (following.current) scroll.scrollTop = scroll.scrollHeight
       const bottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24
@@ -46,6 +51,7 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
     observer.observe(content); observer.observe(scroll)
     if (dock && !expanded) observer.observe(dock)
     return () => {
+      savedScrollPositions.set(id, { scrollTop: scroll.scrollTop, following: following.current })
       observer.disconnect()
       if (pending.current !== undefined) cancelAnimationFrame(pending.current)
     }
