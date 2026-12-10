@@ -46,16 +46,36 @@ export function ThreadMenu({ children, closeable, pin, archived, completable, bu
           <DropdownMenu.Item disabled={!bulkCompletion.count} onSelect={() => choose("complete")}><Icon icon={Tick02Icon} />Mark as completed{bulkCompletion.count > 0 && ` (${bulkCompletion.count})`}</DropdownMenu.Item>
           <DropdownMenu.Item onSelect={bulkCompletion.clear}>Clear selection</DropdownMenu.Item>
         </> : <>
-        {pin && <DropdownMenu.Item onSelect={pin.toggle}><Icon icon={PinIcon} className={pin.pinned ? "fill-current text-muted-foreground" : undefined} />{pin.pinned ? "Unpin" : "Pin"}</DropdownMenu.Item>}
-        <DropdownMenu.Item onSelect={() => choose("rename")}><Icon icon={Edit03Icon} />Rename</DropdownMenu.Item>
-        {splittable && <DropdownMenu.Item onSelect={() => choose("split")}><Icon icon={LayoutRightIcon} />Open in split view</DropdownMenu.Item>}
-        {movable && <DropdownMenu.Item onSelect={() => choose("window")}><Icon icon={SquareArrowUpRight02Icon} />Move to New Window</DropdownMenu.Item>}
-        {completable && <DropdownMenu.Item onSelect={() => choose("complete")}><Icon icon={Tick02Icon} />Mark as completed</DropdownMenu.Item>}
-        {pin && <DropdownMenu.Item onSelect={() => choose("archive")}><Icon icon={archived ? ArchiveRestoreIcon : Archive02Icon} />{archived ? "Unarchive" : "Archive"}</DropdownMenu.Item>}
-        {closeable && <DropdownMenu.Item onSelect={() => choose("close")}><Icon icon={Cancel01Icon} />Close session</DropdownMenu.Item>}
-        {deletable && <DropdownMenu.Item onSelect={() => choose("delete")} className="text-destructive"><Icon icon={Delete02Icon} />Delete…</DropdownMenu.Item>}
+        <ThreadMenuItems pin={pin} archived={archived} closeable={closeable} completable={completable} deletable={deletable}
+          movable={movable} splittable={splittable} choose={choose} />
         </>}
       </WorkspaceMenu>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>
+}
+
+export type ThreadMenuOptions = {
+  archived?: boolean
+  closeable: boolean
+  completable?: boolean
+  deletable?: boolean
+  movable?: boolean
+  splittable?: boolean
+  pin?: { pinned: boolean; toggle: () => void }
+}
+
+/** The chat actions shared by the sidebar row's context menu and the floating header's chat menu. */
+export function ThreadMenuItems({ pin, archived, closeable, completable, deletable = true, movable, splittable, choose }: ThreadMenuOptions & {
+  choose: (action: ThreadAction) => void
+}) {
+  return <>
+    {pin && <DropdownMenu.Item onSelect={pin.toggle}><Icon icon={PinIcon} className={pin.pinned ? "fill-current text-muted-foreground" : undefined} />{pin.pinned ? "Unpin" : "Pin"}</DropdownMenu.Item>}
+    <DropdownMenu.Item onSelect={() => choose("rename")}><Icon icon={Edit03Icon} />Rename</DropdownMenu.Item>
+    {splittable && <DropdownMenu.Item onSelect={() => choose("split")}><Icon icon={LayoutRightIcon} />Open in split view</DropdownMenu.Item>}
+    {movable && <DropdownMenu.Item onSelect={() => choose("window")}><Icon icon={SquareArrowUpRight02Icon} />Move to New Window</DropdownMenu.Item>}
+    {completable && <DropdownMenu.Item onSelect={() => choose("complete")}><Icon icon={Tick02Icon} />Mark as completed</DropdownMenu.Item>}
+    {pin && <DropdownMenu.Item onSelect={() => choose("archive")}><Icon icon={archived ? ArchiveRestoreIcon : Archive02Icon} />{archived ? "Unarchive" : "Archive"}</DropdownMenu.Item>}
+    {closeable && <DropdownMenu.Item onSelect={() => choose("close")}><Icon icon={Cancel01Icon} />Close session</DropdownMenu.Item>}
+    {deletable && <DropdownMenu.Item onSelect={() => choose("delete")} className="text-destructive"><Icon icon={Delete02Icon} />Delete…</DropdownMenu.Item>}
+  </>
 }

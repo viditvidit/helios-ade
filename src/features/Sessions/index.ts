@@ -2,8 +2,8 @@ export { unreadReplyAt, unreadSummaryAt, type ReplyReadState } from "./unreadRep
 export { desktopStartedAt, pausedThisSession, setSessionPause } from "./sessionPauses"
 export type { SpotlightAction } from "./components/SessionList"
 export { SessionExpiry, SessionSearch, SessionStatus, SessionTime, SessionIndicator } from "./components/SessionList"
-export { ThreadMenu } from "./components/ThreadMenu"
-export type { ThreadAction } from "./components/ThreadMenu"
+export { ThreadMenu, ThreadMenuItems } from "./components/ThreadMenu"
+export type { ThreadAction, ThreadMenuOptions } from "./components/ThreadMenu"
 export {
   activeWorkbenchTab, closeSession, deleteSession, editProject, editSession,
   loadDesktop, openSession, projectKey, projectName, recentSessions, registeredProjectFolders, saveDesktop, sessionStatus, sideChatParent, summaryOf, uid, workbenchTabs,

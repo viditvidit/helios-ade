@@ -611,7 +611,11 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   // Selections from replies join this chat's draft, except in chats that cannot take a new message.
   const addToChat = session.importInfo || !runner ? undefined : (text: string, separator?: string) => appendToChatDraft(edit, session.id, text, separator)
   const askContext = createSideChat && models.length ? { models, defaultModelId: memberModel, ask: createSideChat } : undefined
-  const conversation = <div className={`relative flex min-h-0 flex-1 has-[>[data-message-outline]]:[--message-outline-inset:32px] data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade ${!sideChat && !expanded ? "[--transcript-find-top:3rem]" : ""}`} data-fade-top={!atTop || undefined}>
+  // The main chat scrolls beneath the floating header, so its top fade is solid behind the header and eases out below it.
+  const underHeader = !sideChat && !expanded
+  const conversation = <div className={`relative flex min-h-0 flex-1 has-[>[data-message-outline]]:[--message-outline-inset:32px] data-fade-top:before:pointer-events-none data-fade-top:before:absolute data-fade-top:before:inset-x-0 data-fade-top:before:top-0 data-fade-top:before:z-1 ${underHeader
+    ? "[--transcript-find-top:3rem] data-fade-top:before:h-[76px] data-fade-top:before:bg-linear-to-b data-fade-top:before:from-background data-fade-top:before:from-50% data-fade-top:before:to-transparent"
+    : "data-fade-top:before:h-6 data-fade-top:before:-scale-y-100 data-fade-top:before:bg-background data-fade-top:before:transcript-fade"}`} data-fade-top={!atTop || undefined}>
     <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} loadFull={session.history === "partial" && history ? () => history.loadComplete(session.id) : undefined} />
     <MessageOutline key={session.id} turns={session.turns} partial={session.history === "partial"} delegations={childTasks}
       sourceChat={Boolean(session.importInfo)} computerName={delegationComputerName ?? runner?.computerName} transcript={transcript} pauseAutoFollow={pauseAutoFollow} />
