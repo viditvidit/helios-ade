@@ -78,10 +78,12 @@ export function PreviewTunnels({ client, projectId, devices }: { client: HubClie
       const name = devices.find(d => d.id === s.hostId)?.name ?? s.hostId
       return <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-sm">
         <div className="space-y-1">
-          <p>{s.source === 'local' ? 'This computer' : name} (port {s.port}) → {s.source === 'local' ? name : 'This computer'}</p>
+          <p>{s.source === 'local' ? 'This computer' : name} (port {s.port}) → {s.source === 'local' ? name : 'This computer'}
+            {s.automatic && <span className="ms-2 text-xs text-muted-foreground">Automatic</span>}
+          </p>
           <p className="text-xs text-muted-foreground">{s.state === 'ready' ? <code>127.0.0.1:{s.receiverPort}</code> : s.state === 'waiting' ? 'Waiting for the app and SSH connection…' : s.error}</p>
         </div>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void update(s.id)}>Stop watching</Button>
+        {!s.automatic && <Button size="sm" variant="outline" disabled={busy} onClick={() => void update(s.id)}>Stop watching</Button>}
       </div>
     })}
     {error && <p role="alert" className="border-t px-4 py-3 text-sm text-destructive">{error}</p>}

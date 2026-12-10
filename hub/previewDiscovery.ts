@@ -5,9 +5,11 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import type { Runtime } from "./runtime.ts"
 import type { HostTerminals } from "./hostTerminals.ts"
+import { localPreviewListeners } from "./localPreviewListeners.ts"
 
 type Process = [pid: number, parent: number, session: number, identity: string]
 type Socket = { pid: number; port: number; address: "127.0.0.1" | "::1"; cwd: string; identity: string }
+export type PreviewSnapshot = { processes: Process[]; ports: Socket[] }
 export type DiscoveredPort = Omit<Socket, "pid" | "cwd" | "identity"> & { directory: string; runId?: string }
 type Owner = { pid: number; directory: string; terminal?: boolean; runId?: string }
 const exec = promisify(execFile)
@@ -22,21 +24,29 @@ export class PreviewDiscovery {
   private scan?: Promise<DiscoveredPort[]>
   private runtime: Runtime
   private terminals: HostTerminals
+  private desktopProfile?: "a" | "d"
 
-  constructor(runtime: Runtime, terminals: HostTerminals) {
+  constructor(runtime: Runtime, terminals: HostTerminals, desktopProfile?: "a" | "d") {
     this.runtime = runtime
     this.terminals = terminals
+    this.desktopProfile = desktopProfile
   }
-  list() {
-    this.scan ??= this.refresh().finally(() => { this.scan = undefined })
+  list(localDirectories?: readonly string[]) {
+    this.scan ??= this.refresh(localDirectories).finally(() => { this.scan = undefined })
     return this.scan
   }
-  private async refresh() {
-    if (process.platform !== "linux") return []
-    const script = fileURLToPath(new URL("./preview_listeners.py", import.meta.url))
-    const { stdout } = await exec("python3", [script], { timeout: 4500, maxBuffer: 4 * 1024 * 1024 })
-    const snapshot = JSON.parse(stdout) as { processes: Process[]; ports: Socket[] }
+  private async refresh(localDirectories?: readonly string[]) {
     const owners: Owner[] = [...this.terminals.previewProcesses(), ...this.runtime.previewProcesses()]
+    let snapshot: PreviewSnapshot
+    if (process.platform === "darwin" && localDirectories?.length) {
+      const local = await localPreviewListeners(this.desktopProfile)
+      snapshot = local
+      for (const pid of local.terminals) for (const directory of localDirectories) owners.push({ pid, directory, terminal: true })
+    } else if (process.platform === "linux") {
+      const script = fileURLToPath(new URL("./preview_listeners.py", import.meta.url))
+      const { stdout } = await exec("python3", [script], { timeout: 4500, maxBuffer: 4 * 1024 * 1024 })
+      snapshot = JSON.parse(stdout) as PreviewSnapshot
+    } else return []
     const byPid = new Map(snapshot.processes.map(row => [row[0], row]))
     const canonical = new Map(await Promise.all([...new Set([...owners, ...this.known.values()].map(owner => owner.directory))].map(async directory =>
       [directory, await realpath(directory).catch(() => directory)] as const)))
