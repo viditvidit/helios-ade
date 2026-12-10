@@ -363,7 +363,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
       resolving = true
       try {
         const page = new URL(initial.current)
-        const route = initialRoute.current ?? routeFor(page)
+        const route = routeFor(page, initialRoute.current)
         pendingRoute.current = route
         const actual = await target(page.href, route)
         if (stopped || version !== requestVersion.current) return
@@ -424,9 +424,9 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     }
   }, [tabId])
 
-  function routeFor(url: URL): PreviewRoute | undefined {
+  function routeFor(url: URL, origin = root): PreviewRoute | undefined {
     if (!previewLoopback(url)) return
-    if (root) return { computerId: root.computerId, directory: root.directory, url: url.href }
+    if (origin) return { computerId: origin.computerId, directory: origin.directory, url: url.href }
     if (routeNeeded) throw new Error("The preview’s computer or checkout is unavailable.")
   }
 
@@ -436,7 +436,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     return Promise.reject(new Error("Connect the hub to open this preview on its original computer."))
   }
 
-  async function navigate(value = address) {
+  async function navigate(value = address, origin?: FileRoot) {
     setToolbarError("")
     let resolved: string
     try {
@@ -453,7 +453,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     setRequested(true)
     const version = ++requestVersion.current
     try {
-      const route = routeFor(new URL(resolved))
+      const route = routeFor(new URL(resolved), origin)
       const url = await target(resolved, route)
       if (!openUrl.current || version !== requestVersion.current) return
       proxy.current = route ? { actual: url, route } : undefined
@@ -538,8 +538,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         {addressFeedback}
         {servers.length > 0 && <section aria-labelledby={`${tabId}-servers`} className="flex flex-col gap-0.5">
           <h2 id={`${tabId}-servers`} className="mb-1 px-2 text-[length:12px] text-muted-foreground">Running on this computer</h2>
-          {servers.map(server => <Button key={server.url} type="button" variant="ghost" size="sm" className="justify-start gap-2 px-2 font-normal"
-            onClick={() => { setAddress(server.url); void navigate(server.url) }}>
+          {servers.map(server => <Button key={JSON.stringify([server.root.directory, server.url])} type="button" variant="ghost" size="sm" className="justify-start gap-2 px-2 font-normal"
+            onClick={() => void navigate(server.url, server.root)}>
             <Icon icon={Globe02Icon} />
             <span className="min-w-0 truncate">{server.name}</span>
             <span className="ms-auto shrink-0 text-muted-foreground tabular-nums">{server.url.replace("http://", "")}</span>
