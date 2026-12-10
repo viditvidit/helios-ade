@@ -3,7 +3,7 @@ import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPrefere
 import type { FileRoot } from "@/features/Sessions"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { resolveBrowserAddress } from "./browserAddress"
-import { useProjectServers, type ProjectServer } from "./useProjectServers"
+import { useProjectServers } from "./useProjectServers"
 import { usePreference } from "@/shared/PreferencesProvider"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { describePreviewElement } from "./previewElement"
@@ -11,7 +11,7 @@ import { listen } from "@tauri-apps/api/event"
 import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Cursor01Icon, Globe02Icon, LinkSquare01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { ReactNode, Ref } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -128,11 +128,9 @@ function scopedBrowserTab(id: string, scope: string) {
   return scopes.get(scope)!
 }
 
-function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, ready, input, servers, refreshServers }: {
-  address: string; setAddress: (value: string) => void; navigate: (value?: string) => void; onHistory?: (action: HistoryAction) => void; navigation: Navigation; ready: boolean; input?: Ref<HTMLInputElement>
-  servers: ProjectServer[]; refreshServers: () => void
+function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, ready, input }: {
+  address: string; setAddress: (value: string) => void; navigate: () => void; onHistory?: (action: HistoryAction) => void; navigation: Navigation; ready: boolean; input?: Ref<HTMLInputElement>
 }) {
-  const suggestions = useId()
   return <form className={onHistory ? "flex min-h-[38px] shrink-0 items-center gap-1.5 px-[9px] py-0.5 max-[690px]:gap-[3px] max-[690px]:px-1.5" : "flex min-h-0 shrink-0 items-center gap-1.5"} data-slot="browser-address" aria-label="Browser address" onSubmit={event => {
     event.preventDefault()
     if (address.trim()) navigate()
@@ -146,16 +144,7 @@ function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, 
     <InputGroup className={`h-7 min-w-0 flex-1 rounded-md border-0 bg-(--settings-surface) dark:bg-(--settings-surface) has-[input:focus-visible]:bg-accent! ${onHistory ? "" : "h-auto! min-h-11 rounded-2xl!"}`}>
       <InputGroupAddon className={onHistory ? undefined : "ps-3"}><Icon icon={Globe02Icon} /></InputGroupAddon>
       <InputGroupInput className={`placeholder:text-[color-mix(in_srgb,var(--muted-foreground)_82%,var(--card))] ${onHistory ? "text-[length:12px]" : "text-[length:14px]"}`} ref={input} aria-label="Browser address" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-        placeholder="Enter a URL" value={address} list={servers.length ? suggestions : undefined} onFocus={refreshServers}
-        onChange={event => {
-          const value = event.currentTarget.value
-          setAddress(value)
-          // Choosing a running server from the suggestions opens it right away.
-          if ((event.nativeEvent as InputEvent).inputType === "insertReplacementText" && servers.some(server => server.url === value)) navigate(value)
-        }} />
-      {servers.length > 0 && <datalist id={suggestions}>
-        {servers.map(server => <option key={server.url} value={server.url} label={`${server.name} ${server.url.replace("http://", "")}`} />)}
-      </datalist>}
+        placeholder="Enter a URL" value={address} onChange={event => setAddress(event.currentTarget.value)} />
     </InputGroup>
     <Button type="submit" tabIndex={-1} className="sr-only">Open URL</Button>
   </form>
@@ -168,7 +157,6 @@ export function BrowserPane(props: BrowserProps) {
 }
 
 function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, onUrl, onPage, launcher, projectRoots }: BrowserProps) {
-  const { servers, refresh: refreshServers } = useProjectServers(projectRoots)
   const browserRemember = usePreference(state => state.preferences.browserRemember)
   const browserHome = usePreference(state => state.preferences.browserHome)
   const browserSearch = usePreference(state => state.preferences.browserSearch)
@@ -193,6 +181,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   const mounted = useRef(true)
   const nativeLive = useRef(false)
   const [requested, setRequested] = useState(Boolean(initial.current))
+  const servers = useProjectServers(projectRoots, !requested)
   const openUrl = useRef<(url: string, replace?: boolean) => void>(undefined)
   const pendingRoute = useRef<PreviewRoute>(undefined)
   const requestVersion = useRef(0)
@@ -487,7 +476,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   }
 
   const loading = requested && !ready && !error && !connectionError
-  const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={value => void navigate(value)} ready={ready} servers={servers} refreshServers={refreshServers}
+  const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={() => void navigate()} ready={ready}
     navigation={loading ? { ...navigation, loading: true } : navigation} onHistory={requested ? navigateHistory : undefined} />
   const isLocal = URL.canParse(pageUrl) && previewLoopback(new URL(pageUrl))
 
@@ -536,7 +525,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         {browserError}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
         {browserError}
-        {servers.length > 0 && <section aria-label="Running servers" className="-mt-2 flex flex-col gap-0.5">
+        {servers.length > 0 && <section aria-labelledby={`${tabId}-servers`} className="flex flex-col gap-0.5">
+          <h2 id={`${tabId}-servers`} className="mb-1 px-2 text-[length:12px] text-muted-foreground">Running on this computer</h2>
           {servers.map(server => <Button key={server.url} type="button" variant="ghost" size="sm" className="justify-start gap-2 px-2 font-normal"
             onClick={() => { setAddress(server.url); void navigate(server.url) }}>
             <Icon icon={Globe02Icon} />
