@@ -1,6 +1,6 @@
 import {
-  Add01Icon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, FolderAddIcon,
-  MessageMultiple01Icon, MoreHorizontalIcon, Search01Icon, Settings01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
+  ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, FolderAddIcon,
+  MessageMultiple01Icon, MoreHorizontalIcon, Settings01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
 import { useRef, useState } from "react"
 import type { ReactNode, Ref } from "react"
@@ -37,7 +37,6 @@ export function ProjectBreadcrumbPicker({
   projects,
   project,
   onSelectProject,
-  onNewChat,
   onProjectSettings,
   onOpenProject,
   pill = false,
@@ -45,7 +44,6 @@ export function ProjectBreadcrumbPicker({
   projects: Project[]
   project?: Project
   onSelectProject: (project: Project) => void
-  onNewChat?: () => void
   onProjectSettings?: (project: Project) => void
   onOpenProject?: () => void
   pill?: boolean
@@ -81,11 +79,10 @@ export function ProjectBreadcrumbPicker({
             </DropdownMenu.Item>
           })}
         </>}
-        {(onNewChat || (project && onProjectSettings) || onOpenProject) && <>
+        {((project && onProjectSettings) || onOpenProject) && <>
           {projects.length > 0 && <DropdownMenu.Separator />}
-          {onNewChat && project && <DropdownMenu.Item onSelect={onNewChat}><Icon icon={Add01Icon} />New chat</DropdownMenu.Item>}
           {project && onProjectSettings && <DropdownMenu.Item onSelect={() => onProjectSettings(project)}><Icon icon={Settings01Icon} />Project settings</DropdownMenu.Item>}
-          {onOpenProject && <DropdownMenu.Item onSelect={onOpenProject}><Icon icon={FolderAddIcon} />Open project…</DropdownMenu.Item>}
+          {onOpenProject && <DropdownMenu.Item onSelect={onOpenProject}><Icon icon={FolderAddIcon} />New project…</DropdownMenu.Item>}
         </>}
       </WorkspaceMenu>
     </DropdownMenu.Portal>
@@ -103,9 +100,7 @@ type HomeFloatingHeaderProps = {
   canGoForward: boolean
   onBack: () => void
   onForward: () => void
-  onSearch: () => void
   onSelectProject: (project: Project) => void
-  onNewChat: () => void
   onProjectSettings: (project: Project) => void
   onOpenProject: () => void
   sidePane: boolean
@@ -163,8 +158,8 @@ function EditableTitle({ title, current, onRename }: { title: string; current: b
 
 export function HomeFloatingHeader({
   projects, project, session, temporary, sidebar, nativeOverlay,
-  canGoBack, canGoForward, onBack, onForward, onSearch,
-  onSelectProject, onNewChat, onProjectSettings, onOpenProject,
+  canGoBack, canGoForward, onBack, onForward,
+  onSelectProject, onProjectSettings, onOpenProject,
   sidePane, sideChats, visibleSideChatId, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef, onRename, chatMenu,
 }: HomeFloatingHeaderProps) {
   const mac = navigator.platform.startsWith("Mac")
@@ -184,9 +179,6 @@ export function HomeFloatingHeader({
           <Icon icon={SidebarLeftIcon} size={16} />
         </IconButton>
         <NavHistoryButtons canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />
-        <IconButton className={navButtonClass} label="Search chats and commands" title={`Search (${mac ? "⌘K" : "Ctrl+K"})`} onClick={onSearch}>
-          <Icon icon={Search01Icon} size={15} />
-        </IconButton>
       </>}
       {(project || session) && <div className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 px-1 text-[length:13px]">
         {project && <>
@@ -194,7 +186,6 @@ export function HomeFloatingHeader({
             projects={projects}
             project={project}
             onSelectProject={onSelectProject}
-            onNewChat={onNewChat}
             onProjectSettings={onProjectSettings}
             onOpenProject={onOpenProject}
           />

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import type { ReactNode } from "react"
 import { useDefaultLayout, useGroupRef, usePanelRef } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
+import { SwipeIndicator } from "./SwipeIndicator"
 import { WorkspaceDivider } from "./WorkspaceDivider"
 import { CHAT_PANE_MIN, type ChatPane, type SplitSide } from "./useSplitView"
 import { ownChatWindow } from "./useChatWindows"
@@ -215,6 +216,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     return () => window.removeEventListener("helios-toggle-full-view", toggleFullView)
   }, [toggleFullView])
   const terminalLayout = useDefaultLayout({ id: ownChatWindow ? `helios:terminal:${ownChatWindow}` : "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
+  const swipePane = fullView ? undefined : split?.activePane ?? "primary"
 
   const primary = <ResizablePanel key="chat" id="chat" minSize={split ? `${CHAT_PANE_MIN}px` : sidePane ? "25%" : 0}>
     <div ref={chatPanel} data-chat-pane="primary" tabIndex={-1}
@@ -229,6 +231,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
         runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} /></PreviewLinks.Provider></ComposerSlot.Provider>
       </div>
+      {swipePane === "primary" && <SwipeIndicator />}
     </div>
   </ResizablePanel>
   const secondary = split && <ResizablePanel key="split" id="split" minSize={`${CHAT_PANE_MIN}px`}>
@@ -244,6 +247,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
       onFocusCapture={() => split.activate("secondary")}
       inert={fullView} className={`${activePaneClass} pt-[44px]`}>
       <PreviewLinks.Provider value={openPreview}>{split.content}</PreviewLinks.Provider>
+      {swipePane === "secondary" && <SwipeIndicator />}
     </section>
   </ResizablePanel>
   const splitDivider = split && <WorkspaceDivider key="split-divider" id="split-divider" aria-label="Resize chat panes"

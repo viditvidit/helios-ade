@@ -96,8 +96,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
   settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId: string | undefined, initialProjectId: string | undefined, terminals: SavedTerminalTab[]) => SettingsPanels
-  /** Apps and skills shared by every agent, opened from the sidebar beside Settings. */
-  pluginsPage?: ReactNode
+  /** Apps and skills shared by every agent, opened from the destination strip. */
+  pluginsPage?: (sidebarHeader: ReactNode, header: ReactNode, active: boolean) => ReactNode
   runtimeRequests?: (thread: Pick<Session, "id" | "title">, hiddenDelegations: readonly DelegationView[]) => RuntimeComposerPanels
   queuedRuns?: readonly import("@/shared/runtime").QueuedRun[]
   readSource?: import("@/shared/imports").ReadSourceChat
@@ -114,6 +114,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const settingsOpen = destination === "settings"
   const scratchpadsOpen = destination === "scratchpads"
   const appsOpen = destination === "apps"
+  const [appsVisited, setAppsVisited] = useState(false)
+  useEffect(() => { if (appsOpen) setAppsVisited(true) }, [appsOpen])
   const [scratchpadsProjectId, setScratchpadsProjectId] = useState<string>()
   const [openScratchpad, setOpenScratchpad] = useState<OpenScratchpadTarget>()
   const [settingsProjectId, setSettingsProjectId] = useState<string>()
@@ -646,7 +648,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (destination === "scratchpads") {
       return {
         destination: "scratchpads",
-        projectId: effectiveScratchpadsProjectId,
+        projectId: openScratchpad ? effectiveScratchpadsProjectId : undefined,
         scratchpadId: openScratchpad?.kind === "pad" ? openScratchpad.id : undefined,
         draftId: openScratchpad?.kind === "draft" ? openScratchpad.draftId : undefined,
       }
@@ -1990,12 +1992,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                   canGoForward={navHistory.canGoForward}
                   onBack={navHistory.goBack}
                   onForward={navHistory.goForward}
-                  onSearch={() => openSearch()}
                   onSelectProject={item => {
                     const key = projectKey(item)
                     setDesktop(state => ({ ...state, projectId: key, draftProjectId: item.active ? undefined : key }))
                   }}
-                  onNewChat={newSession}
                   onProjectSettings={item => {
                     openSettings("project")
                     setSettingsProjectId(projectKey(item))
@@ -2091,13 +2091,14 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                         </div>
                       </SessionPanelFrame>
                     </SessionRouteFrame>}
+                {inHome && (!session || !projectId || !directory) && <SwipeIndicator />}
               </main>
             </div>
           </ResizablePanel>
         </ResizableGroup>
         {scratchpadsOpen && <main ref={mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
           <ScratchpadsPage
-            project={scratchpadsProject}
+            projects={registeredProjects}
             projectId={effectiveScratchpadsProjectId}
             scratchpads={scratchpads}
             runner={runner}
@@ -2109,16 +2110,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
               canGoForward={navHistory.canGoForward}
               onBack={navHistory.goBack}
               onForward={navHistory.goForward}
-              start={registeredProjects.length > 0 && <ProjectBreadcrumbPicker
-                pill
-                projects={registeredProjects}
-                project={scratchpadsProject}
-                onSelectProject={item => {
-                  setScratchpadsProjectId(projectKey(item))
-                  setOpenScratchpad(undefined)
-                }}
-                onOpenProject={browse}
-              />}
             />}
             openProjectPicker={<ProjectBreadcrumbPicker
               projects={registeredProjects}
@@ -2129,11 +2120,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
               }}
               onOpenProject={browse}
             />}
-            onOpenPad={id => setOpenScratchpad({ kind: "pad", id })}
-            onOpenDraft={draftId => setOpenScratchpad({ kind: "draft", draftId })}
+            onOpenPad={(projectId, id) => {
+              setScratchpadsProjectId(projectId)
+              setOpenScratchpad({ kind: "pad", id })
+            }}
+            onOpenDraft={(projectId, draftId) => {
+              setScratchpadsProjectId(projectId)
+              setOpenScratchpad({ kind: "draft", draftId })
+            }}
             onCloseOpen={() => {
               const prev = navHistory.previousEntry
-              if (prev?.destination === "scratchpads" && !prev.scratchpadId && !prev.draftId && prev.projectId === effectiveScratchpadsProjectId) {
+              if (prev?.destination === "scratchpads" && !prev.scratchpadId && !prev.draftId) {
                 navHistory.goBack()
               } else {
                 setOpenScratchpad(undefined)
@@ -2151,26 +2148,30 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             onAddToChat={addScratchpadToChat}
             onOpenProject={browse}
           />
+          <SwipeIndicator />
         </main>}
-        {appsOpen && <main ref={mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <DestinationHeader
-            nativeOverlay={nativeOverlay}
-            canGoBack={navHistory.canGoBack}
-            canGoForward={navHistory.canGoForward}
-            onBack={navHistory.goBack}
-            onForward={navHistory.goForward}
-          />
-          {pluginsPage ?? <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Connect to the hub to browse apps and skills.</div>}
+        {(appsOpen || appsVisited) && <main ref={appsOpen ? mainRef : undefined} tabIndex={-1} hidden={!appsOpen} inert={!appsOpen}
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+          {pluginsPage ? pluginsPage(
+            <SidebarHeader nativeOverlay={nativeOverlay} canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />,
+            <><DestinationHeader nativeOverlay={nativeOverlay} />{appsOpen && <SwipeIndicator />}</>,
+            appsOpen,
+          ) : <>
+            <DestinationHeader nativeOverlay={nativeOverlay}
+              canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward}
+              onBack={navHistory.goBack} onForward={navHistory.goForward} />
+            <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Connect to the hub to browse apps and skills.</div>
+            {appsOpen && <SwipeIndicator />}
+          </>}
         </main>}
         {settingsOpen && <main ref={mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
           <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner}
             sidebarHeader={<SidebarHeader nativeOverlay={nativeOverlay} canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />}
-            header={<DestinationHeader nativeOverlay={nativeOverlay} />}
+            header={<><DestinationHeader nativeOverlay={nativeOverlay} /><SwipeIndicator /></>}
             panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" ? settingsTerminalTabs() : [])} />
         </main>}
       </div>
       {dragOverlay}
-      <SwipeIndicator />
       <ThemeSheet open={themeSheet} onClose={() => setThemeSheet(false)} />
       <SessionSearch project={chatProject} actions={spotlightActions} open={searchOpen} onOpenChange={setSearchOpen} select={id => { setDestination("home"); void selectSidebarChat(id) }}
         splitMode={splitSearch} canSplit={chat => Boolean(project && canSplit(chat, project) && (!splitSearch || chat.id !== visibleChatId))}

@@ -51,8 +51,8 @@ export function TranscriptFind({ transcript, revision, pauseAutoFollow, loadFull
 
   useLayoutEffect(() => () => { if (open) CSS.highlights?.delete(highlightName) }, [open])
 
-  return <div className="absolute end-3 top-(--transcript-find-top,0.5rem) z-3 rounded-md bg-background">
-    <FileFind label="Find in conversation" text={open ? index.text : ""} open={open} onOpenChange={setOpen} onMatch={showMatch} footer={loadFull && <div>
+  return <div className="pointer-events-none absolute end-3 top-(--transcript-find-top,0.5rem) z-3">
+    <FileFind shortcutOnly label="Find in conversation" text={open ? index.text : ""} open={open} onOpenChange={setOpen} onMatch={showMatch} footer={loadFull && <div>
       <button type="button" className="rounded px-2 py-1 text-xs hover:bg-accent" disabled={loading} onClick={() => {
         setLoading(true); setError("")
         void loadFull().catch(error => setError(String(error))).finally(() => setLoading(false))

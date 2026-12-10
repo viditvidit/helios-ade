@@ -1,6 +1,16 @@
 import type { ScratchpadBoard, ScratchpadBoardEdge, ScratchpadBoardNode, ScratchpadHandleSide } from "@/shared/scratchpads"
 import { round, stickyTokens, strokeExtent, strokePath } from "./boardStrokes"
 
+/** Inline raster images so an SVG loaded in an image element can display them. */
+export function boardImageDataUrl(blob: Blob, mimeType = blob.type): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(new Blob([blob], { type: mimeType }))
+  })
+}
+
 /**
  * Draws a board snapshot straight from board data as SVG, then rasterizes it.
  * Cloning the live React Flow DOM (as html-to-image does) reads computed styles for every element and blocked

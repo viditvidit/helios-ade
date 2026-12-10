@@ -23,14 +23,14 @@ export function DestinationStrip({
   select: (next: Destination) => void
   loading: boolean
   nativeOverlay: boolean
-  /** Paint the sidebar surface and divider while the Home sidebar is open; stay transparent otherwise. */
+  /** Paint the sidebar surface while the Home sidebar is open. */
   surface: boolean
 }) {
   const mac = navigator.platform.startsWith("Mac")
   return <nav aria-label="Destinations" className={cn("flex h-full w-12 shrink-0 flex-col text-sidebar-foreground select-none", surface && "bg-sidebar")}>
-    {/* Reserved for macOS traffic lights / unified header row; divider begins below. */}
+    {/* Reserved for macOS traffic lights and the unified header row. */}
     <div className="h-[44px] shrink-0" data-tauri-drag-region={nativeOverlay || undefined} />
-    <div className={cn("flex min-h-0 flex-1 flex-col items-center gap-1.5 border-e pt-2 pb-3", surface ? "border-border/30" : "border-transparent")}>
+    <div className="flex min-h-0 flex-1 flex-col items-center gap-1.5 pt-2 pb-3">
       <div className="mb-1 grid size-8 shrink-0 place-items-center">
         <HeliosMark cubesOnly size={36} loading={loading} />
       </div>

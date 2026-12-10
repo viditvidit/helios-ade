@@ -145,7 +145,7 @@ export function SettingsPage({ runner, panels, activeSection, selectSection, sid
     <Tabs orientation="vertical" value={activeSection} onValueChange={value=>selectSection(value as SettingsSection)} className="flex min-h-0 min-w-0 flex-1 gap-0">
       {/* Sections sit in a column like the chat list, keeping the pill appearance, on the page surface. */}
       <SettingsNav header={sidebarHeader} headingRef={heading} selectSection={selectSection} />
-      <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="@container relative flex min-h-0 min-w-0 flex-1 flex-col">
       {header}
       <ScrollEdges label="Settings" viewportClassName={"px-[clamp(16px,5vw,40px)] pt-5 pb-11 [container-type:size]"} viewportSlot="settings-page" bottom={false}>
         <div className="mx-auto flex max-w-[880px] flex-col gap-8 text-[length:14px] @max-[440px]:gap-6">
