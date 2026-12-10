@@ -17,7 +17,7 @@ export function CommitMenuItems({ tree, select, selectedHash }: { selectedHash?:
       const split = row.indexOf("\t")
       const hash = row.slice(0, split)
       const subject = row.slice(split + 1)
-      return <DropdownMenu.Item key={hash} textValue={subject} className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-highlighted:bg-accent"
+      return <DropdownMenu.Item key={hash} textValue={subject} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-highlighted:bg-accent"
         onSelect={() => select({ branch: tree.data!.branch!, rootKey: fileRootKey(tree.root), hash, subject })}>
         <span className="font-mono text-muted-foreground">{hash.slice(0, 7)}</span><span className="truncate">{subject}</span>
         {selectedHash === hash && <Icon icon={Tick02Icon} size={14} className="ms-auto shrink-0" />}
