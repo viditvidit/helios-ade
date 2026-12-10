@@ -2,7 +2,7 @@ import type { ComponentProps } from "react"
 import { ResizeHandle } from "@/components/ui/resizable"
 
 const dividerClass = [
-  "relative z-1 shrink-0 touch-none bg-border/30 hover:bg-ring data-[separator=active]:bg-ring focus-visible:bg-border",
+  "relative z-1 shrink-0 touch-none bg-border/30 data-[separator=hover]:bg-ring data-[separator=active]:bg-ring focus-visible:bg-border",
   "aria-[orientation=vertical]:w-px aria-[orientation=vertical]:cursor-col-resize aria-[orientation=horizontal]:h-px aria-[orientation=horizontal]:cursor-row-resize",
   "focus-visible:after:absolute focus-visible:after:inset-1/2 focus-visible:after:h-1.5 focus-visible:after:w-6 focus-visible:after:-translate-1/2 focus-visible:after:rounded-sm focus-visible:after:bg-ring",
   "aria-[orientation=vertical]:focus-visible:after:h-6 aria-[orientation=vertical]:focus-visible:after:w-1.5",
