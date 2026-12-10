@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { PropsWithChildren } from "react"
 import type { DeviceKind } from "./devices"
 import type { Mode } from "./runner"
@@ -72,6 +72,8 @@ export type Preferences = {
   browserHome: string
   browserSearch: "google" | "duckduckgo" | "off"
   browserRemember: boolean
+  /** Where web links in chat open: the workbench browser, or the system's default browser. */
+  browserLinks: "helios" | "external"
   fileOpenMode: "edit" | "view"
 }
 
@@ -116,6 +118,7 @@ const defaults: Preferences = {
   browserHome: "",
   browserSearch: "google",
   browserRemember: true,
+  browserLinks: "external",
   fileOpenMode: "edit",
 }
 
@@ -155,14 +158,23 @@ function readPreferences(): Preferences {
   return defaults
 }
 
-const PreferencesContext = createContext<{
+type PreferencesValue = {
   preferences: Preferences
   dark: boolean
   colorThemeId: ColorThemeId
   storageError: boolean
   update: (patch: Partial<Preferences> | ((current: Preferences) => Partial<Preferences>)) => void
   reset: () => void
-} | null>(null)
+}
+
+type PreferencesStore = {
+  snapshot: PreferencesValue
+  listeners: Set<() => void>
+  subscribe: (listener: () => void) => () => void
+  getSnapshot: () => PreferencesValue
+}
+
+const PreferencesContext = createContext<PreferencesStore | null>(null)
 
 export function PreferencesProvider({ children }: PropsWithChildren) {
   const [preferences, setPreferences] = useState(readPreferences)
@@ -220,15 +232,40 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
   const reset = useCallback(() => {
     setPreferences(current => ({ ...defaults, reviewStartedAt: current.reviewStartedAt, readReplies: current.readReplies }))
   }, [])
-  const value = useMemo(() => ({ preferences, dark, colorThemeId, storageError, update, reset }), [preferences, dark, colorThemeId, storageError, update, reset])
+  const value = useMemo<PreferencesValue>(() => ({ preferences, dark, colorThemeId, storageError, update, reset }), [preferences, dark, colorThemeId, storageError, update, reset])
+  // A stable store lets selective consumers skip unrelated preference updates (such as sidebar toggles).
+  const storeRef = useRef<PreferencesStore>(null)
+  if (!storeRef.current) {
+    const listeners = new Set<() => void>()
+    const store: PreferencesStore = {
+      snapshot: value,
+      listeners,
+      subscribe(listener) {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
+      getSnapshot() { return store.snapshot },
+    }
+    storeRef.current = store
+  }
+  const store = storeRef.current
+  useLayoutEffect(() => {
+    if (store.snapshot === value) return
+    store.snapshot = value
+    for (const listener of store.listeners) listener()
+  }, [store, value])
 
   return (
-    <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>
+    <PreferencesContext.Provider value={store}>{children}</PreferencesContext.Provider>
   )
 }
 
+export function usePreference<T>(select: (state: PreferencesValue) => T): T {
+  const store = useContext(PreferencesContext)
+  if (!store) throw new Error("PreferencesProvider is required.")
+  return useSyncExternalStore(store.subscribe, () => select(store.getSnapshot()))
+}
+
 export function usePreferences() {
-  const context = useContext(PreferencesContext)
-  if (!context) throw new Error("PreferencesProvider is required.")
-  return context
+  return usePreference(state => state)
 }

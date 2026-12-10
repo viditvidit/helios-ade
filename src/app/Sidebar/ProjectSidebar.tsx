@@ -17,7 +17,7 @@ import type { TerminalTabs } from "@/features/Terminal"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { accountDevice } from "@/shared/devices"
 import { DropdownMenu } from "radix-ui"
-import { useContext, useEffect, useId, useRef, useState } from "react"
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Kbd } from "@/components/ui/kbd"
@@ -114,6 +114,11 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
   const { expandedProjects, pinnedChats, archivedChats, expiresAt, sidebarView, collapsedActivityGroups } = preferences
   const id = useId()
   const [previewChat, setPreviewChat] = useState<string | null>(null)
+  useEffect(() => {
+    const closePreview = () => setPreviewChat(null)
+    window.addEventListener("helios-preview-pointer-enter", closePreview)
+    return () => window.removeEventListener("helios-preview-pointer-enter", closePreview)
+  }, [])
   const selection = useChatSelection(drafting ? undefined : project?.active)
   // While Command (Control elsewhere) is held, the first nine listed chats show the digit that opens them.
   const mac = navigator.platform.startsWith("Mac")
@@ -121,11 +126,18 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
   useEffect(() => {
     const held = (event: KeyboardEvent) => mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
     const sync = (event: KeyboardEvent) => {
-      if (!held(event) || event.altKey || event.shiftKey) return setChatNumbers(undefined)
+      if (!held(event) || event.altKey || event.shiftKey || selection.sidebar.current?.closest("[hidden]")) {
+        return setChatNumbers(current => current ? undefined : current)
+      }
       const ids = [...document.querySelectorAll<HTMLElement>('[data-slot="sidebar-chat-row"]')].slice(0, 9).map(row => row.dataset.chatRowId ?? "")
-      setChatNumbers(Object.fromEntries(ids.map((id, index) => [id, index + 1]).reverse()))
+      const next = Object.fromEntries(ids.map((id, index) => [id, index + 1]).reverse())
+      setChatNumbers(current => {
+        if (!current) return next
+        const keys = Object.keys(next)
+        return keys.length === Object.keys(current).length && keys.every(key => current[key] === next[key]) ? current : next
+      })
     }
-    const clear = () => setChatNumbers(undefined)
+    const clear = () => setChatNumbers(current => current ? undefined : current)
     window.addEventListener("keydown", sync)
     window.addEventListener("keyup", sync)
     window.addEventListener("blur", clear)
@@ -134,7 +146,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       window.removeEventListener("keyup", sync)
       window.removeEventListener("blur", clear)
     }
-  }, [mac])
+  }, [mac, selection.sidebar])
   const current = project?.sessions.find(session => session.id === project.active)
   const currentHost = project && current && remoteHost(project, current)
   const expanded = new Set(expandedProjects)
@@ -164,8 +176,14 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
   }
 
   const [clockRevision, refreshClock] = useState(0)
-  const { rows, nextDeadline } = activityGroups(projects, archived, running, pendingApprovals, planDecisions, delegations, queue, preferences, lifecycle,
-    chat => isTemporary(chat) ? "Temporary" : pins.has(chat.id) ? "Pinned" : undefined, Date.now())
+  const { reviewStartedAt, readReplies } = preferences
+  const { rows, nextDeadline } = useMemo(() => {
+    const archivedSet = new Set(archivedChats)
+    const pinSet = new Set(pinnedChats)
+    return activityGroups(projects, archivedSet, running, pendingApprovals, planDecisions, delegations, queue,
+      { reviewStartedAt, readReplies }, lifecycle,
+      chat => (chat.temporary || expiresAt[chat.id]) ? "Temporary" : pinSet.has(chat.id) ? "Pinned" : undefined, Date.now())
+  }, [projects, archivedChats, running, pendingApprovals, planDecisions, delegations, queue, reviewStartedAt, readReplies, lifecycle, expiresAt, pinnedChats, clockRevision])
   useEffect(() => {
     const refresh = () => refreshClock(revision => revision + 1)
     const timer = nextDeadline === undefined ? undefined
@@ -245,7 +263,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
         "data-current:bg-sidebar-accent data-current:text-sidebar-accent-foreground",
         "data-selected:bg-sidebar-accent data-selected:text-sidebar-accent-foreground data-selected:ring-1 data-selected:ring-inset data-selected:ring-ring",
         "[&:not([data-current]):is(:focus-within,:has([data-thread-menu-open]),[data-previewing])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
-        "hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
+        "in-[html:not([data-preview-pointer])]:hover:[&:not([data-current])]:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))]",
       )} data-slot="sidebar-chat-row" data-chat-row-id={session.id} data-selected={selected || undefined} data-current={isCurrent || undefined} data-previewing={previewChat === session.id || undefined} data-pinned={pinned || undefined} data-show-project={showProject || undefined}>
       <ThreadMenu archived={archived.has(session.id)} closeable={false} movable={movable?.(session)} splittable={canSplit}
         completable={activityRow?.canComplete}
@@ -265,7 +283,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
           "in-data-[density=compact]:h-7 group-data-show-project/chat:h-auto group-data-show-project/chat:min-h-[42px] group-data-show-project/chat:leading-[1.3]",
           entry && "group-data-show-project/chat:min-h-[49px]",
           actionsBesideStatus && "col-span-full grid grid-cols-subgrid gap-0",
-          !entry && actionsOverTime && "[@media(hover:hover)]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7",
+          !entry && actionsOverTime && "in-[html:not([data-preview-pointer])]:group-hover/chat:pe-7 [@media(hover:hover)]:group-has-[:focus-visible]/chat:pe-7 group-has-[[data-thread-menu-open]]/chat:pe-7",
         )} type="button" data-slot="sidebar-chat-select" aria-current={isCurrent ? "page" : undefined} aria-keyshortcuts={`${mac ? "Meta" : "Control"}+Enter Shift+Enter ${mac ? "Meta" : "Control"}+Shift+Enter Shift+F10`}
           onPointerDown={canSplit && !bulk ? event => startChatDrag(event, session, item, () => setPreviewChat(null)) : undefined}
           onKeyDown={event => {
@@ -304,8 +322,8 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
               {entry.status === "Needs Attention" && <Icon icon={HelpCircleIcon} size={14} className="size-3.5 shrink-0 text-(--attention)" />}
               {entry.active && entry.status !== "Needs Attention" && entry.status !== "Completed" && <span className="grid size-3.5 shrink-0 place-content-center"><HeliosMark size={28} cubesOnly decorative loading /></span>}
               {timeSlot && <span className={cn("min-w-5 text-end @max-[185px]:invisible", showComplete
-                ? "[@media(hover:hover)]:group-hover/chat:hidden [@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden [@media(hover:hover)]:group-has-[[data-thread-menu-open]]/chat:hidden"
-                : "[@media(hover:hover)]:group-hover/chat:invisible [@media(hover:hover)]:group-has-[:focus-visible]/chat:invisible [@media(hover:hover)]:group-has-[[data-thread-menu-open]]/chat:invisible")}>
+                ? "in-[html:not([data-preview-pointer])]:group-hover/chat:hidden [@media(hover:hover)]:group-has-[:focus-visible]/chat:hidden [@media(hover:hover)]:group-has-[[data-thread-menu-open]]/chat:hidden"
+                : "in-[html:not([data-preview-pointer])]:group-hover/chat:invisible [@media(hover:hover)]:group-has-[:focus-visible]/chat:invisible [@media(hover:hover)]:group-has-[[data-thread-menu-open]]/chat:invisible")}>
                 {entry.status === "Temporary" && expiry ? <SessionExpiry timestamp={expiry} /> : <SessionTime timestamp={entry.updatedAt || undefined} />}
               </span>}
             </span>
@@ -333,9 +351,9 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
         actionsBesideStatus && (showComplete ? "col-start-3 me-1" : "col-start-2"),
         inlineActions && "overflow-hidden [@media(hover:hover)]:w-0",
         inlineActions && (showComplete && !temporary
-          ? "group-hover/chat:w-14 group-has-[:focus-visible]/chat:w-14 group-has-[[data-thread-menu-open]]/chat:w-14"
-          : "group-hover/chat:w-7 group-has-[:focus-visible]/chat:w-7 group-has-[[data-thread-menu-open]]/chat:w-7"),
-        "group-hover/chat:pointer-events-auto group-hover/chat:opacity-100 group-has-[:focus-visible]/chat:pointer-events-auto group-has-[:focus-visible]/chat:opacity-100",
+          ? "in-[html:not([data-preview-pointer])]:group-hover/chat:w-14 group-has-[:focus-visible]/chat:w-14 group-has-[[data-thread-menu-open]]/chat:w-14"
+          : "in-[html:not([data-preview-pointer])]:group-hover/chat:w-7 group-has-[:focus-visible]/chat:w-7 group-has-[[data-thread-menu-open]]/chat:w-7"),
+        "in-[html:not([data-preview-pointer])]:group-hover/chat:pointer-events-auto in-[html:not([data-preview-pointer])]:group-hover/chat:opacity-100 group-has-[:focus-visible]/chat:pointer-events-auto group-has-[:focus-visible]/chat:opacity-100",
         "group-has-[[data-thread-menu-open]]/chat:opacity-100",
       )}>
         {!temporary && <IconButton className="shrink-0 hover:bg-transparent focus-visible:ring-inset group-data-pinned/chat:[&>svg]:fill-current"

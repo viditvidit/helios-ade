@@ -20,14 +20,39 @@ static void reportSwipe(WKWebView *view, NSString *phase, NSPoint origin, CGFloa
 void helios_observe_navigation_swipes(void *nativeView) {
     static NSHashTable<WKWebView *> *workspaceViews;
     static id monitor;
+    WKWebView *workspace = (__bridge WKWebView *)nativeView;
     if (!workspaceViews) workspaceViews = [NSHashTable weakObjectsHashTable];
-    [workspaceViews addObject:(__bridge WKWebView *)nativeView];
+    [workspaceViews addObject:workspace];
+    workspace.window.acceptsMouseMovedEvents = YES;
     if (monitor) return;
 
     __block __weak WKWebView *owner;
+    __block __weak WKWebView *previewPointerOwner;
     __block NSPoint origin;
     __block BOOL horizontal = NO;
-    monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel handler:^NSEvent *(NSEvent *event) {
+    NSEventMask events = NSEventMaskScrollWheel | NSEventMaskMouseMoved | NSEventMaskLeftMouseUp;
+    monitor = [NSEvent addLocalMonitorForEventsMatchingMask:events handler:^NSEvent *(NSEvent *event) {
+        if (event.type != NSEventTypeScrollWheel) {
+            WKWebView *hit = webViewAtEvent(event);
+            WKWebView *renderer = nil;
+            if (hit && ![workspaceViews containsObject:hit]) {
+                for (WKWebView *candidate in workspaceViews) if (candidate.window == event.window) {
+                    renderer = candidate;
+                    break;
+                }
+            }
+            if (renderer != previewPointerOwner) {
+                [previewPointerOwner evaluateJavaScript:@"delete document.documentElement.dataset.previewPointer" completionHandler:nil];
+                previewPointerOwner = renderer;
+                // Moving into a sibling WKWebView leaves the workspace without a final pointer event.
+                [renderer evaluateJavaScript:
+                    @"document.documentElement.dataset.previewPointer = '';"
+                     "window.dispatchEvent(new Event('helios-preview-pointer-enter'));"
+                     "document.dispatchEvent(new PointerEvent('pointermove', {clientX: -1, clientY: -1, buttons: 0, pointerType: 'mouse'}));"
+                    completionHandler:nil];
+            }
+            return event;
+        }
         if (event.momentumPhase != NSEventPhaseNone) return event;
         const NSEventModifierFlags modifiers = NSEventModifierFlagControl | NSEventModifierFlagCommand | NSEventModifierFlagOption;
         switch (event.phase) {

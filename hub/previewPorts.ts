@@ -4,8 +4,9 @@ import type { PreviewRoute } from "../src/shared/previewPorts.ts"
 import type { Store } from "./store.ts"
 import type { Devices } from "./devices.ts"
 import type { Hosts } from "./hosts.ts"
-import type { DiscoveredPort } from "./previewDiscovery.ts"
+import type { DiscoveredPort, PreviewDiscovery } from "./previewDiscovery.ts"
 import { PreviewForward } from "./previewForward.ts"
+import type { AutomaticPreview, PreviewShares } from "./previewShares.ts"
 
 type ManualPort = { projectId: string; computerId: string; directory: string; port: number; address: string }
 const keyFor = (computerId: string, port: number) => JSON.stringify([computerId, port])
@@ -22,12 +23,14 @@ export class PreviewPorts {
   private store: Store
   private hosts: Hosts
   private devices: Devices
+  private local?: { discovery: PreviewDiscovery; shares: PreviewShares }
 
-  constructor(store: Store, hosts: Hosts, devices: Devices, coordinator: boolean) {
+  constructor(store: Store, hosts: Hosts, devices: Devices, local?: { discovery: PreviewDiscovery; shares: PreviewShares }) {
     this.store = store
     this.hosts = hosts
     this.devices = devices
-    if (coordinator) {
+    this.local = local
+    if (local) {
       this.timer = setInterval(() => void this.refresh().catch(console.error), interval)
       this.timer.unref()
     }
@@ -109,8 +112,15 @@ export class PreviewPorts {
   private async scan() {
     const projects = this.store.db.prepare("SELECT id FROM projects WHERE COALESCE(registration,'added')='added'").all().map(row => String(row.id))
     const paired = new Set(this.devices.catalog().devices.map(device => device.hostId))
-    const computers = new Set(projects.flatMap(project => this.store.projectRoots(project).map(root => root.hostId))
-      .filter(computerId => paired.has(computerId)))
+    const locations = projects.map(id => ({ id, roots: this.store.projectRoots(id) }))
+    const computers = new Set(locations.flatMap(({ roots }) => roots.flatMap(root => paired.has(root.hostId) ? [root.hostId] : [])))
+    const linked = locations.flatMap(({ id, roots }) => {
+      const devices = new Set(roots.flatMap(root => computers.has(root.hostId) ? [root.hostId] : []))
+      const directories = roots.flatMap(root => root.hostId === "local" ? [root.directory] : [])
+      return devices.size && directories.length ? [{ id, devices, directories }] : []
+    })
+    const localDirectories = [...new Set(linked.flatMap(project => project.directories))]
+    const listeners = localDirectories.length ? this.local?.discovery.list(localDirectories).catch(() => []) : undefined
     for (const computerId of this.discovered.keys()) if (!computers.has(computerId)) this.discovered.delete(computerId)
     const unreachable = new Set<string>()
     await Promise.all([...computers].map(async computerId => {
@@ -122,7 +132,15 @@ export class PreviewPorts {
         unreachable.add(computerId)
       }
     }))
-    if (!this.closed) await this.reconcile(projects, unreachable)
+    const local = await listeners ?? []
+    if (this.closed) return
+    const routes: AutomaticPreview[] = []
+    for (const { id, devices } of linked) for (const listener of local) {
+      if (listener.port < 1024 || !previewPortNumber(listener.port) || !this.belongsToProject(id, "local", listener)) continue
+      for (const hostId of devices) routes.push({ projectId: id, hostId, port: listener.port, address: listener.address })
+    }
+    this.local?.shares.syncAutomatic(routes)
+    await this.reconcile(projects, unreachable)
   }
 
   private async reconcile(projects: string[], unreachable: Set<string>) {

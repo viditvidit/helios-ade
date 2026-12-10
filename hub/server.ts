@@ -103,8 +103,10 @@ if (scratchpads) {
 }
 const chatWorktrees = new ChatWorktrees(store, runtime, directory)
 const deviceTerminals = runtime.agentSetup.terminals = new HostTerminals(store)
-const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? new PreviewDiscovery(runtime, deviceTerminals) : undefined
-const previewPorts = new PreviewPorts(store, hosts, devices, !previewDiscovery)
+const desktopManaged = process.env.HELIOS_DESKTOP_MANAGED === "1"
+const discovery = new PreviewDiscovery(runtime, deviceTerminals, desktopManaged ? "a" : process.send ? "d" : undefined)
+const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? discovery : undefined
+const previewPorts = new PreviewPorts(store, hosts, devices, previewDiscovery ? undefined : { discovery, shares: previews })
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
 const deviceService = new DeviceService(store, runtime, directory)
 const projectAccess = new ProjectAccess(store, hosts, devices)
@@ -519,7 +521,6 @@ const server = createServer(async (request, response) => {
   } finally { if (devicePost) deviceRequests-- }
 })
 server.requestTimeout = 30_000
-const desktopManaged = process.env.HELIOS_DESKTOP_MANAGED === "1"
 if (desktopManaged) {
   delete process.env.HELIOS_DESKTOP_MANAGED
   server.on("error", (error: NodeJS.ErrnoException) => {

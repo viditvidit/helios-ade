@@ -4,6 +4,7 @@
 #import <string.h>
 
 typedef struct { double left, top, width, height, radius; } HeliosCutout;
+typedef struct { double left, top, width, height; } HeliosBounds;
 
 // The child browser paints above the app renderer. Cut the same holes in its
 // compositing layer and hit testing so the renderer can draw and receive clicks.
@@ -24,13 +25,14 @@ typedef struct { double left, top, width, height, radius; } HeliosCutout;
 @end
 
 @interface HeliosPreviewClip : NSView
+@property (nonatomic, copy) NSArray *cutouts;
 @end
 
 @implementation HeliosPreviewClip
 - (NSView *)hitTest:(NSPoint)point {
+    if (self.hidden) return nil;
     NSPoint local = [self convertPoint:point fromView:self.superview];
-    HeliosPreviewMask *mask = (HeliosPreviewMask *)self.layer.mask;
-    for (id cutout in mask.cutouts) {
+    for (id cutout in self.cutouts) {
         if (CGPathContainsPoint((__bridge CGPathRef)cutout, NULL, local, false)) return nil;
     }
     NSView *hit = [super hitTest:point];
@@ -45,12 +47,15 @@ typedef struct { double left, top, width, height, radius; } HeliosCutout;
 }
 @end
 
-void helios_preview_clip(void *nativeView, const HeliosCutout *cutouts, size_t count) {
+void helios_preview_layout(void *nativeView, const HeliosBounds *bounds, const HeliosCutout *cutouts, size_t count) {
     WKWebView *view = (__bridge WKWebView *)nativeView;
     HeliosPreviewClip *clip;
     NSView *parent = view.superview;
     if ([parent isKindOfClass:HeliosPreviewClip.class]) {
         clip = (HeliosPreviewClip *)parent;
+    } else if (!bounds) {
+        view.hidden = YES;
+        return;
     } else if (parent) {
         NSRect frame = [parent convertRect:view.frame toView:nil];
         NSResponder *focused = view.window.firstResponder;
@@ -67,28 +72,62 @@ void helios_preview_clip(void *nativeView, const HeliosCutout *cutouts, size_t c
         return;
     }
 
+    if (!bounds && view.hidden && clip.hidden && !clip.layer.mask && !clip.cutouts.count) return;
+
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (!count) {
+    if (bounds) {
+        NSRect frame = NSMakeRect(bounds->left, NSHeight(clip.bounds) - bounds->top - bounds->height,
+                                  bounds->width, bounds->height);
+        if (!NSEqualRects(view.frame, frame)) view.frame = frame;
+    }
+    if (!bounds || !count) {
+        clip.cutouts = nil;
         clip.layer.mask = nil;
     } else {
         NSMutableArray *paths = [NSMutableArray arrayWithCapacity:count];
+        CGRect rects[128];
+        BOOL overlaps = NO;
         for (size_t i = 0; i < count; i++) {
             HeliosCutout cutout = cutouts[i];
             CGRect rect = CGRectMake(cutout.left, NSHeight(clip.bounds) - cutout.top - cutout.height,
                                      cutout.width, cutout.height);
+            rects[i] = rect;
+            for (size_t j = 0; j < i && !overlaps; j++) {
+                if (CGRectIntersectsRect(rects[j], rect)) overlaps = YES;
+            }
             CGFloat radius = MIN(cutout.radius, MIN(cutout.width, cutout.height) / 2);
             CGPathRef path = CGPathCreateWithRoundedRect(rect, radius, radius, NULL);
             [paths addObject:CFBridgingRelease(path)];
         }
-        HeliosPreviewMask *mask = (HeliosPreviewMask *)clip.layer.mask ?: [HeliosPreviewMask layer];
-        mask.contentsScale = clip.window.backingScaleFactor ?: 2.0;
-        mask.frame = clip.layer.bounds;
-        mask.cutouts = paths;
-        [mask setNeedsDisplay];
-        [mask displayIfNeeded];
-        clip.layer.mask = mask;
+        clip.cutouts = paths;
+        if (!overlaps) {
+            // Non-overlapping cutouts mask on the GPU without rasterizing a full-window Retina bitmap.
+            CAShapeLayer *shape = [clip.layer.mask isKindOfClass:CAShapeLayer.class]
+                ? (CAShapeLayer *)clip.layer.mask : [CAShapeLayer layer];
+            CGMutablePathRef combined = CGPathCreateMutable();
+            CGPathAddRect(combined, NULL, clip.layer.bounds);
+            for (id path in paths) CGPathAddPath(combined, NULL, (__bridge CGPathRef)path);
+            shape.frame = clip.layer.bounds;
+            shape.fillRule = kCAFillRuleEvenOdd;
+            shape.fillColor = [NSColor blackColor].CGColor;
+            shape.path = combined;
+            CGPathRelease(combined);
+            clip.layer.mask = shape;
+        } else {
+            HeliosPreviewMask *mask = [clip.layer.mask isKindOfClass:HeliosPreviewMask.class]
+                ? (HeliosPreviewMask *)clip.layer.mask : [HeliosPreviewMask layer];
+            mask.contentsScale = clip.window.backingScaleFactor ?: 2.0;
+            mask.frame = clip.layer.bounds;
+            mask.cutouts = paths;
+            [mask setNeedsDisplay];
+            [mask displayIfNeeded];
+            clip.layer.mask = mask;
+        }
     }
+    BOOL hidden = bounds == NULL;
+    view.hidden = hidden;
+    clip.hidden = hidden;
     [CATransaction commit];
 }
 

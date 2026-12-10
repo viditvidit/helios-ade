@@ -1,4 +1,4 @@
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react"
 import { Alert02Icon, Cancel01Icon, CubeIcon, DashboardSquare01Icon, Link01Icon, PlusSignIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { cn } from "cn"
@@ -77,6 +77,46 @@ function Group({ title, anchor, children }: { title: string; anchor?: string; ch
     <ul className="grid gap-x-8 gap-y-1 @min-[620px]/app-list:grid-cols-2">{children}</ul>
   </section>
 }
+
+// Keep the category headings and scroll range stable. WebKit spends hundreds of
+// milliseconds switching destinations if every catalog button stays in the DOM.
+const catalogBatchSize = 40
+const CatalogBatch = memo(function CatalogBatch({ entries, offset, title, accounts, selected, select }: {
+  entries: AppCatalogEntry[]; offset: number; title: string; accounts: Map<string, AppConnectionView[]>
+  selected?: string; select: (slug: string) => void
+}) {
+  const holder = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const reveal = useRef(false)
+  useEffect(() => {
+    const node = holder.current
+    if (!node) return
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), {
+      root: node.closest('[role="region"]'), rootMargin: "600px 0px",
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  useLayoutEffect(() => {
+    if (!reveal.current) return
+    reveal.current = false
+    holder.current?.querySelector<HTMLButtonElement>("li button")?.focus()
+  }, [focused])
+  const count = Math.min(catalogBatchSize, entries.length - offset)
+  return <div ref={holder} onFocusCapture={() => setFocused(true)}
+    onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
+    {near || focused ? <ul className="grid gap-x-8 gap-y-1 @min-[620px]/app-list:grid-cols-2">
+      {entries.slice(offset, offset + count).map(item => <AppRow key={item.slug} slug={item.slug} name={item.name} description={item.description}
+        state={rowState(accounts.get(item.slug))} selected={selected === item.slug} select={select} />)}
+    </ul> : <div style={{ "--one-column": `${count * 4.5 - 0.25}rem`, "--two-columns": `${Math.ceil(count / 2) * 4.5 - 0.25}rem` } as CSSProperties}
+      className="relative h-(--one-column) @min-[620px]/app-list:h-(--two-columns)">
+      <button type="button" className="sr-only" onFocus={() => { reveal.current = true }} onClick={() => { reveal.current = true; setFocused(true) }}>
+        Show {title} apps {offset + 1}–{offset + count}
+      </button>
+    </div>}
+  </div>
+})
 
 function ConfirmRemove({ title, description, action, run, close }: { title: string; description: string; action: string; run: () => Promise<void>; close: () => void }) {
   const [busy, setBusy] = useState(false)
@@ -298,6 +338,16 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
     return [{ title: "Popular", entries: featured }, ...byCategory.map(([name, entries]) =>
       ({ title: titleCase(name), anchor: categoryAnchor(name), entries }))]
   }, [byCategory, items, query])
+  const browseRows = useMemo(() => groups.filter(group => group.entries.length).map(group => (
+    <section key={group.anchor ?? group.title} className="mt-9">
+      <h2 id={group.anchor} tabIndex={group.anchor ? -1 : undefined} className="mb-4 scroll-mt-4 text-base leading-tight font-semibold tracking-tight">{group.title}</h2>
+      <div className="flex flex-col gap-1">
+        {Array.from({ length: Math.ceil(group.entries.length / catalogBatchSize) }, (_, index) =>
+          <CatalogBatch key={index} entries={group.entries} offset={index * catalogBatchSize} title={group.title}
+            accounts={accounts} selected={selected} select={setSelected} />)}
+      </div>
+    </section>
+  )), [groups, accounts, selected])
   useLayoutEffect(() => {
     if (!active || !jump || section !== "browse" || query) return
     const heading = document.getElementById(jump)
@@ -338,9 +388,9 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
         </nav>}
       </div>
     </NavigationSidebar>
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {header}
-      <TabsContent key={section} value={section} className="@container/apps relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <TabsContent key={section} value={section} className="@container/apps relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {header}
     <ScrollEdges label="Apps and skills" className="@container/app-list" viewportClassName="px-[clamp(12px,4vw,40px)] pb-12" bottom={false}>
       <div className="mx-auto max-w-6xl">
         {section === "skills" && <h2 className="pt-5 text-lg font-semibold tracking-tight">Skills</h2>}
@@ -351,10 +401,7 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
           {!catalog && !error && <div role="status" className="mt-10 grid gap-x-8 gap-y-1 @min-[620px]/app-list:grid-cols-2"><span className="sr-only">Loading apps</span>
             {Array.from({ length: 8 }, (_, index) => <div key={index} className="flex items-center gap-4 p-3 motion-safe:animate-pulse"><div className="size-11 rounded-xl bg-muted" /><div className="flex-1 space-y-2"><div className="h-3 w-24 rounded bg-muted" /><div className="h-3 w-3/4 rounded bg-muted" /></div></div>)}</div>}
           {catalog && !items.length && <p className="py-20 text-center text-sm text-muted-foreground">No apps match. Try another name.</p>}
-          {groups.filter(group => group.entries.length).map(group => <Group key={group.anchor ?? group.title} title={group.title} anchor={group.anchor}>
-            {group.entries.map(item => <AppRow key={item.slug} slug={item.slug} name={item.name} description={item.description}
-              state={rowState(accounts.get(item.slug))} selected={selected === item.slug} select={setSelected} />)}
-          </Group>)}
+          {browseRows}
         </>)}
 
         {section === "connected" && <>
@@ -407,6 +454,7 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
         </>}
       </div>
     </ScrollEdges>
+      </div>
     {active && selectedApp && <AppDetails key={selectedApp.slug} client={client} app={selectedApp} accounts={accounts.get(selectedApp.slug) ?? []} configured={Boolean(key?.configured)}
       changed={setConnections} close={() => setSelected(undefined)} />}
     {active && selectedPlugin && <PluginDetails key={selectedPlugin.key} plugin={selectedPlugin} close={() => setSelected(undefined)} busy={busy === selectedPlugin.source.id}
@@ -417,7 +465,6 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
     {active && removing && removing !== "key" && <ConfirmRemove title={`Remove ${removing.name}?`} action="Remove marketplace" close={() => setRemoving(undefined)}
       description="Its plugins are turned off in every project and the downloaded copy is deleted."
       run={async () => { setSources(await client.api<PluginSourceView[]>("/plugins/sources", { action: "remove", id: removing.id })); setSelected(undefined) }} />}
-      </TabsContent>
-    </div>
+    </TabsContent>
   </Tabs>
 }

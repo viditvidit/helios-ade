@@ -98,7 +98,9 @@ Choose **Follow active agent** to send follow-ups to the participant’s compute
 
 Start a server in a Helios terminal or agent run on a paired device to forward its port automatically. The local endpoint uses the same port when available. For example, an API listening on `8012` on the device is reachable at `http://127.0.0.1:8012` on your desktop when that port is free. Install the current device runtime in **Settings → Updates** to enable discovery. If Helios needs an alternate port, open the device’s URL in the workbench to resolve the preview.
 
-Open **Settings → Projects → Edit → Computers → Preview tunnels** after linking the device to this project. Choose the device, the computer running the app, its listening port, and an unused receiving port. Select **Watch app port** before or after starting the development server. Use a server listening on IPv4 loopback or all IPv4 interfaces. The receiving endpoint binds to IPv4 loopback.
+On your Mac, start a dev server on a port of `1024` or higher in a Helios terminal or agent run in a linked project. The project's paired devices can open it on `127.0.0.1` using the same port when available. **Preview tunnels** shows the address on each device, including the assigned port if the original is busy.
+
+For manual control, open **Settings → Projects → Edit → Computers → Preview tunnels**. Choose the device, the computer running the app, its listening port, and an unused receiving port. Select **Watch app port** before or after starting the development server. A local watch takes priority over an automatic forward for the same app or receiving port. Manual watches support IPv4 loopback and wildcard IPv4 listeners. The receiving endpoint binds to IPv4 loopback.
 
 | Scenario | Example setup | How to use the result |
 | --- | --- | --- |

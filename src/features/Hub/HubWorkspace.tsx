@@ -23,7 +23,7 @@ import { PendingApprovals } from "./Approvals/pendingApprovals"
 import { RuntimeRequests } from "./Approvals/RuntimeRequests"
 import { PlanApprovalActions } from "./Approvals/ApprovalCard"
 import { useApprovalDrafts } from "./Approvals/useApprovalDrafts"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 import { useStartupUpdates } from "./Updates/useStartupUpdates"
 
 const managedHubPort = 1422
@@ -49,8 +49,8 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const controls = useRuntimeControls(client)
   useStartupUpdates(ownChatWindow ? undefined : client, controls)
   const approvalDrafts = useApprovalDrafts(controls.view.approvals)
-  const { preferences } = usePreferences()
-  useEffect(() => { if (client) client.visualReplies = preferences.visualReplies }, [client, preferences.visualReplies])
+  const visualReplies = usePreference(state => state.preferences.visualReplies)
+  useEffect(() => { if (client) client.visualReplies = visualReplies }, [client, visualReplies])
   // App logos and names come from the hub, for the Apps page and for @app mentions in chats.
   useEffect(() => {
     setAppLogoLoader(client && (slugs => client.api("/apps/logos", { slugs })))

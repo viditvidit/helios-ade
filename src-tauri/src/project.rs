@@ -12,6 +12,7 @@ use serde::Serialize;
 pub mod editor;
 pub mod git_actions;
 pub mod history;
+pub mod listeners;
 
 const LIST_LIMIT: usize = 500;
 const PREVIEW_LIMIT: u64 = 128 * 1024;
