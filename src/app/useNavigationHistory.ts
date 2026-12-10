@@ -14,6 +14,18 @@ const SWIPE_THRESHOLD = 90
 const SWIPE_IDLE_MS = 180
 const SWIPE_COOLDOWN_MS = 600
 
+/** Swipe progress for the on-screen chevron: direction and 0–1 toward the commit threshold, or null when idle. */
+export type SwipeProgress = { direction: -1 | 1; progress: number } | null
+export const SWIPE_PROGRESS_EVENT = "helios-navigation-swipe"
+
+let swipeShown = false
+function reportSwipe(detail: SwipeProgress) {
+  // Vertical scrolling resets constantly; only announce a change from a visible chevron.
+  if (!detail && !swipeShown) return
+  swipeShown = Boolean(detail)
+  window.dispatchEvent(new CustomEvent<SwipeProgress>(SWIPE_PROGRESS_EVENT, { detail }))
+}
+
 export function sameNavigationEntry(a: NavigationEntry, b: NavigationEntry): boolean {
   if (a.destination !== b.destination) return false
   if (a.destination === "home" && b.destination === "home") {
@@ -124,6 +136,12 @@ export function useNavigationHistory(
     let accumulatedX = 0
     let lastEventAt = 0
     let lockedUntil = 0
+    let idle: number | undefined
+
+    function reset() {
+      accumulatedX = 0
+      reportSwipe(null)
+    }
 
     function onWheel(event: WheelEvent) {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
@@ -138,31 +156,46 @@ export function useNavigationHistory(
       }
 
       if (gap > SWIPE_IDLE_MS) accumulatedX = 0
+      window.clearTimeout(idle)
+      idle = window.setTimeout(reset, SWIPE_IDLE_MS)
       const absX = Math.abs(event.deltaX)
       const absY = Math.abs(event.deltaY)
       if (absX < 1 || absX <= absY * 1.5) {
-        if (absY > absX) accumulatedX = 0
+        if (absY > absX) reset()
         return
       }
       if (shouldIgnoreSwipeTarget(event.target)) {
-        accumulatedX = 0
+        reset()
         return
       }
       if (accumulatedX !== 0 && Math.sign(event.deltaX) !== Math.sign(accumulatedX)) {
         accumulatedX = 0
       }
       accumulatedX += event.deltaX
+      const { index, entries } = stackRef.current
+      const toward: -1 | 1 = accumulatedX < 0 ? -1 : 1
+      if (toward === -1 ? index <= 0 : index >= entries.length - 1) {
+        reset()
+        return
+      }
+      reportSwipe({ direction: toward, progress: Math.min(1, Math.abs(accumulatedX) / SWIPE_THRESHOLD) })
       if (Math.abs(accumulatedX) >= SWIPE_THRESHOLD) {
         // Natural scrolling: swipe right yields negative deltaX (Back); swipe left yields positive deltaX (Forward).
         const direction: -1 | 1 = accumulatedX < 0 ? -1 : 1
         accumulatedX = 0
         lockedUntil = now + SWIPE_COOLDOWN_MS
         handleSwipe(direction)
+        window.clearTimeout(idle)
+        idle = window.setTimeout(reset, 220)
       }
     }
 
     window.addEventListener("wheel", onWheel, { passive: true })
-    return () => window.removeEventListener("wheel", onWheel)
+    return () => {
+      window.removeEventListener("wheel", onWheel)
+      window.clearTimeout(idle)
+      reportSwipe(null)
+    }
   }, [enabled])
 
   return { canGoBack, canGoForward, previousEntry, goBack, goForward }
