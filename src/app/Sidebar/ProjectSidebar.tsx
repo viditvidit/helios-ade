@@ -10,7 +10,7 @@ import {
   Add01Icon, Cancel01Icon, Clock01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
   MoreHorizontalIcon, PinIcon, Settings01Icon, SidebarLeftIcon, Edit03Icon, Delete02Icon, HelpCircleIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
-import { NavHistoryButtons } from "../DesktopChrome"
+import { SidebarHeader } from "../DesktopChrome"
 import { ChatHoverDetails } from "./ChatHoverDetails"
 import { chatTitleText } from "@/shared/previewText"
 import type { TerminalTabs } from "@/features/Terminal"
@@ -368,24 +368,15 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       selection.clear()
     }}>
     <span className="sr-only" role="status">{selection.selected.size > 0 ? `${selection.selected.size} selected` : ""}</span>
-    <div
-      className={cn(
-        "flex h-[44px] shrink-0 items-center pe-2.5 select-none",
-        nativeOverlay ? "ps-[34px]" : "ps-2.5",
-      )}
-      data-tauri-drag-region={nativeOverlay || undefined}
-    >
-      <IconButton
+    <SidebarHeader nativeOverlay={nativeOverlay} canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward}
+      start={<IconButton
         className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         label="Hide sidebar"
         title={`Hide sidebar (${modifier}B)`}
         onClick={toggleSidebar}
       >
         <Icon icon={SidebarLeftIcon} size={16} />
-      </IconButton>
-      <div className="min-w-2 flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
-      <NavHistoryButtons canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />
-    </div>
+      </IconButton>} />
     <header className="flex items-center gap-1 px-2.5 pt-2 pb-1">
       <Button className="h-[34px] w-full min-w-0 flex-1 justify-start gap-2 px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" onClick={project ? addSession : browse} disabled={opening}>
         <Icon icon={project ? Add01Icon : FolderAddIcon} /><span>{project ? "New chat" : "Open project"}</span>

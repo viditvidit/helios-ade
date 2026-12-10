@@ -94,8 +94,12 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   )
 }
 
-export function SettingsPage({ runner, panels, activeSection, selectSection }: {
+export function SettingsPage({ runner, panels, activeSection, selectSection, sidebarHeader, header }: {
   runner?: WorkspaceRunner; panels?: SettingsPanels; activeSection: SettingsSection; selectSection: (section: SettingsSection) => void
+  /** Top row of the sections sidebar, such as the window controls band and Back/Forward. */
+  sidebarHeader?: ReactNode
+  /** Top row above the section content, such as notices. */
+  header?: ReactNode
 }) {
   const { preferences: prefs, update, reset, storageError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
@@ -137,14 +141,20 @@ export function SettingsPage({ runner, panels, activeSection, selectSection }: {
 
   return (
     <OpenUpdatesContext.Provider value={() => selectSection("updates")}>
-    <Tabs value={activeSection} onValueChange={value=>selectSection(value as SettingsSection)} className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-0">
-      <h1 className="sr-only outline-none" ref={heading} tabIndex={-1}>Settings</h1>
-      <TabsList data-workspace-focus tabIndex={-1} aria-label="Settings sections" className="flex w-full shrink-0 flex-wrap justify-center gap-2 px-4 pt-2 pb-2.5 @max-[440px]:gap-1" variant="navigation">
-        {settingsSections.map(({ id, title }, index) => (
-          <TabsTrigger className="group-data-[variant=navigation]/tabs-list:data-[state=active]:bg-[color-mix(in_srgb,#4f7bc8_13%,var(--background))] group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#315b99] dark:group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#a2c1f2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            key={id} value={id} aria-keyshortcuts={index < 9 ? `Meta+${index + 1} Control+${index + 1}` : undefined}>{title}</TabsTrigger>
-        ))}
-      </TabsList>
+    <Tabs orientation="vertical" value={activeSection} onValueChange={value=>selectSection(value as SettingsSection)} className="flex min-h-0 min-w-0 flex-1 gap-0">
+      {/* Sections sit in a sidebar like the chat list, keeping the pill appearance. */}
+      <aside aria-label="Settings" className="flex w-[256px] shrink-0 flex-col border-e border-border/30 bg-sidebar text-sidebar-foreground">
+        {sidebarHeader}
+        <h1 className="sr-only outline-none" ref={heading} tabIndex={-1}>Settings</h1>
+        <TabsList data-workspace-focus tabIndex={-1} aria-label="Settings sections" className="w-full min-h-0 overflow-y-auto px-2.5 pt-2 pb-3" variant="navigation">
+          {settingsSections.map(({ id, title }, index) => (
+            <TabsTrigger className="w-full group-data-[variant=navigation]/tabs-list:hover:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))] group-data-[variant=navigation]/tabs-list:data-[state=active]:bg-[color-mix(in_srgb,#4f7bc8_13%,var(--sidebar))] group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#315b99] dark:group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#a2c1f2] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              key={id} value={id} aria-keyshortcuts={index < 9 ? `Meta+${index + 1} Control+${index + 1}` : undefined}>{title}</TabsTrigger>
+          ))}
+        </TabsList>
+      </aside>
+      <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+      {header}
       <ScrollEdges label="Settings" viewportClassName={"px-[clamp(16px,5vw,40px)] pt-5 pb-11 [container-type:size]"} viewportSlot="settings-page" bottom={false}>
         <div className="mx-auto flex max-w-[730px] flex-col gap-8 text-[length:14px] @max-[440px]:gap-6">
           {storageError && <p role="alert" className="text-sm text-destructive">Preferences could not be saved.</p>}
@@ -226,6 +236,7 @@ export function SettingsPage({ runner, panels, activeSection, selectSection }: {
           ))}
         </div>
       </ScrollEdges>
+      </div>
     </Tabs>
     </OpenUpdatesContext.Provider>
   )
