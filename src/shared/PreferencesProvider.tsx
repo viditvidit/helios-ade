@@ -72,6 +72,8 @@ export type Preferences = {
   browserHome: string
   browserSearch: "google" | "duckduckgo" | "off"
   browserRemember: boolean
+  /** Where web links in chat open: the workbench browser, or the system's default browser. */
+  browserLinks: "helios" | "external"
   fileOpenMode: "edit" | "view"
 }
 
@@ -116,6 +118,7 @@ const defaults: Preferences = {
   browserHome: "",
   browserSearch: "google",
   browserRemember: true,
+  browserLinks: "external",
   fileOpenMode: "edit",
 }
 

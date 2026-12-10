@@ -216,6 +216,9 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
                 <SettingRow id="preference-restore" title="Remember browser addresses" description="Restore URLs in open browser tabs when Helios restarts.">
                   <Switch id="preference-restore" checked={prefs.browserRemember} onCheckedChange={(browserRemember) => update({ browserRemember })} />
                 </SettingRow>
+                <SettingRow id="preference-links" title="Open links in" description="Where web links in chat open. Hold ⌘ or Ctrl while clicking to use the other one.">
+                  <PreferenceSelect id="preference-links" value={prefs.browserLinks} options={[["external", "Default browser"], ["helios", "Helios browser"]]} onChange={(browserLinks) => update({ browserLinks })} />
+                </SettingRow>
                 <ExternalPreviewSetting />
                 <BrowserHomeField key={prefs.browserHome} browserHome={prefs.browserHome} save={(browserHome) => update({ browserHome })} />
               </FieldGroup>}
