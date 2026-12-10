@@ -36,7 +36,7 @@ import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
 import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberLastEditor, useLastEditor, useComputerWorkingTrees, useProjectScratchpads, ScratchpadsPage, type EditorId, type OpenScratchpadTarget } from "@/features/Workbench"
-import { DestinationHeader, HomeFloatingHeader, ProjectBreadcrumbPicker } from "./DesktopChrome"
+import { DestinationHeader, HomeFloatingHeader, ProjectBreadcrumbPicker, SidebarHeader } from "./DesktopChrome"
 import { DestinationStrip } from "./DestinationStrip"
 import { SwipeIndicator } from "./SwipeIndicator"
 import { useNavigationHistory, type Destination, type NavigationEntry } from "./useNavigationHistory"
@@ -1947,7 +1947,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         select={openDestination}
         loading={connecting || opening || source.loading || (project?.sessions.some(isChatWorking) ?? false) || trees.some(tree => tree.busy)}
         nativeOverlay={nativeOverlay}
-        surface={inHome && sidebar}
+        surface={(inHome && sidebar) || settingsOpen}
       />
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-clip">
         {/* Keep the Home group measurable so switching destinations preserves sidebar width and chat scroll state. */}
@@ -2158,14 +2158,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
           {pluginsPage ?? <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Connect to the hub to browse apps and skills.</div>}
         </main>}
         {settingsOpen && <main ref={mainRef} tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <DestinationHeader
-            nativeOverlay={nativeOverlay}
-            canGoBack={navHistory.canGoBack}
-            canGoForward={navHistory.canGoForward}
-            onBack={navHistory.goBack}
-            onForward={navHistory.goForward}
-          />
-          <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner} panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" ? settingsTerminalTabs() : [])} />
+          <SettingsPage activeSection={settingsSection} selectSection={setSettingsSection} runner={runner}
+            sidebarHeader={<SidebarHeader nativeOverlay={nativeOverlay} canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />}
+            header={<DestinationHeader nativeOverlay={nativeOverlay} />}
+            panels={settingsPanels?.(desktop, setDesktop, saveProjectFolders, browse, selectedHostId, settingsProjectId, settingsSection === "updates" ? settingsTerminalTabs() : [])} />
         </main>}
       </div>
       {dragOverlay}

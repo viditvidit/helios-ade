@@ -239,6 +239,23 @@ export function HomeFloatingHeader({
   </header>
 }
 
+/** The top row of a destination's sidebar: the traffic-light band with Back/Forward at its right edge. */
+export function SidebarHeader({ nativeOverlay, start, canGoBack, canGoForward, onBack, onForward }: {
+  nativeOverlay: boolean
+  start?: ReactNode
+  canGoBack: boolean
+  canGoForward: boolean
+  onBack: () => void
+  onForward: () => void
+}) {
+  return <div className={cn("flex h-[44px] shrink-0 items-center pe-2.5 select-none", nativeOverlay ? "ps-[34px]" : "ps-2.5")}
+    data-tauri-drag-region={nativeOverlay || undefined}>
+    {start}
+    <div className="min-w-2 flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
+    <NavHistoryButtons canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />
+  </div>
+}
+
 export function DestinationHeader({
   nativeOverlay,
   canGoBack,
@@ -250,24 +267,26 @@ export function DestinationHeader({
   floating = false,
 }: {
   nativeOverlay: boolean
-  canGoBack: boolean
-  canGoForward: boolean
-  onBack: () => void
-  onForward: () => void
+  /** Omit the history props when another row (such as a sidebar header) already holds Back/Forward. */
+  canGoBack?: boolean
+  canGoForward?: boolean
+  onBack?: () => void
+  onForward?: () => void
   start?: ReactNode
   end?: ReactNode
   floating?: boolean
 }) {
+  const history = onBack && onForward
   return <header
     className={cn(
       "flex h-[44px] min-w-0 shrink-0 items-center gap-2 pe-3 select-none",
-      nativeOverlay ? "ps-[34px]" : "ps-3",
+      nativeOverlay && history ? "ps-[34px]" : "ps-3",
       floating && "pointer-events-auto absolute inset-x-0 top-0 z-20",
     )}
     data-tauri-drag-region={nativeOverlay || undefined}
   >
     <div className="flex min-w-0 items-center gap-1.5" data-tauri-drag-region={nativeOverlay || undefined}>
-      <NavHistoryButtons canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />
+      {history && <NavHistoryButtons canGoBack={Boolean(canGoBack)} canGoForward={Boolean(canGoForward)} onBack={onBack} onForward={onForward} />}
       {start}
     </div>
     <div className="min-w-4 flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
