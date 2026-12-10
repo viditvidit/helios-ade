@@ -1946,6 +1946,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         select={openDestination}
         loading={connecting || opening || source.loading || (project?.sessions.some(isChatWorking) ?? false) || trees.some(tree => tree.busy)}
         nativeOverlay={nativeOverlay}
+        surface={inHome && sidebar}
       />
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-clip">
         {/* Keep the Home group measurable so switching destinations preserves sidebar width and chat scroll state. */}
@@ -1965,8 +1966,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                 }}
                 selectSession={selectSidebarChat} splittable={canSplit} startChatDrag={startChatDrag} splitView={splitSidebar} openPullRequest={openPullRequest} temporarySession={startTemporaryChat} addSession={newSession} newProjectSession={project => { setDestination("home"); setDesktop(state => ({ ...state, projectId: projectKey(project), draftProjectId: projectKey(project) })) }} onChatAction={chatAction} movable={chatMovable} markCompleted={markCompleted}
                 nativeOverlay={nativeOverlay} toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })}
-                canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward}
-                openSearch={() => openSearch()} />
+                canGoBack={navHistory.canGoBack} canGoForward={navHistory.canGoForward} onBack={navHistory.goBack} onForward={navHistory.goForward} />
             </div>
           </ResizablePanel>
           <WorkspaceDivider aria-label="Resize project sidebar" hidden={!sidebar} />
