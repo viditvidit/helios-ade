@@ -17,3 +17,4 @@ export { canOpenRemotely, editors, installedEditors, openInEditor, rememberEdito
 export type { EditorId } from "./Files/editorLaunch"
 export { EditorLogo } from "./Files/OpenInEditor"
 export { useProjectScratchpads, type ProjectScratchpadsStore } from "./Scratchpads/useProjectScratchpads"
+export { ScratchpadsPage, type OpenScratchpadTarget } from "./Scratchpads/ScratchpadsPage"

@@ -50,13 +50,11 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
   const [draftsByProject, setDraftsByProject] = useState<Record<string, ScratchpadDraft[]>>(loadDrafts)
   const [padsByProject, setPadsByProject] = useState<Record<string, Scratchpad[]>>({})
   const [saveStates, setSaveStates] = useState<Record<string, ScratchpadSaveState>>({})
-  const [loading, setLoading] = useState(false)
-  const [loadError, setLoadError] = useState("")
+  const [loads, setLoads] = useState<Record<string, { loading: boolean; error?: string }>>({})
 
   const padsRef = useRef(padsByProject)
   const draftsRef = useRef(draftsByProject)
   const runnerRef = useRef(runner)
-  const activeProjectRef = useRef(projectId)
   const refreshSeq = useRef(new Map<string, number>())
   const mutationSeq = useRef(0)
   const mutatedAt = useRef(new Map<string, number>())
@@ -71,7 +69,6 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
   padsRef.current = padsByProject
   draftsRef.current = draftsByProject
   runnerRef.current = runner
-  activeProjectRef.current = projectId
 
   useEffect(() => {
     saveDrafts(draftsByProject)
@@ -89,11 +86,8 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
     refreshSeq.current.set(targetProjectId, seq)
     const startedAt = mutationSeq.current
     const isLatest = () => refreshSeq.current.get(targetProjectId) === seq
-    const forCurrent = () => activeProjectRef.current === targetProjectId && isLatest()
-    if (activeProjectRef.current === targetProjectId) {
-      setLoading(true)
-      setLoadError("")
-    }
+    setLoads(current => ({ ...current, [targetProjectId]: { loading: true } }))
+    let loadError: string | undefined
     try {
       const entries = await load(targetProjectId)
       if (!isLatest()) return
@@ -122,9 +116,9 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
       for (const id of cleanIds) saveErrors.current.delete(id)
       setSaveStates(current => Object.fromEntries(Object.entries(current).filter(([id, state]) => state.status !== "error" || !cleanIds.has(id))))
     } catch (error) {
-      if (forCurrent()) setLoadError(error instanceof Error ? error.message : String(error))
+      loadError = error instanceof Error ? error.message : String(error)
     } finally {
-      if (forCurrent()) setLoading(false)
+      if (isLatest()) setLoads(current => ({ ...current, [targetProjectId]: { loading: false, error: loadError } }))
     }
   }, [projectId])
 
@@ -353,12 +347,18 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
     })
   }, [])
 
+  const padsFor = useCallback((targetProjectId?: string) => targetProjectId ? padsByProject[targetProjectId] ?? [] : [], [padsByProject])
+  const draftsFor = useCallback((targetProjectId?: string) => targetProjectId ? draftsByProject[targetProjectId] ?? [] : [], [draftsByProject])
+
   return {
     drafts: projectId ? draftsByProject[projectId] ?? [] : [],
     pads: projectId ? padsByProject[projectId] ?? [] : [],
+    padsFor,
+    draftsFor,
     saveStates,
-    loading,
-    loadError,
+    loads,
+    loading: projectId ? loads[projectId]?.loading ?? false : false,
+    loadError: projectId ? loads[projectId]?.error ?? "" : "",
     refresh,
     createDraft,
     updateDraft,

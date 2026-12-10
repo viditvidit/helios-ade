@@ -125,7 +125,7 @@ export function AppearanceSettings() {
     <Section id="settings-customize" title="Customize">
       <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
         <SettingRow title="Mode" description="System follows your operating system. Auto switches between light and dark at the times you set.">
-          <RadioGroup.Root className={modeGroupClass} aria-label="Mode" orientation="horizontal" value={preferences.theme}
+          <RadioGroup.Root id="appearance-mode" className={modeGroupClass} aria-label="Mode" orientation="horizontal" value={preferences.theme}
             onValueChange={(theme) => update({ theme: theme as Preferences["theme"] })}>
             {modes.map(({ value, label, icon }) => <RadioGroup.Item className={modeItemClass} key={value} value={value} aria-label={label}>
               <Icon icon={icon} size={16} />

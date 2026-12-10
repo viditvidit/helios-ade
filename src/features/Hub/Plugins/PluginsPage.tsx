@@ -1,5 +1,5 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
-import { Alert02Icon, Cancel01Icon, CubeIcon, PlusSignIcon, Search01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { Alert02Icon, Cancel01Icon, CubeIcon, DashboardSquare01Icon, Link01Icon, PlusSignIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
@@ -7,20 +7,22 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { Input } from "@/components/ui/input"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { NavigationSearch, NavigationSidebar, navigationPillClass } from "@/components/NavigationSidebar"
 import { ScrollEdges } from "@/components/ScrollEdges"
 import { WebLink } from "@/components/WebLink"
 import type { AppCatalog, AppCatalogEntry, AppConnectionView, AppKeyStatus, PluginSourceView } from "@/shared/apps"
 import type { HubClient } from "../client"
 import { AppLogo, rememberAppNames } from "@/components/AppLogo"
 
-type Section = "browse" | "connected" | "skills"
 type Plugin = PluginSourceView["plugins"][number] & { source: PluginSourceView }
 
-const SHOWN = 72
 const FEATURED = ["gmail", "googledrive", "googlecalendar", "outlook", "github", "slack", "notion", "linear", "figma", "supabase", "vercel", "discord", "jira", "todoist", "spotify"]
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 const titleCase = (value: string) => value.replace(/\b\w/g, letter => letter.toUpperCase())
-const categoryOf = (item: AppCatalogEntry) => item.categories[0] || "Other"
+const categoriesOf = (item: AppCatalogEntry) => item.categories.length ? item.categories : ["Other"]
+const categoryAnchor = (name: string) => `catalog-category-${encodeURIComponent(name)}`
+const detailClass = "flex h-full min-h-0 w-[min(420px,44vw)] shrink-0 flex-col border-s border-border/30 bg-sidebar @max-[650px]/apps:absolute @max-[650px]/apps:inset-y-0 @max-[650px]/apps:end-0 @max-[650px]/apps:z-10 @max-[650px]/apps:w-[min(420px,100%)]"
 const accountLabel = (connection: AppConnectionView) => connection.label ?? connection.identity?.email ?? connection.identity?.name
 const identityLabel = (connection: AppConnectionView) => connection.identity?.email ?? connection.identity?.name
 
@@ -69,10 +71,10 @@ function matches(text: string, query: string) {
   return text.toLowerCase().includes(query.trim().toLowerCase())
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+function Group({ title, anchor, children }: { title: string; anchor?: string; children: ReactNode }) {
   return <section className="mt-9">
-    <h2 className="mb-4 text-sm font-medium">{title}</h2>
-    <ul className="grid gap-x-8 gap-y-1 lg:grid-cols-2">{children}</ul>
+    <h2 id={anchor} tabIndex={anchor ? -1 : undefined} className="mb-4 scroll-mt-4 text-base leading-tight font-semibold tracking-tight">{title}</h2>
+    <ul className="grid gap-x-8 gap-y-1 @min-[620px]/app-list:grid-cols-2">{children}</ul>
   </section>
 }
 
@@ -136,7 +138,7 @@ function AppDetails({ client, app, accounts, configured, changed, close }: {
     changed(await client.api<AppConnectionView[]>("/apps/connections"))
     if (pending.authorizationUrl) await openSignIn(pending.authorizationUrl)
   })
-  return <aside aria-label={`${app.name} details`} className="flex h-full min-h-0 w-[min(420px,44vw)] shrink-0 flex-col border-s border-border/30 bg-sidebar max-sm:absolute max-sm:inset-y-0 max-sm:end-0 max-sm:z-10 max-sm:w-[min(420px,92vw)]">
+  return <aside aria-label={`${app.name} details`} className={detailClass}>
     <div className="flex justify-end p-2"><IconButton label="Close details" onClick={close}><Icon icon={Cancel01Icon} /></IconButton></div>
     <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
       <AppLogo slug={app.slug} name={app.name} className="size-14 bg-background p-2.5 shadow-xs ring-1 ring-border/30" />
@@ -187,7 +189,7 @@ function AppDetails({ client, app, accounts, configured, changed, close }: {
 }
 
 function PluginDetails({ plugin, close, busy, update, remove }: { plugin: Plugin; close: () => void; busy: boolean; update: () => void; remove: () => void }) {
-  return <aside aria-label={`${plugin.name} details`} className="flex h-full min-h-0 w-[min(420px,44vw)] shrink-0 flex-col border-s border-border/30 bg-sidebar max-sm:absolute max-sm:inset-y-0 max-sm:end-0 max-sm:z-10 max-sm:w-[min(420px,92vw)]">
+  return <aside aria-label={`${plugin.name} details`} className={detailClass}>
     <div className="flex justify-end p-2"><IconButton label="Close details" onClick={close}><Icon icon={Cancel01Icon} /></IconButton></div>
     <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
       <span aria-hidden className="grid size-14 place-items-center rounded-xl bg-background text-muted-foreground ring-1 ring-border/30"><Icon icon={CubeIcon} className="size-6" /></span>
@@ -212,8 +214,9 @@ function PluginDetails({ plugin, close, busy, update, remove }: { plugin: Plugin
   </aside>
 }
 
-export function PluginsPage({ client }: { client: HubClient }) {
-  const [section, setSection] = useState<Section>("browse")
+export function PluginsPage({ client, sidebarHeader, header, active }: { client: HubClient; sidebarHeader: ReactNode; header: ReactNode; active: boolean }) {
+  const [section, setSection] = useState("browse")
+  const [jump, setJump] = useState<string>()
   const [search, setSearch] = useState("")
   const [key, setKey] = useState<AppKeyStatus>()
   const [connections, setConnections] = useState<AppConnectionView[]>([])
@@ -221,10 +224,10 @@ export function PluginsPage({ client }: { client: HubClient }) {
   const [sources, setSources] = useState<PluginSourceView[]>()
   const [selected, setSelected] = useState<string>()
   const [error, setError] = useState("")
-  const [showAll, setShowAll] = useState(false)
   const [sourceUrl, setSourceUrl] = useState("")
   const [busy, setBusy] = useState("")
   const [removing, setRemoving] = useState<"key" | PluginSourceView>()
+  const catalogMembership = useRef<string | undefined>(undefined)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -237,12 +240,18 @@ export function PluginsPage({ client }: { client: HubClient }) {
   const loadCatalog = useCallback((refresh = false, signal?: AbortSignal) =>
     client.api<AppCatalog>(`/apps/catalog${refresh ? "?refresh=1" : ""}`, undefined, signal ?? AbortSignal.timeout(70_000))
       .then(result => { setCatalog(result); rememberAppNames(result.items); setError("") }, cause => { if (!signal?.aborted) setError(message(cause)) }), [client])
+  const previousSlugs = new Set(catalogMembership.current?.split(","))
+  const connectedSlugs = [...new Set(connections
+    .filter(row => row.status === "connected" || row.status === "reconnect" || previousSlugs.has(row.toolkitSlug))
+    .map(row => row.toolkitSlug))].sort().join(",")
   useEffect(() => {
     if (!key?.configured) return
     const controller = new AbortController()
-    void loadCatalog(false, controller.signal)
+    const refresh = catalogMembership.current !== undefined && catalogMembership.current !== connectedSlugs
+    catalogMembership.current = connectedSlugs
+    void loadCatalog(refresh, controller.signal)
     return () => controller.abort()
-  }, [key?.configured, loadCatalog])
+  }, [key?.configured, connectedSlugs, loadCatalog])
   const signingIn = connections.some(connection => connection.status === "pending")
   useEffect(() => {
     if (!signingIn) return
@@ -251,11 +260,17 @@ export function PluginsPage({ client }: { client: HubClient }) {
     return () => { clearInterval(timer); controller.abort() }
   }, [client, signingIn])
   useEffect(() => {
-    if (!selected) return
+    if (!active) {
+      setSelected(undefined)
+      setRemoving(undefined)
+    }
+  }, [active])
+  useEffect(() => {
+    if (!active || !selected) return
     const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) setSelected(undefined) }
     window.addEventListener("keydown", close)
     return () => window.removeEventListener("keydown", close)
-  }, [selected])
+  }, [active, selected])
 
   const accounts = useMemo(() => {
     const groups = new Map<string, AppConnectionView[]>()
@@ -265,15 +280,31 @@ export function PluginsPage({ client }: { client: HubClient }) {
   // Typing stays responsive while the list filters in the background.
   const query = useDeferredValue(search.trim().toLowerCase())
   const searchable = useMemo(() => (catalog?.items ?? []).map(item => ({ item, text: `${item.name} ${item.slug} ${item.description} ${item.categories.join(" ")}`.toLowerCase() })), [catalog])
-  const items = useMemo(() => query ? searchable.filter(entry => entry.text.includes(query)).map(entry => entry.item) : searchable.map(entry => entry.item), [query, searchable])
-  const groups = useMemo(() => {
+  const byCategory = useMemo(() => {
+    const categories = new Map<string, AppCatalogEntry[]>()
+    for (const item of (catalog?.items ?? []).slice().sort((a, b) => a.name.localeCompare(b.name))) {
+      for (const category of new Set(categoriesOf(item))) {
+        const entries = categories.get(category)
+        if (entries) entries.push(item)
+        else categories.set(category, [item])
+      }
+    }
+    return [...categories].sort(([a], [b]) => a.localeCompare(b))
+  }, [catalog])
+  const items = useMemo(() => searchable.filter(entry => !query || entry.text.includes(query)).map(entry => entry.item), [query, searchable])
+  const groups = useMemo<{ title: string; anchor?: string; entries: AppCatalogEntry[] }[]>(() => {
     if (query) return [{ title: "Results", entries: items }]
     const featured = FEATURED.flatMap(slug => items.filter(item => item.slug === slug))
-    const rest = items.filter(item => !featured.includes(item)).sort((a, b) => categoryOf(a).localeCompare(categoryOf(b)) || a.name.localeCompare(b.name))
-    const shown = showAll ? rest : rest.slice(0, SHOWN)
-    return [{ title: "Popular", entries: featured }, ...[...new Set(shown.map(categoryOf))].map(category =>
-      ({ title: titleCase(category), entries: shown.filter(item => categoryOf(item) === category) }))]
-  }, [items, query, showAll])
+    return [{ title: "Popular", entries: featured }, ...byCategory.map(([name, entries]) =>
+      ({ title: titleCase(name), anchor: categoryAnchor(name), entries }))]
+  }, [byCategory, items, query])
+  useLayoutEffect(() => {
+    if (!active || !jump || section !== "browse" || query) return
+    const heading = document.getElementById(jump)
+    heading?.focus({ preventScroll: true })
+    heading?.scrollIntoView({ block: "start" })
+    setJump(undefined)
+  }, [active, jump, query, section])
   const connectedApps = [...accounts].filter(([slug, rows]) => !query || matches(`${slug} ${rows.map(row => `${row.name} ${accountLabel(row) ?? ""}`).join(" ")}`, query))
   const plugins: Plugin[] = (sources ?? []).flatMap(source => source.plugins.filter(plugin => plugin.skills.length && !plugin.unavailableReason).map(plugin => ({ ...plugin, source })))
     .filter(plugin => !query || matches(`${plugin.name} ${plugin.description} ${plugin.skills.map(skill => skill.name).join(" ")}`, query))
@@ -287,38 +318,43 @@ export function PluginsPage({ client }: { client: HubClient }) {
     catch (cause) { setError(message(cause)); return false } finally { setBusy("") }
   }
 
-  return <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
-    <ScrollEdges label="Apps and skills" viewportClassName="px-6 pb-12 sm:px-10" bottom={false}>
+  return <Tabs orientation="vertical" value={section} onValueChange={value => { setSection(value); setJump(undefined); setSelected(undefined) }}
+    className="min-h-0 min-w-0 flex-1 gap-0 bg-background">
+    <NavigationSidebar title="Apps" header={sidebarHeader}>
+      <NavigationSearch label={section === "skills" ? "Search skills" : "Search apps"} value={search} onChange={setSearch} />
+      <div className="min-h-0 overflow-y-auto px-2.5 pb-3">
+        <TabsList aria-label="Apps sections" variant="navigation" className="w-full">
+          <TabsTrigger className={navigationPillClass} value="browse"><Icon icon={DashboardSquare01Icon} />Browse</TabsTrigger>
+          <TabsTrigger className={navigationPillClass} value="connected"><Icon icon={Link01Icon} />Connected</TabsTrigger>
+          <TabsTrigger className={navigationPillClass} value="skills"><Icon icon={CubeIcon} />Skills</TabsTrigger>
+        </TabsList>
+        {key?.configured && byCategory.length > 0 && <nav aria-label="App categories" className="mt-4">
+          <h2 className="mb-1 px-2.5 text-xs leading-snug font-semibold tracking-[0.05em] text-muted-foreground uppercase">Categories</h2>
+          {byCategory.map(([name]) => <button type="button" key={name} title={titleCase(name)}
+            className="block w-full truncate rounded-md py-1.5 ps-4 pe-2.5 text-start text-[13px] leading-snug font-normal hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            onClick={() => { setSection("browse"); setSearch(""); setSelected(undefined); setJump(categoryAnchor(name)) }}>
+            {titleCase(name)}
+          </button>)}
+        </nav>}
+      </div>
+    </NavigationSidebar>
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {header}
+      <TabsContent key={section} value={section} className="@container/apps relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <ScrollEdges label="Apps and skills" className="@container/app-list" viewportClassName="px-[clamp(12px,4vw,40px)] pb-12" bottom={false}>
       <div className="mx-auto max-w-6xl">
-        <header className="pt-10">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="min-w-0"><h1 className="text-2xl font-semibold tracking-tight">Apps</h1>
-              <p className="mt-1 text-sm text-muted-foreground">Connect apps and add skills that every agent can use.</p></div>
-            <label className="relative w-full sm:w-64">
-              <Icon icon={Search01Icon} className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input aria-label={section === "skills" ? "Search skills" : "Search apps"} placeholder={section === "skills" ? "Search skills" : "Search apps"} value={search}
-                onChange={event => setSearch(event.target.value)} className="h-10 rounded-full border-border/60 ps-9 shadow-none" />
-            </label>
-          </div>
-          <div className="mt-5 flex gap-1" role="group" aria-label="Show">
-            {([["browse", "Browse"], ["connected", "Connected"], ["skills", "Skills"]] as const).map(([value, label]) =>
-              <button key={value} type="button" aria-pressed={section === value} onClick={() => { setSection(value); setSelected(undefined) }}
-                className={cn("rounded-full px-4 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                  section === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground")}>{label}</button>)}
-          </div>
-        </header>
+        {section === "skills" && <h2 className="pt-5 text-lg font-semibold tracking-tight">Skills</h2>}
         {error && <p role="alert" className="mt-6 flex items-center gap-2 text-sm text-destructive wrap-anywhere"><Icon icon={Alert02Icon} className="size-4 shrink-0" />{error}</p>}
 
         {section === "browse" && (key && !key.configured ? <KeyPrompt client={client} saved={setKey} /> : <>
           {catalog?.stale && <p role="status" className="mt-6 text-sm text-muted-foreground">Showing the saved catalog. {catalog.error}</p>}
-          {!catalog && !error && <div role="status" className="mt-10 grid gap-x-8 gap-y-1 lg:grid-cols-2"><span className="sr-only">Loading apps</span>
+          {!catalog && !error && <div role="status" className="mt-10 grid gap-x-8 gap-y-1 @min-[620px]/app-list:grid-cols-2"><span className="sr-only">Loading apps</span>
             {Array.from({ length: 8 }, (_, index) => <div key={index} className="flex items-center gap-4 p-3 motion-safe:animate-pulse"><div className="size-11 rounded-xl bg-muted" /><div className="flex-1 space-y-2"><div className="h-3 w-24 rounded bg-muted" /><div className="h-3 w-3/4 rounded bg-muted" /></div></div>)}</div>}
           {catalog && !items.length && <p className="py-20 text-center text-sm text-muted-foreground">No apps match. Try another name.</p>}
-          {groups.filter(group => group.entries.length).map(group => <Group key={group.title} title={group.title}>
+          {groups.filter(group => group.entries.length).map(group => <Group key={group.anchor ?? group.title} title={group.title} anchor={group.anchor}>
             {group.entries.map(item => <AppRow key={item.slug} slug={item.slug} name={item.name} description={item.description}
               state={rowState(accounts.get(item.slug))} selected={selected === item.slug} select={setSelected} />)}
           </Group>)}
-          {catalog && !query && !showAll && items.length > SHOWN + FEATURED.length && <div className="mt-10 flex justify-center"><Button variant="ghost" className="rounded-full" onClick={() => setShowAll(true)}>Show all apps</Button></div>}
         </>)}
 
         {section === "connected" && <>
@@ -358,7 +394,7 @@ export function PluginsPage({ client }: { client: HubClient }) {
               </div>
               {source.error && <p className="mb-3 text-sm text-destructive wrap-anywhere">{source.error}</p>}
               {!entries.length && !source.error && <p className="text-sm text-muted-foreground">No skills found in this marketplace.</p>}
-              {entries.length > 0 && <ul className="grid gap-x-8 gap-y-1 lg:grid-cols-2">{entries.map(plugin => <li key={plugin.key} className={rowItemClass}>
+              {entries.length > 0 && <ul className="grid gap-x-8 gap-y-1 @min-[620px]/app-list:grid-cols-2">{entries.map(plugin => <li key={plugin.key} className={rowItemClass}>
               <button type="button" aria-pressed={selected === plugin.key} className={rowClass} onClick={() => setSelected(plugin.key)}>
                 <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground"><Icon icon={CubeIcon} className="size-5" /></span>
                 <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{plugin.name}</span>
@@ -371,15 +407,17 @@ export function PluginsPage({ client }: { client: HubClient }) {
         </>}
       </div>
     </ScrollEdges>
-    {selectedApp && <AppDetails key={selectedApp.slug} client={client} app={selectedApp} accounts={accounts.get(selectedApp.slug) ?? []} configured={Boolean(key?.configured)}
+    {active && selectedApp && <AppDetails key={selectedApp.slug} client={client} app={selectedApp} accounts={accounts.get(selectedApp.slug) ?? []} configured={Boolean(key?.configured)}
       changed={setConnections} close={() => setSelected(undefined)} />}
-    {selectedPlugin && <PluginDetails key={selectedPlugin.key} plugin={selectedPlugin} close={() => setSelected(undefined)} busy={busy === selectedPlugin.source.id}
+    {active && selectedPlugin && <PluginDetails key={selectedPlugin.key} plugin={selectedPlugin} close={() => setSelected(undefined)} busy={busy === selectedPlugin.source.id}
       update={() => void sourceAction(selectedPlugin.source.id, { action: "refresh", id: selectedPlugin.source.id })} remove={() => setRemoving(selectedPlugin.source)} />}
-    {removing === "key" && <ConfirmRemove title="Remove the Composio key?" action="Remove key" close={() => setRemoving(undefined)}
+    {active && removing === "key" && <ConfirmRemove title="Remove the Composio key?" action="Remove key" close={() => setRemoving(undefined)}
       description="Agents lose access to connected apps until you add a key again. Accounts stay in Composio."
       run={async () => setKey(await client.api<AppKeyStatus>("/apps/key", { remove: true }))} />}
-    {removing && removing !== "key" && <ConfirmRemove title={`Remove ${removing.name}?`} action="Remove marketplace" close={() => setRemoving(undefined)}
+    {active && removing && removing !== "key" && <ConfirmRemove title={`Remove ${removing.name}?`} action="Remove marketplace" close={() => setRemoving(undefined)}
       description="Its plugins are turned off in every project and the downloaded copy is deleted."
       run={async () => { setSources(await client.api<PluginSourceView[]>("/plugins/sources", { action: "remove", id: removing.id })); setSelected(undefined) }} />}
-  </div>
+      </TabsContent>
+    </div>
+  </Tabs>
 }
