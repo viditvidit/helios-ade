@@ -133,6 +133,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const searchOpenedSettings = useRef(false)
   const chatReturnFocus = useRef<HTMLElement>(null)
   const mainRef = useRef<HTMLElement>(null)
+  const desktopRoot = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const main = mainRef.current
     if (!main || !inHome) return
@@ -1934,7 +1935,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const stableFindReferencedThread = useCallback((nativeId: string) => findReferencedRef.current(nativeId), [importedThreadsKey, session?.importInfo?.sourceHost, session?.importInfo?.sourceHome])
 
   return (
-    <ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><div className="flex h-full min-h-0 min-w-0 flex-row overflow-clip" onDrop={event => {
+    <ChatHistoryContext.Provider value={historyControls}><WorkspaceAccessContext.Provider value={workspace}><div ref={desktopRoot} className="flex h-full min-h-0 min-w-0 flex-row overflow-clip" onDrop={event => {
       if (event.dataTransfer.types.includes("Files")) event.preventDefault()
     }} onDragOver={event => {
       if (!event.defaultPrevented && event.dataTransfer.types.includes("Files")) {
@@ -1947,14 +1948,18 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
         select={openDestination}
         loading={connecting || opening || source.loading || (project?.sessions.some(isChatWorking) ?? false) || trees.some(tree => tree.busy)}
         nativeOverlay={nativeOverlay}
-        surface={(inHome && sidebar) || settingsOpen}
+        surface={inHome && sidebar}
       />
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-clip">
         {/* Keep the Home group measurable so switching destinations preserves sidebar width and chat scroll state. */}
         <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}
           className={!inHome ? "absolute inset-0 invisible" : undefined} inert={!inHome}>
           <ResizablePanel id="projects" panelRef={sidebarPanel} defaultSize="256px" minSize="180px" maxSize="36%" collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
-            onResize={size => { if (size.inPixels === 0 && sidebar) updatePreferences({ sidebarVisible: false }) }}>
+            onResize={size => {
+              if (size.inPixels === 0 && sidebar) updatePreferences({ sidebarVisible: false })
+              // Other destinations' columns (Settings) match the chat sidebar so the header chevrons never shift.
+              else if (size.inPixels > 0) desktopRoot.current?.style.setProperty("--sidebar-width", `${size.inPixels}px`)
+            }}>
             <div className="contents" hidden={!sidebar} inert={!sidebar}>
               <ProjectSidebar lifecycle={lifecycle} planDecisions={planDecisions} delegations={delegations} queue={queuedRuns} chatTerminals={chatTerminals} lastChatRun={runner?.lastChatRun} readSource={readSource} workspaceFor={runner?.workspaceFor} projects={sidebarProjects} project={chatProject && { ...chatProject, active: session?.id }} drafting={drafting} opening={opening} browse={browse}
                 remoteHost={(owner, chat) => runner?.remoteExecutionHost?.(owner.directory, chat.id, chat.id === activeId ? chat.participantId : undefined, chat.id === activeId || !summaryOf(chat).hasHistory ? chat.modelId : undefined, chat.id === activeId ? computer : undefined)}

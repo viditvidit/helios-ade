@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input"
 import { ScrollEdges } from "@/components/ScrollEdges"
 import { Kbd } from "@/components/ui/kbd"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { Tabs, TabsContent } from "@/components/ui/tabs"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { resolveBrowserAddress } from "@/features/Workbench"
@@ -23,6 +23,7 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { SettingRow } from "./components/SettingRow"
+import { SettingsNav } from "./components/SettingsNav"
 import { UsagePage } from "@/features/Usage"
 import { editors, installedEditors, rememberEditor, usePreferredEditor, type EditorId } from "@/features/Workbench"
 
@@ -142,21 +143,12 @@ export function SettingsPage({ runner, panels, activeSection, selectSection, sid
   return (
     <OpenUpdatesContext.Provider value={() => selectSection("updates")}>
     <Tabs orientation="vertical" value={activeSection} onValueChange={value=>selectSection(value as SettingsSection)} className="flex min-h-0 min-w-0 flex-1 gap-0">
-      {/* Sections sit in a sidebar like the chat list, keeping the pill appearance. */}
-      <aside aria-label="Settings" className="flex w-[256px] shrink-0 flex-col border-e border-border/30 bg-sidebar text-sidebar-foreground">
-        {sidebarHeader}
-        <h1 className="sr-only outline-none" ref={heading} tabIndex={-1}>Settings</h1>
-        <TabsList data-workspace-focus tabIndex={-1} aria-label="Settings sections" className="w-full min-h-0 overflow-y-auto px-2.5 pt-2 pb-3" variant="navigation">
-          {settingsSections.map(({ id, title }, index) => (
-            <TabsTrigger className="w-full group-data-[variant=navigation]/tabs-list:hover:bg-[color-mix(in_srgb,var(--sidebar-accent)_75%,var(--sidebar))] group-data-[variant=navigation]/tabs-list:data-[state=active]:bg-[color-mix(in_srgb,#4f7bc8_13%,var(--sidebar))] group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#315b99] dark:group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#a2c1f2] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-              key={id} value={id} aria-keyshortcuts={index < 9 ? `Meta+${index + 1} Control+${index + 1}` : undefined}>{title}</TabsTrigger>
-          ))}
-        </TabsList>
-      </aside>
+      {/* Sections sit in a column like the chat list, keeping the pill appearance, on the page surface. */}
+      <SettingsNav header={sidebarHeader} headingRef={heading} selectSection={selectSection} />
       <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
       {header}
       <ScrollEdges label="Settings" viewportClassName={"px-[clamp(16px,5vw,40px)] pt-5 pb-11 [container-type:size]"} viewportSlot="settings-page" bottom={false}>
-        <div className="mx-auto flex max-w-[730px] flex-col gap-8 text-[length:14px] @max-[440px]:gap-6">
+        <div className="mx-auto flex max-w-[880px] flex-col gap-8 text-[length:14px] @max-[440px]:gap-6">
           {storageError && <p role="alert" className="text-sm text-destructive">Preferences could not be saved.</p>}
           {settingsSections.map(({ id, title, description }) => (
             <TabsContent key={id} value={id} data-slot="settings-section" className="flex flex-col gap-[18px] data-[state=inactive]:hidden" forceMount={id === "devices" || id === "imports" ? true : undefined}>
