@@ -23,6 +23,7 @@
     "allow-dev-hub-token",
     "allow-managed-hub-token",
     "allow-project-files",
+    "allow-project-listeners",
     "allow-project-file",
     "allow-chat-image",
     "allow-project-search",

@@ -32,6 +32,7 @@ fn main() {
         "dev_hub_token",
         "managed_hub_token",
         "project_files",
+        "project_listeners",
         "project_file",
         "chat_image",
         "project_search",

@@ -74,6 +74,7 @@ pub fn run() {
             dev_hub_token,
             managed_hub::managed_hub_token,
             project::project_files,
+            project::listeners::project_listeners,
             project::project_file,
             project::chat_image,
             project::project_search,

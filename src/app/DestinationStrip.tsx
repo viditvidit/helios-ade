@@ -1,4 +1,4 @@
-import { DashboardSquare01Icon, Home01Icon, Note01Icon, Settings01Icon } from "@hugeicons/core-free-icons"
+import { DashboardSquare01Icon, Home01Icon, Note01Icon, Settings01Icon, Wrench01Icon } from "@hugeicons/core-free-icons"
 import { Tooltip } from "radix-ui"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Icon } from "@/components/ui/icon"
@@ -67,6 +67,9 @@ export function DestinationStrip({
           })}
         </div>
       </Tooltip.Provider>
+      {import.meta.env.DEV && <span role="img" aria-label="Development build" title="Development build" className="mt-auto grid size-8 shrink-0 place-items-center text-muted-foreground">
+        <Icon icon={Wrench01Icon} size={16} />
+      </span>}
     </div>
   </nav>
 }

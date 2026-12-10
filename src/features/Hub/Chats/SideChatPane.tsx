@@ -81,7 +81,7 @@ export function SideChatPane({ session, source, split, projectRoots, delegation,
     </div>}
     {fileError && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{fileError}</p>}
     <WorkspaceAccessContext.Provider value={access ?? unavailableAccess}><ProjectRoots.Provider value={project}><MessageFiles.Provider value={files}>
-      <AssistantWorkspace {...workspace} routeControls={dock} isSideChat={!split} updatingFiles={workspace.updatingFiles || Boolean(targetPending)} session={source.session!} loading={source.loading || Boolean(targetPending)}
+      <AssistantWorkspace {...workspace} routeControls={dock} splitPane={split} isSideChat={!split} updatingFiles={workspace.updatingFiles || Boolean(targetPending)} session={source.session!} loading={source.loading || Boolean(targetPending)}
         sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry} />
     </MessageFiles.Provider></ProjectRoots.Provider></WorkspaceAccessContext.Provider>
   </section>

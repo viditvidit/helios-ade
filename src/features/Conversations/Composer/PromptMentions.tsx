@@ -34,6 +34,15 @@ type Props = Pick<ComponentProps<typeof PromptEditor>, "aria-label" | "onKeyDown
 
 type Option = { label: string; path: string; detail: string; icon: React.ReactNode; token: string; author?: string; title?: string; change?: string; folder?: MentionMatch } & Pick<Command, "select" | "selectInline">
 const matchLabel = ({ path, root }: MentionMatch) => path.split("/").at(-1) || projectName(root?.directory ?? "")
+function slashRank(name: string, query: string) {
+  const full = name.toLowerCase()
+  const label = full.slice(full.lastIndexOf(":") + 1)
+  if (!query || label === query || full === query) return 0
+  if (label.startsWith(query)) return 1
+  if (label.split(/[.-]/).includes(query)) return 2
+  if (full.includes(query)) return 3
+  return Infinity
+}
 const scratchpadAge = (timestamp: number) => {
   const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000))
   return minutes < 1 ? "Now" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`
@@ -85,6 +94,7 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const rawSlash = prefix === undefined || mention ? null : /(?:^|\s)\/([\w.:-]*)$/.exec(prefix)
   const slashStart = rawSlash && caret !== undefined ? caret - rawSlash[1].length - 1 : undefined
   const slash = slashStart !== undefined && dismissedAt === slashStart ? null : rawSlash
+  const slashQuery = slash?.[1].toLowerCase() ?? ""
   const commandSlash = slash && caret === value.length && !prefix?.slice(0, slash.index).trim()
   const trigger = mention ?? (commandSlash || loadSkills || commands?.some(command => command.native || command.selectInline) ? slash : null)
   const triggerStart = trigger ? (mention ? mentionStart : slashStart) : undefined
@@ -147,14 +157,26 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   })
   const typedOption = typedMatch && fileOption(typedMatch)
   const fileOptions = browsing ? matchingPaths.map(fileOption).filter(option => option.token !== typedOption?.token) : []
-  const options: Option[] = [
+  const commandOptions: Option[] = [
     ...(slash ? (commands ?? []).filter(command => (commandSlash || command.native || command.selectInline) &&
-      command.name.toLowerCase().startsWith(slash[1].toLowerCase())).map(command => ({
+      slashRank(command.name, slashQuery) < Infinity).map(command => ({
       label: "/" + command.name, path: "", detail: command.description,
       icon: <Icon icon={command.native ? CubeIcon : CommandLineIcon} size={14} className={command.native ? "text-(--skill-mention)" : undefined} />,
       token: (command.native ? "/$" : "/") + command.name, select: command.select,
       selectInline: commandSlash ? undefined : command.selectInline,
     })) : []),
+    ...(wantSkills ? (skillList?.entries ?? [])
+      .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i && slashRank(skill.name, slashQuery) < Infinity)
+      .sort((a, b) => slashRank(a.name, slashQuery) - slashRank(b.name, slashQuery)).slice(0, 12).map(skill => {
+        const separator = skill.name.lastIndexOf(":")
+        return { label: skill.name.slice(separator + 1), author: separator > 0 ? skill.name.slice(0, separator) : undefined,
+          path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name }
+      }) : []),
+  ]
+  if (slashQuery) commandOptions.sort((a, b) =>
+    slashRank(a.token.replace(/^\/?\$?/, ""), slashQuery) - slashRank(b.token.replace(/^\/?\$?/, ""), slashQuery))
+  const options: Option[] = [
+    ...commandOptions,
     ...(typedOption ? [typedOption] : []),
     ...fileOptions.filter(option => option.change),
     ...matchingApps.map(app => ({
@@ -171,13 +193,6 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
       label: device.name, path: "", detail: device.available && device.directory ? "Computer" : "Computer · unavailable",
       icon: <DeviceIcon computerId={device.id} size={14} />, token: "@device:" + device.id,
     })),
-    ...(wantSkills ? (skillList?.entries ?? [])
-      .filter((skill, i, entries) => entries.findIndex(entry => entry.name === skill.name) === i)
-        .filter(skill => skill.name.toLowerCase().includes((slash?.[1] ?? "").toLowerCase())).slice(0, 12).map(skill => {
-        const separator = skill.name.lastIndexOf(":")
-        return { label: skill.name.slice(separator + 1), author: separator > 0 ? skill.name.slice(0, separator) : undefined,
-          path: "", detail: skill.description, icon: <Icon icon={CubeIcon} size={14} className="text-(--skill-mention)" />, token: "$" + skill.name }
-      }) : []),
     ...fileOptions.filter(option => !option.change),
     ...(mention && !query && !within && (scratchpadList?.entries.length ?? 0) > 4 ? [{
       label: "Scratchpads", path: "", detail: "Search project scratchpads", icon: <Icon icon={Note01Icon} size={14} className="text-(--scratchpad-mention)" />, token: "@scratchpad:",
@@ -194,6 +209,10 @@ export function PromptMentions({ directory, projectId, chatId, computers, curren
   const loading = Boolean((browsing && (!result || result.pending > 0 || typedPending)) || (showDevices && !listing) || (wantScratchpads && !scratchpadList) || (wantSkills && !skillList))
   const hasError = Boolean((browsing && result?.errors) || (showDevices && listing?.error) || (wantScratchpads && scratchpadList?.error) || (wantSkills && skillList?.error))
   const menuOpen = Boolean(trigger && (options.length > 0 || loading || hasError || within))
+
+  useEffect(() => {
+    if (slashStart !== undefined && menu.current) menu.current.scrollTop = 0
+  }, [slashStart, slashQuery])
 
   useEffect(() => {
     if (dismissedAt !== null && dismissedAt !== mentionStart && dismissedAt !== slashStart) setDismissedAt(null)

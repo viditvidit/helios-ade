@@ -29,7 +29,7 @@ export function NavigationSearch({ label, value, onChange, onEnter }: {
   useEffect(() => {
     function focusSearch(event: globalThis.KeyboardEvent) {
       if (event.defaultPrevented || event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return
-      if (!input.current?.getClientRects().length) return
+      if (!input.current?.getClientRects().length || input.current.closest("[inert]")) return
       if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox], [role=dialog], [role=menu], [role=listbox]")) return
       event.preventDefault()
       input.current?.focus()

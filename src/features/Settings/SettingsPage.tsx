@@ -95,8 +95,8 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   )
 }
 
-export function SettingsPage({ runner, panels, activeSection, selectSection, sidebarHeader, header }: {
-  runner?: WorkspaceRunner; panels?: SettingsPanels; activeSection: SettingsSection; selectSection: (section: SettingsSection) => void
+export function SettingsPage({ active, runner, panels, activeSection, selectSection, sidebarHeader, header }: {
+  active: boolean; runner?: WorkspaceRunner; panels?: SettingsPanels; activeSection: SettingsSection; selectSection: (section: SettingsSection) => void
   /** Top row of the sections sidebar, such as the window controls band and Back/Forward. */
   sidebarHeader?: ReactNode
   /** Top row above the section content, such as notices. */
@@ -105,11 +105,17 @@ export function SettingsPage({ runner, panels, activeSection, selectSection, sid
   const { preferences: prefs, update, reset, storageError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const heading = useRef<HTMLHeadingElement>(null)
+  const [visitedPanels, setVisitedPanels] = useState<SettingsSection[]>([])
+  if (!active && visitedPanels.length) setVisitedPanels([])
+  if (active && (activeSection === "devices" || activeSection === "imports") && !visitedPanels.includes(activeSection)) {
+    setVisitedPanels([...visitedPanels, activeSection])
+  }
 
-  useEffect(() => { heading.current?.focus() }, [])
+  useEffect(() => { if (active) heading.current?.focus({ preventScroll: true }) }, [active])
   useEffect(() => { document.querySelector('[data-slot="settings-page"]')?.scrollTo(0, 0) }, [activeSection])
 
   useEffect(() => {
+    if (!active) return
     function navigateByShortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
       if (document.querySelector('[data-slot="dialog-content"], [role="listbox"][data-state="open"]')) return
@@ -121,7 +127,7 @@ export function SettingsPage({ runner, panels, activeSection, selectSection, sid
     }
     window.addEventListener("keydown", navigateByShortcut)
     return () => window.removeEventListener("keydown", navigateByShortcut)
-  }, [selectSection])
+  }, [active, selectSection])
 
   const shortcuts = [
     ["Open settings", modifier, ","],
@@ -151,7 +157,7 @@ export function SettingsPage({ runner, panels, activeSection, selectSection, sid
         <div className="mx-auto flex max-w-[880px] flex-col gap-8 text-[length:14px] @max-[440px]:gap-6">
           {storageError && <p role="alert" className="text-sm text-destructive">Preferences could not be saved.</p>}
           {settingsSections.map(({ id, title, description }) => (
-            <TabsContent key={id} value={id} data-slot="settings-section" className="flex flex-col gap-[18px] data-[state=inactive]:hidden" forceMount={id === "devices" || id === "imports" ? true : undefined}>
+            <TabsContent key={id} value={id} data-slot="settings-section" className="flex flex-col gap-[18px] data-[state=inactive]:hidden" forceMount={visitedPanels.includes(id) ? true : undefined}>
               {(id !== "project" || !panels?.project) && <header className="flex flex-col gap-1">
                 <SettingsHeading data-focus-default id={"settings-" + id}>{title}</SettingsHeading>
                 <p className="text-muted-foreground">{description}</p>
@@ -176,7 +182,7 @@ export function SettingsPage({ runner, panels, activeSection, selectSection, sid
                 <SettingRow id="visual-replies" title="Visual replies" description="Let agents answer with tables, stats, charts, checklists, and clickable choices. Applies to new turns.">
                   <PreferenceSelect id="visual-replies" value={prefs.visualReplies} options={[["prefer", "Prefer visuals"], ["auto", "When asked"], ["off", "Off"]]} onChange={visualReplies => update({ visualReplies })} />
                 </SettingRow>
-                {runner?.models?.length ? <SettingRow id="ask-model" title="Ask model" description="The agent and model that answer a selection you Ask about in a side chat.">
+                {active && runner?.models?.length ? <SettingRow id="ask-model" title="Ask model" description="The agent and model that answer a selection you Ask about in a side chat.">
                   <ModelPicker models={runner.models} model={runner.models.some(model => model.id === prefs.askModelId) ? prefs.askModelId : undefined}
                     usage={runner.usage} label="Same as the chat" choose={askModelId => update({ askModelId })} />
                 </SettingRow> : null}
@@ -209,6 +215,9 @@ export function SettingsPage({ runner, panels, activeSection, selectSection, sid
                 </SettingRow>
                 <SettingRow id="preference-restore" title="Remember browser addresses" description="Restore URLs in open browser tabs when Helios restarts.">
                   <Switch id="preference-restore" checked={prefs.browserRemember} onCheckedChange={(browserRemember) => update({ browserRemember })} />
+                </SettingRow>
+                <SettingRow id="preference-links" title="Open links in" description="Where web links in chat open. Hold ⌘ or Ctrl while clicking to use the other one.">
+                  <PreferenceSelect id="preference-links" value={prefs.browserLinks} options={[["external", "Default browser"], ["helios", "Helios browser"]]} onChange={(browserLinks) => update({ browserLinks })} />
                 </SettingRow>
                 <ExternalPreviewSetting />
                 <BrowserHomeField key={prefs.browserHome} browserHome={prefs.browserHome} save={(browserHome) => update({ browserHome })} />
