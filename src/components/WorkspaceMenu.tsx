@@ -10,7 +10,7 @@ export function WorkspaceMenu({ variant = "workspace", className, ...props }: Co
   const compact = thread || variant === "project" || computer
   return <DropdownMenu.Content data-slot={thread ? "thread-menu" : "workspace-menu"}
     className={cn(
-      "z-50 overflow-auto overscroll-contain rounded-lg border bg-popover p-1 shadow-[0_6px_24px_rgb(0_0_0/.14)]",
+      "z-50 overflow-auto overscroll-contain rounded-lg border bg-popover p-1 shadow-xl",
       "[&_[role^=menuitem]]:flex [&_[role^=menuitem]]:min-h-7 [&_[role^=menuitem]]:items-center",
       "[&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:px-2.5 [&_[role^=menuitem]]:outline-none",
       "[&_[data-highlighted]]:bg-accent [&_[data-highlighted]]:text-foreground",

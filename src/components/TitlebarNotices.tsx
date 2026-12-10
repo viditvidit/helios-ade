@@ -26,7 +26,7 @@ export function TitlebarNotices() {
       <Popover.Content
         onOpenAutoFocus={event => { if (opening === "automatic") event.preventDefault() }}
         onCloseAutoFocus={event => { if (document.activeElement !== document.body) event.preventDefault() }}
-        align="end" sideOffset={5} aria-label="Notices" className="z-50 max-h-(--radix-popover-content-available-height) w-[min(360px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl border border-border/30 bg-popover p-1.5 text-popover-foreground shadow-md">
+        align="end" sideOffset={5} aria-label="Notices" className="z-50 max-h-(--radix-popover-content-available-height) w-[min(360px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl border border-border/30 bg-popover p-1.5 text-popover-foreground shadow-xl">
         <ul className="flex flex-col gap-1">
           {notices.map(notice => <li key={notice.id} role={notice.tone === "info" ? "status" : "alert"} className="flex flex-wrap items-start gap-2 rounded-xl px-2.5 py-2 text-[length:13px]">
             <span className={`min-w-0 flex-1 wrap-anywhere ${noticeTone[notice.tone]}`}>{notice.text}</span>

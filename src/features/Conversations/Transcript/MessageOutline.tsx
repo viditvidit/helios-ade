@@ -1,4 +1,4 @@
-import { memo, useCallback, type RefObject } from "react"
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { Tooltip } from "radix-ui"
 import type { Turn } from "@/features/Sessions"
 import { delegationContinuationId, type DelegationView } from "@/shared/delegation"
@@ -6,9 +6,10 @@ import { visibleTimelineTurns } from "./ConversationTimeline"
 import { MentionComputerName, messageAttachments } from "./MessageText"
 import { SourcePrompt } from "./SourcePrompt"
 
-const MessageMarker = memo(function MessageMarker({ id, index, prompt, sourceChat, skillNames, fallback, jump }: {
+const MessageMarker = memo(function MessageMarker({ id, index, active, prompt, sourceChat, skillNames, fallback, jump }: {
   id: string
   index: number
+  active: boolean
   prompt: string
   sourceChat: boolean
   skillNames?: readonly string[]
@@ -17,14 +18,14 @@ const MessageMarker = memo(function MessageMarker({ id, index, prompt, sourceCha
 }) {
   return <Tooltip.Root>
     <Tooltip.Trigger asChild>
-      <button type="button" aria-label={`Jump to message ${index + 1}`}
-        className="group/marker grid size-6 shrink-0 cursor-pointer place-items-center rounded-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      <button type="button" aria-label={`Jump to message ${index + 1}`} aria-current={active || undefined} data-marker-id={id}
+        className="group/marker grid h-3.5 w-6 shrink-0 cursor-pointer place-items-center rounded-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         onClick={event => jump(id, event.detail === 0)}>
-        <span aria-hidden="true" className="size-1 rounded-full bg-muted-foreground/50 group-hover/marker:bg-foreground group-focus-visible/marker:bg-foreground" />
+        <span aria-hidden="true" className="size-1 rounded-full bg-muted-foreground/40 transition-colors group-hover/marker:bg-foreground group-focus-visible/marker:bg-foreground group-aria-[current]/marker:bg-foreground/80" />
       </button>
     </Tooltip.Trigger>
     <Tooltip.Portal>
-      <Tooltip.Content side="left" sideOffset={8} collisionPadding={8}
+      <Tooltip.Content side="right" sideOffset={8} collisionPadding={8}
         className="z-50 w-max max-w-[min(16rem,var(--radix-tooltip-content-available-width))] rounded-lg border border-border/30 bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-sm">
         <PromptPreview prompt={prompt} sourceChat={sourceChat} skillNames={skillNames} fallback={fallback} />
       </Tooltip.Content>
@@ -63,14 +64,49 @@ export function MessageOutline({ turns, partial, delegations, sourceChat, comput
     ...(!turn.continuationOf && !turn.senderName && !returns.has(turn.id) && (turn.prompt.trim() || turn.attachments?.length || turn.images?.length) ? [turn] : []),
     ...(turn.steers ?? []),
   ])
+  const ids = prompts.map(prompt => prompt.id).join("\n")
+  const list = useRef<HTMLDivElement>(null)
+  const [active, setActive] = useState<string>()
+  const [overflow, setOverflow] = useState(false)
+
+  // Follow the transcript: the active dot is the last prompt scrolled past the top of the view.
+  useEffect(() => {
+    const scroller = transcript.current?.parentElement
+    if (!scroller || !ids) return
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const top = scroller.getBoundingClientRect().top + scroller.clientHeight / 3
+      let current: string | undefined
+      for (const element of scroller.querySelectorAll<HTMLElement>("[data-chat-prompt-id]")) {
+        if (element.getBoundingClientRect().top > top) break
+        current = element.dataset.chatPromptId
+      }
+      setActive(current ?? ids.split("\n")[0])
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update) }
+    update()
+    scroller.addEventListener("scroll", schedule, { passive: true })
+    return () => { scroller.removeEventListener("scroll", schedule); cancelAnimationFrame(frame) }
+  }, [transcript, ids])
+
+  // Long threads scroll the dots with the conversation; the list itself takes no wheel or touch scrolling.
+  useEffect(() => {
+    const element = list.current
+    if (!element) return
+    setOverflow(element.scrollHeight > element.clientHeight + 1)
+    const marker = active && element.querySelector<HTMLElement>(`[data-marker-id="${CSS.escape(active)}"]`)
+    if (marker) element.scrollTo({ top: marker.offsetTop - (element.clientHeight - marker.offsetHeight) / 2, behavior: "smooth" })
+  }, [active, ids])
+
   if (prompts.length < 2) return null
 
   return <nav aria-label="Message outline" data-message-outline
-    className="pointer-events-none absolute end-1 top-12 bottom-(--conversation-footer-height) z-2 flex items-center">
-    <div className="pointer-events-auto flex max-h-full flex-col overflow-y-auto overscroll-contain no-scrollbar">
+    className="pointer-events-none absolute start-1 top-12 bottom-(--conversation-footer-height) z-2 flex items-center motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-300">
+    <div ref={list} className={`pointer-events-auto flex max-h-full flex-col overflow-hidden ${overflow ? "[mask-image:linear-gradient(to_bottom,transparent,black_24px,black_calc(100%-24px),transparent)]" : ""}`}>
       <MentionComputerName.Provider value={computerName}>
         <Tooltip.Provider delayDuration={150}>
-          {prompts.map((prompt, index) => <MessageMarker key={prompt.id} id={prompt.id} index={index} prompt={prompt.prompt}
+          {prompts.map((prompt, index) => <MessageMarker key={prompt.id} id={prompt.id} index={index} active={prompt.id === active} prompt={prompt.prompt}
             sourceChat={sourceChat && prompt.id.startsWith("import-")} skillNames={"skillNames" in prompt ? prompt.skillNames : undefined}
             fallback={prompt.attachments?.[0]?.name ?? "Message with attachment"} jump={jump} />)}
         </Tooltip.Provider>
