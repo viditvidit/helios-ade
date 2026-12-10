@@ -240,7 +240,10 @@ export function PluginsPage({ client, sidebarHeader, header, active }: { client:
   const loadCatalog = useCallback((refresh = false, signal?: AbortSignal) =>
     client.api<AppCatalog>(`/apps/catalog${refresh ? "?refresh=1" : ""}`, undefined, signal ?? AbortSignal.timeout(70_000))
       .then(result => { setCatalog(result); rememberAppNames(result.items); setError("") }, cause => { if (!signal?.aborted) setError(message(cause)) }), [client])
-  const connectedSlugs = JSON.stringify([...new Set(connections.map(row => row.toolkitSlug))].sort())
+  const previousSlugs = new Set(catalogMembership.current?.split(","))
+  const connectedSlugs = [...new Set(connections
+    .filter(row => row.status === "connected" || row.status === "reconnect" || previousSlugs.has(row.toolkitSlug))
+    .map(row => row.toolkitSlug))].sort().join(",")
   useEffect(() => {
     if (!key?.configured) return
     const controller = new AbortController()
