@@ -13,7 +13,6 @@ import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { ReactNode, Ref } from "react"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 
@@ -94,7 +93,7 @@ function browserOverlays({ left, top, width, height }: Bounds) {
 }
 
 function paneBounds(element: HTMLElement): Bounds | null {
-  if (document.hidden || element.closest("[inert]") || getComputedStyle(element).visibility !== "visible") return null
+  if (document.hidden || element.hidden || element.closest("[inert]") || getComputedStyle(element).visibility !== "visible") return null
   const area = element.getBoundingClientRect()
   const page = element.closest('[data-slot="workbench-view"]')?.getBoundingClientRect()
   const toolbar = element.closest('[data-slot="browser-pane"]')?.querySelector('[data-slot="browser-address"]')?.getBoundingClientRect()
@@ -171,6 +170,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   const initial = useRef(preview?.url || liveAddresses.get(tabId) || (browserRemember && url) || browserHome)
   const [address, setAddress] = useState(initial.current)
   const [error, setError] = useState("")
+  const [toolbarError, setToolbarError] = useState("")
   const [connectionError, setConnectionError] = useState("")
   const [loadFailed, setLoadFailed] = useState(false)
   const [ready, setReady] = useState(false)
@@ -437,20 +437,28 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   }
 
   async function navigate(value = address) {
+    setToolbarError("")
+    let resolved: string
+    try {
+      resolved = resolveBrowserAddress(value, browserSearch)
+    } catch (error) {
+      setToolbarError(error instanceof Error ? error.message : String(error))
+      return
+    }
+
     setError("")
     setConnectionError("")
     setLoadFailed(false)
+    setAddress(resolved)
+    setRequested(true)
     const version = ++requestVersion.current
     try {
-      const resolved = resolveBrowserAddress(value, browserSearch)
       const route = routeFor(new URL(resolved))
       const url = await target(resolved, route)
       if (!openUrl.current || version !== requestVersion.current) return
       proxy.current = route ? { actual: url, route } : undefined
       pendingRoute.current = route
       saveUrl.current(resolved, route)
-      setAddress(resolved)
-      setRequested(true)
       input.current?.blur()
       openUrl.current(url)
     } catch (error) {
@@ -459,12 +467,18 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   }
 
   function navigateHistory(kind: HistoryAction) {
+    setToolbarError("")
+    if (kind === "reload" && pageFailed) {
+      retry()
+      return
+    }
     setError("")
     input.current?.blur()
     void browser(tabId, { kind }).catch(error => setError(error instanceof Error ? error.message : String(error)))
   }
 
   function retry() {
+    setToolbarError("")
     if (!loadFailed || connectionError) {
       void navigate()
       return
@@ -475,7 +489,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
       .catch(error => setError(String(error)))
   }
 
-  const loading = requested && !ready && !error && !connectionError
+  const pageFailed = Boolean(error || connectionError || loadFailed)
+  const loading = requested && !ready && !pageFailed
   const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={() => void navigate()} ready={ready}
     navigation={loading ? { ...navigation, loading: true } : navigation} onHistory={requested ? navigateHistory : undefined} />
   const isLocal = URL.canParse(pageUrl) && previewLoopback(new URL(pageUrl))
@@ -494,37 +509,33 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
       await invoke("browser_pick", { sessionId: tabId, cancel: true }).catch(() => undefined)
       return
     }
-    setError("")
+    setToolbarError("")
     setPicking(true)
     try {
       const description = describePreviewElement(await invoke("browser_pick", { sessionId: tabId, cancel: false }))
       if (description && mounted.current) pickElement(description)
     } catch (error) {
-      if (mounted.current) setError(error instanceof Error ? error.message : String(error))
+      if (mounted.current) setToolbarError(error instanceof Error ? error.message : String(error))
     } finally {
       if (mounted.current) setPicking(false)
     }
   }
 
   const picker = pickElement && isTauri() && <IconButton size="icon-xs" label={picking ? "Cancel picking" : "Pick element"} title={picking ? "Cancel picking" : "Pick an element to add to the chat"}
-    disabled={!picking && (!ready || !pageUrl || navigation.loading || loadFailed)} aria-pressed={picking} onClick={() => void pick()}><Icon icon={Cursor01Icon} /></IconButton>
-  const external = ready && isLocal && externalLocal && <IconButton size="icon-xs" title="Open in external browser"
-    label="Open in external browser" onClick={() => void browser(tabId, { kind: "openExternal" }).catch(error => setError(String(error)))}>
+    disabled={!picking && (!ready || !pageUrl || navigation.loading || pageFailed)} aria-pressed={picking} onClick={() => void pick()}><Icon icon={Cursor01Icon} /></IconButton>
+  const external = ready && !pageFailed && isLocal && externalLocal && <IconButton size="icon-xs" title="Open in external browser"
+    label="Open in external browser" onClick={() => void browser(tabId, { kind: "openExternal" }).catch(error => setToolbarError(String(error)))}>
     <Icon icon={LinkSquare01Icon} />
   </IconButton>
-  const browserError = (error || connectionError || loadFailed) && <Alert variant="destructive" className="mx-1.5 my-1 w-auto">
-    <Icon icon={Alert02Icon} /><AlertTitle>Browser error</AlertTitle><AlertDescription>{error || connectionError || "Couldn’t load this page."}
-      {requested && (loadFailed || address.trim()) && <Button type="button" size="xs" variant="outline" className="mt-1.5 w-fit" onClick={retry}>Retry</Button>}
-    </AlertDescription>
-  </Alert>
+  const addressFeedback = toolbarError && <p role="alert" className="px-3 py-1 text-xs text-destructive wrap-anywhere">{toolbarError}</p>
 
   return (
     <div className="relative flex min-h-full min-w-0 flex-[1_0_auto] flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)]" data-slot="browser-pane" data-start={!requested || undefined}>
       {requested ? <><div className="flex items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{picker}{fullViewButton}{external}</div>
         {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
-        {browserError}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
+        {addressFeedback}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
-        {browserError}
+        {addressFeedback}
         {servers.length > 0 && <section aria-labelledby={`${tabId}-servers`} className="flex flex-col gap-0.5">
           <h2 id={`${tabId}-servers`} className="mb-1 px-2 text-[length:12px] text-muted-foreground">Running on this computer</h2>
           {servers.map(server => <Button key={server.url} type="button" variant="ghost" size="sm" className="justify-start gap-2 px-2 font-normal"
@@ -537,7 +548,15 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         {launcher}
         {fullViewButton && <div className="absolute end-2 top-1">{fullViewButton}</div>}
       </div>}
-      <div className="relative min-h-[60px] flex-1 overflow-hidden bg-background data-open:border-t data-open:border-border/30" ref={host} hidden={!requested} data-open={requested || undefined}>
+      {requested && pageFailed && <div className="flex min-h-[60px] flex-1 flex-col items-center justify-center gap-4 border-t border-border/30 bg-background p-6 text-center">
+        <div role="alert" className="flex max-w-sm flex-col items-center gap-2">
+          <Icon icon={Alert02Icon} className="size-7 text-muted-foreground" />
+          <h2 className="text-base font-medium">Couldn’t load this page</h2>
+          <p className="text-sm text-muted-foreground wrap-anywhere">{error || connectionError || "Check the address and try again."}</p>
+        </div>
+        {(loadFailed || address.trim()) && <Button type="button" size="sm" variant="outline" onClick={retry}>Retry</Button>}
+      </div>}
+      <div className="relative min-h-[60px] flex-1 overflow-hidden bg-background data-open:border-t data-open:border-border/30" ref={host} hidden={!requested || pageFailed} data-open={requested || undefined}>
         {still && <img src={still} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full object-cover object-left-top" />}
       </div>
     </div>
