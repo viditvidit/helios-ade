@@ -8,8 +8,9 @@ import { cn } from "@/lib/utils"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import {
   Add01Icon, Cancel01Icon, Clock01Icon, ComputerTerminal01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon,
-  DashboardSquare01Icon, MoreHorizontalIcon, PinIcon, Settings01Icon, Edit03Icon, Delete02Icon, HelpCircleIcon, Tick02Icon,
+  MoreHorizontalIcon, PinIcon, Search01Icon, Settings01Icon, SidebarLeftIcon, Edit03Icon, Delete02Icon, HelpCircleIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
+import { NavHistoryButtons } from "../DesktopChrome"
 import { ChatHoverDetails } from "./ChatHoverDetails"
 import { chatTitleText } from "@/shared/previewText"
 import type { TerminalTabs } from "@/features/Terminal"
@@ -98,13 +99,16 @@ type SidebarProps = {
     closeAll: () => void
   }
   markCompleted: (ids: readonly string[]) => void
-  openSettings: () => void
-  /** Opens the Apps page, where apps and skills are shared by every agent. */
-  openPlugins?: () => void
-  pluginsOpen?: boolean
+  nativeOverlay: boolean
+  toggleSidebar: () => void
+  canGoBack: boolean
+  canGoForward: boolean
+  onBack: () => void
+  onForward: () => void
+  openSearch: () => void
 }
 
-export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, splittable, startChatDrag, splitView, markCompleted, openSettings, openPlugins, pluginsOpen }: SidebarProps) {
+export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, chatTerminals, lastChatRun, readSource, workspaceFor, projects, project, drafting, opening, running, connected, remoteHost, browse, selectSession, openPullRequest, temporarySession, addSession, newProjectSession, onProjectAction, onChatAction, movable, splittable, startChatDrag, splitView, markCompleted, nativeOverlay, toggleSidebar, canGoBack, canGoForward, onBack, onForward, openSearch }: SidebarProps) {
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const pendingApprovals = useContext(PendingApprovals)
   const { preferences, update } = usePreferences()
@@ -365,9 +369,38 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       selection.clear()
     }}>
     <span className="sr-only" role="status">{selection.selected.size > 0 ? `${selection.selected.size} selected` : ""}</span>
-    <header className="flex items-center gap-1 px-2.5 pt-2.5 pb-1">
+    <div
+      className={cn(
+        "flex h-[44px] shrink-0 items-center pe-2.5 select-none",
+        nativeOverlay ? "ps-[34px]" : "ps-2.5",
+      )}
+      data-tauri-drag-region={nativeOverlay || undefined}
+    >
+      <IconButton
+        className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        label="Hide sidebar"
+        title={`Hide sidebar (${modifier}B)`}
+        onClick={toggleSidebar}
+      >
+        <Icon icon={SidebarLeftIcon} size={16} />
+      </IconButton>
+      <div className="min-w-2 flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
+      <NavHistoryButtons canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />
+    </div>
+    <div className="flex items-center justify-between px-3.5 pt-2 pb-1">
+      <h1 className="text-[length:14px] font-semibold tracking-tight text-sidebar-foreground">Chats</h1>
+      <IconButton
+        className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        label="Search chats and commands"
+        title={`Search (${modifier}K)`}
+        onClick={openSearch}
+      >
+        <Icon icon={Search01Icon} size={15} />
+      </IconButton>
+    </div>
+    <header className="flex items-center gap-1 px-2.5 pt-1 pb-1">
       <Button className="h-[34px] w-full min-w-0 flex-1 justify-start gap-2 px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" onClick={project ? addSession : browse} disabled={opening}>
-        <Icon icon={project ? Add01Icon : FolderAddIcon} /><span>{project ? "New session" : "Open project"}</span>
+        <Icon icon={project ? Add01Icon : FolderAddIcon} /><span>{project ? "New chat" : "Open project"}</span>
         {!project && <Kbd className={cn(sidebarShortcut, "@max-[230px]:hidden")}>{modifier} ⇧ O</Kbd>}
       </Button>
       {project && <IconButton label="New temporary chat" title="New temporary chat" onClick={temporarySession} disabled={opening}><Icon icon={Clock01Icon} /></IconButton>}
@@ -476,19 +509,12 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       </details>}
       </>}
     </ScrollEdges>
-    <footer className="mx-2.5 flex flex-col gap-1 py-2">
-      {(!connected || (!activityRows && currentHost)) && <div className="flex min-h-[27px] items-center gap-2 px-[9px] text-[length:12px] text-muted-foreground">
+    {(!connected || (!activityRows && currentHost)) && <footer className="mx-2.5 flex flex-col gap-1 py-2">
+      <div className="flex min-h-[27px] items-center gap-2 px-[9px] text-[length:12px] text-muted-foreground">
         <SessionIndicator connected={connected} />
         {connected && currentHost && <Icon icon={ComputerTerminal01Icon} size={14} />}
         <span className="truncate">{connected ? `Execution on ${currentHost}` : "Runner disconnected"}</span>
-      </div>}
-      <div className="flex items-center gap-1">
-        <Button className="h-[34px] min-w-0 flex-1 justify-start gap-2 rounded-[10px] px-[9px] in-data-[density=compact]:h-7 [&>svg]:text-muted-foreground" variant="ghost" data-slot="sidebar-settings" onClick={openSettings} aria-keyshortcuts="Meta+, Control+,">
-          <Icon icon={Settings01Icon} /><span>Settings</span><Kbd className={cn(sidebarShortcut, "opacity-0 group-hover/button:opacity-100 group-focus-visible/button:opacity-100")} aria-hidden="true">{modifier} ,</Kbd>
-        </Button>
-        {openPlugins && <IconButton label="Apps and skills" title="Apps and skills" aria-pressed={pluginsOpen} onClick={openPlugins}
-          className="size-[34px] shrink-0 rounded-[10px] text-muted-foreground aria-pressed:bg-sidebar-accent aria-pressed:text-foreground in-data-[density=compact]:size-7"><Icon icon={DashboardSquare01Icon} /></IconButton>}
       </div>
-    </footer>
+    </footer>}
   </aside>
 }

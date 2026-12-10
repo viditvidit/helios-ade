@@ -80,14 +80,3 @@ export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trig
     {artwork}
   </button>
 }
-
-export function TitlebarBrand({ nativeOverlay, loading = false }: { nativeOverlay: boolean; loading?: boolean }) {
-  const [press, setPress] = useState(0)
-  const development = import.meta.env.DEV && import.meta.env.MODE === "tauri" && import.meta.env.VITE_SHOW_DEVELOPMENT === "true"
-  return <div className="flex items-center gap-1.5 text-[length:14px] font-medium" data-tauri-drag-region={nativeOverlay || undefined}>
-    <HeliosMark className="-mx-2" cubesOnly size={34} loading={loading} trigger={press} />
-    <button type="button" className="cursor-pointer border-0 bg-transparent p-0 [font:inherit] text-inherit focus-visible:underline" aria-label="Animate Helios logo" onClick={() => setPress(value => value + 1)}>Helios</button>
-    {development ? <span className="text-[10px] tracking-wide text-amber-700 dark:text-amber-500" data-tauri-drag-region={nativeOverlay || undefined}>DEVELOPMENT</span>
-      : <span className="text-[10px] tracking-wide text-muted-foreground" data-tauri-drag-region={nativeOverlay || undefined}>ALPHA</span>}
-  </div>
-}

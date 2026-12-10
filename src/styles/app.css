@@ -15,7 +15,6 @@
 }
 
 :root {
-  --titlebar-height: 44px;
   --header-height: 38px;
   --thread-width: 680px;
   --thread-fill: 0%;
@@ -120,7 +119,6 @@ body {
 }
 
 [data-density="compact"] {
-  --titlebar-height: 40px;
   --header-height: 34px;
   --thread-gutter: 14px;
 }
