@@ -5,22 +5,17 @@ import { UsageAlerts } from "./components/UsageAlerts"
 import { WorkspaceShortcuts } from "./components/WorkspaceShortcuts"
 import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
 import { SettingsHeading } from "./components/SettingsHeading"
-import { TitleBar } from "@/components/TitleBar"
-import { TitlebarNotices } from "@/components/TitlebarNotices"
 import { OpenUpdatesContext } from "./OpenUpdates"
 import { settingsSections, type SettingsSection } from "./sections"
 import { useEffect, useRef, useState } from "react"
-import { ArrowLeft01Icon } from "@hugeicons/core-free-icons"
 import type { FormEvent, ReactNode } from "react"
-import { TitlebarBrand } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Icon } from "@/components/ui/icon"
 import { ScrollEdges } from "@/components/ScrollEdges"
 import { Kbd } from "@/components/ui/kbd"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { Tabs, TabsContent } from "@/components/ui/tabs"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { resolveBrowserAddress } from "@/features/Workbench"
@@ -28,6 +23,7 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { SettingRow } from "./components/SettingRow"
+import { SettingsNav } from "./components/SettingsNav"
 import { UsagePage } from "@/features/Usage"
 import { editors, installedEditors, rememberEditor, usePreferredEditor, type EditorId } from "@/features/Workbench"
 
@@ -99,8 +95,12 @@ function BrowserHomeField({ browserHome, save }: { browserHome: string; save: (v
   )
 }
 
-export function SettingsPage({ runner, close, nativeOverlay, panels, connecting, activeSection, selectSection }: {
-  runner?: WorkspaceRunner; close: () => void; nativeOverlay: boolean; panels?: SettingsPanels; connecting?: boolean; activeSection: SettingsSection; selectSection: (section: SettingsSection) => void
+export function SettingsPage({ runner, panels, activeSection, selectSection, sidebarHeader, header }: {
+  runner?: WorkspaceRunner; panels?: SettingsPanels; activeSection: SettingsSection; selectSection: (section: SettingsSection) => void
+  /** Top row of the sections sidebar, such as the window controls band and Back/Forward. */
+  sidebarHeader?: ReactNode
+  /** Top row above the section content, such as notices. */
+  header?: ReactNode
 }) {
   const { preferences: prefs, update, reset, storageError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
@@ -142,22 +142,13 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
 
   return (
     <OpenUpdatesContext.Provider value={() => selectSection("updates")}>
-    <Tabs value={activeSection} onValueChange={value=>selectSection(value as SettingsSection)} className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-0">
-      <TitleBar nativeOverlay={nativeOverlay} settings start={<>
-          <Button variant="ghost" size="icon-sm" onClick={close} disabled={connecting} aria-label="Back to workspace"><Icon icon={ArrowLeft01Icon} /></Button>
-          <h1 className="text-[length:14px] font-semibold outline-none" ref={heading}>Settings</h1>
-        </>}>
-        <TitlebarBrand nativeOverlay={nativeOverlay} loading={connecting} />
-        <div className="flex min-w-0 justify-end"><TitlebarNotices /></div>
-      </TitleBar>
-      <TabsList data-workspace-focus tabIndex={-1} aria-label="Settings sections" className="flex w-full shrink-0 flex-wrap justify-center gap-2 px-4 pt-4 pb-2.5 @max-[440px]:gap-1" variant="navigation">
-        {settingsSections.map(({ id, title }, index) => (
-          <TabsTrigger className="group-data-[variant=navigation]/tabs-list:data-[state=active]:bg-[color-mix(in_srgb,#4f7bc8_13%,var(--background))] group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#315b99] dark:group-data-[variant=navigation]/tabs-list:data-[state=active]:text-[#a2c1f2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            key={id} value={id} aria-keyshortcuts={index < 9 ? `Meta+${index + 1} Control+${index + 1}` : undefined}>{title}</TabsTrigger>
-        ))}
-      </TabsList>
+    <Tabs orientation="vertical" value={activeSection} onValueChange={value=>selectSection(value as SettingsSection)} className="flex min-h-0 min-w-0 flex-1 gap-0">
+      {/* Sections sit in a column like the chat list, keeping the pill appearance, on the page surface. */}
+      <SettingsNav header={sidebarHeader} headingRef={heading} selectSection={selectSection} />
+      <div className="@container relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {header}
       <ScrollEdges label="Settings" viewportClassName={"px-[clamp(16px,5vw,40px)] pt-5 pb-11 [container-type:size]"} viewportSlot="settings-page" bottom={false}>
-        <div className="mx-auto flex max-w-[730px] flex-col gap-8 text-[length:14px] @max-[440px]:gap-6">
+        <div className="mx-auto flex max-w-[880px] flex-col gap-8 text-[length:14px] @max-[440px]:gap-6">
           {storageError && <p role="alert" className="text-sm text-destructive">Preferences could not be saved.</p>}
           {settingsSections.map(({ id, title, description }) => (
             <TabsContent key={id} value={id} data-slot="settings-section" className="flex flex-col gap-[18px] data-[state=inactive]:hidden" forceMount={id === "devices" || id === "imports" ? true : undefined}>
@@ -237,6 +228,7 @@ export function SettingsPage({ runner, close, nativeOverlay, panels, connecting,
           ))}
         </div>
       </ScrollEdges>
+      </div>
     </Tabs>
     </OpenUpdatesContext.Provider>
   )

@@ -11,7 +11,7 @@ export function WorkspaceMenu({ variant = "workspace", className, ...props }: Co
   return <DropdownMenu.Content data-slot={thread ? "thread-menu" : "workspace-menu"}
     className={cn(
       "z-50 overflow-auto overscroll-contain rounded-lg border bg-popover p-1 shadow-[0_6px_24px_rgb(0_0_0/.14)]",
-      "[&_[role^=menuitem]]:flex [&_[role^=menuitem]]:min-h-7 [&_[role^=menuitem]]:cursor-default [&_[role^=menuitem]]:items-center",
+      "[&_[role^=menuitem]]:flex [&_[role^=menuitem]]:min-h-7 [&_[role^=menuitem]]:items-center",
       "[&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:px-2.5 [&_[role^=menuitem]]:outline-none",
       "[&_[data-highlighted]]:bg-accent [&_[data-highlighted]]:text-foreground",
       thread ? "max-h-[min(60dvh,360px)] min-w-[150px]" :

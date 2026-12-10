@@ -1,7 +1,9 @@
 import { lazy, Suspense, useCallback, useRef, useState } from "react"
+import type { ReactNode } from "react"
 import {
-  Cancel01Icon, DashboardSquare01Icon, Delete02Icon, Edit03Icon,
+  ArrowLeft01Icon, BubbleChatAddIcon, Cancel01Icon, DashboardSquare01Icon, Delete02Icon, Edit03Icon,
 } from "@hugeicons/core-free-icons"
+import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Icon } from "@/components/ui/icon"
@@ -41,6 +43,7 @@ export function ScratchpadPane({
   onRetrySave,
   onDelete,
   onSnapshots,
+  fullPage,
 }: {
   pad?: Scratchpad
   draft?: ScratchpadDraft
@@ -52,11 +55,19 @@ export function ScratchpadPane({
   onRetrySave?: () => Promise<void>
   onDelete?: () => Promise<void>
   onSnapshots?: (board: ScratchpadBoard, snapshots: BoardSnapshot[]) => void
+  /** Full-height destination mode: renders floating breadcrumb and action controls over the canvas. */
+  fullPage?: {
+    nativeOverlay: boolean
+    onBack: () => void
+    projectPicker: ReactNode
+    onAddToChat?: () => Promise<void> | void
+  }
 }) {
   const entry = pad ?? draft
   const isDraft = Boolean(!pad && draft)
   const [view, setView] = useState<"board" | "notes">("board")
   const [savingDraft, setSavingDraft] = useState(false)
+  const [addingToChat, setAddingToChat] = useState(false)
   const [actionError, setActionError] = useState("")
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -174,13 +185,29 @@ export function ScratchpadPane({
     }
   }
 
+  async function handleAddToChat() {
+    if (!fullPage?.onAddToChat || addingToChat) return
+    setAddingToChat(true)
+    setActionError("")
+    try {
+      await fullPage.onAddToChat()
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setAddingToChat(false)
+    }
+  }
+
   const views = [
     { id: "board" as const, label: "Board", icon: DashboardSquare01Icon },
     { id: "notes" as const, label: "Notes", icon: Edit03Icon },
   ]
 
   return <div
-    className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
+    className={cn(
+      "relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background",
+      fullPage && "[--board-top-inset:3.25rem]",
+    )}
     onDragEnter={event => {
       if (!event.dataTransfer.types.includes("Files")) return
       event.preventDefault()
@@ -213,7 +240,83 @@ export function ScratchpadPane({
       {view === "board" ? "Drop images onto the board" : "Drop images to attach to notes"}
     </div>}
 
-    <header className="flex flex-wrap items-center gap-2 border-b border-border/30 px-2.5 py-1.5">
+    {fullPage ? <header
+      className={cn(
+        "pointer-events-auto absolute inset-x-0 top-0 z-20 flex h-[44px] min-w-0 items-center gap-2 pe-3 select-none",
+        fullPage.nativeOverlay ? "ps-[34px]" : "ps-3",
+      )}
+      data-tauri-drag-region={fullPage.nativeOverlay || undefined}
+    >
+      <div className="flex min-w-0 items-center gap-1.5" data-tauri-drag-region={fullPage.nativeOverlay || undefined}>
+        <IconButton
+          className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          label="Back to Scratchpads"
+          title="Back to Scratchpads"
+          onClick={fullPage.onBack}
+        >
+          <Icon icon={ArrowLeft01Icon} size={15} />
+        </IconButton>
+        <div className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 rounded-full border border-border/30 bg-background/85 px-2.5 text-[length:13px] shadow-xs backdrop-blur-md">
+          {fullPage.projectPicker}
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">/</span>
+          <Input
+            aria-label="Scratchpad title"
+            placeholder="Untitled scratchpad"
+            value={entry.title}
+            onChange={event => onChange({ title: event.currentTarget.value })}
+            className="h-6 w-[min(24ch,32vw)] min-w-[84px] border-0 bg-transparent px-1 font-medium text-foreground shadow-none focus-visible:bg-muted/50 focus-visible:ring-0"
+          />
+        </div>
+      </div>
+      <div className="min-w-4 flex-1 self-stretch" data-tauri-drag-region={fullPage.nativeOverlay || undefined} />
+      <div className="flex shrink-0 items-center gap-1.5">
+        {isDraft ? <>
+          <Button type="button" size="xs" variant="ghost" className="rounded-full bg-background/80 backdrop-blur-md" onClick={() => nonEmpty ? setConfirmDiscard(true) : onDiscardDraft?.()}>
+            Discard
+          </Button>
+          <Button type="button" size="xs" className="rounded-full" disabled={savingDraft || !runner?.saveScratchpad} onClick={() => void handleSaveDraft()}>
+            {savingDraft ? "Saving…" : "Save"}
+          </Button>
+        </> : <>
+          {saveState?.status === "saving" && <span className="rounded-full bg-background/80 px-2 py-0.5 text-[length:11px] text-muted-foreground backdrop-blur-md" role="status">Saving…</span>}
+          {saveState?.status === "saved" && <span className="rounded-full bg-background/80 px-2 py-0.5 text-[length:11px] text-muted-foreground backdrop-blur-md" role="status">Saved</span>}
+          {saveState?.status === "error" && <Button type="button" size="xs" variant="ghost" className="rounded-full bg-background/85 text-destructive backdrop-blur-md"
+            title={saveState.error} onClick={() => void onRetrySave?.()}>Retry save</Button>}
+        </>}
+        <Button
+          type="button"
+          size="xs"
+          variant={view === "notes" ? "secondary" : "outline"}
+          aria-pressed={view === "notes"}
+          className="rounded-full border-border/30 bg-background/85 backdrop-blur-md aria-pressed:bg-accent"
+          onClick={() => setView(current => current === "notes" ? "board" : "notes")}
+        >
+          <Icon icon={view === "notes" ? DashboardSquare01Icon : Edit03Icon} size={13} />
+          {view === "notes" ? "Board" : "Notes"}
+        </Button>
+        {fullPage.onAddToChat && <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={addingToChat || (isDraft && !runner?.saveScratchpad)}
+          className="rounded-full border-border/30 bg-background/85 backdrop-blur-md"
+          onClick={() => void handleAddToChat()}
+        >
+          <Icon icon={BubbleChatAddIcon} size={13} />
+          {addingToChat ? "Adding…" : "Add to chat"}
+        </Button>}
+        {!isDraft && onDelete && <IconButton
+          size="icon-xs"
+          variant="ghost"
+          className="size-7 rounded-full text-muted-foreground hover:text-destructive"
+          label="Delete scratchpad"
+          title="Delete scratchpad"
+          onClick={() => setConfirmDelete(true)}
+        >
+          <Icon icon={Delete02Icon} size={14} />
+        </IconButton>}
+      </div>
+    </header> : <header className="flex flex-wrap items-center gap-2 border-b border-border/30 px-2.5 py-1.5">
       <div className="inline-flex shrink-0 rounded-full bg-muted p-0.5" role="tablist" aria-label="Scratchpad view">
         {views.map(item => <Button key={item.id} type="button" role="tab" aria-selected={view === item.id} size="xs"
           variant="ghost" className={`rounded-full ${view === item.id ? "bg-background text-foreground shadow-xs hover:bg-background" : "text-muted-foreground"}`}
@@ -243,11 +346,11 @@ export function ScratchpadPane({
         <IconButton size="icon-xs" variant="ghost" className="rounded-full text-muted-foreground hover:text-destructive" label="Delete scratchpad" title="Delete scratchpad"
           onClick={() => setConfirmDelete(true)}><Icon icon={Delete02Icon} size={14} /></IconButton>
       </>}
-    </header>
+    </header>}
 
-    {actionError && <p role="alert" className="border-b border-border/30 px-3 py-1.5 text-xs text-destructive">{actionError}</p>}
+    {actionError && <p role="alert" className={cn("border-b border-border/30 px-3 py-1.5 text-xs text-destructive", fullPage && "mt-[44px]")}>{actionError}</p>}
 
-    {imageError && view !== "board" && <p role="alert" className="border-b border-border/30 px-3 py-1.5 text-xs text-destructive">{imageError}</p>}
+    {imageError && view !== "board" && <p role="alert" className={cn("border-b border-border/30 px-3 py-1.5 text-xs text-destructive", fullPage && !actionError && "mt-[44px]")}>{imageError}</p>}
 
     {view === "board" && <Suspense fallback={<div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground" role="status"><Spinner />Loading board…</div>}>
       <ScratchpadBoardCanvas
@@ -265,7 +368,7 @@ export function ScratchpadPane({
       />
     </Suspense>}
 
-    {view === "notes" && <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+    {view === "notes" && <div className={cn("flex min-h-0 flex-1 flex-col overflow-auto", fullPage && !actionError && !imageError && "pt-[44px]")}>
       <MarkdownEditor
         aria-label="Scratchpad markdown"
         placeholder="Write notes in Markdown… Paste or drop images to attach them."

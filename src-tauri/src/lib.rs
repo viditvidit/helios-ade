@@ -1,6 +1,8 @@
 mod browser;
 mod chat_windows;
 mod managed_hub;
+#[cfg(target_os = "macos")]
+mod navigation_swipe;
 mod preview_pick;
 mod project;
 mod terminal;
@@ -45,6 +47,7 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder
+        .plugin(navigation_swipe::plugin())
         .menu(workspace_menu::menu)
         .on_menu_event(workspace_menu::on_event);
     builder

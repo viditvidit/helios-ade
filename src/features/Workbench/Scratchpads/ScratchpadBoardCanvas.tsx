@@ -27,7 +27,7 @@ import { ChatImage } from "@/features/Conversations"
 import { uid } from "@/features/Sessions"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { ScratchpadDocument } from "./ScratchpadDocument"
-import { readSnapshotTheme, renderBoardPng } from "./boardSnapshot"
+import { boardImageDataUrl, readSnapshotTheme, renderBoardPng } from "./boardSnapshot"
 import { round, stickyTokens, strokeExtent, strokePadding, strokePath } from "./boardStrokes"
 import { editableTarget, useBoardClipboard } from "./useBoardClipboard"
 import type { WorkspaceRunner } from "@/shared/runner"
@@ -797,12 +797,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           if (node.kind !== "image" || imageData.current.has(node.hash) || !readAttachment) continue
           const blob = await readAttachment(node.hash).catch(() => undefined)
           if (!blob) continue
-          const url = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader()
-            reader.onload = () => resolve(String(reader.result))
-            reader.onerror = () => reject(reader.error)
-            reader.readAsDataURL(new Blob([blob], { type: imageMap.get(node.hash)?.mimeType }))
-          })
+          const url = await boardImageDataUrl(blob, imageMap.get(node.hash)?.mimeType)
           imageData.current.set(node.hash, url)
         }
         const theme = readSnapshotTheme()
@@ -978,7 +973,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           proOptions={{ hideAttribution: true }}
         >
           <Background gap={16} size={1} />
-          <Panel position="top-left" className="pointer-events-none! top-2! bottom-2! left-2! z-[7]! m-0! flex min-h-0 flex-col items-start gap-2">
+          <Panel position="top-left" className="pointer-events-none! top-(--board-top-inset,0.5rem)! bottom-2! left-2! z-[7]! m-0! flex min-h-0 flex-col items-start gap-2">
             <div className="nowheel pointer-events-auto my-auto flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/30 bg-card p-1 shadow-xs [scrollbar-width:thin] [&>button]:shrink-0"
               role="toolbar" aria-label="Board tools" aria-orientation="vertical">
               {onBack && <IconButton size="icon-sm" label="Back to notes" title="Back to notes" onClick={onBack}><Icon icon={ArrowLeft01Icon} size={17} /></IconButton>}

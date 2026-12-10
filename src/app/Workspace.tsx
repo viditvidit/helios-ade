@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import type { ReactNode } from "react"
 import { useDefaultLayout, useGroupRef, usePanelRef } from "react-resizable-panels"
 import { ResizableGroup, ResizablePanel } from "@/components/ui/resizable"
+import { SwipeIndicator } from "./SwipeIndicator"
 import { WorkspaceDivider } from "./WorkspaceDivider"
 import { CHAT_PANE_MIN, type ChatPane, type SplitSide } from "./useSplitView"
 import { ownChatWindow } from "./useChatWindows"
@@ -215,12 +216,13 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
     return () => window.removeEventListener("helios-toggle-full-view", toggleFullView)
   }, [toggleFullView])
   const terminalLayout = useDefaultLayout({ id: ownChatWindow ? `helios:terminal:${ownChatWindow}` : "helios:terminal", panelIds: terminal ? ["workspace", "terminal"] : ["workspace"], onlySaveAfterUserInteractions: true })
+  const swipePane = fullView ? undefined : split?.activePane ?? "primary"
 
   const primary = <ResizablePanel key="chat" id="chat" minSize={split ? `${CHAT_PANE_MIN}px` : sidePane ? "25%" : 0}>
     <div ref={chatPanel} data-chat-pane="primary" tabIndex={-1}
       data-active={split?.activePane === "primary" || undefined}
       onPointerDownCapture={() => split?.activate("primary")} onFocusCapture={() => split?.activate("primary")}
-      inert={fullView && hasSplit} className={`@container ${activePaneClass}`}>
+      inert={fullView && hasSplit} className={`@container ${activePaneClass} ${split ? "pt-[44px]" : ""}`}>
       {split?.header}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <ComposerSlot.Provider value={showFullViewComposer ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={projectSelector} routeControls={routeControls} session={session} runner={runner}
@@ -229,6 +231,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
         runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} /></PreviewLinks.Provider></ComposerSlot.Provider>
       </div>
+      {swipePane === "primary" && <SwipeIndicator />}
     </div>
   </ResizablePanel>
   const secondary = split && <ResizablePanel key="split" id="split" minSize={`${CHAT_PANE_MIN}px`}>
@@ -242,8 +245,9 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
         split.activate("secondary")
       }}
       onFocusCapture={() => split.activate("secondary")}
-      inert={fullView} className={activePaneClass}>
+      inert={fullView} className={`${activePaneClass} pt-[44px]`}>
       <PreviewLinks.Provider value={openPreview}>{split.content}</PreviewLinks.Provider>
+      {swipePane === "secondary" && <SwipeIndicator />}
     </section>
   </ResizablePanel>
   const splitDivider = split && <WorkspaceDivider key="split-divider" id="split-divider" aria-label="Resize chat panes"
@@ -290,7 +294,8 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
               try { localStorage.removeItem(widthKey) } catch { /* Keep the default in this view. */ }
             }} />
             <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : undefined} panelRef={contextPanel} defaultSize={DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize={split ? maxContextWidth : "75%"} groupResizeBehavior="preserve-pixel-size">
-              <aside data-workbench-full-view={fullView || undefined} className="relative flex h-full min-h-0 min-w-0 flex-col bg-background" aria-label="Right sidebar">
+              <aside data-workbench-full-view={fullView || undefined} className="relative flex h-full min-h-0 min-w-0 flex-col bg-background pt-[44px]" aria-label="Right sidebar">
+                {fullView && <SwipeIndicator />}
                 <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
                 {fullView && <FullViewComposer chatId={session.id} hidden={!showFullViewComposer} docked={activeKind === "browser" && !navigator.platform.startsWith("Mac")} slot={setComposerSlot} />}
               </aside>
