@@ -17,7 +17,7 @@ import type { TerminalTabs } from "@/features/Terminal"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { accountDevice } from "@/shared/devices"
 import { DropdownMenu } from "radix-ui"
-import { useContext, useEffect, useId, useRef, useState } from "react"
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Kbd } from "@/components/ui/kbd"
@@ -121,11 +121,18 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
   useEffect(() => {
     const held = (event: KeyboardEvent) => mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
     const sync = (event: KeyboardEvent) => {
-      if (!held(event) || event.altKey || event.shiftKey) return setChatNumbers(undefined)
+      if (!held(event) || event.altKey || event.shiftKey || selection.sidebar.current?.closest("[hidden]")) {
+        return setChatNumbers(current => current ? undefined : current)
+      }
       const ids = [...document.querySelectorAll<HTMLElement>('[data-slot="sidebar-chat-row"]')].slice(0, 9).map(row => row.dataset.chatRowId ?? "")
-      setChatNumbers(Object.fromEntries(ids.map((id, index) => [id, index + 1]).reverse()))
+      const next = Object.fromEntries(ids.map((id, index) => [id, index + 1]).reverse())
+      setChatNumbers(current => {
+        if (!current) return next
+        const keys = Object.keys(next)
+        return keys.length === Object.keys(current).length && keys.every(key => current[key] === next[key]) ? current : next
+      })
     }
-    const clear = () => setChatNumbers(undefined)
+    const clear = () => setChatNumbers(current => current ? undefined : current)
     window.addEventListener("keydown", sync)
     window.addEventListener("keyup", sync)
     window.addEventListener("blur", clear)
@@ -134,7 +141,7 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
       window.removeEventListener("keyup", sync)
       window.removeEventListener("blur", clear)
     }
-  }, [mac])
+  }, [mac, selection.sidebar])
   const current = project?.sessions.find(session => session.id === project.active)
   const currentHost = project && current && remoteHost(project, current)
   const expanded = new Set(expandedProjects)
@@ -164,8 +171,14 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
   }
 
   const [clockRevision, refreshClock] = useState(0)
-  const { rows, nextDeadline } = activityGroups(projects, archived, running, pendingApprovals, planDecisions, delegations, queue, preferences, lifecycle,
-    chat => isTemporary(chat) ? "Temporary" : pins.has(chat.id) ? "Pinned" : undefined, Date.now())
+  const { reviewStartedAt, readReplies } = preferences
+  const { rows, nextDeadline } = useMemo(() => {
+    const archivedSet = new Set(archivedChats)
+    const pinSet = new Set(pinnedChats)
+    return activityGroups(projects, archivedSet, running, pendingApprovals, planDecisions, delegations, queue,
+      { reviewStartedAt, readReplies }, lifecycle,
+      chat => (chat.temporary || expiresAt[chat.id]) ? "Temporary" : pinSet.has(chat.id) ? "Pinned" : undefined, Date.now())
+  }, [projects, archivedChats, running, pendingApprovals, planDecisions, delegations, queue, reviewStartedAt, readReplies, lifecycle, expiresAt, pinnedChats, clockRevision])
   useEffect(() => {
     const refresh = () => refreshClock(revision => revision + 1)
     const timer = nextDeadline === undefined ? undefined

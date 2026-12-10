@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BrowserPane, discardBrowser, type BrowserPage } from "./Browser/BrowserPane"
 import { elementToken } from "./Browser/previewElement"
 import { ChangesReview } from "./Git/ChangesReview"
+import { UncommittedDiffTotals } from "./Git/DiffCounts"
 import type { FileRevision } from "./Files/FileDiff"
 import { sameFileRoot } from "./projectRoots"
 import type { WorkingTree } from "./Git/projectGit"
@@ -55,18 +56,20 @@ function tabTitle(tab: WorkbenchTab, chat?: Session, scratchpads?: ProjectScratc
 }
 
 function revealTab(trigger: Element) {
-  const strip = trigger.closest('[role="tablist"]')
+  const strip = trigger.closest('[data-slot="workbench-header"]')
   if (!strip) return
   const viewport = strip.getBoundingClientRect()
   const padding = getComputedStyle(strip)
   const left = viewport.left + (parseFloat(padding.scrollPaddingLeft) || 0)
   const right = viewport.right - (parseFloat(padding.scrollPaddingRight) || 0)
   const tab = (trigger.closest('[data-slot="workbench-tab"]') ?? trigger).getBoundingClientRect()
-  if (tab.left < left) strip.scrollLeft += tab.left - left
-  else if (tab.right > right) strip.scrollLeft += tab.right - right
+  const target = tab.width <= right - left ? tab : trigger.getBoundingClientRect()
+  if (target.width > right - left) strip.scrollLeft += padding.direction === "rtl" ? target.right - right : target.left - left
+  else if (target.left < left) strip.scrollLeft += target.left - left
+  else if (target.right > right) strip.scrollLeft += target.right - right
 }
 
-export function Workbench({ projectId, prWritingModelId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, onCloseSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError, fullscreen, toggleFullscreen }: {
+export function Workbench({ projectId, prWritingModelId, runner, directory, roots, activeRoot, revealedFolder, accessFor, session, edit, trees, reviewTrees, reviewChat, sideChats, sideChatAction, isChatWorking, renderSideChat, createSideChat, onCloseSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, terminalOpen, toggleTerminal, onLastTabClose, onBrowserCloseError, fullscreen, toggleFullscreen, nativeOverlay, headerStart, headerActions }: {
   projectId: string
   prWritingModelId?: string
   runner?: WorkspaceRunner
@@ -96,6 +99,9 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
   onBrowserCloseError: () => void
   fullscreen?: boolean
   toggleFullscreen?: () => void
+  nativeOverlay: boolean
+  headerStart?: ReactNode
+  headerActions: ReactNode
 }) {
   const inherited = useWorkspaceAccess()
   const { preferences } = usePreferences()
@@ -105,9 +111,9 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
   const active = activeWorkbenchTab(session, tabs)
   const activeTab = tabs.find(tab => tab.id === active)
   const changesTab = tabs.find((tab): tab is Extract<WorkbenchTab, { kind: "panel"; id: "changes" }> => tab.kind === "panel" && tab.id === "changes")
+  const changesTrees = changesTab?.chatId ? reviewTrees ?? [] : trees
   const review = changesTab?.review
-  const heading = useRef<HTMLElement>(null)
-  const previous = useRef<string>(undefined)
+  const heading = useRef<HTMLDivElement>(null)
   const focusTab = useRef(false)
   const [browserAddresses, setBrowserAddresses] = useState<Record<string, string>>({})
   const [browserPages, setBrowserPages] = useState<Record<string, BrowserPage | undefined>>({})
@@ -124,13 +130,11 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
   const browserScope = inherited.id ?? inherited.label(directory)
 
   useLayoutEffect(() => {
-    if (previous.current === active && !focusTab.current) return
     const trigger = heading.current?.querySelector<HTMLButtonElement>('[role="tab"][data-state="active"]')
     if (focusTab.current) trigger?.focus({ preventScroll: true })
     if (trigger) revealTab(trigger)
     focusTab.current = false
-    previous.current = active
-  }, [active, tabs.length])
+  }, [active, fullscreen, tabs.length])
 
   function select(id: string) {
     if (active === id) return
@@ -338,13 +342,16 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
     </section>}
   </>
 
-  return <Tabs ref={workbenchRoot} data-workspace-focus tabIndex={-1} value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0" data-slot="workbench"
-    data-side-chat={activeTab?.kind === "side-chat" || undefined} data-browser={activeTab?.kind === "browser" || undefined}>
-    <header ref={heading} data-slot="workbench-header" className="relative flex min-h-(--header-height) shrink-0 items-center">
+  const fullViewButton = toggleFullscreen && <IconButton className="size-7 shrink-0 rounded-md" label={fullscreen ? "Exit full view" : "Full view"} title={fullscreen ? "Exit full view" : "Full view"} aria-pressed={fullscreen} onClick={toggleFullscreen}>
+    <Icon icon={fullscreen ? ArrowShrink01Icon : ArrowExpand01Icon} size={16} />
+  </IconButton>
+  const tabFullView = activeTab?.kind !== "browser" && fullViewButton
+
+  const tabStrip = <div ref={heading} data-slot="workbench-header"
+      data-full-view-control={!!tabFullView || undefined}
+      className="flex min-h-(--header-height) min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain scroll-ps-2 scroll-pe-9 ps-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_6px)] rtl:[mask-image:linear-gradient(to_left,transparent,black_6px)] data-[full-view-control]:scroll-pe-16">
       {tabs.length > 0 && <TabsList aria-label="Workspace tabs" onFocusCapture={event => revealTab(event.target)}
-        className={`min-h-(--header-height) min-w-0 flex-1 gap-1 overflow-x-auto overscroll-x-contain scroll-ps-2 py-[3px] ps-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${toggleFullscreen
-          ? "scroll-pe-19 pe-19 [mask-image:linear-gradient(to_right,transparent,black_0.5rem,black_calc(100%-4.75rem),transparent_calc(100%-3.5rem))]"
-          : "scroll-pe-11 pe-11 [mask-image:linear-gradient(to_right,transparent,black_0.5rem,black_calc(100%-2.75rem),transparent_calc(100%-1.5rem))]"}`}>
+        className="shrink-0 gap-1 py-[3px]">
         {tabs.map((tab) => {
           const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
           const working = chat && isChatWorking(chat)
@@ -357,7 +364,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
             : tab.kind === "side-chat" ? MessageMultiple01Icon : tab.kind === "plan" || tab.kind === "scratchpad" ? Note01Icon
             : tab.kind === "github" ? "sha" in tab.ref ? GitCommitIcon : tab.pull === false ? CircleDotIcon : prIcons[tab.status ?? "open"]
             : url || page?.url ? Globe02Icon : Add01Icon
-          return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted has-[[role=tab]:focus-visible]:bg-muted" data-slot="workbench-tab" data-active={active === tab.id || undefined} key={tab.id}>
+          return <div className="flex max-w-[155px] min-w-0 shrink-0 items-center rounded-xl data-active:bg-accent hover:bg-muted has-[[role=tab]:focus-visible]:bg-muted data-[counts]:max-w-none" data-slot="workbench-tab" data-active={active === tab.id || undefined} data-counts={tab.id === "changes" || undefined} key={tab.id}>
             {chat ? <ThreadMenu closeable={false} deletable={!runner?.delegations?.views().some(task => task.child.id === chat.id)}
               onAction={(action, trigger) => { if (action === "rename" || action === "delete") sideChatAction(chat.id, action, trigger) }}>
               <TabsTrigger className="min-w-0 flex-1 justify-start rounded-xl px-2 text-[length:13px] font-normal hover:bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground"
@@ -374,6 +381,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
                 : page?.favicon ? <img className="shrink-0 object-contain" width={14} height={14} src={page.favicon} alt="" draggable={false} />
                 : <Icon icon={icon} size={14} className={tab.kind === "github" && tab.status ? prColor(tab.status) : tab.kind === "scratchpad" && tab.scratchpadId ? "text-(--scratchpad-mention)" : undefined} />}
               <span className="truncate">{title}{tab.kind === "file" && tab.root && (roots.length > 1 || tab.root.computerId !== activeRoot?.computerId) ? ` · ${projectName(tab.root.directory)}` : ""}</span>
+              {tab.id === "changes" && <UncommittedDiffTotals trees={changesTrees} />}
               {dirty && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />}
             </TabsTrigger>}
             {active === tab.id && chat && !runner?.delegations?.views().some(task => task.child.id === chat.id) && <IconButton
@@ -384,12 +392,20 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
           </div>
         })}
       </TabsList>}
-      <div className="absolute end-1 z-1 flex items-center">
+      <div className="sticky end-0 z-1 flex shrink-0 items-center bg-background before:pointer-events-none before:absolute before:inset-y-0 before:-start-2 before:w-2 before:bg-linear-to-r before:from-transparent before:to-background rtl:before:bg-linear-to-l">
         <IconButton label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
-        {toggleFullscreen && <IconButton label={fullscreen ? "Exit full view" : "Full view"} title={fullscreen ? "Exit full view" : "Full view"} aria-pressed={fullscreen} onClick={toggleFullscreen}>
-          <Icon icon={fullscreen ? ArrowShrink01Icon : ArrowExpand01Icon} size={16} /></IconButton>}
+        {tabFullView}
       </div>
-    </header>
+  </div>
+
+  return <Tabs ref={workbenchRoot} data-workspace-focus tabIndex={-1} value={active} onValueChange={select} activationMode="manual" className="min-h-0 min-w-0 flex-1 gap-0" data-slot="workbench"
+    data-side-chat={activeTab?.kind === "side-chat" || undefined} data-browser={activeTab?.kind === "browser" || undefined}>
+    <div className="flex h-[44px] min-w-0 shrink-0 items-center pe-3 select-none" data-tauri-drag-region={nativeOverlay || undefined}>
+      {headerStart}
+      {tabStrip}
+      <div className="flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
+      {headerActions}
+    </div>
     <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
       {/* Full view keeps one mounted explorer beside open file tabs so switching files doesn't remount the tree. */}
       {fullscreen && activeFile && <aside aria-label="Project files" className="flex w-64 shrink-0 flex-col border-e border-border/30">
@@ -397,8 +413,8 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
           revealedFolder={openFolder} accessFor={accessFor} openFile={(path, root) => open({ id: uid(), kind: "file", path, root })} onRefresh={workingTree.refresh} />
       </aside>}
       {changesTab && (!changesTab.chatId || reviewChat?.id === changesTab.chatId) && <TabsContent value="changes" className="min-h-0 min-w-0 flex-col overflow-hidden data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
-        <ChangesReview active={active === "changes"} prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
-          trees={changesTab.chatId ? reviewTrees ?? [] : trees} openFile={openFile} chooseLastTurn={() => open({ ...changesTab, review: undefined })} activeRoot={changesTab.chatId ? reviewTrees?.[0]?.root : activeRoot} />
+        <ChangesReview prWritingModelId={prWritingModelId} key={changesTab.chatId ?? session.id} session={changesTab.chatId ? reviewChat : session} review={review} runner={runner}
+          trees={changesTrees} openFile={openFile} chooseLastTurn={() => open({ ...changesTab, review: undefined })} activeRoot={changesTab.chatId ? reviewTrees?.[0]?.root : activeRoot} />
       </TabsContent>}
       {tabs.some(tab => tab.id === "files") && <TabsContent value="files" className="min-h-0 min-w-0 flex-col overflow-auto data-[state=active]:flex data-[state=inactive]:hidden" data-slot="workbench-view" forceMount>
         <ProjectFiles chatId={session.id} directory={directory} revision={trees.reduce((sum, tree) => sum + tree.filesRevision, 0)} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor}
@@ -425,7 +441,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
       return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
-        {tab.kind === "browser" && <BrowserPane directory={directory} tabId={tab.id} url={tab.url} launcher={launcher}
+        {tab.kind === "browser" && <BrowserPane directory={directory} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton}
           pickElement={description => addToChat(`${elementToken(description)} `, "\n")}
           root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
           onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}

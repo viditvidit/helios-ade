@@ -28,7 +28,7 @@ import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { CopyButton } from "@/components/CopyButton"
 import { Icon } from "@/components/ui/icon"
 import { Message, MessageContent } from "@/components/ui/message"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 import { AgentIcon } from "@/components/AgentIcon"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { SessionTime } from "@/features/Sessions"
@@ -67,7 +67,7 @@ function ResponseParts({ parts, responseId, planDecision, activeRunId, status, n
   const timeLabel = elapsed ? <>{activeRunId ? "Working" : "Worked"} for <ElapsedTime durationMs={durationMs} runningSince={runningSince} /></> : undefined
   const header = delegationStatus ?? timeLabel ?? (activeRunId ? "Working" : "Work details")
   const decisionPart = planDecision && latestProposedPlan(parts.filter(part => part.runId === responseId))?.part
-  const liveWork = usePreferences().preferences.liveWork
+  const liveWork = usePreference(state => state.preferences.liveWork)
   // While collapsed, a running turn can show only its latest step and paragraph, or only its status.
   const quiet = activeRunId && !expanded && liveWork !== "verbose" ? liveWork : undefined
   const liveText = quiet === "summary" ? [...parts].reverse().find(part => part.type === "text" && part.runId === activeRunId && part.phase !== "reasoning" && part.text.trim()) : undefined

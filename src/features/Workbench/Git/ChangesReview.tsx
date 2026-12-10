@@ -15,9 +15,8 @@ import { CommitActions } from "./CommitActions"
 import { fileRootKey, sameFileRoot } from "../projectRoots"
 import { Changes, changedFiles } from "./Changes"
 import { CommitMenuItems, useCommitFiles, type ReviewCommit } from "./CommitReview"
-import { DiffCounts, TurnDiffTotals } from "./DiffCounts"
+import { TurnDiffTotals, UncommittedDiffTotals } from "./DiffCounts"
 import { GitMenu } from "./GitMenu"
-import { workingTreeTotals } from "./projectGit"
 import { RecordedDiff, ReviewFileList } from "./TurnChanges"
 
 const sources = [
@@ -28,8 +27,7 @@ const sources = [
 ] as const
 type Source = typeof sources[number]["id"] | ReviewCommit
 
-export function ChangesReview({ active = true, session, prWritingModelId, review, runner, trees, openFile, activeRoot, chooseLastTurn }: {
-  active?: boolean
+export function ChangesReview({ session, prWritingModelId, review, runner, trees, openFile, activeRoot, chooseLastTurn }: {
   chooseLastTurn: () => void
   session?: Session
   prWritingModelId?: string
@@ -46,18 +44,18 @@ export function ChangesReview({ active = true, session, prWritingModelId, review
   }, [session?.turns, session?.history])
   const selected = review ? session?.turns.find(turn => turn.id === review.turnId) : last
   const turnFiles = useMemo(() => selected ? turnFileChanges(selected) : [], [selected])
-  // Every source reads the checkout's status, so poll here rather than in the file list: the source menu totals and Commit stay current in each view.
+  // The tab title and source menu both use the current checkout totals.
+  const pane = useRef<HTMLElement>(null)
   const polledTrees = useRef(trees)
   if (polledTrees.current.length !== trees.length || trees.some((tree, index) => tree !== polledTrees.current[index])) polledTrees.current = trees
   const stableTrees = polledTrees.current
   useEffect(() => {
-    if (!active) return
-    const poll = () => { if (!document.hidden) stableTrees.forEach(tree => tree.poll()) }
+    const poll = () => { if (!document.hidden && !pane.current?.closest("[inert]")) stableTrees.forEach(tree => tree.poll()) }
     poll()
     const timer = window.setInterval(poll, stableTrees.some(tree => tree.access.remote(tree.root.directory)) ? 3_000 : 1_500)
     document.addEventListener("visibilitychange", poll)
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", poll) }
-  }, [active, stableTrees])
+  }, [stableTrees])
   const [repositoryKey, setRepositoryKey] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)
   const repository = repositories.find(tree => fileRootKey(tree.root) === repositoryKey)
@@ -80,10 +78,7 @@ export function ChangesReview({ active = true, session, prWritingModelId, review
   function counts(id: Source) {
     if (typeof id === "object") return <TurnDiffTotals compact files={history.files} />
     if (id === "turn") return <TurnDiffTotals compact files={turnFiles} />
-    if (id === "uncommitted") {
-      const totals = repositories.map(tree => workingTreeTotals(tree.data!)).filter(total => total !== null)
-      return totals.length ? <DiffCounts compact additions={totals.reduce((sum, t) => sum + t.additions, 0)} deletions={totals.reduce((sum, t) => sum + t.deletions, 0)} /> : null
-    }
+    if (id === "uncommitted") return <UncommittedDiffTotals trees={trees} />
     const files = repositories.flatMap(tree => tree.data!.entries.flatMap(changedFiles)
       .filter(file => file.revision.stage === id).map(file => ({ path: file.path, additions: file.counts?.additions ?? undefined, deletions: file.counts?.deletions ?? undefined })))
     return <TurnDiffTotals compact files={files} incomplete={trees.some(tree => !tree.data || tree.data.truncated)} />
@@ -95,7 +90,7 @@ export function ChangesReview({ active = true, session, prWritingModelId, review
   const currentBulk = bulk?.source === source && bulk.review === review ? bulk : undefined
   const expanded = currentBulk?.expanded ?? recorded
   const current = sources.find(option => option.id === source)
-  return <ReviewFindContext.Provider value={find}><section aria-label="Review changes" className="isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+  return <ReviewFindContext.Provider value={find}><section ref={pane} aria-label="Review changes" className="isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
     <header className={`relative z-20 flex min-h-9 shrink-0 items-center gap-1 flex-wrap border-t border-border/30 bg-(--settings-surface) px-2 ${recorded ? "border-b" : ""}`}>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" aria-label={`Review source: ${current?.label ?? commit?.subject ?? "Last turn"}`} className="min-w-0 justify-start gap-1.5 text-xs">

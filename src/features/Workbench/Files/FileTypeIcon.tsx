@@ -5,7 +5,7 @@ import {
 } from "@ridemountainpig/svgl-react"
 import type { ComponentType, SVGProps } from "react"
 import { Icon } from "@/components/ui/icon"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 
 type FileLogo = ComponentType<SVGProps<SVGSVGElement>>
 export type FileType = { name: string; grammar?: string; icon?: FileLogo; darkIcon?: FileLogo }
@@ -72,7 +72,7 @@ export function fileType(path: string): FileType {
 }
 
 export function FileTypeIcon({ path }: { path: string }) {
-  const { dark } = usePreferences()
+  const dark = usePreference(state => state.dark)
   const type = fileType(path)
   const Logo = (dark && type.darkIcon) || type.icon
   return Logo

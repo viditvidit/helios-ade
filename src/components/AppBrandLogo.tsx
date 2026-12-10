@@ -1,6 +1,6 @@
 import type { ComponentType, SVGProps } from "react"
 import { cn } from "cn"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 import {
   AnthropicDark, AnthropicLight, AppleMusic, Asana, CalcomDark, CalcomLight, Calendly, Canva,
   ClickUp, Cloudflare, Datadog, Discord, Docker, Dropbox, Figma, Firebase,
@@ -95,7 +95,7 @@ export function appName(slug: string) {
 
 /** The app's SVGL logo in the current theme, or nothing when SVGL has no logo for it. */
 export function AppBrandLogo({ slug, name, className }: { slug: string; name?: string; className?: string }) {
-  const { dark } = usePreferences()
+  const dark = usePreference(state => state.dark)
   const brand = appBrand(slug, name)
   const Logo = brand && ((dark && brand.dark) || brand.light)
   return Logo ? <Logo className={cn("size-full", className)} aria-hidden focusable="false" /> : null

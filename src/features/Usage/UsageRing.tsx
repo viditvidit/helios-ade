@@ -4,7 +4,7 @@ import { Popover, Tooltip } from "radix-ui"
 import { AgentIcon } from "@/components/AgentIcon"
 import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 import type { UsageAccount, UsageLimit, UsageSource } from "@/shared/usage"
 import { groupUsage, limitsForModel, resetLabel, shortLimitLabel, usageLevel, usageLevelLabel, usageTone, type UsageLevel } from "./usageData"
 import { useVisibleUsage } from "./useVisibleUsage"
@@ -72,9 +72,11 @@ function selectedAccount(accounts: UsageAccount[] | undefined, id: string | unde
 /** Composer usage indicator for the selected model's limits (ring, labeled percentages, or hidden). Hover for that model's limits; click for every account. */
 export function UsageRing({ usage, modelId, modelName, openUsageSettings }: { usage?: UsageSource; modelId?: string; modelName?: string; openUsageSettings?: () => void }) {
   const [open, setOpen] = useState(false)
-  const { preferences } = usePreferences()
-  const display = preferences.usageDisplay === "percentages" || preferences.usageDisplay === "off" ? preferences.usageDisplay : "ring"
-  const thresholds = { warning: preferences.usageWarnAt, low: preferences.usageLowAt }
+  const usageDisplay = usePreference(state => state.preferences.usageDisplay)
+  const usageWarnAt = usePreference(state => state.preferences.usageWarnAt)
+  const usageLowAt = usePreference(state => state.preferences.usageLowAt)
+  const display = usageDisplay === "percentages" || usageDisplay === "off" ? usageDisplay : "ring"
+  const thresholds = { warning: usageWarnAt, low: usageLowAt }
   const snapshot = useSyncExternalStore(
     display === "off" ? noSubscribe : (usage?.subscribe ?? noSubscribe),
     display === "off" ? noSnapshot : (usage?.getSnapshot ?? noSnapshot),

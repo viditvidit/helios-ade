@@ -6,6 +6,7 @@ use tauri::{
 
 use crate::session_key;
 
+#[repr(C)]
 #[derive(Clone, Copy, Deserialize)]
 pub struct Bounds {
     left: f64,
@@ -41,7 +42,12 @@ pub struct Cutout {
     radius: f64,
 }
 
-fn apply_cutouts(view: &Webview, cutouts: Vec<Cutout>) -> tauri::Result<()> {
+fn layout_preview(
+    view: &Webview,
+    bounds: Option<Bounds>,
+    cutouts: Vec<Cutout>,
+) -> Result<(), String> {
+    let rect = bounds.map(Bounds::rect).transpose()?;
     if cutouts.len() > 128
         || cutouts.iter().any(|cutout| {
             !(-32768.0..=32768.0).contains(&cutout.left)
@@ -51,28 +57,55 @@ fn apply_cutouts(view: &Webview, cutouts: Vec<Cutout>) -> tauri::Result<()> {
                 || !(0.0..=32768.0).contains(&cutout.radius)
         })
     {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "Invalid browser overlay dimensions.",
-        )
-        .into());
+        return Err("Invalid browser overlay dimensions.".into());
     }
     #[cfg(target_os = "macos")]
     {
         extern "C" {
-            fn helios_preview_clip(
+            fn helios_preview_layout(
                 view: *mut std::ffi::c_void,
+                bounds: *const Bounds,
                 cutouts: *const Cutout,
                 count: usize,
             );
         }
-        view.with_webview(move |platform| unsafe {
-            helios_preview_clip(platform.inner(), cutouts.as_ptr(), cutouts.len())
-        })?;
+        let _ = rect;
+        view.with_webview(move |platform| {
+            let bounds = bounds.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+            unsafe {
+                helios_preview_layout(platform.inner(), bounds, cutouts.as_ptr(), cutouts.len())
+            }
+        })
+        .map_err(|error| error.to_string())
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = view;
-    Ok(())
+    {
+        match rect {
+            Some(rect) => view.set_bounds(rect).and_then(|_| view.show()),
+            None => view.hide(),
+        }
+        .map_err(|error| error.to_string())
+    }
+}
+
+fn hide_window_previews(app: &AppHandle, window_label: &str, except: Option<&str>) {
+    for (label, view) in app.webviews() {
+        if label.starts_with("preview-")
+            && except != Some(label.as_str())
+            && view.window().label() == window_label
+        {
+            let _ = layout_preview(&view, None, Vec::new());
+        }
+    }
+}
+
+fn close_window_previews(app: &AppHandle, window_label: &str) {
+    for (label, view) in app.webviews() {
+        if label.starts_with("preview-") && view.window().label() == window_label {
+            let _ = layout_preview(&view, None, Vec::new());
+            let _ = view.close();
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -102,6 +135,8 @@ pub enum Action {
     OpenExternal,
     Location,
     Close,
+    HideAll,
+    CloseAll,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -216,10 +251,11 @@ fn attach(
     window: &tauri::Window,
     label: String,
     url: Url,
-    rect: Rect,
+    bounds: Bounds,
     navigate: bool,
     cutouts: Vec<Cutout>,
 ) -> Result<Webview, String> {
+    let rect = bounds.rect()?;
     if let Some(view) = app.get_webview(&label) {
         // A chat moved to its own window keeps its open pages.
         if view.window().label() != window.label() {
@@ -228,9 +264,7 @@ fn attach(
         if navigate {
             view.navigate(url).map_err(|error| error.to_string())?;
         }
-        view.set_bounds(rect).map_err(|error| error.to_string())?;
-        apply_cutouts(&view, cutouts).map_err(|error| error.to_string())?;
-        view.show().map_err(|error| error.to_string())?;
+        layout_preview(&view, Some(bounds), cutouts)?;
         return Ok(view);
     }
 
@@ -268,9 +302,9 @@ fn attach(
     let view = window
         .add_child(view, rect.position, rect.size)
         .map_err(|error| error.to_string())?;
-    if let Err(error) = apply_cutouts(&view, cutouts) {
+    if let Err(error) = layout_preview(&view, Some(bounds), cutouts) {
         let _ = view.close();
-        return Err(error.to_string());
+        return Err(error);
     }
     #[cfg(target_os = "macos")]
     {
@@ -278,9 +312,7 @@ fn attach(
             fn helios_preview_observe_navigation(view: *mut std::ffi::c_void);
         }
         if let Err(error) = view
-            .with_webview(|platform| unsafe {
-                helios_preview_observe_navigation(platform.inner())
-            })
+            .with_webview(|platform| unsafe { helios_preview_observe_navigation(platform.inner()) })
             .and_then(|_| view.navigate(url))
         {
             let _ = view.close();
@@ -409,6 +441,17 @@ pub async fn browser_control(
     session_id: String,
     action: Action,
 ) -> Result<Option<Response>, String> {
+    let action = match action {
+        Action::HideAll => {
+            hide_window_previews(&app, window.label(), None);
+            return Ok(None);
+        }
+        Action::CloseAll => {
+            close_window_previews(&app, window.label());
+            return Ok(None);
+        }
+        action => action,
+    };
     let label = format!("preview-{}", session_key(&session_id)?);
     let action = match action {
         Action::Attach {
@@ -417,12 +460,13 @@ pub async fn browser_control(
             navigate,
             cutouts,
         } => {
+            hide_window_previews(&app, window.label(), Some(&label));
             attach(
                 &app,
                 &window,
                 label,
                 destination(&app, &url)?,
-                bounds.rect()?,
+                bounds,
                 navigate,
                 cutouts,
             )?;
@@ -438,22 +482,19 @@ pub async fn browser_control(
     }
     let result = match action {
         Action::Navigate { url } => view.navigate(destination(&app, &url)?),
-        Action::Layout {
-            bounds: Some(bounds),
-            cutouts,
-        } => view
-            .set_bounds(bounds.rect()?)
-            .and_then(|_| apply_cutouts(&view, cutouts))
-            .and_then(|_| view.show()),
-        Action::Layout { bounds: None, .. } => {
-            view.hide().and_then(|_| apply_cutouts(&view, Vec::new()))
+        Action::Layout { bounds, cutouts } => {
+            if bounds.is_some() {
+                hide_window_previews(&app, window.label(), Some(&label));
+            }
+            layout_preview(&view, bounds, cutouts)?;
+            return Ok(None);
         }
         Action::Suspend => {
             #[cfg(target_os = "macos")]
             let image = snapshot(&view).await;
             #[cfg(not(target_os = "macos"))]
             let image = None;
-            view.hide().map_err(|error| error.to_string())?;
+            layout_preview(&view, None, Vec::new())?;
             return Ok(image.map(Response::Snapshot));
         }
         Action::Back => view.eval("window.history.back()"),
@@ -486,7 +527,7 @@ pub async fn browser_control(
             open_external_url(app, url.into()).await?;
             return Ok(None);
         }
-        Action::Attach { .. } => unreachable!(),
+        Action::Attach { .. } | Action::HideAll | Action::CloseAll => unreachable!(),
     };
     result.map_err(|error| error.to_string())?;
     Ok(None)
