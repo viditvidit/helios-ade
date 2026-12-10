@@ -2003,6 +2003,24 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                   toggleSidebar={() => updatePreferences({ sidebarVisible: !sidebar })}
                   toggleSidePane={toggleWorkbench}
                   sidePaneToggleRef={rightSidebarToggle}
+                  onRename={project && session && project.sessions.some(chat => chat.id === session.id) && !chatWindows.isMoved(session.id)
+                    ? title => updateSession(projectKey(project), session.id, chat => ({ ...chat, title, titleRenamed: true }))
+                    : undefined}
+                  chatMenu={project && session && project.sessions.some(chat => chat.id === session.id) ? {
+                    archived: preferences.archivedChats.includes(session.id),
+                    movable: chatMovable(session),
+                    splittable: canSplit(session, project),
+                    pin: session.temporary || preferences.expiresAt[session.id] ? undefined : {
+                      pinned: preferences.pinnedChats.includes(session.id),
+                      // Pinning moves a manually completed chat out of Completed and into Pinned, as in the sidebar.
+                      toggle: () => updatePreferences(current => {
+                        if (current.pinnedChats.includes(session.id)) return { pinnedChats: current.pinnedChats.filter(id => id !== session.id) }
+                        const { [session.id]: _completed, ...chatLifecycle } = current.chatLifecycle
+                        return { pinnedChats: [...current.pinnedChats, session.id], chatLifecycle }
+                      }),
+                    },
+                    onAction: (action, trigger) => chatAction(session.id, action, trigger, project),
+                  } : undefined}
                 />
                 {(splitFeedback || (splitChat && !splitVisible) || (splitVisible && wantsWorkbench && !sidePane)) && <div role="status" className="mt-[44px] flex shrink-0 items-center justify-between gap-3 border-b border-border/30 px-3 py-1.5 text-xs text-muted-foreground">
                   <span>{splitFeedback || (splitVisible ? "Widen the workspace or close the split to show the right sidebar." : "Widen the workspace to restore the second chat.")}</span>

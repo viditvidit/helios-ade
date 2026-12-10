@@ -1,7 +1,8 @@
 import {
   Add01Icon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, FolderAddIcon,
-  MessageMultiple01Icon, Search01Icon, Settings01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
+  MessageMultiple01Icon, MoreHorizontalIcon, Search01Icon, Settings01Icon, SidebarLeftIcon, SidebarRightIcon, Tick02Icon,
 } from "@hugeicons/core-free-icons"
+import { useRef, useState } from "react"
 import type { ReactNode, Ref } from "react"
 import { DropdownMenu } from "radix-ui"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
@@ -9,8 +10,8 @@ import { TitlebarNotices } from "@/components/TitlebarNotices"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { FadingText } from "@/components/FadingText"
-import { projectKey, projectName, SessionTime, summaryOf } from "@/features/Sessions"
-import type { Project, Session } from "@/features/Sessions"
+import { projectKey, projectName, SessionTime, summaryOf, ThreadMenuItems } from "@/features/Sessions"
+import type { Project, Session, ThreadAction, ThreadMenuOptions } from "@/features/Sessions"
 import { cn } from "@/lib/utils"
 
 const navButtonClass = "size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-35 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
@@ -59,7 +60,7 @@ export function ProjectBreadcrumbPicker({
         className={cn(
           "inline-flex max-w-[22ch] min-w-0 shrink-0 items-center gap-1 rounded-full text-[length:13px] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
           pill
-            ? "h-7 border border-border/30 bg-background/85 px-2.5 text-muted-foreground shadow-xs backdrop-blur-md hover:text-foreground"
+            ? "h-7 px-1.5 text-muted-foreground hover:text-foreground"
             : "px-1 py-0.5 text-muted-foreground hover:text-foreground",
         )}
       >
@@ -68,15 +69,15 @@ export function ProjectBreadcrumbPicker({
       </button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
-      <WorkspaceMenu align="start" sideOffset={6} className="border-border/30">
+      <WorkspaceMenu variant="project" align="start" sideOffset={6} className="border-border/30">
         {projects.length > 0 && <>
           <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Projects</DropdownMenu.Label>
           {projects.map(item => {
             const key = projectKey(item)
             const active = key === currentKey
-            return <DropdownMenu.Item key={key} onSelect={() => onSelectProject(item)}>
+            return <DropdownMenu.Item key={key} onSelect={() => onSelectProject(item)} aria-current={active || undefined}>
               <span className="min-w-0 flex-1 truncate">{projectName(item)}</span>
-              {active && <Icon icon={Tick02Icon} size={14} className="shrink-0" />}
+              {active && <Icon icon={Tick02Icon} size={14} className="ms-auto shrink-0 text-muted-foreground" />}
             </DropdownMenu.Item>
           })}
         </>}
@@ -114,13 +115,57 @@ type HomeFloatingHeaderProps = {
   toggleSidebar: () => void
   toggleSidePane: () => void
   sidePaneToggleRef: Ref<HTMLButtonElement>
+  /** Renames the open chat; double-clicking its title edits it in place. */
+  onRename?: (title: string) => void
+  /** The open chat's sidebar actions, offered from the ⋯ button beside the right sidebar toggle. */
+  chatMenu?: Omit<ThreadMenuOptions, "closeable"> & { onAction: (action: ThreadAction, trigger: HTMLElement) => void }
+}
+
+function ChatMenuButton({ menu }: { menu: NonNullable<HomeFloatingHeaderProps["chatMenu"]> }) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  return <DropdownMenu.Root modal={false}>
+    <DropdownMenu.Trigger asChild>
+      <IconButton ref={trigger} className={navButtonClass} label="Chat actions" title="Chat actions"><Icon icon={MoreHorizontalIcon} size={16} /></IconButton>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <WorkspaceMenu variant="thread" align="end" sideOffset={5}>
+        <ThreadMenuItems {...menu} closeable={false} choose={action => {
+          const element = trigger.current
+          if (element) requestAnimationFrame(() => menu.onAction(action, element))
+        }} />
+      </WorkspaceMenu>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>
+}
+
+function EditableTitle({ title, current, onRename }: { title: string; current: boolean; onRename?: (title: string) => void }) {
+  const [editing, setEditing] = useState<string>()
+  if (editing !== undefined && onRename) {
+    const commit = () => {
+      const next = editing.trim()
+      setEditing(undefined)
+      if (next && next !== title) onRename(next)
+    }
+    return <input autoFocus aria-label="Chat title" value={editing} size={Math.max(8, Math.min(editing.length + 1, 48))}
+      className="min-w-0 rounded-sm bg-transparent px-0.5 font-medium text-foreground outline-none focus-visible:bg-muted/60"
+      onFocus={event => event.currentTarget.select()}
+      onChange={event => setEditing(event.currentTarget.value)}
+      onBlur={commit}
+      onKeyDown={event => {
+        if (event.key === "Enter") { event.preventDefault(); commit() }
+        else if (event.key === "Escape") { event.preventDefault(); setEditing(undefined) }
+      }} />
+  }
+  return <FadingText className="max-w-[32ch] font-medium text-foreground" aria-current={current ? "page" : undefined}
+    title={onRename ? "Double-click to rename" : undefined}
+    onDoubleClick={onRename ? () => setEditing(title) : undefined}>{title}</FadingText>
 }
 
 export function HomeFloatingHeader({
   projects, project, session, temporary, sidebar, nativeOverlay,
   canGoBack, canGoForward, onBack, onForward, onSearch,
   onSelectProject, onNewChat, onProjectSettings, onOpenProject,
-  sidePane, sideChats, visibleSideChatId, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef,
+  sidePane, sideChats, visibleSideChatId, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef, onRename, chatMenu,
 }: HomeFloatingHeaderProps) {
   const mac = navigator.platform.startsWith("Mac")
   const chat = session && (session.importInfo || summaryOf(session).hasHistory || session.title !== "New session") ? session : undefined
@@ -143,7 +188,7 @@ export function HomeFloatingHeader({
           <Icon icon={Search01Icon} size={15} />
         </IconButton>
       </>}
-      {(project || session) && <div className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 rounded-full border border-border/30 bg-background/85 px-2.5 text-[length:13px] shadow-xs backdrop-blur-md">
+      {(project || session) && <div className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 px-1 text-[length:13px]">
         {project && <>
           <ProjectBreadcrumbPicker
             projects={projects}
@@ -156,7 +201,7 @@ export function HomeFloatingHeader({
           <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">/</span>
         </>}
         {temporary && <span role="img" aria-label="Temporary chat" title="Temporary chat" className="shrink-0 text-muted-foreground"><Icon icon={Clock01Icon} size={13} /></span>}
-        <FadingText className="max-w-[32ch] font-medium text-foreground" aria-current={chat ? "page" : undefined}>{title}</FadingText>
+        <EditableTitle key={chat?.id} title={title} current={Boolean(chat)} onRename={chat ? onRename : undefined} />
       </div>}
     </div>
     <div className="min-w-4 flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
@@ -179,6 +224,7 @@ export function HomeFloatingHeader({
           </WorkspaceMenu>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>}
+      {chat && chatMenu && <ChatMenuButton menu={chatMenu} />}
       {session && <IconButton
         className="size-7 shrink-0 rounded-md aria-[pressed=false]:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         ref={sidePaneToggleRef}
