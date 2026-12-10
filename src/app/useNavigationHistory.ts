@@ -11,8 +11,13 @@ export type NavigationEntry =
 
 const HISTORY_LIMIT = 50
 const SWIPE_THRESHOLD = 90
-const SWIPE_IDLE_MS = 180
-const SWIPE_COOLDOWN_MS = 600
+
+type TrackpadSwipe = {
+  phase: "began" | "changed" | "ended" | "cancelled"
+  x: number
+  y: number
+  deltaX: number
+}
 
 /** Swipe progress for the on-screen chevron: direction and 0–1 toward the commit threshold, or null when idle. */
 export type SwipeProgress = { direction: -1 | 1; progress: number } | null
@@ -71,7 +76,7 @@ function shouldIgnoreSwipeTarget(target: EventTarget | null): boolean {
 
 /**
  * Tracks visited destinations and chats for Back/Forward navigation, and binds
- * two-finger horizontal trackpad swipes without hijacking scrollable regions,
+ * native macOS trackpad swipes without hijacking scrollable regions,
  * editors, the scratchpad board, or terminals.
  */
 export function useNavigationHistory(
@@ -133,67 +138,48 @@ export function useNavigationHistory(
 
   useEffect(() => {
     if (!enabled) return
+    let tracking = false
     let accumulatedX = 0
-    let lastEventAt = 0
-    let lockedUntil = 0
-    let idle: number | undefined
 
     function reset() {
+      tracking = false
       accumulatedX = 0
       reportSwipe(null)
     }
 
-    function onWheel(event: WheelEvent) {
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
-      const now = performance.now()
-      const gap = now - lastEventAt
-      lastEventAt = now
-
-      // Wait out trackpad momentum after a navigation until a quiet gap or cooldown expires.
-      if (now < lockedUntil) {
-        if (gap > 140) lockedUntil = 0
-        else return
-      }
-
-      if (gap > SWIPE_IDLE_MS) accumulatedX = 0
-      window.clearTimeout(idle)
-      idle = window.setTimeout(reset, SWIPE_IDLE_MS)
-      const absX = Math.abs(event.deltaX)
-      const absY = Math.abs(event.deltaY)
-      if (absX < 1 || absX <= absY * 1.5) {
-        if (absY > absX) reset()
-        return
-      }
-      if (shouldIgnoreSwipeTarget(event.target)) {
+    // AppKit reports the actual gesture end. A held gesture may send no events while still active.
+    function onSwipe(event: Event) {
+      const { phase, x, y, deltaX } = (event as CustomEvent<TrackpadSwipe>).detail
+      if (phase === "began") {
         reset()
+        const target = document.elementFromPoint(x, y)
+        tracking = Boolean(target && !shouldIgnoreSwipeTarget(target))
+      }
+      if (!tracking) return
+      if (phase === "ended" || phase === "cancelled") {
+        const direction = accumulatedX < 0 ? -1 : 1
+        const ready = phase === "ended" && Math.abs(accumulatedX) >= SWIPE_THRESHOLD
+        reset()
+        if (ready) handleSwipe(direction)
         return
       }
-      if (accumulatedX !== 0 && Math.sign(event.deltaX) !== Math.sign(accumulatedX)) {
-        accumulatedX = 0
-      }
-      accumulatedX += event.deltaX
+
+      // Reversing before release walks the progress back down.
+      const limit = SWIPE_THRESHOLD * 1.25
+      accumulatedX = Math.max(-limit, Math.min(limit, accumulatedX + deltaX))
+      const direction: -1 | 1 = accumulatedX < 0 ? -1 : 1
       const { index, entries } = stackRef.current
-      const toward: -1 | 1 = accumulatedX < 0 ? -1 : 1
-      if (toward === -1 ? index <= 0 : index >= entries.length - 1) {
-        reset()
-        return
-      }
-      reportSwipe({ direction: toward, progress: Math.min(1, Math.abs(accumulatedX) / SWIPE_THRESHOLD) })
-      if (Math.abs(accumulatedX) >= SWIPE_THRESHOLD) {
-        // Natural scrolling: swipe right yields negative deltaX (Back); swipe left yields positive deltaX (Forward).
-        const direction: -1 | 1 = accumulatedX < 0 ? -1 : 1
-        accumulatedX = 0
-        lockedUntil = now + SWIPE_COOLDOWN_MS
-        handleSwipe(direction)
-        window.clearTimeout(idle)
-        idle = window.setTimeout(reset, 220)
-      }
+      const canGo = direction === -1 ? index > 0 : index < entries.length - 1
+      reportSwipe(accumulatedX !== 0 && canGo
+        ? { direction, progress: Math.min(1, Math.abs(accumulatedX) / SWIPE_THRESHOLD) }
+        : null)
     }
 
-    window.addEventListener("wheel", onWheel, { passive: true })
+    window.addEventListener("helios-trackpad-swipe", onSwipe)
+    window.addEventListener("blur", reset)
     return () => {
-      window.removeEventListener("wheel", onWheel)
-      window.clearTimeout(idle)
+      window.removeEventListener("helios-trackpad-swipe", onSwipe)
+      window.removeEventListener("blur", reset)
       reportSwipe(null)
     }
   }, [enabled])
