@@ -27,7 +27,7 @@ import { ChatImage } from "@/features/Conversations"
 import { uid } from "@/features/Sessions"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { ScratchpadDocument } from "./ScratchpadDocument"
-import { readSnapshotTheme, renderBoardPng } from "./boardSnapshot"
+import { boardImageDataUrl, readSnapshotTheme, renderBoardPng } from "./boardSnapshot"
 import { round, stickyTokens, strokeExtent, strokePadding, strokePath } from "./boardStrokes"
 import { editableTarget, useBoardClipboard } from "./useBoardClipboard"
 import type { WorkspaceRunner } from "@/shared/runner"
@@ -797,12 +797,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           if (node.kind !== "image" || imageData.current.has(node.hash) || !readAttachment) continue
           const blob = await readAttachment(node.hash).catch(() => undefined)
           if (!blob) continue
-          const url = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader()
-            reader.onload = () => resolve(String(reader.result))
-            reader.onerror = () => reject(reader.error)
-            reader.readAsDataURL(new Blob([blob], { type: imageMap.get(node.hash)?.mimeType }))
-          })
+          const url = await boardImageDataUrl(blob, imageMap.get(node.hash)?.mimeType)
           imageData.current.set(node.hash, url)
         }
         const theme = readSnapshotTheme()

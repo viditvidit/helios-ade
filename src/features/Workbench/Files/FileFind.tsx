@@ -1,16 +1,17 @@
 import { ArrowDown01Icon, ArrowUp01Icon, Search01Icon } from "@hugeicons/core-free-icons"
 import { Popover } from "radix-ui"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Icon } from "@/components/ui/icon"
 import { Input } from "@/components/ui/input"
 import { IconButton } from "@/components/IconButton"
 import type { SourceMatch } from "./CodeLines"
 
-export function FileFind({ text, showSource, onMatch, label = "Find in file", open: controlledOpen, onOpenChange, onQueryActive, footer }: {
+export function FileFind({ text, showSource, onMatch, label = "Find in file", open: controlledOpen, onOpenChange, onQueryActive, footer, shortcutOnly }: {
   label?: string
   open?: boolean
   onQueryActive?: (active: boolean) => void
   footer?: ReactNode
+  shortcutOnly?: boolean
   onOpenChange?: (open: boolean) => void
   text: string
   showSource?: () => void
@@ -20,6 +21,7 @@ export function FileFind({ text, showSource, onMatch, label = "Find in file", op
   const open = controlledOpen ?? localOpen
   const [query, setQuery] = useState("")
   const [index, setIndex] = useState(0)
+  const returnFocus = useRef<HTMLElement>(null)
 
   useEffect(() => onQueryActive?.(open && !!query), [open, query, onQueryActive])
   const matches = useMemo(() => {
@@ -36,15 +38,22 @@ export function FileFind({ text, showSource, onMatch, label = "Find in file", op
   }
 
   return <Popover.Root open={open} onOpenChange={(next) => {
+    if (next && shortcutOnly && document.activeElement instanceof HTMLElement) returnFocus.current = document.activeElement
     setOpen(next)
     onOpenChange?.(next)
     if (next) showSource?.()
   }}>
     <Popover.Trigger asChild>
-      <IconButton data-workspace-find label={label} size="icon-xs" title={label} disabled={!text && controlledOpen === undefined}><Icon icon={Search01Icon} /></IconButton>
+      <IconButton data-workspace-find label={label} size="icon-xs" title={shortcutOnly ? undefined : label}
+        disabled={!text && controlledOpen === undefined} tabIndex={shortcutOnly ? -1 : undefined} aria-hidden={shortcutOnly || undefined}
+        className={shortcutOnly ? "pointer-events-none opacity-0" : undefined}><Icon icon={Search01Icon} /></IconButton>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content data-slot="code-find" className="z-50 flex w-[335px] max-w-[calc(100vw-20px)] flex-col gap-1 rounded-lg border bg-popover p-1.5" align="end" sideOffset={6} aria-label={label}>
+      <Popover.Content data-slot="code-find" className="z-50 flex w-[335px] max-w-[calc(100vw-20px)] flex-col gap-1 rounded-lg border bg-popover p-1.5" align="end" sideOffset={6} aria-label={label}
+        onCloseAutoFocus={shortcutOnly ? event => {
+          event.preventDefault()
+          returnFocus.current?.focus({ preventScroll: true })
+        } : undefined}>
         <div className="flex w-full items-center gap-1">
           <Input className="h-7 flex-1 border-border shadow-none transition-none" aria-label={label} placeholder={label + "…"} value={query} onChange={(event) => {
             setQuery(event.currentTarget.value)
