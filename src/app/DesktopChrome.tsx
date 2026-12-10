@@ -15,6 +15,7 @@ import type { Project, Session, ThreadAction, ThreadMenuOptions } from "@/featur
 import { cn } from "@/lib/utils"
 
 const navButtonClass = "size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-35 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+const historyButtonClass = `${navButtonClass} hover:bg-transparent disabled:bg-transparent`
 
 export function NavHistoryButtons({ canGoBack, canGoForward, onBack, onForward }: {
   canGoBack: boolean
@@ -24,10 +25,10 @@ export function NavHistoryButtons({ canGoBack, canGoForward, onBack, onForward }
 }) {
   const mac = navigator.platform.startsWith("Mac")
   return <div className="flex shrink-0 items-center gap-0.5">
-    <IconButton className={navButtonClass} label="Back" title={`Back (${mac ? "⌘[" : "Ctrl+["})`} disabled={!canGoBack} onClick={onBack}>
+    <IconButton className={historyButtonClass} label="Back" title={`Back (${mac ? "⌘[" : "Ctrl+["})`} disabled={!canGoBack} onClick={onBack}>
       <Icon icon={ArrowLeft01Icon} size={15} />
     </IconButton>
-    <IconButton className={navButtonClass} label="Forward" title={`Forward (${mac ? "⌘]" : "Ctrl+]"})`} disabled={!canGoForward} onClick={onForward}>
+    <IconButton className={historyButtonClass} label="Forward" title={`Forward (${mac ? "⌘]" : "Ctrl+]"})`} disabled={!canGoForward} onClick={onForward}>
       <Icon icon={ArrowRight01Icon} size={15} />
     </IconButton>
   </div>
@@ -94,25 +95,15 @@ type HomeFloatingHeaderProps = {
   project?: Project
   session?: Session
   temporary?: boolean
-  sidebar: boolean
   nativeOverlay: boolean
-  canGoBack: boolean
-  canGoForward: boolean
-  onBack: () => void
-  onForward: () => void
+  navigation?: ReactNode
+  actions?: ReactNode
   onSelectProject: (project: Project) => void
   onProjectSettings: (project: Project) => void
   onOpenProject: () => void
-  sidePane: boolean
-  sideChats: Session[]
-  visibleSideChatId?: string
-  openSideChat: (id: string) => void
-  toggleSidebar: () => void
-  toggleSidePane: () => void
-  sidePaneToggleRef: Ref<HTMLButtonElement>
   /** Renames the open chat; double-clicking its title edits it in place. */
   onRename?: (title: string) => void
-  /** The open chat's sidebar actions, offered from the ⋯ button beside the right sidebar toggle. */
+  /** The open chat's actions, offered beside its title. */
   chatMenu?: Omit<ThreadMenuOptions, "closeable"> & { onAction: (action: ThreadAction, trigger: HTMLElement) => void }
 }
 
@@ -156,31 +147,33 @@ function EditableTitle({ title, current, onRename }: { title: string; current: b
     onDoubleClick={onRename ? () => setEditing(title) : undefined}>{title}</FadingText>
 }
 
-export function HomeFloatingHeader({
-  projects, project, session, temporary, sidebar, nativeOverlay,
-  canGoBack, canGoForward, onBack, onForward,
-  onSelectProject, onProjectSettings, onOpenProject,
-  sidePane, sideChats, visibleSideChatId, openSideChat, toggleSidebar, toggleSidePane, sidePaneToggleRef, onRename, chatMenu,
-}: HomeFloatingHeaderProps) {
+export function HomeHeaderNavigation({ nativeOverlay, toggleSidebar, ...history }: {
+  nativeOverlay: boolean
+  toggleSidebar: () => void
+} & Parameters<typeof NavHistoryButtons>[0]) {
   const mac = navigator.platform.startsWith("Mac")
+  return <div className={cn("flex shrink-0 items-center gap-1.5", nativeOverlay ? "ps-[34px]" : "ps-3")} data-tauri-drag-region={nativeOverlay || undefined}>
+    <IconButton className={navButtonClass} label="Show sidebar" title={`Show sidebar (${mac ? "⌘B" : "Ctrl+B"})`} onClick={toggleSidebar}>
+      <Icon icon={SidebarLeftIcon} size={16} />
+    </IconButton>
+    <NavHistoryButtons {...history} />
+  </div>
+}
+
+export function HomeFloatingHeader({
+  projects, project, session, temporary, nativeOverlay, navigation, actions,
+  onSelectProject, onProjectSettings, onOpenProject, onRename, chatMenu,
+}: HomeFloatingHeaderProps) {
   const chat = session && (session.importInfo || summaryOf(session).hasHistory || session.title !== "New session") ? session : undefined
   const title = chat?.title ?? (session ? "New chat" : project ? "Chats" : "Workspace")
 
   return <header
-    className={cn(
-      "pointer-events-auto absolute inset-x-0 top-0 z-20 flex h-[44px] min-w-0 items-center gap-2 pe-3 select-none",
-      !sidebar && nativeOverlay ? "ps-[34px]" : "ps-3",
-    )}
+    className={cn("absolute inset-x-0 top-0 z-30 flex h-[44px] min-w-0 items-center gap-2 pe-3 select-none", !navigation && "ps-3")}
     data-tauri-drag-region={nativeOverlay || undefined}
   >
     <div className="flex min-w-0 items-center gap-1.5" data-tauri-drag-region={nativeOverlay || undefined}>
-      {!sidebar && <>
-        <IconButton className={navButtonClass} label="Show sidebar" title={`Show sidebar (${mac ? "⌘B" : "Ctrl+B"})`} onClick={toggleSidebar}>
-          <Icon icon={SidebarLeftIcon} size={16} />
-        </IconButton>
-        <NavHistoryButtons canGoBack={canGoBack} canGoForward={canGoForward} onBack={onBack} onForward={onForward} />
-      </>}
-      {(project || session) && <div className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 px-1 text-[length:13px]">
+      {navigation}
+      {(project || session) && <div className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 px-1 text-[length:13px] [&>button]:shrink">
         {project && <>
           <ProjectBreadcrumbPicker
             projects={projects}
@@ -194,40 +187,58 @@ export function HomeFloatingHeader({
         {temporary && <span role="img" aria-label="Temporary chat" title="Temporary chat" className="shrink-0 text-muted-foreground"><Icon icon={Clock01Icon} size={13} /></span>}
         <EditableTitle key={chat?.id} title={title} current={Boolean(chat)} onRename={chat ? onRename : undefined} />
       </div>}
-    </div>
-    <div className="min-w-4 flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
-    <div className="flex shrink-0 items-center gap-1">
-      <TitlebarNotices />
-      {sideChats.length > 0 && <DropdownMenu.Root modal={false}>
-        <DropdownMenu.Trigger asChild>
-          <IconButton className={navButtonClass} label="Side chats" title="Side chats"><Icon icon={MessageMultiple01Icon} size={16} /></IconButton>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <WorkspaceMenu align="end" sideOffset={5} className="border-border/30">
-            <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Side chats</DropdownMenu.Label>
-            <DropdownMenu.RadioGroup value={visibleSideChatId ?? ""} onValueChange={openSideChat}>
-              {sideChats.map(item => <DropdownMenu.RadioItem key={item.id} value={item.id} textValue={item.title}>
-                <span className="min-w-0 flex-1 truncate" title={item.title}>{item.title}</span>
-                <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
-                <SessionTime timestamp={item.updatedAt ?? summaryOf(item).lastTurn?.startedAt} />
-              </DropdownMenu.RadioItem>)}
-            </DropdownMenu.RadioGroup>
-          </WorkspaceMenu>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>}
       {chat && chatMenu && <ChatMenuButton menu={chatMenu} />}
-      {session && <IconButton
-        className="size-7 shrink-0 rounded-md aria-[pressed=false]:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-        ref={sidePaneToggleRef}
-        label="Toggle right sidebar"
-        title={`Toggle right sidebar (${mac ? "⌘⌥B" : "Ctrl+Alt+B"})`}
-        aria-pressed={sidePane}
-        onClick={toggleSidePane}
-      >
-        <Icon icon={SidebarRightIcon} size={16} />
-      </IconButton>}
     </div>
+    <div className="flex-1 self-stretch" data-tauri-drag-region={nativeOverlay || undefined} />
+    {actions}
   </header>
+}
+
+export function HomeHeaderActions({ sideChats, visibleSideChatId, openSideChat, children }: {
+  sideChats: Session[]
+  visibleSideChatId?: string
+  openSideChat: (id: string) => void
+  children?: ReactNode
+}) {
+  return <div className="flex shrink-0 items-center gap-1">
+    <TitlebarNotices />
+    {sideChats.length > 0 && <DropdownMenu.Root modal={false}>
+      <DropdownMenu.Trigger asChild>
+        <IconButton className={navButtonClass} label="Side chats" title="Side chats"><Icon icon={MessageMultiple01Icon} size={16} /></IconButton>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <WorkspaceMenu align="end" sideOffset={5} className="border-border/30">
+          <DropdownMenu.Label className="px-2.5 py-1 text-xs text-muted-foreground">Side chats</DropdownMenu.Label>
+          <DropdownMenu.RadioGroup value={visibleSideChatId ?? ""} onValueChange={openSideChat}>
+            {sideChats.map(item => <DropdownMenu.RadioItem key={item.id} value={item.id} textValue={item.title}>
+              <span className="min-w-0 flex-1 truncate" title={item.title}>{item.title}</span>
+              <DropdownMenu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></DropdownMenu.ItemIndicator>
+              <SessionTime timestamp={item.updatedAt ?? summaryOf(item).lastTurn?.startedAt} />
+            </DropdownMenu.RadioItem>)}
+          </DropdownMenu.RadioGroup>
+        </WorkspaceMenu>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>}
+    {children}
+  </div>
+}
+
+export function RightSidebarToggle({ sidePane, toggleSidePane, sidePaneToggleRef }: {
+  sidePane: boolean
+  toggleSidePane: () => void
+  sidePaneToggleRef: Ref<HTMLButtonElement>
+}) {
+  const mac = navigator.platform.startsWith("Mac")
+  return <IconButton
+    className="size-7 shrink-0 rounded-md aria-[pressed=false]:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    ref={sidePaneToggleRef}
+    label="Toggle right sidebar"
+    title={`Toggle right sidebar (${mac ? "⌘⌥B" : "Ctrl+Alt+B"})`}
+    aria-pressed={sidePane}
+    onClick={toggleSidePane}
+  >
+    <Icon icon={SidebarRightIcon} size={16} />
+  </IconButton>
 }
 
 /** The top row of a destination's sidebar: the traffic-light band with Back/Forward at its right edge. */

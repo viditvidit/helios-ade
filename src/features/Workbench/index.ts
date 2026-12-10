@@ -1,7 +1,7 @@
 export { Workbench } from "./Workbench"
 export { GitMenu } from "./Git/GitMenu"
 export { resolveBrowserAddress } from "./Browser/browserAddress"
-export { closeBrowser, discardBrowser } from "./Browser/BrowserPane"
+export { closeBrowser, discardBrowser, hideWindowBrowsers } from "./Browser/BrowserPane"
 export { useComputerWorkingTrees } from "./Git/projectGit"
 export type { WorkingTree } from "./Git/projectGit"
 export { DiffCounts, TurnDiffTotals } from "./Git/DiffCounts"

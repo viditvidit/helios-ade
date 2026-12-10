@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent } from "react"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 import type { DeviceCatalog } from "@/shared/devices"
 import { dismissToast, showToast } from "@/shared/toasts"
 import type { HubClient } from "../client"
@@ -25,8 +25,8 @@ const behind = (status: ReleaseStatus) => Boolean(status.managed !== false && st
  * start** it installs those that don't need running work stopped; otherwise it offers them in a toast.
  */
 export function useStartupUpdates(client: HubClient | undefined, controls: Controls) {
-  const { preferences } = usePreferences()
-  const automatic = useEffectEvent(() => preferences.autoUpdate)
+  const autoUpdate = usePreference(state => state.preferences.autoUpdate)
+  const automatic = useEffectEvent(() => autoUpdate)
   const publish = useEffectEvent((catalog: DeviceCatalog) => controls.setDevices(catalog))
 
   useEffect(() => {

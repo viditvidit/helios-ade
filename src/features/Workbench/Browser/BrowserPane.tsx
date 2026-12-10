@@ -3,14 +3,14 @@ import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPrefere
 import type { FileRoot } from "@/features/Sessions"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { resolveBrowserAddress } from "./browserAddress"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { describePreviewElement } from "./previewElement"
 import { listen } from "@tauri-apps/api/event"
 import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Cursor01Icon, Globe02Icon, LinkSquare01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { ReactNode, Ref } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -24,7 +24,7 @@ type BrowserAction =
   | { kind: "attach"; url: string; bounds: Bounds; navigate: boolean; cutouts: Cutout[] }
   | { kind: "navigate"; url: string }
   | { kind: "layout"; bounds: Bounds | null; cutouts?: Cutout[] }
-  | { kind: HistoryAction | "retry" | "openExternal" | "location" | "suspend" | "close" }
+  | { kind: HistoryAction | "retry" | "openExternal" | "location" | "suspend" | "close" | "hideAll" | "closeAll" }
 
 let browserQueue = Promise.resolve()
 const closedTabs = new Set<string>()
@@ -32,11 +32,28 @@ const liveAddresses = new Map<string, string>()
 const computerTabs = new Map<string, Map<string, string>>()
 
 function browser(tabId: string, action: BrowserAction) {
-  if (action.kind !== "close" && closedTabs.has(tabId)) return Promise.resolve(null)
+  if (action.kind !== "close" && action.kind !== "hideAll" && action.kind !== "closeAll" && closedTabs.has(tabId)) return Promise.resolve(null)
   // Layout and lifetime changes must reach the native child view in React's order.
   const result = browserQueue.then(() => invoke<BrowserLocation | string | null>("browser_control", { sessionId: tabId, action }))
   browserQueue = result.then(() => {}, () => {})
   return result
+}
+
+// Clear any native previews left attached to this window by a full reload or dev HMR pass.
+if (typeof window !== "undefined" && isTauri()) {
+  void browser("window", { kind: "closeAll" }).catch(() => {})
+  const clearWindowPreviews = () => {
+    void invoke("browser_control", { sessionId: "window", action: { kind: "closeAll" } }).catch(() => {})
+  }
+  window.addEventListener("pagehide", clearWindowPreviews)
+  import.meta.hot?.dispose(() => {
+    window.removeEventListener("pagehide", clearWindowPreviews)
+    clearWindowPreviews()
+  })
+}
+
+export function hideWindowBrowsers() {
+  if (isTauri()) void browser("window", { kind: "hideAll" }).catch(() => {})
 }
 
 export function closeBrowser(tabId: string) {
@@ -76,15 +93,18 @@ function browserOverlays({ left, top, width, height }: Bounds) {
 }
 
 function paneBounds(element: HTMLElement): Bounds | null {
-  if (document.hidden) return null
+  if (document.hidden || element.closest("[inert]") || getComputedStyle(element).visibility !== "visible") return null
   const area = element.getBoundingClientRect()
   const page = element.closest('[data-slot="workbench-view"]')?.getBoundingClientRect()
-  const header = element.closest('[data-slot="workbench"]')?.querySelector('[data-slot="workbench-header"]')?.getBoundingClientRect()
   const toolbar = element.closest('[data-slot="browser-pane"]')?.querySelector('[data-slot="browser-address"]')?.getBoundingClientRect()
-  const left = Math.ceil(Math.max(0, area.left, page?.left ?? 0))
-  const top = Math.ceil(Math.max(0, area.top + element.clientTop, page?.top ?? 0, header?.bottom ?? 0, toolbar?.bottom ?? 0))
-  const width = Math.floor(Math.min(window.innerWidth, area.right, page?.right ?? window.innerWidth)) - left
-  const height = Math.floor(Math.min(window.innerHeight, area.bottom, page?.bottom ?? window.innerHeight)) - top
+  // Resizable panels round their percentages to three decimals, so a preserved pixel width drifts by a few
+  // hundredths of a pixel each time a neighbor resizes. Absorb that noise: crossing a pixel boundary would
+  // resize the native page and reflow its content.
+  const snap = 0.05
+  const left = Math.ceil(Math.max(0, area.left, page?.left ?? 0) - snap)
+  const top = Math.ceil(Math.max(0, area.top + element.clientTop, page?.top ?? 0, toolbar?.bottom ?? 0) - snap)
+  const width = Math.floor(Math.min(window.innerWidth, area.right, page?.right ?? window.innerWidth) + snap) - left
+  const height = Math.floor(Math.min(window.innerHeight, area.bottom, page?.bottom ?? window.innerHeight) + snap) - top
   return width > 0 && height > 0 ? { left, top, width, height } : null
 }
 
@@ -94,6 +114,7 @@ type BrowserProps = {
   resolvePreview?: (route: PreviewRoute) => Promise<string>
   /** Receives the description of an element the person clicked in the browser. */
   pickElement?: (description: string) => void
+  fullViewButton?: ReactNode
   onUrl: (url: string, preview?: PreviewRoute) => void; onPage: (page: BrowserPage) => void; launcher?: ReactNode
 }
 
@@ -132,8 +153,10 @@ export function BrowserPane(props: BrowserProps) {
   return <BrowserView key={tabId} {...props} tabId={tabId} />
 }
 
-function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, onUrl, onPage, launcher }: BrowserProps) {
-  const { preferences } = usePreferences()
+function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, onUrl, onPage, launcher }: BrowserProps) {
+  const browserRemember = usePreference(state => state.preferences.browserRemember)
+  const browserHome = usePreference(state => state.preferences.browserHome)
+  const browserSearch = usePreference(state => state.preferences.browserSearch)
   const { enabled: externalLocal } = useExternalPreviewPreference()
   const proxy = useRef<{ actual: string; route: PreviewRoute }>(undefined)
   const initialRoute = useRef(preview)
@@ -142,7 +165,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
   useEffect(() => { resolve.current = resolvePreview }, [resolvePreview])
   const host = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const initial = useRef(preview?.url || liveAddresses.get(tabId) || (preferences.browserRemember && url) || preferences.browserHome)
+  const initial = useRef(preview?.url || liveAddresses.get(tabId) || (browserRemember && url) || browserHome)
   const [address, setAddress] = useState(initial.current)
   const [error, setError] = useState("")
   const [connectionError, setConnectionError] = useState("")
@@ -153,6 +176,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
   const [pageUrl, setPageUrl] = useState("")
   const [picking, setPicking] = useState(false)
   const mounted = useRef(true)
+  const nativeLive = useRef(false)
   const [requested, setRequested] = useState(Boolean(initial.current))
   const openUrl = useRef<(url: string, replace?: boolean) => void>(undefined)
   const pendingRoute = useRef<PreviewRoute>(undefined)
@@ -163,6 +187,17 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
     saveUrl.current = onUrl
     savePage.current = onPage
   }, [onUrl, onPage])
+
+  // Hide the native preview synchronously before paint when switching away or opening a blank New tab.
+  useLayoutEffect(() => {
+    if (!requested) hideWindowBrowsers()
+    return () => {
+      if (nativeLive.current) {
+        nativeLive.current = false
+        void browser(tabId, { kind: "layout", bounds: null }).catch(() => {})
+      }
+    }
+  }, [tabId, requested])
 
   useEffect(() => {
     const element = host.current
@@ -179,6 +214,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
     let failed = ""
     let geometry = ""
     let layingOut = false
+    let dirty = false
     let composer: Element | null = null
     let unlistenPage: (() => void) | undefined
     let unlistenLoad: (() => void) | undefined
@@ -224,7 +260,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
 
     function move() {
       frame = 0
-      if (layingOut) return
+      if (stopped) return
+      if (layingOut) { dirty = true; return }
       const slot = document.querySelector("[data-composer-slot]")
       if (slot !== composer) {
         if (composer) size.unobserve(composer)
@@ -237,6 +274,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
         if (!bounds || !cutouts || !desired || attaching || desired === failed) return
         const target = desired
         attaching = true
+        nativeLive.current = true
         void browser(tabId, { kind: "attach", url: target, bounds, navigate: requestedByUser, cutouts })
           .then(() => {
             if (stopped) return
@@ -255,12 +293,16 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
       const key = cutouts ? JSON.stringify([bounds, cutouts]) : "suspended"
       if (geometry === key) return
       geometry = key
-      // Send only one layout at a time. On completion, measure the latest layout again.
+      // Send only one layout at a time. On completion, re-measure only if another change arrived.
       layingOut = true
+      dirty = false
       void browser(tabId, cutouts ? { kind: "layout", bounds, cutouts } : { kind: "suspend" })
         .then(image => { if (!stopped) setStill(typeof image === "string" ? image : null) })
         .catch(report)
-        .finally(() => { layingOut = false; schedule() })
+        .finally(() => {
+          layingOut = false
+          if (dirty && !stopped) { dirty = false; schedule() }
+        })
     }
 
     function schedule() {
@@ -270,7 +312,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
     function locate() {
       if (!attached || stopped || busy || document.hidden) return
       busy = true
-      void browser(tabId, { kind: "location" })
+      // Read-only polling runs off browserQueue so layout and hide updates never wait behind it.
+      void invoke<BrowserLocation | null>("browser_control", { sessionId: tabId, action: { kind: "location" } })
         .then(location => {
           if (!location || typeof location === "string" || stopped) return
           const { url, loading, canGoBack, canGoForward, loadFailed } = location
@@ -296,11 +339,12 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
       }
     }
 
+    // Defer to rAF so nested panel groups finish preserve-pixel-size before measuring bounds.
     const size = new ResizeObserver(schedule)
     size.observe(element)
     // Native views paint above DOM overlays. Popper also positions its wrapper after mounting.
     const overlays = new MutationObserver(schedule)
-    overlays.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-state", "hidden", "style"] })
+    overlays.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-state", "hidden", "inert", "style"] })
     document.addEventListener("animationend", schedule, true)
     document.addEventListener("transitionend", schedule, true)
     window.addEventListener("resize", schedule)
@@ -369,7 +413,10 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
       window.removeEventListener("resize", schedule)
       window.removeEventListener("scroll", schedule, true)
       document.removeEventListener("visibilitychange", schedule)
-      if (attached || attaching) void browser(tabId, { kind: "layout", bounds: null }).catch(() => {})
+      if (nativeLive.current || attached || attaching) {
+        nativeLive.current = false
+        void browser(tabId, { kind: "layout", bounds: null }).catch(() => {})
+      }
     }
   }, [tabId])
 
@@ -391,7 +438,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
     setLoadFailed(false)
     const version = ++requestVersion.current
     try {
-      const resolved = resolveBrowserAddress(address, preferences.browserSearch)
+      const resolved = resolveBrowserAddress(address, browserSearch)
       const route = routeFor(new URL(resolved))
       const url = await target(resolved, route)
       if (!openUrl.current || version !== requestVersion.current) return
@@ -468,13 +515,14 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, o
   </Alert>
 
   return (
-    <div className="flex min-h-full min-w-0 flex-[1_0_auto] flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)]" data-slot="browser-pane" data-start={!requested || undefined}>
-      {requested ? <><div className="flex items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{picker}{external}</div>
+    <div className="relative flex min-h-full min-w-0 flex-[1_0_auto] flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)]" data-slot="browser-pane" data-start={!requested || undefined}>
+      {requested ? <><div className="flex items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{picker}{fullViewButton}{external}</div>
         {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
         {browserError}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
         {browserError}
         {launcher}
+        {fullViewButton && <div className="absolute end-2 top-1">{fullViewButton}</div>}
       </div>}
       <div className="relative min-h-[60px] flex-1 overflow-hidden bg-background data-open:border-t data-open:border-border/30" ref={host} hidden={!requested} data-open={requested || undefined}>
         {still && <img src={still} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full object-cover object-left-top" />}

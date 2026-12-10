@@ -16,7 +16,7 @@ import { recordedModelName } from "@/shared/recordedModel"
 import type { ReadSourceChat } from "@/shared/imports"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { chatTitleText } from "@/shared/previewText"
-import { usePreferences } from "@/shared/PreferencesProvider"
+import { usePreference } from "@/shared/PreferencesProvider"
 import type { DelegationView } from "@/shared/delegation"
 
 /** The chat, its side chats, and its delegated chats, parent first. */
@@ -43,7 +43,7 @@ export function ChatHoverDetails({ project, session, terminalChat, delegations =
   readSource?: ReadSourceChat
 }) {
   const row = useRef<HTMLAnchorElement>(null)
-  const { preferences: { chatGitWork } } = usePreferences()
+  const chatGitWork = usePreference(state => state.preferences.chatGitWork)
   const card = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
   const closePreview = useEffectEvent(() => {
