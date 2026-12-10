@@ -353,9 +353,14 @@ export function useProjectScratchpads(projectId: string | undefined, runner: Wor
     })
   }, [])
 
+  const padsFor = useCallback((targetProjectId?: string) => targetProjectId ? padsByProject[targetProjectId] ?? [] : [], [padsByProject])
+  const draftsFor = useCallback((targetProjectId?: string) => targetProjectId ? draftsByProject[targetProjectId] ?? [] : [], [draftsByProject])
+
   return {
     drafts: projectId ? draftsByProject[projectId] ?? [] : [],
     pads: projectId ? padsByProject[projectId] ?? [] : [],
+    padsFor,
+    draftsFor,
     saveStates,
     loading,
     loadError,

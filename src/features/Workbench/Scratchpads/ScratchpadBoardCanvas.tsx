@@ -978,7 +978,7 @@ function CanvasInner({ board, images, notes, viewportKey, readAttachment, upload
           proOptions={{ hideAttribution: true }}
         >
           <Background gap={16} size={1} />
-          <Panel position="top-left" className="pointer-events-none! top-2! bottom-2! left-2! z-[7]! m-0! flex min-h-0 flex-col items-start gap-2">
+          <Panel position="top-left" className="pointer-events-none! top-(--board-top-inset,0.5rem)! bottom-2! left-2! z-[7]! m-0! flex min-h-0 flex-col items-start gap-2">
             <div className="nowheel pointer-events-auto my-auto flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/30 bg-card p-1 shadow-xs [scrollbar-width:thin] [&>button]:shrink-0"
               role="toolbar" aria-label="Board tools" aria-orientation="vertical">
               {onBack && <IconButton size="icon-sm" label="Back to notes" title="Back to notes" onClick={onBack}><Icon icon={ArrowLeft01Icon} size={17} /></IconButton>}
