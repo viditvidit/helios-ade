@@ -179,7 +179,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (select && owner) selectSession(select, owner)
   } })
   const { ensureHistory, loadOlder, loadComplete, getChat, isLoading } = useChatHistory(desktop, setDesktop, runner)
-  const historyControls = useMemo(() => ({ ensureHistory, loadOlder, loadComplete }), [ensureHistory, loadOlder, loadComplete])
+  const historyControls = useMemo(() => ({ ensureHistory, loadOlder, loadComplete, viewVisible: inHome }), [ensureHistory, loadOlder, loadComplete, inHome])
   const recentHistory = useRef<string[]>([])
   const runtimeSnapshot = useRef<import("@/shared/runtime").RunView[]>([])
   const runtimeReceiver = useRef<(runs: import("@/shared/runtime").RunView[]) => void>(undefined)
