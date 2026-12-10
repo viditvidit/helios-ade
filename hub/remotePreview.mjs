@@ -3,7 +3,7 @@ import { connect, createServer } from "node:net"
 import { unlinkSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
 
-const [source, port, receiverPort, socketPath] = process.argv.slice(1)
+const [source, port, receiverPort, socketPath, automatic] = process.argv.slice(1)
 process.stdin.resume()
 process.stdin.on("end", () => process.exit(0))
 
@@ -15,7 +15,14 @@ if (source === "local") {
     upstream.on("error", () => client.destroy()).on("close", () => client.destroy())
     client.pipe(upstream).pipe(client)
   })
-  server.listen(Number(receiverPort), "127.0.0.1", () => console.log("helios-preview-ready"))
+  server.once("listening", () => console.log(`helios-preview-ready ${server.address().port}`))
+  if (automatic === "true") {
+    server.once("error", error => {
+      if (error.code !== "EADDRINUSE") throw error
+      server.listen(0, "127.0.0.1")
+    })
+  }
+  server.listen(Number(receiverPort), "127.0.0.1")
 } else {
   while (true) {
     const ready = await new Promise(resolve => {
