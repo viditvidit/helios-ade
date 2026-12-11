@@ -7,7 +7,7 @@ import { useProjectServers } from "./useProjectServers"
 import { usePreference } from "@/shared/PreferencesProvider"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { describePreviewElement } from "./previewElement"
-import { matchingVisits, recordVisit, useBrowserHistory } from "./browserHistory"
+import { matchingVisits, recordVisit, shortAddress, useBrowserHistory } from "./browserHistory"
 import type { BrowserProfile } from "@/shared/PreferencesProvider"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { listen } from "@tauri-apps/api/event"
@@ -15,7 +15,7 @@ import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Cursor01Icon, Download0
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
-import type { ReactNode, Ref } from "react"
+import type { KeyboardEvent, ReactNode, Ref } from "react"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 
@@ -141,15 +141,47 @@ function scopedBrowserTab(id: string, scope: string) {
 }
 
 function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, ready, input, profile }: {
-  address: string; setAddress: (value: string) => void; navigate: () => void; onHistory?: (action: HistoryAction) => void; navigation: Navigation; ready: boolean; input?: Ref<HTMLInputElement>
+  address: string; setAddress: (value: string) => void; navigate: (value?: string) => void; onHistory?: (action: HistoryAction) => void; navigation: Navigation; ready: boolean; input?: Ref<HTMLInputElement>
   profile: string
 }) {
   const history = useBrowserHistory(profile)
-  const [typed, setTyped] = useState(false)
-  const suggestions = typed ? matchingVisits(history, address) : []
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(-1)
+  const suggestions = open ? matchingVisits(history, address) : []
   const listId = useId()
-  return <form className={onHistory ? "flex min-h-[38px] shrink-0 items-center gap-1.5 px-[9px] py-0.5 max-[690px]:gap-[3px] max-[690px]:px-1.5" : "flex min-h-0 shrink-0 items-center gap-1.5"} data-slot="browser-address" aria-label="Browser address" onSubmit={event => {
+  const compact = Boolean(onHistory)
+
+  function choose(url: string) {
+    setOpen(false)
+    setActive(-1)
+    setAddress(url)
+    navigate(url)
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (!suggestions.length) return
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault()
+      // Cycle through the rows and back to the typed text, which sits at position `count`.
+      const count = suggestions.length
+      const step = event.key === "ArrowDown" ? 1 : -1
+      setActive(current => {
+        const next = ((current < 0 ? count : current) + step + count + 1) % (count + 1)
+        return next === count ? -1 : next
+      })
+    } else if (event.key === "Enter" && active >= 0 && suggestions[active]) {
+      event.preventDefault()
+      choose(suggestions[active].url)
+    } else if (event.key === "Escape") {
+      event.preventDefault()
+      setOpen(false)
+      setActive(-1)
+    }
+  }
+
+  return <form className={compact ? "flex min-h-[38px] shrink-0 items-center gap-1.5 px-[9px] py-0.5 max-[690px]:gap-[3px] max-[690px]:px-1.5" : "flex min-h-0 shrink-0 items-center gap-1.5"} data-slot="browser-address" aria-label="Browser address" onSubmit={event => {
     event.preventDefault()
+    setOpen(false)
     if (address.trim()) navigate()
   }}>
     {onHistory && <div className="flex shrink-0 gap-0.5" role="group" aria-label="Page navigation">
@@ -158,13 +190,28 @@ function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, 
       <IconButton className="focus-visible:bg-accent" label="Refresh" title="Refresh" size="icon-xs" disabled={!ready} onClick={() => onHistory("reload")}><Icon className={navigation.loading ? "motion-safe:animate-spin" : undefined} icon={ReloadIcon} /></IconButton>
       <span className="sr-only" role="status">{navigation.loading ? "Loading page…" : ""}</span>
     </div>}
-    <InputGroup className={`h-7 min-w-0 flex-1 rounded-md border-0 bg-(--settings-surface) dark:bg-(--settings-surface) has-[input:focus-visible]:bg-accent! ${onHistory ? "" : "h-auto! min-h-11 rounded-2xl!"}`}>
-      <InputGroupAddon className={onHistory ? undefined : "ps-3"}><Icon icon={Globe02Icon} /></InputGroupAddon>
-      <InputGroupInput className={`placeholder:text-[color-mix(in_srgb,var(--muted-foreground)_82%,var(--card))] ${onHistory ? "text-[length:12px]" : "text-[length:14px]"}`} ref={input} aria-label="Browser address" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-        placeholder="Enter a URL" value={address} list={suggestions.length ? listId : undefined}
-        onChange={event => { setTyped(true); setAddress(event.currentTarget.value) }} onBlur={() => setTyped(false)} />
-    </InputGroup>
-    {suggestions.length > 0 && <datalist id={listId}>{suggestions.map(visit => <option key={visit.url} value={visit.url}>{visit.title}</option>)}</datalist>}
+    <div className="relative min-w-0 flex-1">
+      <InputGroup className={`h-7 min-w-0 rounded-md border-0 bg-(--settings-surface) dark:bg-(--settings-surface) has-[input:focus-visible]:bg-accent! ${compact ? "" : "h-auto! min-h-11 rounded-2xl!"}`}>
+        <InputGroupAddon className={compact ? undefined : "ps-3"}><Icon icon={Globe02Icon} /></InputGroupAddon>
+        <InputGroupInput className={`placeholder:text-[color-mix(in_srgb,var(--muted-foreground)_82%,var(--card))] ${compact ? "text-[length:12px]" : "text-[length:14px]"}`} ref={input} aria-label="Browser address" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+          autoComplete="off" placeholder="Enter a URL" value={address} role="combobox" aria-autocomplete="list" aria-expanded={suggestions.length > 0}
+          aria-controls={suggestions.length ? listId : undefined} aria-activedescendant={active >= 0 && suggestions[active] ? `${listId}-${active}` : undefined}
+          onChange={event => { setOpen(true); setActive(-1); setAddress(event.currentTarget.value) }} onKeyDown={onKeyDown}
+          onBlur={() => { setOpen(false); setActive(-1) }} />
+      </InputGroup>
+      {suggestions.length > 0 && <div data-browser-overlay onMouseDown={event => event.preventDefault()}
+        className={`absolute inset-x-0 top-[calc(100%+4px)] z-20 max-h-[min(280px,40vh)] overflow-auto overscroll-contain rounded-[16px] border border-border/30 bg-popover p-1 text-popover-foreground shadow-xl select-none ${compact ? "text-[length:12px]" : "text-[length:13px]"}`}>
+        <div id={listId} role="listbox" aria-label="Pages from this profile’s history">
+          {suggestions.map((visit, position) => <div key={visit.url} id={`${listId}-${position}`} role="option" aria-selected={active === position}
+            className="flex cursor-default items-center gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent"
+            onPointerMove={event => { if (event.pointerType === "mouse") setActive(position) }} onClick={() => choose(visit.url)}>
+            <Icon icon={Globe02Icon} className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 shrink truncate">{visit.title || shortAddress(visit.url)}</span>
+            {visit.title && <small className="ms-auto min-w-0 max-w-[55%] shrink-0 truncate text-[length:11px] text-muted-foreground" title={visit.url}>{shortAddress(visit.url)}</small>}
+          </div>)}
+        </div>
+      </div>}
+    </div>
     <Button type="submit" tabIndex={-1} className="sr-only">Open URL</Button>
   </form>
 }
@@ -541,7 +588,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
 
   const pageFailed = Boolean(error || connectionError || loadFailed)
   const loading = requested && !ready && !pageFailed
-  const addressBar = <BrowserAddress profile={profile} input={input} address={address} setAddress={setAddress} navigate={() => void navigate()} ready={ready}
+  const addressBar = <BrowserAddress profile={profile} input={input} address={address} setAddress={setAddress} navigate={value => void navigate(value)} ready={ready}
     navigation={loading ? { ...navigation, loading: true } : navigation} onHistory={requested ? navigateHistory : undefined} />
   const isLocal = URL.canParse(pageUrl) && previewLoopback(new URL(pageUrl))
 
