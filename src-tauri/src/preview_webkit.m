@@ -227,17 +227,20 @@ void helios_preview_snapshot(void *nativeView, void *context, void (*complete)(v
     }];
 }
 
+// @available needs clang's runtime helper, which the Rust link step omits, so check the version directly.
 bool helios_browser_profiles_supported(void) {
-    if (@available(macOS 14.0, *)) return true;
-    return false;
+    return [NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){14, 0, 0}];
 }
 
 // Erases every kind of website data in a profile's persistent store. The completion runs once.
 void helios_browser_clear_store(const uint8_t *identifier, void *context, void (*complete)(void *, const char *)) {
     NSUUID *uuid = [[NSUUID alloc] initWithUUIDBytes:identifier];
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (@available(macOS 14.0, *)) {
+        if (helios_browser_profiles_supported()) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
             WKWebsiteDataStore *store = [WKWebsiteDataStore dataStoreForIdentifier:uuid];
+#pragma clang diagnostic pop
             [store removeDataOfTypes:[WKWebsiteDataStore allWebsiteDataTypes]
                        modifiedSince:[NSDate distantPast]
                    completionHandler:^{ complete(context, NULL); }];
