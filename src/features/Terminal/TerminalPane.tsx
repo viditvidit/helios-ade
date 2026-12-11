@@ -212,7 +212,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
   const [ended, setEnded] = useState(false)
   const [restarting, setRestarting] = useState(false)
   const reportDirectory = useEffectEvent((cwd: string) => { if (cwd !== tab.cwd) update({ cwd }) })
-  const attachmentState = useEffectEvent(() => ({ resumeOnly: Boolean(tab.attached), previousOwner: tab.owner }))
+  const attachmentState = useEffectEvent(() => ({ resumeOnly: Boolean(tab.attached), previousOwner: tab.owner, command: tab.command }))
   const mayAttach = useEffectEvent(canAttach)
   const record = useEffectEvent(update)
   const connecting = useEffectEvent(onAttach)
@@ -314,7 +314,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
         if (!size || !Number.isFinite(size.cols) || !Number.isFinite(size.rows)) return
         fit.fit()
         if (attachment || !mayAttach()) return
-        const { resumeOnly, previousOwner } = attachmentState()
+        const { resumeOnly, previousOwner, command } = attachmentState()
         if (!previousOwner) record({ owner: id })
         attachment = invoke<void>("terminal_attach", { sessionId, pinned: true, previousOwner, resumeOnly, directory, owner: id, size, output })
           .then(() => {
@@ -323,6 +323,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
             ready = true
             if (!exited) {
               setStatus("")
+              if (command && !resumeOnly) { record({ command: undefined }); send(Array.from(encoder.encode(command + "\r"))) }
               void control(sessionId, id, { kind: "resize", size: { cols: terminal.cols, rows: terminal.rows } }).catch(report)
             }
           })

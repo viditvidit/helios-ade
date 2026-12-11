@@ -1,0 +1,5 @@
+# Run
+
+[RunMenu](RunMenu.tsx) is the play button in the chat's top-right header. Each time it opens, [projectScripts](projectScripts.ts) lists the root files of every checkout in the chat's route and reads the manifests it recognizes: `package.json` (run with bun, pnpm, yarn, or npm from the lockfile), `deno.json` tasks, `composer.json`, `Makefile`, `justfile`, `Taskfile.yml`, Poe and PDM tasks in `pyproject.toml`, and `Procfile`, plus default commands for Cargo and Go modules. Common names such as `dev`, `test`, and `lint` sort first.
+
+Choosing a script asks the [Desktop](../../app/Desktop.tsx) to open a [terminal](../Terminal/README.md) tab on that checkout with the command, so output, Control+C, and closing the tab behave like any shell. `watchNewPort` then waits for a port that wasn't there when the script started: on this computer it polls the native `project_listeners` command for the folder, and on a device it polls the hub's `/project/previews` list for a new automatic forward from that device. A toast names the port and offers **Open**, which opens it in a workbench browser tab (through the forward for a device).

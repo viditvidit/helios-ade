@@ -1,3 +1,4 @@
+import type { PreviewShare } from "@/shared/hosts"
 import { useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Desktop } from "@/app/Desktop"
@@ -81,7 +82,7 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     <Button type="button" variant="outline" onClick={retry}>Retry</Button>
   </div>
 
-  const desktop = <Desktop pluginsPage={client && ((sidebarHeader, header, active) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} />)} queuedRuns={controls.view.queued} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} connecting={busy} readSource={client?.readSource}
+  const desktop = <Desktop pluginsPage={client && ((sidebarHeader, header, active) => <PluginsPage client={client} sidebarHeader={sidebarHeader} header={header} active={active} />)} queuedRuns={controls.view.queued} initialState={initialState} runner={runner ?? client} persistence={client && (ownChatWindow ? chatWindowPersistence : client)} projectFolderClient={client} listPreviews={client && (projectId => client.api<PreviewShare[]>("/project/previews?projectId=" + encodeURIComponent(projectId)))} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? (thread, hiddenDelegations) => ({
       requests: inlinePlanId => <RuntimeRequests key={thread.id} client={client} view={controls.view} inlinePlanId={inlinePlanId}
         approvalDrafts={approvalDrafts} thread={thread} hiddenDelegations={hiddenDelegations} />,

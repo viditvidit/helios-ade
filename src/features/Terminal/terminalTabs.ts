@@ -3,7 +3,8 @@ import { saveShared, watchShared } from "@/shared/sharedStorage"
 import type { FileRoot } from "@/features/Sessions"
 import type { WorkspaceAccess } from "@/shared/hosts"
 
-export type ShellTab = { id: string; root: FileRoot; computer: string; cwd?: string; owner?: number; attached?: boolean; unavailable?: true }
+/** `command` runs once when a new shell first attaches, for Run scripts; it is cleared once sent. */
+export type ShellTab = { id: string; root: FileRoot; computer: string; cwd?: string; owner?: number; attached?: boolean; unavailable?: true; command?: string }
 export type TerminalTabs = { visible?: boolean; shells?: ShellTab[]; active?: string }
 export type SavedTerminalTab = { sessionId: string; computerId: string; directory: string; project: string; chat: string; open: () => void }
 
