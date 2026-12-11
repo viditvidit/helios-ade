@@ -10,6 +10,7 @@ import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BrowserPane, discardBrowser, type BrowserPage } from "./Browser/BrowserPane"
+import { useBrowserProfilesSupported } from "./Browser/browserSupport"
 import { elementToken } from "./Browser/previewElement"
 import { ChangesReview } from "./Git/ChangesReview"
 import { UncommittedDiffTotals } from "./Git/DiffCounts"
@@ -104,7 +105,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
   headerActions: ReactNode
 }) {
   const inherited = useWorkspaceAccess()
-  const { preferences } = usePreferences()
+  const { preferences, update } = usePreferences()
   const visibleSideChats = sideChats.filter(chat => !preferences.archivedChats.includes(chat.id))
   const tabs = workbenchTabs(session, sideChats)
   const workingTree = trees[0]
@@ -271,6 +272,36 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
       return tabs.some(tab => tab.id === id && tab.kind === "github" && (tab.title !== title || tab.pull !== pull || tab.status !== status))
         ? { workbenchTabs: tabs.map(tab => tab.id === id && tab.kind === "github" ? { ...tab, title, pull, status } : tab) } : {}
     })
+  }
+
+  const openedBrowserTabs = useRef(new Set<string>())
+  const profilesSupported = useBrowserProfilesSupported()
+  const browserProfiles = profilesSupported ? preferences.browserProfiles : []
+  const knownProfile = (id?: string) => id === "private" || browserProfiles.some(profile => profile.id === id) ? id : undefined
+  /** A tab's own choice, else private for a temporary chat, else the project's profile. */
+  function browserProfile(tab: Extract<WorkbenchTab, { kind: "browser" }>) {
+    return knownProfile(tab.profile) ?? (session.temporary ? "private"
+      : knownProfile(preferences.browserProjectProfiles[projectId]) ?? browserProfiles[0]?.id ?? "private")
+  }
+  // Pin each tab to the profile it first opened with, so a later project choice changes only new tabs.
+  const unpinned = profilesSupported ? tabs.filter(tab => tab.kind === "browser" && !knownProfile(tab.profile)).map(tab => tab.id).join() : ""
+  const pinProfiles = useEffectEvent((ids: string[]) => edit(current => ({ workbenchTabs: workbenchTabs(current)
+    .map(tab => tab.kind === "browser" && ids.includes(tab.id) ? { ...tab, profile: browserProfile(tab) } : tab) })))
+  useEffect(() => { if (unpinned) pinProfiles(unpinned.split(",")) }, [unpinned])
+
+  function saveProfile(id: string, profile: string) {
+    edit(current => {
+      const tabs = workbenchTabs(current)
+      return { workbenchTabs: tabs.map(tab => tab.kind === "browser" && tab.id === id ? { ...tab, profile } : tab) }
+    })
+    // Picking a named profile also makes it the project's profile for new tabs.
+    if (profilesSupported && profile !== "private" && !session.temporary) update(current => ({ browserProjectProfiles: { ...current.browserProjectProfiles, [projectId]: profile } }))
+  }
+
+  function openBrowserTab(url: string, profile: string) {
+    const id = uid()
+    openedBrowserTabs.current.add(id)
+    open({ id, kind: "browser", url, profile })
   }
 
   function savePage(id: string, page: BrowserPage) {
@@ -441,9 +472,11 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
       return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "browser" ? "overflow-clip" : tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
-        {tab.kind === "browser" && <BrowserPane directory={directory} projectRoots={roots} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton}
+        {tab.kind === "browser" && profilesSupported !== undefined && <BrowserPane directory={directory} projectRoots={roots} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton}
           pickElement={description => addToChat(`${elementToken(description)} `, "\n")}
           root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
+          profile={browserProfile(tab)} profiles={browserProfiles} onProfile={profile => saveProfile(tab.id, profile)}
+          openTab={url => openBrowserTab(url, browserProfile(tab))} opened={openedBrowserTabs.current.has(tab.id)}
           onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
         {tab.kind === "plan" && <AddToChat.Provider value={addToChat}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
         {tab.kind === "scratchpad" && (() => {
