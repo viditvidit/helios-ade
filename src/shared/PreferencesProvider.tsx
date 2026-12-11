@@ -78,6 +78,8 @@ export type Preferences = {
   browserRemember: boolean
   /** Where web links in chat open: the workbench browser, or the system's default browser. */
   browserLinks: "helios" | "external"
+  /** Ask the address bar's search engine for suggestions while typing; never in private tabs. */
+  browserSearchSuggestions: boolean
   /** Profiles on this desktop. The first is the default profile and cannot be deleted. */
   browserProfiles: BrowserProfile[]
   /** The profile new browser tabs use in each project; unset projects use the default profile. */
@@ -127,6 +129,7 @@ const defaults: Preferences = {
   browserSearch: "google",
   browserRemember: true,
   browserLinks: "external",
+  browserSearchSuggestions: false,
   browserProfiles: [{ id: defaultBrowserProfile, name: "Default" }],
   browserProjectProfiles: {},
   fileOpenMode: "edit",

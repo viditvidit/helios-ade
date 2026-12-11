@@ -25,6 +25,7 @@ export const settingsIndex: { section: SettingsSection; title: string; anchor: s
   { section: "appearance", title: "Conversation width", anchor: "appearance-chat-width", keywords: "wide normal" },
   { section: "appearance", title: "Work while running", anchor: "appearance-live-work", keywords: "steps status activity" },
   { section: "browser", title: "Address bar search", anchor: "preference-search", keywords: "google duckduckgo" },
+  { section: "browser", title: "Search suggestions", anchor: "preference-search-suggestions", keywords: "autocomplete google duckduckgo address bar" },
   { section: "browser", title: "Remember browser addresses", anchor: "preference-restore", keywords: "restore urls" },
   { section: "browser", title: "Open links in", anchor: "preference-links", keywords: "external default native browser workbench" },
   { section: "browser", title: "Allow localhost in external browser", anchor: "preference-external-localhost", keywords: "preview" },

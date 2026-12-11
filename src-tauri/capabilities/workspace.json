@@ -27,6 +27,7 @@
     "allow-browser-profiles-supported",
     "allow-browser-profile-clear",
     "allow-browser-profile-delete",
+    "allow-browser-search-suggestions",
     "allow-dev-hub-token",
     "allow-managed-hub-token",
     "allow-project-files",

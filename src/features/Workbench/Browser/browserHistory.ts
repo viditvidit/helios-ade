@@ -39,8 +39,9 @@ if (typeof window !== "undefined") {
   })
 }
 
-export function recordVisit(profile: string, url: string, title: string) {
+export function recordVisit(profile: string, url: string, title: string, favicon?: string | null) {
   if (profile === "private" || !/^https?:/i.test(url)) return
+  if (favicon) rememberIcon(profile, url, favicon)
   const visits = read(profile)
   const previous = visits.find(visit => visit.url === url)
   // Title reports repeat while a page is open; only a new title or a later visit changes the entry.
@@ -53,6 +54,40 @@ export function recordVisit(profile: string, url: string, title: string) {
 
 export function clearHistory(profile: string) {
   write(profile, empty)
+  icons.delete(profile)
+  try { localStorage.removeItem(iconKey(profile)) } catch { /* Nothing saved to remove. */ }
+}
+
+/** One small PNG favicon per site, so suggestions can show it. The page reports at most 8 KB. */
+const iconLimit = 150
+const iconKey = (profile: string) => `helios.browserIcons.${profile}`
+const icons = new Map<string, Record<string, string>>()
+
+function readIcons(profile: string) {
+  let saved = icons.get(profile)
+  if (saved) return saved
+  try {
+    const parsed = JSON.parse(localStorage.getItem(iconKey(profile)) ?? "{}")
+    saved = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, string> : {}
+  } catch { saved = {} }
+  icons.set(profile, saved)
+  return saved
+}
+
+function rememberIcon(profile: string, url: string, favicon: string) {
+  if (!favicon.startsWith("data:image/png;base64,")) return
+  let host: string
+  try { host = new URL(url).host } catch { return }
+  const saved = readIcons(profile)
+  if (saved[host] === favicon) return
+  // Newest last; drop the oldest sites beyond the limit.
+  const next = Object.fromEntries([...Object.entries(saved).filter(([key]) => key !== host), [host, favicon]].slice(-iconLimit))
+  icons.set(profile, next)
+  try { localStorage.setItem(iconKey(profile), JSON.stringify(next)) } catch { /* Icons are optional. */ }
+}
+
+export function siteIcon(profile: string, url: string) {
+  try { return readIcons(profile)[new URL(url).host] } catch { return undefined }
 }
 
 const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
@@ -62,6 +97,38 @@ const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filt
  * above a match inside the address; more visits rank higher, then recency. Pages on one site that share
  * a title, such as the steps of a sign-in, collapse to the shortest address.
  */
+export type BrowserSuggestion = { kind: "site" | "page"; url: string; title: string }
+
+/**
+ * Up to two sites whose name starts with the query, each opening its most-visited page, then matching
+ * pages from other sites.
+ */
+export function addressSuggestions(visits: readonly BrowserVisit[], query: string): BrowserSuggestion[] {
+  const text = query.trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, "")
+  if (!text) return []
+  const sites = new Map<string, { best: BrowserVisit; total: number }>()
+  for (const visit of visits) {
+    let page: URL
+    try { page = new URL(visit.url) } catch { continue }
+    const host = page.host.replace(/^www\./, "")
+    if (!host.startsWith(text) && !host.split(".").slice(0, -1).some(label => label.startsWith(text))) continue
+    const site = sites.get(page.origin)
+    const visitCount = visit.count ?? 1
+    if (!site) sites.set(page.origin, { best: visit, total: visitCount })
+    else {
+      site.total += visitCount
+      if (visitCount > (site.best.count ?? 1) || (visitCount === (site.best.count ?? 1) && visit.url.length < site.best.url.length)) site.best = visit
+    }
+  }
+  const topSites = [...sites.values()].sort((a, b) => b.total - a.total || b.best.at - a.best.at).slice(0, 2)
+  const siteOrigins = new Set(topSites.map(site => new URL(site.best.url).origin))
+  const pages = matchingVisits(visits, query).filter(visit => !siteOrigins.has(new URL(visit.url).origin))
+  return [
+    ...topSites.map(site => ({ kind: "site" as const, url: site.best.url, title: new URL(site.best.url).host.replace(/^www\./, "") })),
+    ...pages.slice(0, 6 - topSites.length).map(visit => ({ kind: "page" as const, url: visit.url, title: visit.title })),
+  ]
+}
+
 export function matchingVisits(visits: readonly BrowserVisit[], query: string, count = 6) {
   const text = query.trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, "")
   if (!text) return []

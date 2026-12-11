@@ -3,15 +3,16 @@ import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPrefere
 import type { FileRoot } from "@/features/Sessions"
 import { useWorkspaceAccess } from "@/features/Hub"
 import { resolveBrowserAddress } from "./browserAddress"
+import { useSearchSuggestions } from "./useSearchSuggestions"
 import { useProjectServers } from "./useProjectServers"
 import { usePreference } from "@/shared/PreferencesProvider"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { describePreviewElement } from "./previewElement"
-import { matchingVisits, recordVisit, shortAddress, useBrowserHistory } from "./browserHistory"
+import { addressSuggestions, recordVisit, shortAddress, siteIcon, useBrowserHistory } from "./browserHistory"
 import type { BrowserProfile } from "@/shared/PreferencesProvider"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { listen } from "@tauri-apps/api/event"
-import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Cursor01Icon, Download04Icon, Globe02Icon, IncognitoIcon, LinkSquare01Icon, ReloadIcon, UserCircleIcon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Cursor01Icon, Download04Icon, Globe02Icon, IncognitoIcon, Search01Icon, LinkSquare01Icon, ReloadIcon, UserCircleIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
@@ -126,7 +127,7 @@ type BrowserProps = {
   profiles: readonly BrowserProfile[]
   onProfile: (profile: string) => void
   /** Opens a page that asked for a new window in a new browser tab with this tab's profile. */
-  openTab: (url: string) => void
+  openTab: (url: string, preview?: PreviewRoute) => void
   /** The tab was opened for `url`, so it loads even when addresses are not remembered. */
   opened?: boolean
 }
@@ -140,6 +141,8 @@ function scopedBrowserTab(id: string, scope: string) {
   return scopes.get(scope)!
 }
 
+type AddressOption = { kind: "site" | "page" | "search"; url: string; title: string }
+
 function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, ready, input, profile }: {
   address: string; setAddress: (value: string) => void; navigate: (value?: string) => void; onHistory?: (action: HistoryAction) => void; navigation: Navigation; ready: boolean; input?: Ref<HTMLInputElement>
   profile: string
@@ -147,7 +150,11 @@ function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, 
   const history = useBrowserHistory(profile)
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
-  const suggestions = open ? matchingVisits(history, address) : []
+  const searches = useSearchSuggestions(open ? address : "", profile)
+  const visited = open ? addressSuggestions(history, address) : []
+  const suggestions: AddressOption[] = open ? [...visited, ...searches
+    .filter(text => text.toLowerCase() !== address.trim().toLowerCase())
+    .map(text => ({ kind: "search" as const, url: text, title: text }))] : []
   const listId = useId()
   const compact = Boolean(onHistory)
 
@@ -201,14 +208,19 @@ function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, 
       </InputGroup>
       {suggestions.length > 0 && <div data-browser-overlay onMouseDown={event => event.preventDefault()}
         className={`absolute inset-x-0 top-[calc(100%+4px)] z-20 max-h-[min(280px,40vh)] overflow-auto overscroll-contain rounded-[16px] border border-border/30 bg-popover p-1 text-popover-foreground shadow-xl select-none ${compact ? "text-[length:12px]" : "text-[length:13px]"}`}>
-        <div id={listId} role="listbox" aria-label="Pages from this profile’s history">
-          {suggestions.map((visit, position) => <div key={visit.url} id={`${listId}-${position}`} role="option" aria-selected={active === position}
-            className="flex cursor-default items-center gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent"
-            onPointerMove={event => { if (event.pointerType === "mouse") setActive(position) }} onClick={() => choose(visit.url)}>
-            <Icon icon={Globe02Icon} className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 shrink truncate">{visit.title || shortAddress(visit.url)}</span>
-            {visit.title && <small className="ms-auto min-w-0 max-w-[55%] shrink-0 truncate text-[length:11px] text-muted-foreground" title={visit.url}>{shortAddress(visit.url)}</small>}
-          </div>)}
+        <div id={listId} role="listbox" aria-label="Sites, pages, and searches">
+          {suggestions.map((option, position) => {
+            const icon = option.kind !== "search" && siteIcon(profile, option.url)
+            const detail = option.kind === "site" ? "Site" : option.kind === "page" && option.title ? shortAddress(option.url) : ""
+            return <div key={`${option.kind}:${option.url}`} id={`${listId}-${position}`} role="option" aria-selected={active === position}
+              className="flex cursor-default items-center gap-2 rounded-[11px] px-2 py-[5px] hover:bg-accent aria-selected:bg-accent"
+              onPointerMove={event => { if (event.pointerType === "mouse") setActive(position) }} onClick={() => choose(option.url)}>
+              {icon ? <img src={icon} alt="" width={14} height={14} className="size-3.5 shrink-0 object-contain" draggable={false} />
+                : <Icon icon={option.kind === "search" ? Search01Icon : Globe02Icon} className="size-3.5 shrink-0 text-muted-foreground" />}
+              <span className="min-w-0 shrink truncate">{option.title || shortAddress(option.url)}</span>
+              {detail && <small className="ms-auto min-w-0 max-w-[55%] shrink-0 truncate text-[length:11px] text-muted-foreground" title={option.kind === "page" ? option.url : undefined}>{detail}</small>}
+            </div>
+          })}
         </div>
       </div>}
     </div>
@@ -326,12 +338,24 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
       const visit = `${page.url}\n${page.title}`
       if (visit === visited || !URL.canParse(page.url) || previewLoopback(new URL(page.url))) return
       visited = visit
-      recordVisit(profile, page.url, page.title)
+      recordVisit(profile, page.url, page.title, page.favicon)
     })
     subscribe<string>("browser-load", payload => { if (payload === label) locate() })
     subscribe<[string, PermissionRequest]>("browser-permission", ([id, request]) => { if (id === label) setPermission(request) })
     subscribe<[string, DownloadNotice]>("browser-download", ([id, notice]) => { if (id === label) setDownload(notice) })
-    subscribe<[string, string]>("browser-new-tab", ([id, url]) => { if (id === label) openNewTab.current(url) })
+    subscribe<[string, string]>("browser-new-tab", ([id, url]) => {
+      if (id !== label) return
+      // A link from a forwarded preview opens on the same computer and checkout, under its original address.
+      const active = proxy.current
+      const page = URL.canParse(url) ? new URL(url) : undefined
+      if (active && page && page.origin === new URL(active.actual).origin) {
+        const logical = new URL(active.route.url)
+        logical.pathname = page.pathname
+        logical.search = page.search
+        logical.hash = page.hash
+        openNewTab.current(logical.href, { ...active.route, url: logical.href })
+      } else openNewTab.current(url)
+    })
 
     function remember(current: string) {
       if (current === loaded) return

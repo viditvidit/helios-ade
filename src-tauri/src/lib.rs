@@ -79,6 +79,7 @@ pub fn run() {
             browser_profiles::browser_profiles_supported,
             browser_profiles::browser_profile_clear,
             browser_profiles::browser_profile_delete,
+            browser_profiles::browser_search_suggestions,
             dev_hub_token,
             managed_hub::managed_hub_token,
             project::project_files,

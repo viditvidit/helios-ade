@@ -246,3 +246,26 @@ void helios_browser_clear_store(const uint8_t *identifier, void *context, void (
         }
     });
 }
+
+// Fetches a search engine's suggestion list without cookies or cache. The completion runs once,
+// with the body or NULL on failure.
+void helios_browser_fetch_suggestions(const char *url, void *context, void (*complete)(void *, const char *, size_t)) {
+    NSURL *address = [NSURL URLWithString:[NSString stringWithUTF8String:url]];
+    if (!address) { complete(context, NULL, 0); return; }
+    static NSURLSession *session;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *configuration = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        configuration.HTTPCookieStorage = nil;
+        configuration.HTTPShouldSetCookies = NO;
+        configuration.URLCache = nil;
+        configuration.timeoutIntervalForRequest = 3;
+        session = [NSURLSession sessionWithConfiguration:configuration];
+    });
+    NSURLSessionDataTask *task = [session dataTaskWithURL:address completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+        if (error || status != 200 || data.length == 0 || data.length > 65536) complete(context, NULL, 0);
+        else complete(context, data.bytes, data.length);
+    }];
+    [task resume];
+}
