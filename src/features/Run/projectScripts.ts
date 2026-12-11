@@ -113,22 +113,18 @@ export function localPorts(directory: string) {
   return isTauri() ? invoke<{ port: number }[]>("project_listeners", { directories: [directory] }).then(list => list.map(item => item.port)) : Promise.resolve([])
 }
 
-/**
- * Waits for `ports` to report a port that wasn't in its first reading, for a script that starts a server.
- * Locally that is the folder's listeners; on a device it is the hub's automatic preview forwards for that computer.
- */
-export function watchNewPort(ports: () => Promise<number[]>, found: (port: number) => void, timeoutMs = 120_000) {
+/** Watches for a port that was absent before the command started. */
+export function watchNewPort(ports: () => Promise<number[]>, baseline: number[], found: (port: number) => void, timeoutMs = 120_000) {
   let stopped = false
-  let before: Set<number> | undefined
+  const before = new Set(baseline)
   const started = Date.now()
   const check = async () => {
+    if (stopped || Date.now() - started >= timeoutMs) return
+    const current = await ports().catch(() => [])
     if (stopped) return
-    const current = new Set(await ports().catch(() => []))
-    if (stopped) return
-    const fresh = before && [...current].find(port => !before!.has(port))
-    before ??= current
-    if (fresh) { stopped = true; found(fresh); return }
-    if (Date.now() - started < timeoutMs) setTimeout(check, 2000)
+    const fresh = current.find(port => !before.has(port))
+    if (fresh !== undefined) { stopped = true; found(fresh); return }
+    setTimeout(check, 4000)
   }
   void check()
   return () => { stopped = true }

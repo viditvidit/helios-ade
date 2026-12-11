@@ -57,3 +57,11 @@ test("discovers nested device scripts, keeps reads per checkout, and retries rea
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test("reports a listener already present on the first scan after launch", async () => {
+  const { watchNewPort } = await import("./projectScripts.ts")
+  const port = await new Promise(resolve => {
+    watchNewPort(async () => [3000, 3001], [3000], resolve)
+  })
+  assert.equal(port, 3001)
+})
