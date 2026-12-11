@@ -9,6 +9,7 @@ import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
 import { ArrowRight01Icon, ArrowUpRight01Icon } from "@hugeicons/core-free-icons"
 import { FileTypeIcon } from "../Files/FileTypeIcon"
+import { reviewScroll } from "../Files/CodeLines"
 import { DiffCounts } from "./DiffCounts"
 import { WorkspaceAccessContext } from "@/features/Hub"
 import type { WorkspaceAccess } from "@/shared/hosts"
@@ -60,7 +61,7 @@ function VisibleDiff({ children, force }: { force: boolean; children: React.Reac
         // Parsing and highlighting a patch should yield to input while scrolling.
         startTransition(() => setVisible(true))
       }
-    }, { root: placeholder.current.closest("[data-review-scroll]"), rootMargin: "1600px 0px" })
+    }, { root: placeholder.current.closest(reviewScroll), rootMargin: "1600px 0px" })
     observer.observe(placeholder.current)
     return () => observer.disconnect()
   }, [visible, force])

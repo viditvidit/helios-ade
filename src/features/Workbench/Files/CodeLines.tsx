@@ -4,6 +4,9 @@ import { useFileScroll } from "../useWorkbenchViewState"
 import { useLayoutEffect, useRef } from "react"
 import type { CSSProperties, ReactNode } from "react"
 
+/** The scrolling review pane in Last turn, commit, and Changes reviews. */
+export const reviewScroll = '[data-review-scroll], [data-slot="review-scroll"]'
+
 export type SourceMatch = { start: number; end: number }
 export type CodeLine = { text: string; number?: number; kind?: "hunk" | "gap" | "insert" | "delete" | "meta" }
 
@@ -49,7 +52,7 @@ export function CodeLines({ lines, view = "source", viewer = false, label, wrap,
     if (!node || !horizontal) return
     const forward = (event: WheelEvent) => {
       if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
-      const pane = node.parentElement?.closest<HTMLElement>("[data-review-scroll]")
+      const pane = node.parentElement?.closest<HTMLElement>(reviewScroll)
       if (!pane) return
       event.preventDefault()
       pane.scrollBy({ top: event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY })
