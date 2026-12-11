@@ -1,6 +1,6 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { OpenUpdates } from "@/features/Settings"
-import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
+import { lazy, startTransition, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -74,7 +74,8 @@ export function useRuntimeControls(client?: HubClient) {
     if (!client) return
     void action(refresh)
     setView(client.runtime)
-    return client.subscribe(() => setView({ ...client.runtime }))
+    // Streaming pushes re-render the desktop several times a second; render them as a transition so scrolling and typing stay at the display's frame rate.
+    return client.subscribe(() => startTransition(() => setView({ ...client.runtime })))
   }, [client])
   const pendingDevices = devices.checks?.filter(check => check.state === "checking").map(check => check.hostId).sort().join(",")
   useEffect(() => {
