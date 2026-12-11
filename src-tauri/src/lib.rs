@@ -1,4 +1,5 @@
 mod browser;
+mod browser_profiles;
 mod chat_windows;
 mod managed_hub;
 #[cfg(target_os = "macos")]
@@ -71,6 +72,15 @@ pub fn run() {
             preview_pick::browser_pick,
             browser::open_external_url,
             browser::browser_external_preference,
+            browser::browser_reveal_download,
+            browser::browser_theme,
+            browser_profiles::browser_permission_decide,
+            browser_profiles::browser_permissions,
+            browser_profiles::browser_permission_forget,
+            browser_profiles::browser_profiles_supported,
+            browser_profiles::browser_profile_clear,
+            browser_profiles::browser_profile_delete,
+            browser_profiles::browser_search_suggestions,
             dev_hub_token,
             managed_hub::managed_hub_token,
             project::project_files,

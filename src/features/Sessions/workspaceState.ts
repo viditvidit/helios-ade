@@ -43,7 +43,9 @@ export type WorkbenchTab =
   | { id: "changes"; kind: "panel"; chatId?: string; review?: TurnReview }
   | { id: "files"; kind: "panel" }
   | { id: string; kind: "file"; path: string; directory?: string; root?: FileRoot; staged?: true; fragment?: string }
-  | { id: string; kind: "browser"; url?: string; preview?: import("@/shared/previewPorts").PreviewRoute }
+  | { id: string; kind: "browser"; url?: string; preview?: import("@/shared/previewPorts").PreviewRoute
+      /** A browser profile ID, or `private`; unset tabs follow the chat and project. */
+      profile?: string }
   | { id: string; kind: "side-chat"; chatId: string }
   | { id: string; kind: "plan"; markdown: string }
   | { id: string; kind: "scratchpad"; scratchpadId?: string; draftId?: string }
