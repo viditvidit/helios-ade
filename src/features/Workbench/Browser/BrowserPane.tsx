@@ -8,7 +8,7 @@ import { useProjectServers } from "./useProjectServers"
 import { usePreference } from "@/shared/PreferencesProvider"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { describePreviewElement } from "./previewElement"
-import { addressSuggestions, recordVisit, shortAddress, siteIcon, useBrowserHistory } from "./browserHistory"
+import { addressSuggestions, recordVisit, rememberIcon, shortAddress, siteIcon, useBrowserHistory } from "./browserHistory"
 import type { BrowserProfile } from "@/shared/PreferencesProvider"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { listen } from "@tauri-apps/api/event"
@@ -165,7 +165,19 @@ function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, 
     navigate(url)
   }
 
+  useEffect(() => {
+    if (active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" })
+  }, [active, listId])
+
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === "Escape" && open) {
+      // Also stops a pending search request from opening the list afterwards.
+      event.preventDefault()
+      setOpen(false)
+      setActive(-1)
+      return
+    }
     if (!suggestions.length) return
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault()
@@ -179,10 +191,6 @@ function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, 
     } else if (event.key === "Enter" && active >= 0 && suggestions[active]) {
       event.preventDefault()
       choose(suggestions[active].url)
-    } else if (event.key === "Escape") {
-      event.preventDefault()
-      setOpen(false)
-      setActive(-1)
     }
   }
 
@@ -330,15 +338,18 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
       }).catch(() => {})
     }
     const label = `preview-${tabId}`
-    let visited = ""
+    let visitedUrl = "", visitedTitle = ""
     subscribe<[string, BrowserPage]>("browser-page", ([id, page]) => {
       if (id !== tabId) return
       savePage.current(page)
-      // Pages report every poll; record each page once it has a title, and never local previews.
-      const visit = `${page.url}\n${page.title}`
-      if (visit === visited || !URL.canParse(page.url) || previewLoopback(new URL(page.url))) return
-      visited = visit
-      recordVisit(profile, page.url, page.title, page.favicon)
+      // Pages report every poll. A new address in this view is a visit; a later title or icon updates it.
+      if (!URL.canParse(page.url) || previewLoopback(new URL(page.url))) return
+      if (page.favicon) rememberIcon(profile, page.url, page.favicon)
+      const arrived = page.url !== visitedUrl
+      if (!arrived && page.title === visitedTitle) return
+      visitedUrl = page.url
+      visitedTitle = page.title
+      recordVisit(profile, page.url, page.title, arrived)
     })
     subscribe<string>("browser-load", payload => { if (payload === label) locate() })
     subscribe<[string, PermissionRequest]>("browser-permission", ([id, request]) => { if (id === label) setPermission(request) })
@@ -354,6 +365,9 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         logical.search = page.search
         logical.hash = page.hash
         openNewTab.current(logical.href, { ...active.route, url: logical.href })
+      } else if (active && page && previewLoopback(page)) {
+        // Another localhost address on the preview's computer.
+        openNewTab.current(url, { ...active.route, url })
       } else openNewTab.current(url)
     })
 

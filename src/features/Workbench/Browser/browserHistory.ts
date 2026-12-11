@@ -33,23 +33,25 @@ function write(profile: string, visits: BrowserVisit[]) {
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", event => {
+    // Another window saved or cleared; reread so this window never writes back stale entries.
+    if (event.key?.startsWith("helios.browserIcons.")) icons.delete(event.key.slice("helios.browserIcons.".length))
     if (!event.key?.startsWith("helios.browserHistory.")) return
     cache.delete(event.key.slice("helios.browserHistory.".length))
     for (const listener of listeners) listener()
   })
 }
 
-export function recordVisit(profile: string, url: string, title: string, favicon?: string | null) {
+/** Records a navigation (`arrived`) or a later title for a page already open in the same view. */
+export function recordVisit(profile: string, url: string, title: string, arrived: boolean) {
   if (profile === "private" || !/^https?:/i.test(url)) return
-  if (favicon) rememberIcon(profile, url, favicon)
   const visits = read(profile)
   const previous = visits.find(visit => visit.url === url)
-  // Title reports repeat while a page is open; only a new title or a later visit changes the entry.
-  if (previous && previous.title === (title || previous.title) && visits[0] === previous) return
-  // A repeated title report for the newest page is not another visit.
-  const count = (previous?.count ?? 0) + (visits[0] === previous ? 0 : 1)
-  write(profile, [{ url, title: title || previous?.title || "", at: Date.now(), count: Math.max(count, 1) },
-    ...visits.filter(visit => visit.url !== url)].slice(0, limit))
+  if (!arrived && previous && (!title || previous.title === title)) return
+  const entry = { url, title: title || previous?.title || "", at: arrived || !previous ? Date.now() : previous.at,
+    count: (previous?.count ?? 0) + (arrived || !previous ? 1 : 0) }
+  write(profile, arrived || !previous
+    ? [entry, ...visits.filter(visit => visit.url !== url)].slice(0, limit)
+    : visits.map(visit => visit === previous ? entry : visit))
 }
 
 export function clearHistory(profile: string) {
@@ -59,7 +61,8 @@ export function clearHistory(profile: string) {
 }
 
 /** One small PNG favicon per site, so suggestions can show it. The page reports at most 8 KB. */
-const iconLimit = 150
+// Icons can be up to 8 KB of base64 each; keep the per-profile total well under the storage quota.
+const iconLimit = 60
 const iconKey = (profile: string) => `helios.browserIcons.${profile}`
 const icons = new Map<string, Record<string, string>>()
 
@@ -74,8 +77,8 @@ function readIcons(profile: string) {
   return saved
 }
 
-function rememberIcon(profile: string, url: string, favicon: string) {
-  if (!favicon.startsWith("data:image/png;base64,")) return
+export function rememberIcon(profile: string, url: string, favicon: string) {
+  if (profile === "private" || !/^https?:/i.test(url) || !favicon.startsWith("data:image/png;base64,")) return
   let host: string
   try { host = new URL(url).host } catch { return }
   const saved = readIcons(profile)
@@ -122,31 +125,35 @@ export function addressSuggestions(visits: readonly BrowserVisit[], query: strin
   }
   const topSites = [...sites.values()].sort((a, b) => b.total - a.total || b.best.at - a.best.at).slice(0, 2)
   const siteOrigins = new Set(topSites.map(site => new URL(site.best.url).origin))
-  const pages = matchingVisits(visits, query).filter(visit => !siteOrigins.has(new URL(visit.url).origin))
+  const pages = matchingVisits(visits, query, 6 - topSites.length, siteOrigins)
   return [
     ...topSites.map(site => ({ kind: "site" as const, url: site.best.url, title: new URL(site.best.url).host.replace(/^www\./, "") })),
-    ...pages.slice(0, 6 - topSites.length).map(visit => ({ kind: "page" as const, url: visit.url, title: visit.title })),
+    ...pages.map(visit => ({ kind: "page" as const, url: visit.url, title: visit.title })),
   ]
 }
 
-export function matchingVisits(visits: readonly BrowserVisit[], query: string, count = 6) {
+export function matchingVisits(visits: readonly BrowserVisit[], query: string, count = 6, skipOrigins?: ReadonlySet<string>) {
   const text = query.trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, "")
   if (!text) return []
-  const best = new Map<string, { visit: BrowserVisit; score: number }>()
+  const groups = new Map<string, { visit: BrowserVisit; prefix: boolean; total: number; at: number }>()
   for (const visit of visits) {
     let page: URL
     try { page = new URL(visit.url) } catch { continue }
+    if (skipOrigins?.has(page.origin)) continue
     const host = page.host.replace(/^www\./, "")
     const prefix = [...words(visit.title), ...host.split(".")].some(word => word.startsWith(text)) || host.startsWith(text)
     if (!prefix && !visit.url.toLowerCase().includes(text) && !visit.title.toLowerCase().includes(text)) continue
-    const score = (prefix ? 1000 : 0) + Math.min(visit.count ?? 1, 50) * 10
     const key = `${page.origin}\n${visit.title || page.pathname}`
-    const current = best.get(key)
-    if (!current || score > current.score || (score === current.score && visit.url.length < current.visit.url.length)) {
-      best.set(key, { visit: current && current.visit.at > visit.at ? { ...visit, at: current.visit.at } : visit, score })
-    }
+    const group = groups.get(key)
+    if (!group) { groups.set(key, { visit, prefix, total: visit.count ?? 1, at: visit.at }); continue }
+    group.prefix ||= prefix
+    group.total += visit.count ?? 1
+    group.at = Math.max(group.at, visit.at)
+    if (visit.url.length < group.visit.url.length) group.visit = visit
   }
-  return [...best.values()].sort((a, b) => b.score - a.score || b.visit.at - a.visit.at).slice(0, count).map(entry => entry.visit)
+  return [...groups.values()]
+    .sort((a, b) => Number(b.prefix) - Number(a.prefix) || b.total - a.total || b.at - a.at)
+    .slice(0, count).map(group => group.visit)
 }
 
 /** The address without scheme, `www.`, query, or fragment, for a compact suggestion row. */

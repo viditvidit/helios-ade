@@ -260,6 +260,8 @@ void helios_browser_fetch_suggestions(const char *url, void *context, void (*com
         configuration.HTTPShouldSetCookies = NO;
         configuration.URLCache = nil;
         configuration.timeoutIntervalForRequest = 3;
+        // The request timeout restarts with each chunk; this bounds the whole exchange.
+        configuration.timeoutIntervalForResource = 3;
         session = [NSURLSession sessionWithConfiguration:configuration];
     });
     NSURLSessionDataTask *task = [session dataTaskWithURL:address completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
