@@ -351,7 +351,10 @@ fn search_paths(root: &Path, limit: usize) -> Result<(Vec<String>, bool), String
         paths.truncate(limit);
         return Ok((paths, limited));
     }
+    walk_search_paths(root, limit, false)
+}
 
+fn walk_search_paths(root: &Path, limit: usize, skip_generated: bool) -> Result<(Vec<String>, bool), String> {
     let mut folders = vec![root.to_owned()];
     let mut paths = Vec::new();
     let mut visited = 0;
@@ -366,7 +369,8 @@ fn search_paths(root: &Path, limit: usize) -> Result<(Vec<String>, bool), String
             if visited > limit {
                 return Ok((paths, true));
             }
-            if child.file_name() == ".git" {
+            let name = child.file_name();
+            if name == ".git" || (skip_generated && matches!(name.to_str(), Some("node_modules" | "dist" | "target" | ".venv"))) {
                 continue;
             }
             let Ok(kind) = child.file_type() else {
@@ -488,11 +492,12 @@ pub async fn project_search(
     paths: Option<Vec<String>>,
     directories: Option<bool>,
     typed: Option<bool>,
+    names: Option<Vec<String>>,
 ) -> Result<ProjectSearch, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = project_root(&directory)?;
         let query = query.trim().to_lowercase();
-        if query.is_empty() {
+        if query.is_empty() && names.is_none() {
             return Ok(ProjectSearch {
                 entries: Vec::new(),
                 limited: false,
@@ -510,6 +515,7 @@ pub async fn project_search(
                 paths.truncate(LIST_LIMIT);
                 (paths, limited)
             }
+            None if names.is_some() => walk_search_paths(&root, 16_000, true)?,
             None => search_paths(&root, if contents { 2_000 } else { 16_000 })?,
         };
         paths.sort_unstable();
@@ -534,7 +540,9 @@ pub async fn project_search(
                     Some(index + 1),
                     Some(line.trim().chars().take(160).collect()),
                 )
-            } else if path.to_lowercase().contains(&query) {
+            } else if names.as_ref().map_or_else(|| path.to_lowercase().contains(&query), |names| {
+                path.rsplit('/').next().is_some_and(|name| names.iter().any(|item| item == name))
+            }) {
                 let Ok(target) = within_project(&root, &path) else {
                     continue;
                 };

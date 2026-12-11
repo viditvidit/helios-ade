@@ -37,8 +37,8 @@ import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
-import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberLastEditor, useLastEditor, useComputerWorkingTrees, useProjectScratchpads, ScratchpadsPage, UncommittedDiffTotals, type EditorId, type OpenScratchpadTarget } from "@/features/Workbench"
-import { DestinationHeader, HomeFloatingHeader, HomeHeaderActions, HomeHeaderNavigation, navButtonClass, ProjectBreadcrumbPicker, RightSidebarToggle, SidebarHeader } from "./DesktopChrome"
+import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberLastEditor, useLastEditor, useComputerWorkingTrees, useProjectScratchpads, ScratchpadsPage, UncommittedDiffTotals, prColor, prIcons, type EditorId, type OpenScratchpadTarget } from "@/features/Workbench"
+import { DestinationHeader, HomeFloatingHeader, HomeHeaderActions, HomeHeaderNavigation, ProjectBreadcrumbPicker, RightSidebarToggle, SidebarHeader } from "./DesktopChrome"
 import { localPorts, RunMenu, watchNewPort, type ProjectScript } from "@/features/Run"
 import { showToast } from "@/shared/toasts"
 import { QuickActionsMenu, QuickActionsRail, QuickCount, quickRailInset, type QuickAction } from "./WorkspaceQuickActions"
@@ -47,6 +47,8 @@ import { DestinationStrip } from "./DestinationStrip"
 import { SwipeIndicator } from "./SwipeIndicator"
 import { useNavigationHistory, type Destination, type NavigationEntry } from "./useNavigationHistory"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
+import { chatHoverGitQueries } from "./Sidebar/chatGitQueries"
+import { useShortcutPullRequests } from "./useShortcutPullRequests"
 import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
 import { ComputerSelector } from "./ComputerSelector"
 import { SplitChatTab } from "./SplitChatHeader"
@@ -2043,8 +2045,18 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const sideChatCount = relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id)).length
   // Scratchpads count only when the chat's own messages mention them.
   const mentionedScratchpads = new Set(session?.turns.flatMap(turn => [turn.prompt, ...(turn.steers ?? []).map(steer => steer.prompt)].flatMap(mentionedScratchpadIds))).size
+  const pullRequests = useShortcutPullRequests(inHome && session && project && !draft
+    ? [...chatHoverGitQueries(project, session, runner?.lastChatRun, preferences.chatGitWork, runner?.workspaceFor).values()] : [])
   const quickActions: QuickAction[] = session && projectId && directory ? [
     { id: "changes", label: "Changes", icon: GitPullRequestIcon, trailing: <UncommittedDiffTotals trees={trees} />, run: () => showChanges() },
+    ...[...pullRequests].map(([label, { ref, root, state }]): QuickAction => ({
+      id: `pr:${label}`, label, icon: prIcons[state ?? "open"], iconClassName: prColor(state),
+      title: state ? `${label} · ${state} pull request` : `${label} · Pull request`,
+      run: () => {
+        editCurrent(current => openWorkbenchTab(current, { id: uid(), kind: "github", ref, root, threadId: session.id }))
+        setWorkbenchVisible(true)
+      },
+    })),
     { id: "files", label: "Files", icon: Folder01Icon, run: () => {
       setWorkbenchVisible(true)
       editCurrent(current => openWorkbenchTab(current, { kind: "panel", id: "files" }))
@@ -2057,7 +2069,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const quickTitle = project ? projectName(project) : ""
   // Normal width with no split or workbench leaves a gutter; the main pane's container width then picks the rail or the card.
   const quickGutter = quickActions.length > 0 && preferences.chatWidth === "normal" && !splitVisible && !sidePane
-  const quickMenu = quickActions.length > 0 && <QuickActionsMenu title={quickTitle} actions={quickActions} gutter={quickGutter} />
   // Run opens a terminal tab on the script's checkout and types its command; a local server it starts gets a toast with its port.
   const runScript = (root: FileRoot, script: ProjectScript) => {
     if (!activeId) return
@@ -2080,11 +2091,15 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       })
     })
   }
-  const runMenu = session && projectId && directory && trees.length > 0 &&
-    <RunMenu folders={trees} run={runScript} triggerClassName={navButtonClass} />
+  const scriptFolders = useMemo(() => checkouts.filter(({ root }) => root.directory), [checkouts])
+  const runMenu = (rowClassName: string, inMenu = false) => <RunMenu key={activeId}
+    folders={scriptFolders} custom={project?.runScripts} run={runScript} rowClassName={rowClassName} inMenu={inMenu}
+    unavailable={unavailableName ? `${unavailableName} is unavailable.` : !scriptFolders.length ? "Waiting for a project folder…" : undefined} />
+  const quickMenu = quickActions.length > 0 && <QuickActionsMenu title={quickTitle} actions={quickActions}
+    gutter={quickGutter} extra={rowClassName => runMenu(rowClassName, true)} />
   const homeActions = (toggle?: ReactNode) => <HomeHeaderActions
     sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} visibleSideChatId={visibleSideChatId}
-    openSideChat={id => selectSession(id)} quickActions={quickMenu}>{runMenu}{toggle}</HomeHeaderActions>
+    openSideChat={id => selectSession(id)} quickActions={quickMenu}>{toggle}</HomeHeaderActions>
   const splitTabs = splitVisible && split && splitChat && session && projectId && directory ? {
     primary: [splitTab(session, "primary", mainComputer),
       ...primaryDelegationTabs.map(child => splitTab(child, "primary", child.id === primaryChild?.id ? primaryChildRoute.computer : undefined, session.id))],
@@ -2186,7 +2201,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             <div className="flex h-full min-w-0 flex-col">
               <main ref={inHome ? mainRef : undefined} tabIndex={-1} className={`${quickGutter ? quickRailInset : ""} @container/main relative flex min-h-0 min-w-0 flex-1 flex-col bg-background`}>
                 {!workbenchHeader && !splitTabs && homeHeader}
-                {quickGutter && <QuickActionsRail title={quickTitle} actions={quickActions} />}
+                {quickGutter && <QuickActionsRail title={quickTitle} actions={quickActions} extra={runMenu} />}
                 {!workbenchHeader && !splitTabs && splitNotice && <div className="mt-[44px] shrink-0">{splitNotice}</div>}
                 {session && projectId && directory
                   ? <ChatMentionCatalog.Provider value={chatCatalogValue}><ScratchpadMentionCatalog.Provider value={getScratchpadCatalog}><FlushScratchpads.Provider value={flushForProject}><FindReferencedThread.Provider value={stableFindReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} prWritingModelId={project?.prWritingModelId ?? undefined} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}
@@ -2226,7 +2241,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                           secondary: secondaryChild && renderChatPane(secondaryChild, true, "secondary"),
                         },
                         swap: <IconButton size="icon-xs" label="Swap panes" title="Swap panes" onClick={swapSplit}><Icon icon={ArrowLeftRightIcon} /></IconButton>,
-                        actions: <div className="flex shrink-0 items-center gap-1"><TitlebarNotices />{quickMenu}{runMenu}{!sidePane && workbenchToggle}</div>,
+                        actions: <div className="flex shrink-0 items-center gap-1"><TitlebarNotices />{quickMenu}{!sidePane && workbenchToggle}</div>,
                         resize: ratio => setSplit(current => current && current.ratio !== ratio ? { ...current, ratio } : current),
                       } : undefined}
                       accessSplitRoot={splitRootAccess}

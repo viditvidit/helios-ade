@@ -2,6 +2,17 @@ import { useEffect, useEffectEvent, useReducer } from "react"
 import type { WorkspaceAccess } from "@/shared/hosts"
 
 export type GitQuery = { directory: string; access?: WorkspaceAccess; path: string; computerId?: string }
+export type PullRequestState = "open" | "draft" | "closed" | "merged"
+
+export function pullRequestsForQuery(path: string, data?: string) {
+  const explicit = path.startsWith("https://github.com/")
+  return (data?.split("\n") ?? []).flatMap<{ url: string; state: PullRequestState }>(line => {
+    const [branch, state, url] = line.split("\t")
+    if (!(explicit ? url === path : branch === path) || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url)) return []
+    if (state !== "open" && state !== "closed" && state !== "merged" && state !== "draft") return []
+    return [{ url, state }]
+  })
+}
 type Read = { query: GitQuery; after?: number }
 type Entry = {
   id: number

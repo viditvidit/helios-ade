@@ -1,6 +1,6 @@
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { SettingRow } from "@/features/Settings/components/SettingRow"
-import { ArtificialIntelligence04Icon, ComputerIcon, DashboardSquare01Icon, Folder01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
+import { ArtificialIntelligence04Icon, ComputerIcon, DashboardSquare01Icon, Folder01Icon, PlayIcon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import { DeviceIcon } from "@/components/DeviceIcon"
 import { Icon } from "@/components/ui/icon"
 import { useEffect, useState } from "react"
@@ -13,6 +13,7 @@ import { projectKey, type Project } from "@/features/Sessions"
 import { PreviewTunnels } from "./PreviewTunnels"
 import { ProjectAgentDefaults } from "./ProjectAgentDefaults"
 import { ProjectDelegation } from "./ProjectDelegation"
+import { ProjectRunScripts } from "./ProjectRunScripts"
 import { ProjectPlugins } from "../Plugins/ProjectPlugins"
 import { ProjectFoldersDialog, projectFolderGroups } from "./ProjectFoldersDialog"
 import type { HubClient } from "../client"
@@ -49,6 +50,7 @@ export function ProjectSettings({ client, project, hostId, update }: {
     <TabsList aria-label="Project settings">
       <TabsTrigger value="computers"><Icon icon={ComputerIcon} />Computers</TabsTrigger>
       <TabsTrigger value="agents"><Icon icon={ArtificialIntelligence04Icon} />Agents</TabsTrigger>
+      <TabsTrigger value="run-scripts"><Icon icon={PlayIcon} />Run Scripts</TabsTrigger>
       {client && project.id && <TabsTrigger value="plugins"><Icon icon={DashboardSquare01Icon} />Apps</TabsTrigger>}
     </TabsList>
     <TabsContent value="computers" className="space-y-4">
@@ -107,6 +109,12 @@ export function ProjectSettings({ client, project, hostId, update }: {
         <ProjectDelegation computers={computers.filter(row => row.directory)} models={client.models} policy={project.delegation} busy={busy}
           save={delegation => perform(() => update({ delegation }))} /></div>
         : <p className="rounded-lg border bg-(--settings-surface) p-4 text-muted-foreground">Connect your hub to set project agent defaults.</p>}
+    </TabsContent>
+    <TabsContent value="run-scripts">
+      <ProjectRunScripts scripts={project.runScripts} busy={busy} save={runScripts => perform(() => update({ runScripts }))}
+        folders={[...visibleFolders].flatMap(([hostId, paths]) => paths.map(directory => ({
+          hostId, directory, computer: computers.find(row => row.id === hostId)?.name ?? hostId,
+        })))} />
     </TabsContent>
     {client && project.id && <TabsContent value="plugins"><ProjectPlugins client={client} projectId={project.id} /></TabsContent>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
