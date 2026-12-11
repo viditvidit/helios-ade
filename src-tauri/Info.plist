@@ -4,5 +4,9 @@
 <dict>
   <key>CFBundleIconName</key>
   <string>Helios</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Websites you allow in the Helios browser can use the camera.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Websites you allow in the Helios browser can use the microphone.</string>
 </dict>
 </plist>

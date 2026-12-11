@@ -1,10 +1,14 @@
 use serde::{Deserialize, Serialize};
 use tauri::{
-    webview::{DownloadEvent, NewWindowResponse, PermissionResponse, WebviewBuilder},
+    webview::{
+        DownloadEvent, NewWindowFeatures, NewWindowResponse, PermissionKind, PermissionResponse,
+        WebviewBuilder,
+    },
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl,
+    WebviewWindowBuilder,
 };
 
-use crate::session_key;
+use crate::{browser_profiles, session_key};
 
 #[repr(C)]
 #[derive(Clone, Copy, Deserialize)]
@@ -118,6 +122,9 @@ pub enum Action {
         navigate: bool,
         #[serde(default)]
         cutouts: Vec<Cutout>,
+        /// The profile's data store; absent for a private tab.
+        #[serde(default)]
+        profile: Option<String>,
     },
     Navigate {
         url: String,
@@ -246,6 +253,235 @@ pub async fn open_external_url(app: AppHandle, url: String) -> Result<(), String
     open::that_detached(url.as_str()).map_err(|error| error.to_string())
 }
 
+const STOP_BOUNCE: &str = r#"
+    (() => {
+        const stopBounce = () => document.documentElement.style.setProperty('overscroll-behavior-y', 'none', 'important');
+        if (document.documentElement) stopBounce();
+        else document.addEventListener('DOMContentLoaded', stopBounce, { once: true });
+    })();
+"#;
+
+fn navigation_guard(app: &AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
+    let dev = app.config().build.dev_url.clone();
+    move |url| allowed(url, dev.as_ref())
+}
+
+#[derive(Clone, Serialize)]
+struct PermissionRequest {
+    origin: String,
+    capability: &'static str,
+    /// The tab or popup that asked, reloaded after an Allow.
+    view: String,
+}
+
+/// Native views and popups by profile, so deleting a profile can close the pages using it.
+fn profile_views() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static VIEWS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::OnceLock::new();
+    VIEWS.get_or_init(Default::default)
+}
+
+fn track_profile(label: &str, profile: &str) {
+    if let Ok(mut views) = profile_views().lock() {
+        views.insert(label.to_owned(), profile.to_owned());
+    }
+}
+
+/// Closes every tab view and popup using `profile` and returns their labels.
+pub fn close_profile_views(app: &AppHandle, profile: &str) -> Vec<String> {
+    let labels: Vec<String> = profile_views()
+        .lock()
+        .map(|mut views| {
+            let labels = views
+                .iter()
+                .filter(|(_, owner)| owner.as_str() == profile)
+                .map(|(label, _)| label.clone())
+                .collect::<Vec<_>>();
+            views.retain(|_, owner| owner.as_str() != profile);
+            labels
+        })
+        .unwrap_or_default();
+    for label in &labels {
+        if let Some(view) = app.get_webview(label) {
+            if label.starts_with("popup-") {
+                let _ = view.window().close();
+            } else {
+                let _ = layout_preview(&view, None, Vec::new());
+                let _ = view.close();
+            }
+        }
+    }
+    labels
+}
+
+/// The window showing the opener tab, which owns notices for its popups too.
+fn notice_window(app: &AppHandle, opener: &str) -> Option<String> {
+    app.get_webview(opener).map(|view| view.window().label().to_owned())
+}
+
+/// Remembered site decisions apply at once. WebKit needs the answer synchronously, so an unknown
+/// request is declined and the tab asks; an Allow is remembered and the page reloads.
+fn permission_handler(
+    app: &AppHandle,
+    label: String,
+    profile: String,
+) -> impl Fn(Webview, PermissionKind) -> PermissionResponse + Send + Sync + 'static {
+    let app = app.clone();
+    move |view, kind| {
+        let Some(capability) = browser_profiles::capability(&kind) else {
+            return PermissionResponse::Deny;
+        };
+        let Some(origin) = view
+            .url()
+            .ok()
+            .filter(|url| matches!(url.scheme(), "http" | "https"))
+            .map(|url| url.origin().ascii_serialization())
+        else {
+            return PermissionResponse::Deny;
+        };
+        match browser_profiles::decision(&app, &profile, &origin, capability) {
+            Some(true) => PermissionResponse::Allow,
+            Some(false) => PermissionResponse::Deny,
+            None => {
+                let request = PermissionRequest { origin, capability, view: view.label().to_owned() };
+                if let Some(window) = notice_window(&app, &label) {
+                    let _ = app.emit_to(window.as_str(), "browser-permission", (&label, request));
+                }
+                PermissionResponse::Deny
+            }
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadNotice {
+    name: String,
+    path: Option<String>,
+    state: &'static str,
+}
+
+/// Downloads save to the Downloads folder under WebKit's suggested, de-duplicated name.
+fn download_handler(
+    app: &AppHandle,
+    label: String,
+) -> impl Fn(Webview, DownloadEvent<'_>) -> bool + Send + Sync + 'static {
+    let app = app.clone();
+    // WebKit reports completions by URL only; repeated downloads of one URL finish in order.
+    let started = std::sync::Mutex::new(std::collections::HashMap::<
+        String,
+        std::collections::VecDeque<std::path::PathBuf>,
+    >::new());
+    move |_view, event| {
+        let notice = match event {
+            DownloadEvent::Requested { url, destination } => {
+                if let Ok(mut started) = started.lock() {
+                    started.entry(url.to_string()).or_default().push_back(destination.clone());
+                }
+                DownloadNotice { name: file_name(destination), path: None, state: "started" }
+            }
+            DownloadEvent::Finished { url, path, success } => {
+                // macOS reports no path on completion, so use the one chosen when it started.
+                let path = path
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .or_else(|| {
+                        let mut started = started.lock().ok()?;
+                        let queue = started.get_mut(url.as_str())?;
+                        let path = queue.pop_front();
+                        if queue.is_empty() {
+                            started.remove(url.as_str());
+                        }
+                        path
+                    });
+                DownloadNotice {
+                    name: path.as_deref().map(file_name).unwrap_or_else(|| "File".into()),
+                    path: path.filter(|_| success).map(|path| path.to_string_lossy().into_owned()),
+                    state: if success { "finished" } else { "failed" },
+                }
+            }
+            _ => return true,
+        };
+        if let Some(window) = notice_window(&app, &label) {
+            let _ = app.emit_to(window.as_str(), "browser-download", (&label, notice));
+        }
+        true
+    }
+}
+
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "File".into())
+}
+
+/// Sized `window.open` calls, such as sign-in popups, open in a small window that keeps
+/// `window.opener` and the tab's profile. Other new-window links open a new browser tab.
+fn popup_handler(
+    app: &AppHandle,
+    label: String,
+    profile: String,
+) -> impl Fn(Url, NewWindowFeatures) -> NewWindowResponse<tauri::Wry> + Send + 'static {
+    let app = app.clone();
+    move |url, features| {
+        let sized = features.size().is_some();
+        // Sign-in scripts often open a blank sized popup and set its address afterwards; the
+        // popup's navigation guard checks that address.
+        let blank = sized && url.as_str() == "about:blank";
+        if !blank && !allowed(&url, app.config().build.dev_url.as_ref()) {
+            return NewWindowResponse::Deny;
+        }
+        let Some(owner) = notice_window(&app, &label) else {
+            return NewWindowResponse::Deny;
+        };
+        if !sized {
+            let _ = app.emit_to(owner.as_str(), "browser-new-tab", (&label, url.as_str()));
+            return NewWindowResponse::Deny;
+        }
+        match popup_window(&app, &label, &profile, &url, features) {
+            Ok(window) => NewWindowResponse::Create { window },
+            Err(_) => NewWindowResponse::Deny,
+        }
+    }
+}
+
+fn popup_window(
+    app: &AppHandle,
+    opener: &str,
+    profile: &str,
+    url: &Url,
+    features: NewWindowFeatures,
+) -> tauri::Result<tauri::WebviewWindow> {
+    let popup = format!("popup-{}", uuid::Uuid::new_v4());
+    track_profile(&popup, profile);
+    let nested_app = app.clone();
+    let nested_label = popup.clone();
+    let mut builder = WebviewWindowBuilder::new(app, &popup, WebviewUrl::External("about:blank".parse().unwrap()))
+        .title(url.host_str().unwrap_or("Sign in"))
+        .window_features(features)
+        .on_navigation(navigation_guard(app))
+        .on_permission_request(permission_handler(app, opener.to_owned(), profile.to_owned()))
+        .on_download(download_handler(app, opener.to_owned()))
+        .on_document_title_changed(move |window, title| {
+            let _ = window.set_title(&title);
+        })
+        .on_new_window(move |url, _| {
+            // A popup's own new windows load inside it.
+            if allowed(&url, nested_app.config().build.dev_url.as_ref()) {
+                if let Some(view) = nested_app.get_webview(&nested_label) {
+                    let _ = view.navigate(url);
+                }
+            }
+            NewWindowResponse::Deny
+        });
+    // On macOS the opener's configuration already carries its data store.
+    if let Some(store) = browser_profiles::data_store(profile) {
+        builder = builder.data_store_identifier(store);
+    } else {
+        builder = builder.incognito(true);
+    }
+    builder.build()
+}
+
 fn attach(
     app: &AppHandle,
     window: &tauri::Window,
@@ -254,6 +490,7 @@ fn attach(
     bounds: Bounds,
     navigate: bool,
     cutouts: Vec<Cutout>,
+    profile: String,
 ) -> Result<Webview, String> {
     let rect = bounds.rect()?;
     if let Some(view) = app.get_webview(&label) {
@@ -268,9 +505,6 @@ fn attach(
         return Ok(view);
     }
 
-    let dev = app.config().build.dev_url.clone();
-    let popup_app = app.clone();
-    let popup_label = label.clone();
     let load_app = app.clone();
     let load_label = label.clone();
     // Install the macOS load observer before the first real navigation.
@@ -278,33 +512,21 @@ fn attach(
     let initial = Url::parse("about:blank").unwrap();
     #[cfg(not(target_os = "macos"))]
     let initial = url;
-    let view = WebviewBuilder::new(label, WebviewUrl::External(initial))
-        .incognito(true)
-        .initialization_script(r#"
-            (() => {
-                const stopBounce = () => document.documentElement.style.setProperty('overscroll-behavior-y', 'none', 'important');
-                if (document.documentElement) stopBounce();
-                else document.addEventListener('DOMContentLoaded', stopBounce, { once: true });
-            })();
-        "#)
+    let store = browser_profiles::data_store(&profile);
+    track_profile(&label, &profile);
+    let mut view = WebviewBuilder::new(label.clone(), WebviewUrl::External(initial))
+        .incognito(store.is_none())
+        .initialization_script(STOP_BOUNCE)
         .on_page_load(move |view, _| {
             let _ = load_app.emit_to(view.window().label(), "browser-load", &load_label);
         })
-        .on_navigation(move |url| allowed(url, dev.as_ref()))
-        .on_permission_request(|_, _| PermissionResponse::Deny)
-        .on_download(|_, event| !matches!(event, DownloadEvent::Requested { .. }))
-        .on_new_window(move |url, _| {
-            if allowed(&url, popup_app.config().build.dev_url.as_ref()) {
-                let app = popup_app.clone();
-                let label = popup_label.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Some(view) = app.get_webview(&label) {
-                        let _ = view.navigate(url);
-                    }
-                });
-            }
-            NewWindowResponse::Deny
-        });
+        .on_navigation(navigation_guard(app))
+        .on_permission_request(permission_handler(app, label.clone(), profile.clone()))
+        .on_download(download_handler(app, label.clone()))
+        .on_new_window(popup_handler(app, label, profile));
+    if let Some(store) = store {
+        view = view.data_store_identifier(store);
+    }
 
     let view = window
         .add_child(view, rect.position, rect.size)
@@ -466,7 +688,9 @@ pub async fn browser_control(
             bounds,
             navigate,
             cutouts,
+            profile,
         } => {
+            let profile = browser_profiles::profile_key(profile.as_deref())?;
             hide_window_previews(&app, window.label(), Some(&label));
             attach(
                 &app,
@@ -476,6 +700,7 @@ pub async fn browser_control(
                 bounds,
                 navigate,
                 cutouts,
+                profile,
             )?;
             return Ok(None);
         }
@@ -515,7 +740,12 @@ pub async fn browser_control(
                 .ok_or("Enter the address again to retry.")?;
             view.navigate(destination(&app, &failed)?)
         }
-        Action::Close => view.close(),
+        Action::Close => {
+            if let Ok(mut views) = profile_views().lock() {
+                views.remove(&label);
+            }
+            view.close()
+        }
         Action::Location => {
             let mut location = current_location(&view).await?;
             location.url = location
@@ -538,4 +768,33 @@ pub async fn browser_control(
     };
     result.map_err(|error| error.to_string())?;
     Ok(None)
+}
+
+/// Shows a finished browser download in Finder. Only files in the Downloads folder qualify.
+#[tauri::command]
+pub fn browser_reveal_download(app: AppHandle, path: String) -> Result<(), String> {
+    let downloads = app
+        .path()
+        .download_dir()
+        .and_then(|dir| dir.canonicalize().map_err(Into::into))
+        .map_err(|error| error.to_string())?;
+    let path = std::path::Path::new(&path)
+        .canonicalize()
+        .map_err(|_| "The download is no longer in the Downloads folder.")?;
+    if !path.starts_with(&downloads) {
+        return Err("The download is no longer in the Downloads folder.".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(&path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        open::that_detached(path.parent().unwrap_or(&downloads)).map_err(|error| error.to_string())
+    }
 }

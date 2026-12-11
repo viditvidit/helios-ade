@@ -226,3 +226,23 @@ void helios_preview_snapshot(void *nativeView, void *context, void (*complete)(v
         finish(encoded.UTF8String);
     }];
 }
+
+bool helios_browser_profiles_supported(void) {
+    if (@available(macOS 14.0, *)) return true;
+    return false;
+}
+
+// Erases every kind of website data in a profile's persistent store. The completion runs once.
+void helios_browser_clear_store(const uint8_t *identifier, void *context, void (*complete)(void *, const char *)) {
+    NSUUID *uuid = [[NSUUID alloc] initWithUUIDBytes:identifier];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (@available(macOS 14.0, *)) {
+            WKWebsiteDataStore *store = [WKWebsiteDataStore dataStoreForIdentifier:uuid];
+            [store removeDataOfTypes:[WKWebsiteDataStore allWebsiteDataTypes]
+                       modifiedSince:[NSDate distantPast]
+                   completionHandler:^{ complete(context, NULL); }];
+        } else {
+            complete(context, "Browser profiles need macOS 14 or later.");
+        }
+    });
+}
