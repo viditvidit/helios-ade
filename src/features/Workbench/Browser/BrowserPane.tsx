@@ -7,11 +7,14 @@ import { useProjectServers } from "./useProjectServers"
 import { usePreference } from "@/shared/PreferencesProvider"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { describePreviewElement } from "./previewElement"
+import { matchingVisits, recordVisit, useBrowserHistory } from "./browserHistory"
+import type { BrowserProfile } from "@/shared/PreferencesProvider"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { listen } from "@tauri-apps/api/event"
-import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Cursor01Icon, Globe02Icon, LinkSquare01Icon, ReloadIcon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Cursor01Icon, Download04Icon, Globe02Icon, IncognitoIcon, LinkSquare01Icon, ReloadIcon, UserCircleIcon } from "@hugeicons/core-free-icons"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import type { ReactNode, Ref } from "react"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
@@ -21,7 +24,7 @@ type HistoryAction = "back" | "forward" | "reload"
 type Navigation = { loading: boolean | null; canGoBack: boolean | null; canGoForward: boolean | null }
 type BrowserLocation = Navigation & { url: string | null; loadFailed: boolean }
 type BrowserAction =
-  | { kind: "attach"; url: string; bounds: Bounds; navigate: boolean; cutouts: Cutout[] }
+  | { kind: "attach"; url: string; bounds: Bounds; navigate: boolean; cutouts: Cutout[]; profile: string | null }
   | { kind: "navigate"; url: string }
   | { kind: "layout"; bounds: Bounds | null; cutouts?: Cutout[] }
   | { kind: HistoryAction | "retry" | "openExternal" | "location" | "suspend" | "close" | "hideAll" | "closeAll" }
@@ -118,7 +121,17 @@ type BrowserProps = {
   pickElement?: (description: string) => void
   fullViewButton?: ReactNode
   onUrl: (url: string, preview?: PreviewRoute) => void; onPage: (page: BrowserPage) => void; launcher?: ReactNode
+  /** A profile ID from `profiles`, or `private`. */
+  profile: string
+  profiles: readonly BrowserProfile[]
+  onProfile: (profile: string) => void
+  /** Opens a page that asked for a new window in a new browser tab with this tab's profile. */
+  openTab: (url: string) => void
+  /** The tab was opened for `url`, so it loads even when addresses are not remembered. */
+  opened?: boolean
 }
+type PermissionRequest = { origin: string; capability: "camera" | "microphone"; view: string }
+type DownloadNotice = { name: string; path: string | null; state: "started" | "finished" | "failed" }
 
 function scopedBrowserTab(id: string, scope: string) {
   let scopes = computerTabs.get(id)
@@ -127,9 +140,14 @@ function scopedBrowserTab(id: string, scope: string) {
   return scopes.get(scope)!
 }
 
-function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, ready, input }: {
+function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, ready, input, profile }: {
   address: string; setAddress: (value: string) => void; navigate: () => void; onHistory?: (action: HistoryAction) => void; navigation: Navigation; ready: boolean; input?: Ref<HTMLInputElement>
+  profile: string
 }) {
+  const history = useBrowserHistory(profile)
+  const [typed, setTyped] = useState(false)
+  const suggestions = typed ? matchingVisits(history, address) : []
+  const listId = useId()
   return <form className={onHistory ? "flex min-h-[38px] shrink-0 items-center gap-1.5 px-[9px] py-0.5 max-[690px]:gap-[3px] max-[690px]:px-1.5" : "flex min-h-0 shrink-0 items-center gap-1.5"} data-slot="browser-address" aria-label="Browser address" onSubmit={event => {
     event.preventDefault()
     if (address.trim()) navigate()
@@ -143,19 +161,40 @@ function BrowserAddress({ address, setAddress, navigate, onHistory, navigation, 
     <InputGroup className={`h-7 min-w-0 flex-1 rounded-md border-0 bg-(--settings-surface) dark:bg-(--settings-surface) has-[input:focus-visible]:bg-accent! ${onHistory ? "" : "h-auto! min-h-11 rounded-2xl!"}`}>
       <InputGroupAddon className={onHistory ? undefined : "ps-3"}><Icon icon={Globe02Icon} /></InputGroupAddon>
       <InputGroupInput className={`placeholder:text-[color-mix(in_srgb,var(--muted-foreground)_82%,var(--card))] ${onHistory ? "text-[length:12px]" : "text-[length:14px]"}`} ref={input} aria-label="Browser address" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-        placeholder="Enter a URL" value={address} onChange={event => setAddress(event.currentTarget.value)} />
+        placeholder="Enter a URL" value={address} list={suggestions.length ? listId : undefined}
+        onChange={event => { setTyped(true); setAddress(event.currentTarget.value) }} onBlur={() => setTyped(false)} />
     </InputGroup>
+    {suggestions.length > 0 && <datalist id={listId}>{suggestions.map(visit => <option key={visit.url} value={visit.url}>{visit.title}</option>)}</datalist>}
     <Button type="submit" tabIndex={-1} className="sr-only">Open URL</Button>
   </form>
 }
 
 export function BrowserPane(props: BrowserProps) {
   const workspace = useWorkspaceAccess()
-  const tabId = scopedBrowserTab(props.tabId, props.root ? JSON.stringify([props.root.computerId, props.root.directory]) : workspace.id ?? workspace.label(props.directory))
+  // Each profile has its own native view because a WebKit data store is fixed when the view is created.
+  const scope = props.root ? JSON.stringify([props.root.computerId, props.root.directory]) : workspace.id ?? workspace.label(props.directory)
+  const tabId = scopedBrowserTab(props.tabId, JSON.stringify([scope, props.profile]))
+  const shown = useRef({ tabId, profile: props.profile })
+  if (shown.current.tabId !== tabId) {
+    // Switching profiles reopens the current page in the new profile and closes the old view.
+    const previous = shown.current
+    const address = liveAddresses.get(previous.tabId)
+    if (previous.profile !== props.profile) {
+      if (address && !liveAddresses.has(tabId)) liveAddresses.set(tabId, address)
+      for (const [key, id] of computerTabs.get(props.tabId) ?? []) {
+        if (id !== tabId && JSON.parse(key)[1] === previous.profile) {
+          computerTabs.get(props.tabId)!.delete(key)
+          liveAddresses.delete(id)
+          void browser(id, { kind: "close" }).catch(() => {})
+        }
+      }
+    }
+    shown.current = { tabId, profile: props.profile }
+  }
   return <BrowserView key={tabId} {...props} tabId={tabId} />
 }
 
-function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, onUrl, onPage, launcher, projectRoots }: BrowserProps) {
+function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {
   const browserRemember = usePreference(state => state.preferences.browserRemember)
   const browserHome = usePreference(state => state.preferences.browserHome)
   const browserSearch = usePreference(state => state.preferences.browserSearch)
@@ -167,7 +206,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   useEffect(() => { resolve.current = resolvePreview }, [resolvePreview])
   const host = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const initial = useRef(preview?.url || liveAddresses.get(tabId) || (browserRemember && url) || browserHome)
+  const initial = useRef(preview?.url || liveAddresses.get(tabId) || ((browserRemember || opened) && url) || browserHome)
   const [address, setAddress] = useState(initial.current)
   const [error, setError] = useState("")
   const [toolbarError, setToolbarError] = useState("")
@@ -178,6 +217,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   const [still, setStill] = useState<string | null>(null)
   const [pageUrl, setPageUrl] = useState("")
   const [picking, setPicking] = useState(false)
+  const [permission, setPermission] = useState<PermissionRequest>()
+  const [download, setDownload] = useState<DownloadNotice>()
   const mounted = useRef(true)
   const nativeLive = useRef(false)
   const [requested, setRequested] = useState(Boolean(initial.current))
@@ -187,10 +228,12 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   const requestVersion = useRef(0)
   const saveUrl = useRef(onUrl)
   const savePage = useRef(onPage)
+  const openNewTab = useRef(openTab)
   useEffect(() => {
     saveUrl.current = onUrl
     savePage.current = onPage
-  }, [onUrl, onPage])
+    openNewTab.current = openTab
+  }, [onUrl, onPage, openTab])
 
   // Hide the native preview synchronously before paint when switching away or opening a blank New tab.
   useLayoutEffect(() => {
@@ -220,20 +263,28 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     let layingOut = false
     let dirty = false
     let composer: Element | null = null
-    let unlistenPage: (() => void) | undefined
-    let unlistenLoad: (() => void) | undefined
-    void listen<[string, BrowserPage]>("browser-page", ({ payload: [id, page] }) => {
-      if (!stopped && id === tabId) savePage.current(page)
-    }).then(unlisten => {
-      if (stopped) unlisten()
-      else unlistenPage = unlisten
-    }).catch(() => {})
-    void listen<string>("browser-load", ({ payload }) => {
-      if (payload === `preview-${tabId}`) locate()
-    }).then(unlisten => {
-      if (stopped) unlisten()
-      else unlistenLoad = unlisten
-    }).catch(() => {})
+    const unlisteners: (() => void)[] = []
+    function subscribe<T>(event: string, handle: (payload: T) => void) {
+      void listen<T>(event, ({ payload }) => { if (!stopped) handle(payload) }).then(unlisten => {
+        if (stopped) unlisten()
+        else unlisteners.push(unlisten)
+      }).catch(() => {})
+    }
+    const label = `preview-${tabId}`
+    let visited = ""
+    subscribe<[string, BrowserPage]>("browser-page", ([id, page]) => {
+      if (id !== tabId) return
+      savePage.current(page)
+      // Pages report every poll; record each page once it has a title, and never local previews.
+      const visit = `${page.url}\n${page.title}`
+      if (visit === visited || !URL.canParse(page.url) || previewLoopback(new URL(page.url))) return
+      visited = visit
+      recordVisit(profile, page.url, page.title)
+    })
+    subscribe<string>("browser-load", payload => { if (payload === label) locate() })
+    subscribe<[string, PermissionRequest]>("browser-permission", ([id, request]) => { if (id === label) setPermission(request) })
+    subscribe<[string, DownloadNotice]>("browser-download", ([id, notice]) => { if (id === label) setDownload(notice) })
+    subscribe<[string, string]>("browser-new-tab", ([id, url]) => { if (id === label) openNewTab.current(url) })
 
     function remember(current: string) {
       if (current === loaded) return
@@ -279,7 +330,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         const target = desired
         attaching = true
         nativeLive.current = true
-        void browser(tabId, { kind: "attach", url: target, bounds, navigate: requestedByUser, cutouts })
+        void browser(tabId, { kind: "attach", url: target, bounds, navigate: requestedByUser, cutouts, profile: profile === "private" ? null : profile })
           .then(() => {
             if (stopped) return
             attached = true
@@ -404,8 +455,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
 
     return () => {
       stopped = true
-      unlistenPage?.()
-      unlistenLoad?.()
+      for (const unlisten of unlisteners) unlisten()
       openUrl.current = undefined
       cancelAnimationFrame(frame)
       window.clearInterval(watch)
@@ -422,7 +472,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         void browser(tabId, { kind: "layout", bounds: null }).catch(() => {})
       }
     }
-  }, [tabId])
+  }, [tabId, profile])
 
   function routeFor(url: URL, origin = root): PreviewRoute | undefined {
     if (!previewLoopback(url)) return
@@ -491,7 +541,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
 
   const pageFailed = Boolean(error || connectionError || loadFailed)
   const loading = requested && !ready && !pageFailed
-  const addressBar = <BrowserAddress input={input} address={address} setAddress={setAddress} navigate={() => void navigate()} ready={ready}
+  const addressBar = <BrowserAddress profile={profile} input={input} address={address} setAddress={setAddress} navigate={() => void navigate()} ready={ready}
     navigation={loading ? { ...navigation, loading: true } : navigation} onHistory={requested ? navigateHistory : undefined} />
   const isLocal = URL.canParse(pageUrl) && previewLoopback(new URL(pageUrl))
 
@@ -529,12 +579,50 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   </IconButton>
   const addressFeedback = toolbarError && <p role="alert" className="px-3 py-1 text-xs text-destructive wrap-anywhere">{toolbarError}</p>
 
+  function decide(allow: boolean) {
+    const request = permission
+    if (!request) return
+    setPermission(undefined)
+    void invoke("browser_permission_decide", { profile: profile === "private" ? null : profile, origin: request.origin, capability: request.capability, allow, reload: request.view })
+      .catch(error => setToolbarError(String(error)))
+  }
+
+  const profilePicker = isTauri() && <Select value={profile} onValueChange={onProfile}>
+    <SelectTrigger size="sm" aria-label="Browser profile" title="Browser profile" className="h-6 max-w-32 shrink-0 gap-1 border-0 bg-transparent px-1.5 text-[12px] text-muted-foreground hover:text-foreground">
+      <SelectValue />
+    </SelectTrigger>
+    <SelectContent position="popper" align="end">
+      <SelectGroup>
+        {profiles.map(entry => <SelectItem key={entry.id} value={entry.id}><Icon icon={UserCircleIcon} />{entry.name}</SelectItem>)}
+        <SelectItem value="private"><Icon icon={IncognitoIcon} />Private</SelectItem>
+      </SelectGroup>
+    </SelectContent>
+  </Select>
+  const capability = permission?.capability === "camera" ? "camera" : "microphone"
+  const notices = <>
+    {permission && <div role="alert" className="flex flex-wrap items-center gap-2 border-t border-border/30 px-3 py-1.5 text-xs">
+      <span className="min-w-0 flex-1 wrap-anywhere"><span className="font-medium">{new URL(permission.origin).host}</span> wants to use your {capability}.</span>
+      <Button type="button" size="xs" variant="ghost" onClick={() => decide(false)}>Block</Button>
+      <Button type="button" size="xs" variant="outline" onClick={() => decide(true)}>Allow</Button>
+    </div>}
+    {download && <div role="status" className="flex items-center gap-2 border-t border-border/30 px-3 py-1.5 text-xs text-muted-foreground">
+      <Icon icon={Download04Icon} className="size-3.5 shrink-0" />
+      <span className={`min-w-0 flex-1 truncate ${download.state === "failed" ? "text-destructive" : ""}`}>
+        {download.state === "started" ? `Downloading ${download.name}…` : download.state === "failed" ? `Couldn’t download ${download.name}.` : `Downloaded ${download.name}`}
+      </span>
+      {download.path && <Button type="button" size="xs" variant="ghost" onClick={() => void invoke("browser_reveal_download", { path: download.path })
+        .catch(error => setToolbarError(String(error)))}>Show in Finder</Button>}
+      {download.state !== "started" && <Button type="button" size="xs" variant="ghost" onClick={() => setDownload(undefined)}>Dismiss</Button>}
+    </div>}
+  </>
+
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)] data-start:overflow-y-auto" data-slot="browser-pane" data-start={!requested || undefined}>
-      {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{picker}{fullViewButton}{external}</div>
+      {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{profilePicker}{picker}{fullViewButton}{external}</div>
         {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
-        {addressFeedback}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
+        {addressFeedback}{notices}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
+        {profilePicker && <div className="-mt-3 flex justify-end">{profilePicker}</div>}
         {addressFeedback}
         {servers.length > 0 && <section aria-labelledby={`${tabId}-servers`} className="flex flex-col gap-0.5">
           <h2 id={`${tabId}-servers`} className="mb-1 px-2 text-[length:12px] text-muted-foreground">Running on this computer</h2>
