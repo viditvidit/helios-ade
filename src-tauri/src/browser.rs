@@ -261,6 +261,33 @@ const STOP_BOUNCE: &str = r#"
     })();
 "#;
 
+/// The app's light or dark theme, which pages see as `prefers-color-scheme`.
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn apply_theme(view: &Webview) {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn helios_preview_set_dark(view: *mut std::ffi::c_void, dark: bool);
+        }
+        let dark = DARK.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = view.with_webview(move |platform| unsafe { helios_preview_set_dark(platform.inner(), dark) });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = view;
+}
+
+/// Follows the app's theme instead of the system's in every browser tab and popup.
+#[tauri::command]
+pub fn browser_theme(app: AppHandle, dark: bool) {
+    DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
+    for (label, view) in app.webviews() {
+        if label.starts_with("preview-") || label.starts_with("popup-") {
+            apply_theme(&view);
+        }
+    }
+}
+
 /// WKWebView leaves out Safari's `Version/… Safari/…` tokens, so sites such as Google treat tabs as an
 /// unknown browser and serve basic pages. Tabs run Safari's WebKit, so identify as the installed Safari.
 fn user_agent() -> &'static str {
@@ -511,7 +538,11 @@ fn popup_window(
     } else {
         builder = builder.incognito(true);
     }
-    builder.build()
+    let window = builder.build()?;
+    if let Some(view) = app.get_webview(&popup) {
+        apply_theme(&view);
+    }
+    Ok(window)
 }
 
 fn attach(
@@ -568,6 +599,7 @@ fn attach(
         let _ = view.close();
         return Err(error);
     }
+    apply_theme(&view);
     #[cfg(target_os = "macos")]
     {
         extern "C" {

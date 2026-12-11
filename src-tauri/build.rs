@@ -30,6 +30,7 @@ fn main() {
         "open_external_url",
         "browser_external_preference",
         "browser_reveal_download",
+        "browser_theme",
         "browser_permission_decide",
         "browser_permissions",
         "browser_permission_forget",
