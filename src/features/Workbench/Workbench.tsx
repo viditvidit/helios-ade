@@ -298,10 +298,10 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
     if (profilesSupported && profile !== "private" && !session.temporary) update(current => ({ browserProjectProfiles: { ...current.browserProjectProfiles, [projectId]: profile } }))
   }
 
-  function openBrowserTab(url: string, profile: string) {
+  function openBrowserTab(url: string, profile: string, preview?: PreviewRoute) {
     const id = uid()
     openedBrowserTabs.current.add(id)
-    open({ id, kind: "browser", url, profile })
+    open({ id, kind: "browser", url, profile, preview })
   }
 
   function savePage(id: string, page: BrowserPage) {
@@ -476,7 +476,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
           pickElement={description => addToChat(`${elementToken(description)} `, "\n")}
           root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
           profile={browserProfile(tab)} profiles={browserProfiles} onProfile={profile => saveProfile(tab.id, profile)}
-          openTab={url => openBrowserTab(url, browserProfile(tab))} opened={openedBrowserTabs.current.has(tab.id)}
+          openTab={(url, preview) => openBrowserTab(url, browserProfile(tab), preview)} opened={openedBrowserTabs.current.has(tab.id)}
           onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
         {tab.kind === "plan" && <AddToChat.Provider value={addToChat}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
         {tab.kind === "scratchpad" && (() => {

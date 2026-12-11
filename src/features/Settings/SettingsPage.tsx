@@ -214,6 +214,9 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
                 <SettingRow id="preference-search" title="Address bar search" description="Choose how the browser handles text that isn’t an address.">
                   <PreferenceSelect id="preference-search" value={prefs.browserSearch} options={[["google", "Google"], ["duckduckgo", "DuckDuckGo"], ["off", "Addresses only"]]} onChange={(browserSearch) => update({ browserSearch })} />
                 </SettingRow>
+                <SettingRow id="preference-search-suggestions" title="Search suggestions" description="Sends what you type in the address bar to your search engine to suggest searches. Never in private tabs.">
+                  <Switch id="preference-search-suggestions" checked={prefs.browserSearchSuggestions} disabled={prefs.browserSearch === "off"} onCheckedChange={(browserSearchSuggestions) => update({ browserSearchSuggestions })} />
+                </SettingRow>
                 <SettingRow id="preference-restore" title="Remember browser addresses" description="Restore URLs in open browser tabs when Helios restarts.">
                   <Switch id="preference-restore" checked={prefs.browserRemember} onCheckedChange={(browserRemember) => update({ browserRemember })} />
                 </SettingRow>

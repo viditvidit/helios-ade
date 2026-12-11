@@ -308,3 +308,71 @@ async fn clear_store(profile: &str) -> Result<(), String> {
         Ok(())
     }
 }
+
+/// Search suggestions for text typed in the address bar, from the chosen engine. The renderer asks
+/// only when the person turned them on, and never for private tabs.
+#[tauri::command]
+pub async fn browser_search_suggestions(engine: String, query: String) -> Result<Vec<String>, String> {
+    let query = query.trim();
+    if query.is_empty() || query.chars().count() > 200 {
+        return Ok(Vec::new());
+    }
+    let mut url = match engine.as_str() {
+        "google" => tauri::Url::parse("https://suggestqueries.google.com/complete/search?client=firefox"),
+        "duckduckgo" => tauri::Url::parse("https://duckduckgo.com/ac/?type=list"),
+        _ => return Err("Unsupported search engine.".into()),
+    }
+    .map_err(|error| error.to_string())?;
+    url.query_pairs_mut().append_pair("q", query);
+    let body = fetch(url.as_str()).await?;
+    Ok(parse_suggestions(&body))
+}
+
+/// Both engines answer `[query, [suggestion, ...]]`.
+fn parse_suggestions(body: &[u8]) -> Vec<String> {
+    let Ok(serde_json::Value::Array(parts)) = serde_json::from_slice(body) else {
+        return Vec::new();
+    };
+    let Some(serde_json::Value::Array(list)) = parts.get(1) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|item| item.as_str())
+        .map(|item| item.trim().chars().take(200).collect::<String>())
+        .filter(|item| !item.is_empty())
+        .take(5)
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+async fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    use std::ffi::{c_char, c_void, CString};
+    type Sender = tauri::async_runtime::Sender<Option<Vec<u8>>>;
+    extern "C" {
+        fn helios_browser_fetch_suggestions(
+            url: *const c_char,
+            context: *mut c_void,
+            complete: unsafe extern "C" fn(*mut c_void, *const c_char, usize),
+        );
+    }
+    unsafe extern "C" fn complete(context: *mut c_void, data: *const c_char, length: usize) {
+        let sender = Box::from_raw(context.cast::<Sender>());
+        let body = (!data.is_null()).then(|| std::slice::from_raw_parts(data.cast::<u8>(), length).to_vec());
+        let _ = sender.try_send(body);
+    }
+    let url = CString::new(url).map_err(|_| "Invalid address.")?;
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    unsafe {
+        helios_browser_fetch_suggestions(url.as_ptr(), Box::into_raw(Box::new(sender)).cast(), complete);
+    }
+    receiver
+        .recv()
+        .await
+        .flatten()
+        .ok_or_else(|| "Search suggestions are unavailable.".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn fetch(_url: &str) -> Result<Vec<u8>, String> {
+    Err("Search suggestions are available on macOS.".into())
+}

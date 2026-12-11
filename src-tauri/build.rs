@@ -36,6 +36,7 @@ fn main() {
         "browser_profiles_supported",
         "browser_profile_clear",
         "browser_profile_delete",
+        "browser_search_suggestions",
         "dev_hub_token",
         "managed_hub_token",
         "project_files",
