@@ -226,3 +226,62 @@ void helios_preview_snapshot(void *nativeView, void *context, void (*complete)(v
         finish(encoded.UTF8String);
     }];
 }
+
+bool helios_browser_profiles_supported(void) {
+    if (@available(macOS 14.0, *)) return true;
+    return false;
+}
+
+// Erases every kind of website data in a profile's persistent store. The completion runs once.
+void helios_browser_clear_store(const uint8_t *identifier, void *context, void (*complete)(void *, const char *)) {
+    NSUUID *uuid = [[NSUUID alloc] initWithUUIDBytes:identifier];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (@available(macOS 14.0, *)) {
+            WKWebsiteDataStore *store = [WKWebsiteDataStore dataStoreForIdentifier:uuid];
+            [store removeDataOfTypes:[WKWebsiteDataStore allWebsiteDataTypes]
+                       modifiedSince:[NSDate distantPast]
+                   completionHandler:^{ complete(context, NULL); }];
+        } else {
+            complete(context, "Browser profiles need macOS 14 or later.");
+        }
+    });
+}
+
+// Fetches a search engine's suggestion list without cookies or cache. The completion runs once,
+// with the body or NULL on failure.
+void helios_browser_fetch_suggestions(const char *url, void *context, void (*complete)(void *, const char *, size_t)) {
+    NSURL *address = [NSURL URLWithString:[NSString stringWithUTF8String:url]];
+    if (!address) { complete(context, NULL, 0); return; }
+    static NSURLSession *session;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *configuration = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        configuration.HTTPCookieStorage = nil;
+        configuration.HTTPShouldSetCookies = NO;
+        configuration.URLCache = nil;
+        configuration.timeoutIntervalForRequest = 3;
+        // The request timeout restarts with each chunk; this bounds the whole exchange.
+        configuration.timeoutIntervalForResource = 3;
+        session = [NSURLSession sessionWithConfiguration:configuration];
+    });
+    NSURLSessionDataTask *task = [session dataTaskWithURL:address completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+        if (error || status != 200 || data.length == 0 || data.length > 65536) complete(context, NULL, 0);
+        else complete(context, data.bytes, data.length);
+    }];
+    [task resume];
+}
+
+// The installed Safari's version, so browser tabs identify as the Safari that shares their WebKit.
+// Returns a malloc'd string the caller frees, or NULL.
+char *helios_browser_safari_version(void) {
+    NSBundle *safari = [NSBundle bundleWithPath:@"/Applications/Safari.app"];
+    NSString *version = [safari objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    return version.length ? strdup(version.UTF8String) : NULL;
+}
+
+// Pages read prefers-color-scheme from the web view's appearance, so follow the app's theme
+// rather than the system's.
+void helios_preview_set_dark(void *view, bool dark) {
+    ((__bridge NSView *)view).appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+}

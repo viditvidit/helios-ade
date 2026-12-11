@@ -54,8 +54,17 @@ import { ChatHistoryContext } from "@/shared/chatHistoryContext"
 
 const unavailableSourceImage = async (): Promise<string> => { throw new Error("Source image unavailable") }
 
-/** A thin, dim scrollbar for the transcript at the pane edge. WebKit and WebView2 both honor these pseudo-elements while no standard scrollbar properties are set. The top and footer fades stop 6px (`end-1.5`) short of the edge so they never cover it. */
-const thinScrollbar = "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-muted-foreground/25 hover:[&::-webkit-scrollbar-thumb]:bg-muted-foreground/40"
+/** A thin, dim scrollbar for the transcript at the pane edge, shown while scrolling or hovered. WebKit and WebView2 both honor these pseudo-elements while no standard scrollbar properties are set. The top and footer fades stop 6px (`end-1.5`) short of the edge so they never cover it. */
+// WebKit repaints a custom scrollbar thumb when a variable it reads changes, but not when a selector on the
+// scroller (an attribute or :hover) changes its own rule, so the thumb's color comes from --scrollbar-thumb.
+const thinScrollbar = "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:[background:var(--scrollbar-thumb,transparent)] hover:[--scrollbar-thumb:color-mix(in_srgb,var(--muted-foreground)_25%,transparent)] data-scrolling:[--scrollbar-thumb:color-mix(in_srgb,var(--muted-foreground)_25%,transparent)]"
+const scrollbarTimers = new WeakMap<HTMLElement, number>()
+/** Custom scrollbars never fade on their own, so show the thumb only while scrolling or hovered, like macOS overlay scrollbars. */
+function revealScrollbar(element: HTMLElement) {
+  element.dataset.scrolling = ""
+  window.clearTimeout(scrollbarTimers.get(element))
+  scrollbarTimers.set(element, window.setTimeout(() => { delete element.dataset.scrolling }, 900))
+}
 
 export type RuntimeComposerPanels = {
   requests: (inlinePlanId?: string) => ReactNode
@@ -592,7 +601,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     </div>, slot, "full-view-composer")
   }
 
-  if (empty) return <div data-chat-workspace data-chat-id={session.id} className={`${thinScrollbar} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none ps-(--thread-gutter) pe-[calc(var(--thread-gutter)+var(--quick-rail-inset,0px))] ${sideChat ? "py-[clamp(20px,4vh,36px)]" : "pt-14 pb-[clamp(20px,4vh,36px)]"}`} data-slot="session-start">
+  if (empty) return <div data-chat-workspace data-chat-id={session.id} onScroll={event => revealScrollbar(event.currentTarget)} className={`${thinScrollbar} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none ps-(--thread-gutter) pe-[calc(var(--thread-gutter)+var(--quick-rail-inset,0px))] ${sideChat ? "py-[clamp(20px,4vh,36px)]" : "pt-14 pb-[clamp(20px,4vh,36px)]"}`} data-slot="session-start">
     {floating(<p className="px-3 py-2 text-sm text-muted-foreground">Replies will appear here.</p>)}
     <div className="m-auto w-full max-w-(--start-width) shrink-0">
       {identity}
@@ -625,7 +634,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} loadFull={session.history === "partial" && history ? () => history.loadComplete(session.id) : undefined} />
     <MessageOutline key={session.id} turns={session.turns} partial={session.history === "partial"} delegations={childTasks}
       sourceChat={Boolean(session.importInfo)} computerName={delegationComputerName ?? runner?.computerName} transcript={transcript} pauseAutoFollow={pauseAutoFollow} />
-    <div data-workspace-focus data-focus-default className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={() => { events.onScroll(); if (!historyLoading && (scroller.current?.scrollTop ?? 1) <= 1) void pageOlder() }}>
+    <div data-workspace-focus data-focus-default className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={event => { revealScrollbar(event.currentTarget); events.onScroll(); if (!historyLoading && (scroller.current?.scrollTop ?? 1) <= 1) void pageOlder() }}>
       <div className={`mx-auto w-[min(100%,calc(max(var(--thread-fill),var(--thread-width))+var(--thread-gutter)*2))] ps-[max(var(--thread-gutter),var(--message-outline-inset,0px))] pe-(--thread-gutter) ${underHeader ? "pt-13" : "pt-6"} pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]`} ref={transcript}>
         {loadingOlder && <p role="status" className="text-xs text-muted-foreground">Loading earlier messages…</p>}
         {hasEarlier && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}

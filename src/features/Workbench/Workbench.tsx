@@ -1,6 +1,6 @@
 import type { PreviewRoute } from "@/shared/previewPorts"
 import type { WorkspaceRunner } from "@/shared/runner"
-import { Add01Icon, ArrowExpand01Icon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, ArrowExpand01Icon, BubbleChatIcon, ArrowShrink01Icon, CircleDotIcon, ComputerTerminal01Icon, Cancel01Icon, Delete02Icon, Folder01Icon, GitCommitIcon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, Note01Icon } from "@hugeicons/core-free-icons"
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { ReactNode } from "react"
 import { isTauri } from "@tauri-apps/api/core"
@@ -10,6 +10,7 @@ import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Icon } from "@/components/ui/icon"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BrowserPane, discardBrowser, type BrowserPage } from "./Browser/BrowserPane"
+import { useBrowserProfilesSupported } from "./Browser/browserSupport"
 import { elementToken } from "./Browser/previewElement"
 import { ChangesReview } from "./Git/ChangesReview"
 import { UncommittedDiffTotals } from "./Git/DiffCounts"
@@ -104,7 +105,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
   headerActions: ReactNode
 }) {
   const inherited = useWorkspaceAccess()
-  const { preferences } = usePreferences()
+  const { preferences, update } = usePreferences()
   const visibleSideChats = sideChats.filter(chat => !preferences.archivedChats.includes(chat.id))
   const tabs = workbenchTabs(session, sideChats)
   const workingTree = trees[0]
@@ -273,6 +274,36 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
     })
   }
 
+  const openedBrowserTabs = useRef(new Set<string>())
+  const profilesSupported = useBrowserProfilesSupported()
+  // A temporary chat browses privately, including tabs pinned to a named profile before it became temporary.
+  const browserProfiles = profilesSupported && !session.temporary ? preferences.browserProfiles : []
+  const knownProfile = (id?: string) => id === "private" || browserProfiles.some(profile => profile.id === id) ? id : undefined
+  /** A tab's own choice, else the project's profile; only private in a temporary chat. */
+  function browserProfile(tab: Extract<WorkbenchTab, { kind: "browser" }>) {
+    return knownProfile(tab.profile) ?? knownProfile(preferences.browserProjectProfiles[projectId]) ?? browserProfiles[0]?.id ?? "private"
+  }
+  // Pin each tab to the profile it first opened with, so a later project choice changes only new tabs.
+  const unpinned = profilesSupported ? tabs.filter(tab => tab.kind === "browser" && !knownProfile(tab.profile)).map(tab => tab.id).join() : ""
+  const pinProfiles = useEffectEvent((ids: string[]) => edit(current => ({ workbenchTabs: workbenchTabs(current)
+    .map(tab => tab.kind === "browser" && ids.includes(tab.id) ? { ...tab, profile: browserProfile(tab) } : tab) })))
+  useEffect(() => { if (unpinned) pinProfiles(unpinned.split(",")) }, [unpinned])
+
+  function saveProfile(id: string, profile: string) {
+    edit(current => {
+      const tabs = workbenchTabs(current)
+      return { workbenchTabs: tabs.map(tab => tab.kind === "browser" && tab.id === id ? { ...tab, profile } : tab) }
+    })
+    // Picking a named profile also makes it the project's profile for new tabs.
+    if (profilesSupported && profile !== "private" && !session.temporary) update(current => ({ browserProjectProfiles: { ...current.browserProjectProfiles, [projectId]: profile } }))
+  }
+
+  function openBrowserTab(url: string, profile: string, preview?: PreviewRoute) {
+    const id = uid()
+    openedBrowserTabs.current.add(id)
+    open({ id, kind: "browser", url, profile, preview })
+  }
+
   function savePage(id: string, page: BrowserPage) {
     setBrowserPages(pages => {
       const current = pages[id]
@@ -345,6 +376,12 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
   const fullViewButton = toggleFullscreen && <IconButton className="size-7 shrink-0 rounded-md" label={fullscreen ? "Exit full view" : "Full view"} title={fullscreen ? "Exit full view" : "Full view"} aria-pressed={fullscreen} onClick={toggleFullscreen}>
     <Icon icon={fullscreen ? ArrowShrink01Icon : ArrowExpand01Icon} size={16} />
   </IconButton>
+  // The chat's composer floats over full view only when turned on here.
+  const composerButton = fullscreen && toggleFullscreen && <IconButton className="size-7 shrink-0 rounded-md" label={preferences.fullViewComposer ? "Hide composer" : "Show composer"}
+    title={preferences.fullViewComposer ? "Hide composer" : "Show composer"} aria-pressed={preferences.fullViewComposer}
+    onClick={() => update(current => ({ fullViewComposer: !current.fullViewComposer }))}>
+    <Icon icon={BubbleChatIcon} size={16} />
+  </IconButton>
   const tabFullView = activeTab?.kind !== "browser" && fullViewButton
 
   const tabStrip = <div ref={heading} data-slot="workbench-header"
@@ -394,6 +431,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
       </TabsList>}
       <div className="sticky end-0 z-1 flex shrink-0 items-center bg-background before:pointer-events-none before:absolute before:inset-y-0 before:-start-2 before:w-2 before:bg-linear-to-r before:from-transparent before:to-background rtl:before:bg-linear-to-l">
         <IconButton label="New tab" title="New tab" onClick={() => open({ id: uid(), kind: "browser" })}><Icon icon={Add01Icon} size={16} /></IconButton>
+        {activeTab?.kind !== "browser" && composerButton}
         {tabFullView}
       </div>
   </div>
@@ -441,9 +479,11 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
       const chat = tab.kind === "side-chat" ? sideChats.find(chat => chat.id === tab.chatId) : undefined
       const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
       return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "browser" ? "overflow-clip" : tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
-        {tab.kind === "browser" && <BrowserPane directory={directory} projectRoots={roots} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton}
+        {tab.kind === "browser" && profilesSupported !== undefined && <BrowserPane directory={directory} projectRoots={roots} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton} composerButton={composerButton}
           pickElement={description => addToChat(`${elementToken(description)} `, "\n")}
           root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
+          profile={browserProfile(tab)} profiles={browserProfiles} onProfile={profile => saveProfile(tab.id, profile)}
+          openTab={(url, preview) => openBrowserTab(url, browserProfile(tab), preview)} opened={openedBrowserTabs.current.has(tab.id)}
           onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
         {tab.kind === "plan" && <AddToChat.Provider value={addToChat}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
         {tab.kind === "scratchpad" && (() => {

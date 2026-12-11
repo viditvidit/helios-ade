@@ -1,3 +1,4 @@
+import { usePreference } from "@/shared/PreferencesProvider"
 import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { useDefaultLayout, useGroupRef, usePanelRef } from "react-resizable-panels"
@@ -217,7 +218,8 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
 
   const tabs = workbenchTabs(session, sideChats)
   const activeKind = tabs.find(tab => tab.id === activeWorkbenchTab(session, tabs))?.kind
-  const showFullViewComposer = fullView && activeKind !== "side-chat" && activeKind !== "panel" && activeKind !== "file"
+  const composerPreference = usePreference(state => state.preferences.fullViewComposer)
+  const showFullViewComposer = fullView && composerPreference && activeKind !== "side-chat" && activeKind !== "panel" && activeKind !== "file"
   const chatPanel = useRef<HTMLDivElement>(null)
   const restorePromptFocus = useRef(false)
   const promptSelector = 'form[aria-label="Prompt composer"] [role="textbox"]'

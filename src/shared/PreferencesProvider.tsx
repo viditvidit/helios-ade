@@ -14,6 +14,10 @@ export type ChatLifecycle = {
   mergedHead?: string
   branchHead?: string
 }
+/** A named browser profile. Its ID names a persistent WebKit data store on this desktop. */
+export type BrowserProfile = { id: string; name: string }
+export const defaultBrowserProfile = "6d1f3c2a-8b4e-4f0a-9c5d-2e7b1a4f8c30"
+
 export type ChatGitWork = { url?: string; branch: string; directory: string; computerId: string; createdAt: number }
 
 export type Preferences = {
@@ -74,6 +78,14 @@ export type Preferences = {
   browserRemember: boolean
   /** Where web links in chat open: the workbench browser, or the system's default browser. */
   browserLinks: "helios" | "external"
+  /** Ask the address bar's search engine for suggestions while typing; never in private tabs. */
+  browserSearchSuggestions: boolean
+  /** Float the chat's composer over the workbench in full view; off until turned on from the workbench. */
+  fullViewComposer: boolean
+  /** Profiles on this desktop. The first is the default profile and cannot be deleted. */
+  browserProfiles: BrowserProfile[]
+  /** The profile new browser tabs use in each project; unset projects use the default profile. */
+  browserProjectProfiles: Record<string, string>
   fileOpenMode: "edit" | "view"
 }
 
@@ -119,6 +131,10 @@ const defaults: Preferences = {
   browserSearch: "google",
   browserRemember: true,
   browserLinks: "external",
+  browserSearchSuggestions: false,
+  fullViewComposer: false,
+  browserProfiles: [{ id: defaultBrowserProfile, name: "Default" }],
+  browserProjectProfiles: {},
   fileOpenMode: "edit",
 }
 
