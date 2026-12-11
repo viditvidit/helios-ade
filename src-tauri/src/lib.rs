@@ -73,6 +73,7 @@ pub fn run() {
             browser::open_external_url,
             browser::browser_external_preference,
             browser::browser_reveal_download,
+            browser::browser_theme,
             browser_profiles::browser_permission_decide,
             browser_profiles::browser_permissions,
             browser_profiles::browser_permission_forget,

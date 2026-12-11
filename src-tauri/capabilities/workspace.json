@@ -21,6 +21,7 @@
     "allow-open-external-url",
     "allow-browser-external-preference",
     "allow-browser-reveal-download",
+    "allow-browser-theme",
     "allow-browser-permission-decide",
     "allow-browser-permissions",
     "allow-browser-permission-forget",

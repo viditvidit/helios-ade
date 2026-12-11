@@ -279,3 +279,9 @@ char *helios_browser_safari_version(void) {
     NSString *version = [safari objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     return version.length ? strdup(version.UTF8String) : NULL;
 }
+
+// Pages read prefers-color-scheme from the web view's appearance, so follow the app's theme
+// rather than the system's.
+void helios_preview_set_dark(void *view, bool dark) {
+    ((__bridge NSView *)view).appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+}

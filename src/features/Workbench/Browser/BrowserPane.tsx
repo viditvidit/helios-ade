@@ -56,6 +56,21 @@ if (typeof window !== "undefined" && isTauri()) {
   })
 }
 
+// Pages follow the app's light or dark theme, not the system's.
+if (typeof window !== "undefined" && isTauri()) {
+  let dark: boolean | undefined
+  const sendTheme = () => {
+    const next = document.documentElement.classList.contains("dark")
+    if (next === dark) return
+    dark = next
+    void invoke("browser_theme", { dark }).catch(() => {})
+  }
+  sendTheme()
+  const theme = new MutationObserver(sendTheme)
+  theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
+  import.meta.hot?.dispose(() => theme.disconnect())
+}
+
 export function hideWindowBrowsers() {
   if (isTauri()) void browser("window", { kind: "hideAll" }).catch(() => {})
 }
