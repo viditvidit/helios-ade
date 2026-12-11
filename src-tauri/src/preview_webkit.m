@@ -271,3 +271,11 @@ void helios_browser_fetch_suggestions(const char *url, void *context, void (*com
     }];
     [task resume];
 }
+
+// The installed Safari's version, so browser tabs identify as the Safari that shares their WebKit.
+// Returns a malloc'd string the caller frees, or NULL.
+char *helios_browser_safari_version(void) {
+    NSBundle *safari = [NSBundle bundleWithPath:@"/Applications/Safari.app"];
+    NSString *version = [safari objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    return version.length ? strdup(version.UTF8String) : NULL;
+}

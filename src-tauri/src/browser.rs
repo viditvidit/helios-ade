@@ -261,6 +261,37 @@ const STOP_BOUNCE: &str = r#"
     })();
 "#;
 
+/// WKWebView leaves out Safari's `Version/… Safari/…` tokens, so sites such as Google treat tabs as an
+/// unknown browser and serve basic pages. Tabs run Safari's WebKit, so identify as the installed Safari.
+fn user_agent() -> &'static str {
+    static AGENT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        let version = {
+            extern "C" {
+                fn helios_browser_safari_version() -> *mut std::ffi::c_char;
+            }
+            unsafe {
+                let raw = helios_browser_safari_version();
+                let version = (!raw.is_null())
+                    .then(|| std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned())
+                    .filter(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.'));
+                if !raw.is_null() {
+                    libc::free(raw.cast());
+                }
+                version
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let version: Option<String> = None;
+        // macOS reports 10_15_7 in every Safari user agent.
+        format!(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{} Safari/605.1.15",
+            version.as_deref().unwrap_or("18.0")
+        )
+    })
+}
+
 fn navigation_guard(app: &AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
     let dev = app.config().build.dev_url.clone();
     move |url| allowed(url, dev.as_ref())
@@ -457,6 +488,7 @@ fn popup_window(
     let nested_label = popup.clone();
     let mut builder = WebviewWindowBuilder::new(app, &popup, WebviewUrl::External("about:blank".parse().unwrap()))
         .title(url.host_str().unwrap_or("Sign in"))
+        .user_agent(user_agent())
         .window_features(features)
         .on_navigation(navigation_guard(app))
         .on_permission_request(permission_handler(app, opener.to_owned(), profile.to_owned()))
@@ -516,6 +548,7 @@ fn attach(
     track_profile(&label, &profile);
     let mut view = WebviewBuilder::new(label.clone(), WebviewUrl::External(initial))
         .incognito(store.is_none())
+        .user_agent(user_agent())
         .initialization_script(STOP_BOUNCE)
         .on_page_load(move |view, _| {
             let _ = load_app.emit_to(view.window().label(), "browser-load", &load_label);
