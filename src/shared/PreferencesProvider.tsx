@@ -80,6 +80,8 @@ export type Preferences = {
   browserLinks: "helios" | "external"
   /** Ask the address bar's search engine for suggestions while typing; never in private tabs. */
   browserSearchSuggestions: boolean
+  /** Float the chat's composer over the workbench in full view; off until turned on from the workbench. */
+  fullViewComposer: boolean
   /** Profiles on this desktop. The first is the default profile and cannot be deleted. */
   browserProfiles: BrowserProfile[]
   /** The profile new browser tabs use in each project; unset projects use the default profile. */
@@ -130,6 +132,7 @@ const defaults: Preferences = {
   browserRemember: true,
   browserLinks: "external",
   browserSearchSuggestions: false,
+  fullViewComposer: false,
   browserProfiles: [{ id: defaultBrowserProfile, name: "Default" }],
   browserProjectProfiles: {},
   fileOpenMode: "edit",

@@ -136,6 +136,8 @@ type BrowserProps = {
   /** Receives the description of an element the person clicked in the browser. */
   pickElement?: (description: string) => void
   fullViewButton?: ReactNode
+  /** Shows or hides the chat's floating composer in full view. */
+  composerButton?: ReactNode
   onUrl: (url: string, preview?: PreviewRoute) => void; onPage: (page: BrowserPage) => void; launcher?: ReactNode
   /** A profile ID from `profiles`, or `private`. */
   profile: string
@@ -276,7 +278,7 @@ export function BrowserPane(props: BrowserProps) {
   return <BrowserView key={tabId} {...props} tabId={tabId} />
 }
 
-function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {
+function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, composerButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {
   const browserRemember = usePreference(state => state.preferences.browserRemember)
   const browserHome = usePreference(state => state.preferences.browserHome)
   const browserSearch = usePreference(state => state.preferences.browserSearch)
@@ -718,7 +720,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)] data-start:overflow-y-auto" data-slot="browser-pane" data-start={!requested || undefined}>
-      {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{profilePicker}{picker}{fullViewButton}{external}</div>
+      {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{profilePicker}{composerButton}{picker}{fullViewButton}{external}</div>
         {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
         {addressFeedback}{notices}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
