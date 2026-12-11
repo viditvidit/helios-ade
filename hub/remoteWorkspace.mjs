@@ -355,18 +355,19 @@ async function main() {
     const limit = input.contents ? 2000 : 16000
     const directories = input.directories === true && !input.contents
     const query=input.query.toLowerCase()
+    const names = Array.isArray(input.names) ? new Set(input.names) : undefined
     if (directories && !input.paths) {
       return query.trim() ? mentionSearch(root, query.trim(), limit, input.typed === true) : {entries:[], limited:false}
     }
     const collected = input.paths ? { paths: input.paths, limited: false }
-      : await git(['ls-files','-co','--exclude-standard','-z','--','.'])
+      : names ? await searchPaths(root, limit) : await git(['ls-files','-co','--exclude-standard','-z','--','.'])
         .then(value => ({ paths: [...new Set(value.split('\0').filter(Boolean))], limited: false }), () => searchPaths(root, limit))
     const candidates = collected.paths
     const entries=[];let scanned=0
     for(const path of candidates.slice(0,limit)) {
       scanned++;if(entries.length>=200)break
       if(!input.contents){
-        if(!path.toLowerCase().includes(query))continue
+        if (names ? !names.has(path.split('/').at(-1)) : !path.toLowerCase().includes(query)) continue
         const info=await safe(path).then(file=>stat(file)).catch(()=>null)
         if(info?.isFile()||(directories&&info?.isDirectory()))entries.push({path,line:null,excerpt:null,...(info.isDirectory()?{directory:true}:{})})
         continue

@@ -4,6 +4,8 @@ import { validateChatAttachments, type ChatAttachment } from "./chatAttachments.
 export type SavedTurn = { nativeTitle?: string; skillNames?: string[]; replacesTurnId?: string; continuationOf?: string; implementationPlanId?: string; fileChanges?: import("./runner.ts").TurnFileChange[]; modelId?: string; reasoningEffort?: string; steers?: import("./runtime.js").RunSteer[]; providerKind?: import("./runtime.js").ProviderKind; commands?: import("./runtime.js").AgentCommand[]; senderName?: string; runState?: import("./runtime.js").RunState; participantId?: string; participantName?: string; contextStatus?: "preparing" | "ready" | "delivered"; handoffFrom?: string; id: string; prompt: string; parts: TranscriptPart[]; images?: string[]; attachments?: ChatAttachment[]; startedAt?: number; finishedAt?: number; error?: string; stopped?: true }
 export type SavedThread = { summary?: import("./chatSummary.js").ChatSummary; titleRenamed?: true; agentMode?: string; permission?: ChatPermission; participantId?: string; parentThreadId?: string; importInfo?: import("./imports.js").ImportInfo; id: string; title: string; mode: Mode; modelId?: string; reasoningEffort?: string; fast?: boolean; turns: SavedTurn[]; files: Change[]; updatedAt?: number }
 export type ProjectFolder = { hostId: string; directory: string }
+export type CustomProjectScript = { id: string; name: string; command: string; folder: ProjectFolder }
+export const validProjectScriptCommand = (command: string) => Boolean(command.trim()) && command.length <= 4096 && !/[\x00-\x1f\x7f]/.test(command)
 export type ProjectFolderListing = { directory: string; folders: string[]; truncated: boolean }
 export const sameProjectFolder = (a: ProjectFolder, b: ProjectFolder) => a.hostId === b.hostId && a.directory === b.directory
 export const compareProjectFolders = (a: ProjectFolder, b: ProjectFolder) =>
@@ -33,6 +35,7 @@ export type ProjectPreferences = {
   delegation?: DelegationPolicy
   agentDefaults?: Record<string, string>
   prWritingModelId?: string | null
+  runScripts?: CustomProjectScript[]
 }
 export function projectVisible(project: ProjectPreferences) {
   return project.registration === undefined || project.registration === "added"
@@ -85,6 +88,19 @@ export function validateProjects(value: unknown, options?: { allowMissingTurns?:
         const key = folderKey(hostId, directory)
         if (seen.has(key)) throw new Error("Duplicate project folder")
         seen.add(key)
+      }
+    }
+    if (p.runScripts !== undefined) {
+      const scripts = array(p.runScripts)
+      if (scripts.length > 100) throw new Error("A project can have up to 100 custom scripts")
+      const seen = new Set<string>()
+      for (const item of scripts) {
+        const script = object(item)
+        id(script.id, seen)
+        const folder = object(script.folder)
+        folderKey(folder.hostId, folder.directory)
+        if (typeof script.name !== "string" || !script.name.trim() || script.name.length > 120 ||
+            typeof script.command !== "string" || !validProjectScriptCommand(script.command)) throw new Error("Invalid custom script")
       }
     }
     if (p.defaultMode !== undefined && p.defaultMode !== "plan" && p.defaultMode !== "build") throw new Error("Invalid project default mode")

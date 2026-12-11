@@ -259,6 +259,7 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")
+    else if (request.method === "GET" && url.pathname === "/project/preview-ports") result = await previewPorts.listDevicePorts(url.searchParams.get("projectId"), url.searchParams.get("computerId") ?? "", url.searchParams.get("directory") ?? "")
     else if (request.method === "GET" && url.pathname === "/hosts") result = hostCatalog()
     else if (request.method === "GET" && url.pathname === "/catalog") result = await runtime.catalog()
     else if (request.method === "GET" && url.pathname === "/apps/key") result = appConnections().keyStatus()

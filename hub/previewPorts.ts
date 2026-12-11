@@ -56,10 +56,27 @@ export class PreviewPorts {
       .some(directory => normalize(directory) === normalize(listener.directory)) || this.recordedCheckout(projectId, computerId, listener.directory)
   }
 
-  private validate(projectId: string, computerId: string, directory: string, port: number) {
-    if (typeof directory !== "string" || !previewPortNumber(port)) throw new Error("Enter a port between 1 and 65535.")
+  private validateCheckout(projectId: string, computerId: string, directory: string) {
     const registered = this.store.projectFolders(projectId, computerId).includes(directory)
-    if (!registered && !this.recordedCheckout(projectId, computerId, directory)) throw new Error("This checkout is unavailable in the project.")
+    if (typeof directory !== "string" || (!registered && !this.recordedCheckout(projectId, computerId, directory))) throw new Error("This checkout is unavailable in the project.")
+  }
+
+  async listDevicePorts(id: unknown, computerId: string, directory: string) {
+    const projectId = this.project(id)
+    this.validateCheckout(projectId, computerId, directory)
+    return [...new Set((await this.readDeviceListeners(computerId)).filter(listener =>
+      normalize(listener.directory) === normalize(directory) && this.belongsToProject(projectId, computerId, listener)).map(listener => listener.port))]
+  }
+
+  private async readDeviceListeners(computerId: string) {
+    const protectedPort = this.devices.connection(computerId).port
+    const listeners = await this.devices.call<DiscoveredPort[]>(computerId, "/device/preview-ports", undefined, 8000)
+    return listeners.filter(listener => listener.port !== protectedPort && previewPortNumber(listener.port))
+  }
+
+  private validate(projectId: string, computerId: string, directory: string, port: number) {
+    if (!previewPortNumber(port)) throw new Error("Enter a port between 1 and 65535.")
+    this.validateCheckout(projectId, computerId, directory)
     if (computerId !== "local" && this.devices.connection(computerId).port === port) {
       throw new Error("This port belongs to the Helios device runtime.")
     }
@@ -125,9 +142,8 @@ export class PreviewPorts {
     const unreachable = new Set<string>()
     await Promise.all([...computers].map(async computerId => {
       try {
-        const protectedPort = this.devices.connection(computerId).port
-        const ports = await this.devices.call<DiscoveredPort[]>(computerId, "/device/preview-ports", undefined, 8000)
-        if (!this.closed) this.discovered.set(computerId, ports.filter(listener => listener.port !== protectedPort && previewPortNumber(listener.port)))
+        const ports = await this.readDeviceListeners(computerId)
+        if (!this.closed) this.discovered.set(computerId, ports)
       } catch {
         unreachable.add(computerId)
       }
