@@ -1,0 +1,97 @@
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import type { WorkspaceAccess } from "@/shared/hosts"
+
+/** A runnable command a project declares in one of its manifests, such as `dev` in package.json. */
+export type ProjectScript = { name: string; command: string; source: string }
+
+type Listing = { entries: { name: string; directory: boolean }[] }
+type Preview = { text: string | null }
+
+/** Commands scripts usually mean to run often, listed first. */
+const common = ["dev", "start", "serve", "run", "test", "lint", "check", "build", "format", "fmt"]
+
+function jsonScripts(text: string, key: string) {
+  try {
+    const value = (JSON.parse(text) as Record<string, unknown>)[key]
+    return value && typeof value === "object" ? Object.keys(value).filter(name => !name.startsWith("//")) : []
+  } catch { return [] }
+}
+
+/** Keys of `section` in a simple TOML or YAML document, matched by `line`. */
+function sectionKeys(text: string, section: RegExp, line: RegExp, end: RegExp) {
+  const names: string[] = []
+  let inside = false
+  for (const row of text.split(/\r?\n/)) {
+    if (section.test(row)) { inside = true; continue }
+    if (inside && end.test(row)) break
+    const match = inside && row.match(line)
+    if (match) names.push(match[1])
+  }
+  return names
+}
+
+function nodeRunner(files: Set<string>) {
+  if (files.has("bun.lock") || files.has("bun.lockb")) return "bun run"
+  if (files.has("pnpm-lock.yaml")) return "pnpm run"
+  if (files.has("yarn.lock")) return "yarn"
+  return "npm run"
+}
+
+/** Manifests read for scripts: each returns the scripts it declares, given its text and the folder's file names. */
+const manifests: { files: string[]; read?: true; scripts: (text: string, files: Set<string>) => [name: string, command: string][] }[] = [
+  { files: ["package.json"], read: true, scripts: (text, files) => jsonScripts(text, "scripts").map(name => [name, `${nodeRunner(files)} ${name}`]) },
+  { files: ["deno.json"], read: true, scripts: text => jsonScripts(text, "tasks").map(name => [name, `deno task ${name}`]) },
+  { files: ["composer.json"], read: true, scripts: text => jsonScripts(text, "scripts").map(name => [name, `composer run-script ${name}`]) },
+  { files: ["Makefile", "makefile", "GNUmakefile"], read: true, scripts: text => [...new Set(Array.from(text.matchAll(/^([A-Za-z0-9][\w.-]*)\s*:(?!=)/gm), match => match[1]))].map(name => [name, `make ${name}`]) },
+  { files: ["justfile", "Justfile", ".justfile"], read: true, scripts: text => Array.from(text.matchAll(/^@?([A-Za-z_][\w-]*)[^:=\n]*:(?!=)/gm), match => [match[1], `just ${match[1]}`]) },
+  { files: ["Taskfile.yml", "Taskfile.yaml"], read: true, scripts: text => sectionKeys(text, /^tasks:\s*$/, /^ {2}([\w:.-]+):/, /^\S/).map(name => [name, `task ${name}`]) },
+  { files: ["pyproject.toml"], read: true, scripts: text => [
+    ...sectionKeys(text, /^\[tool\.poe\.tasks\]/, /^([\w-]+)\s*=/, /^\[/).map((name): [string, string] => [name, `poe ${name}`]),
+    ...sectionKeys(text, /^\[tool\.pdm\.scripts\]/, /^([\w-]+)\s*=/, /^\[/).map((name): [string, string] => [name, `pdm run ${name}`]),
+  ] },
+  { files: ["Procfile"], read: true, scripts: text => Array.from(text.matchAll(/^([\w-]+):\s*(.+)$/gm), match => [match[1], match[2].trim()]) },
+  { files: ["Cargo.toml"], scripts: () => [["run", "cargo run"], ["test", "cargo test"], ["build", "cargo build"], ["check", "cargo check"]] },
+  { files: ["go.mod"], scripts: () => [["run", "go run ."], ["test", "go test ./..."], ["build", "go build ./..."]] },
+]
+
+/** Lists the scripts a folder declares across common manifests, without running anything. */
+export async function projectScripts(access: WorkspaceAccess, directory: string): Promise<ProjectScript[]> {
+  const listing = await access.invoke<Listing>("project_files", { directory, path: "" })
+  const files = new Set(listing.entries.filter(entry => !entry.directory).map(entry => entry.name))
+  const found = await Promise.all(manifests.map(async manifest => {
+    const source = manifest.files.find(name => files.has(name))
+    if (!source) return []
+    const text = manifest.read ? (await access.invoke<Preview>("project_file", { directory, path: source }).catch(() => undefined))?.text : ""
+    if (text == null) return []
+    return manifest.scripts(text, files).map(([name, command]) => ({ name, command, source }))
+  }))
+  const rank = (script: ProjectScript) => { const index = common.indexOf(script.name); return index < 0 ? common.length : index }
+  return found.flat().map((script, order) => ({ script, order }))
+    .sort((a, b) => rank(a.script) - rank(b.script) || a.order - b.order).map(({ script }) => script)
+}
+
+/** Ports a local folder's processes listen on, from the native `project_listeners` command. */
+export function localPorts(directory: string) {
+  return isTauri() ? invoke<{ port: number }[]>("project_listeners", { directories: [directory] }).then(list => list.map(item => item.port)) : Promise.resolve([])
+}
+
+/**
+ * Waits for `ports` to report a port that wasn't in its first reading, for a script that starts a server.
+ * Locally that is the folder's listeners; on a device it is the hub's automatic preview forwards for that computer.
+ */
+export function watchNewPort(ports: () => Promise<number[]>, found: (port: number) => void, timeoutMs = 120_000) {
+  let stopped = false
+  let before: Set<number> | undefined
+  const started = Date.now()
+  const check = async () => {
+    if (stopped) return
+    const current = new Set(await ports().catch(() => []))
+    if (stopped) return
+    const fresh = before && [...current].find(port => !before!.has(port))
+    before ??= current
+    if (fresh) { stopped = true; found(fresh); return }
+    if (Date.now() - started < timeoutMs) setTimeout(check, 2000)
+  }
+  void check()
+  return () => { stopped = true }
+}

@@ -38,7 +38,9 @@ import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
 import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberLastEditor, useLastEditor, useComputerWorkingTrees, useProjectScratchpads, ScratchpadsPage, UncommittedDiffTotals, type EditorId, type OpenScratchpadTarget } from "@/features/Workbench"
-import { DestinationHeader, HomeFloatingHeader, HomeHeaderActions, HomeHeaderNavigation, ProjectBreadcrumbPicker, RightSidebarToggle, SidebarHeader } from "./DesktopChrome"
+import { DestinationHeader, HomeFloatingHeader, HomeHeaderActions, HomeHeaderNavigation, navButtonClass, ProjectBreadcrumbPicker, RightSidebarToggle, SidebarHeader } from "./DesktopChrome"
+import { localPorts, RunMenu, watchNewPort, type ProjectScript } from "@/features/Run"
+import { showToast } from "@/shared/toasts"
 import { QuickActionsMenu, QuickActionsRail, QuickCount, quickRailInset, type QuickAction } from "./WorkspaceQuickActions"
 import { mentionedScratchpadIds } from "@/shared/scratchpadMentions"
 import { DestinationStrip } from "./DestinationStrip"
@@ -52,7 +54,7 @@ import { CHAT_PANE_MIN, SPLIT_WORKBENCH_BREAKPOINT, useSplitView, type ChatPane,
 import { useSplitChatDrag } from "./useSplitChatDrag"
 import { useSideChatRoute } from "./useSideChatRoute"
 import { ownChatWindow, saveChatWindowLayout, useChatWindows } from "./useChatWindows"
-import type { WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
+import type { PreviewShare, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { ChatOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
@@ -96,11 +98,13 @@ const appearanceModes = [
   { value: "system", label: "System mode", icon: ComputerIcon, keywords: ["os", "automatic"] },
 ] as const
 
-export function Desktop({ runner, initialState, persistence, projectFolderClient, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
+export function Desktop({ runner, initialState, persistence, projectFolderClient, listPreviews, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
+  /** The hub's preview forwards for a project, including automatic forwards of device listeners. */
+  listPreviews?: (projectId: string) => Promise<PreviewShare[]>
   settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId: string | undefined, initialProjectId: string | undefined, terminals: SavedTerminalTab[]) => SettingsPanels
   /** Apps and skills shared by every agent, opened from the destination strip. */
   pluginsPage?: (sidebarHeader: ReactNode, header: ReactNode, active: boolean) => ReactNode
@@ -2054,9 +2058,33 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   // Normal width with no split or workbench leaves a gutter; the main pane's container width then picks the rail or the card.
   const quickGutter = quickActions.length > 0 && preferences.chatWidth === "normal" && !splitVisible && !sidePane
   const quickMenu = quickActions.length > 0 && <QuickActionsMenu title={quickTitle} actions={quickActions} gutter={quickGutter} />
+  // Run opens a terminal tab on the script's checkout and types its command; a local server it starts gets a toast with its port.
+  const runScript = (root: FileRoot, script: ProjectScript) => {
+    if (!activeId) return
+    if (projectId && draft) setDesktop(state => state.newDrafts?.[projectId] ? state :
+      { ...state, newDrafts: { ...state.newDrafts, [projectId]: draft } })
+    const tab = { id: uid(), root, computer: computerName(root.computerId), command: script.command }
+    editTerminalTabs(current => ({ ...current, visible: true, shells: [...current.shells ?? [], tab], active: tab.id }))
+    const local = root.computerId === "local"
+    const ports = local ? () => localPorts(root.directory)
+      : listPreviews && projectId ? () => listPreviews(projectId).then(shares => shares.filter(share => share.automatic && share.hostId === root.computerId).map(share => share.port))
+      : undefined
+    if (ports) watchNewPort(ports, port => {
+      const url = `http://localhost:${port}`
+      showToast({
+        tone: "success", title: `${script.name} is running on port ${port}`, description: local ? url : `${url} on ${tab.computer}`,
+        actions: [{ label: "Open", run: () => {
+          editCurrent(current => openWorkbenchTab(current, { id: uid(), kind: "browser", url, ...local ? {} : { preview: { computerId: root.computerId, directory: root.directory, url } } }))
+          setWorkbenchVisible(true)
+        } }],
+      })
+    })
+  }
+  const runMenu = session && projectId && directory && trees.length > 0 &&
+    <RunMenu folders={trees} run={runScript} triggerClassName={navButtonClass} />
   const homeActions = (toggle?: ReactNode) => <HomeHeaderActions
     sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} visibleSideChatId={visibleSideChatId}
-    openSideChat={id => selectSession(id)} quickActions={quickMenu}>{toggle}</HomeHeaderActions>
+    openSideChat={id => selectSession(id)} quickActions={quickMenu}>{runMenu}{toggle}</HomeHeaderActions>
   const splitTabs = splitVisible && split && splitChat && session && projectId && directory ? {
     primary: [splitTab(session, "primary", mainComputer),
       ...primaryDelegationTabs.map(child => splitTab(child, "primary", child.id === primaryChild?.id ? primaryChildRoute.computer : undefined, session.id))],
@@ -2198,7 +2226,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                           secondary: secondaryChild && renderChatPane(secondaryChild, true, "secondary"),
                         },
                         swap: <IconButton size="icon-xs" label="Swap panes" title="Swap panes" onClick={swapSplit}><Icon icon={ArrowLeftRightIcon} /></IconButton>,
-                        actions: <div className="flex shrink-0 items-center gap-1"><TitlebarNotices />{quickMenu}{!sidePane && workbenchToggle}</div>,
+                        actions: <div className="flex shrink-0 items-center gap-1"><TitlebarNotices />{quickMenu}{runMenu}{!sidePane && workbenchToggle}</div>,
                         resize: ratio => setSplit(current => current && current.ratio !== ratio ? { ...current, ratio } : current),
                       } : undefined}
                       accessSplitRoot={splitRootAccess}
