@@ -139,7 +139,7 @@ export function Changes({ viewKey, reported, openFile, trees, stageFilter, bulk,
           className="focus-visible:ring-2 focus-visible:ring-ring"><Icon icon={ReloadIcon} size={14} /></IconButton>
       </div>
     </div>
-    <ScrollEdges fill label="Changed files">
+    <ScrollEdges fill label="Changed files" viewportSlot="review-scroll">
       {trees.map((tree, index) => <WorkspaceAccessContext.Provider key={fileRootKey(tree.root)} value={tree.access}>
         <section aria-label={tree.root.directory}>
           {trees.length > 1 && <h3 className="px-3 pt-3 text-xs font-medium" title={tree.root.directory}>{projectName(tree.root.directory)}</h3>}
