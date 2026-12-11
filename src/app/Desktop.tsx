@@ -56,7 +56,7 @@ import { CHAT_PANE_MIN, SPLIT_WORKBENCH_BREAKPOINT, useSplitView, type ChatPane,
 import { useSplitChatDrag } from "./useSplitChatDrag"
 import { useSideChatRoute } from "./useSideChatRoute"
 import { ownChatWindow, saveChatWindowLayout, useChatWindows } from "./useChatWindows"
-import type { PreviewShare, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
+import type { WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { ChatOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
@@ -100,13 +100,12 @@ const appearanceModes = [
   { value: "system", label: "System mode", icon: ComputerIcon, keywords: ["os", "automatic"] },
 ] as const
 
-export function Desktop({ runner, initialState, persistence, projectFolderClient, listPreviews, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
+export function Desktop({ runner, initialState, persistence, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
-  /** The hub's preview forwards for a project, including automatic forwards of device listeners. */
-  listPreviews?: (projectId: string) => Promise<PreviewShare[]>
+  listDevicePorts?: (projectId: string, root: FileRoot) => Promise<number[]>
   settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId: string | undefined, initialProjectId: string | undefined, terminals: SavedTerminalTab[]) => SettingsPanels
   /** Apps and skills shared by every agent, opened from the destination strip. */
   pluginsPage?: (sidebarHeader: ReactNode, header: ReactNode, active: boolean) => ReactNode
@@ -2069,18 +2068,17 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const quickTitle = project ? projectName(project) : ""
   // Normal width with no split or workbench leaves a gutter; the main pane's container width then picks the rail or the card.
   const quickGutter = quickActions.length > 0 && preferences.chatWidth === "normal" && !splitVisible && !sidePane
-  // Run opens a terminal tab on the script's checkout and types its command; a local server it starts gets a toast with its port.
-  const runScript = (root: FileRoot, script: ProjectScript) => {
+  const runScript = async (root: FileRoot, script: ProjectScript) => {
     if (!activeId) return
+    const local = root.computerId === "local"
+    const ports = local ? () => localPorts(root.directory)
+      : listDevicePorts && projectId ? () => listDevicePorts(projectId, root) : undefined
+    const baseline = await ports?.().catch(() => undefined)
     if (projectId && draft) setDesktop(state => state.newDrafts?.[projectId] ? state :
       { ...state, newDrafts: { ...state.newDrafts, [projectId]: draft } })
     const tab = { id: uid(), root, computer: computerName(root.computerId), command: script.command }
     editTerminalTabs(current => ({ ...current, visible: true, shells: [...current.shells ?? [], tab], active: tab.id }))
-    const local = root.computerId === "local"
-    const ports = local ? () => localPorts(root.directory)
-      : listPreviews && projectId ? () => listPreviews(projectId).then(shares => shares.filter(share => share.automatic && share.hostId === root.computerId).map(share => share.port))
-      : undefined
-    if (ports) watchNewPort(ports, port => {
+    if (ports && baseline) watchNewPort(ports, baseline, port => {
       const url = `http://localhost:${port}`
       showToast({
         tone: "success", title: `${script.name} is running on port ${port}`, description: local ? url : `${url} on ${tab.computer}`,
