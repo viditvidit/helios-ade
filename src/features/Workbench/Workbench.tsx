@@ -276,12 +276,12 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
 
   const openedBrowserTabs = useRef(new Set<string>())
   const profilesSupported = useBrowserProfilesSupported()
-  const browserProfiles = profilesSupported ? preferences.browserProfiles : []
+  // A temporary chat browses privately, including tabs pinned to a named profile before it became temporary.
+  const browserProfiles = profilesSupported && !session.temporary ? preferences.browserProfiles : []
   const knownProfile = (id?: string) => id === "private" || browserProfiles.some(profile => profile.id === id) ? id : undefined
-  /** A tab's own choice, else private for a temporary chat, else the project's profile. */
+  /** A tab's own choice, else the project's profile; only private in a temporary chat. */
   function browserProfile(tab: Extract<WorkbenchTab, { kind: "browser" }>) {
-    return knownProfile(tab.profile) ?? (session.temporary ? "private"
-      : knownProfile(preferences.browserProjectProfiles[projectId]) ?? browserProfiles[0]?.id ?? "private")
+    return knownProfile(tab.profile) ?? knownProfile(preferences.browserProjectProfiles[projectId]) ?? browserProfiles[0]?.id ?? "private"
   }
   // Pin each tab to the profile it first opened with, so a later project choice changes only new tabs.
   const unpinned = profilesSupported ? tabs.filter(tab => tab.kind === "browser" && !knownProfile(tab.profile)).map(tab => tab.id).join() : ""
