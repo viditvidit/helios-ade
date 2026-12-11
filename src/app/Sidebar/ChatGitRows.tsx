@@ -4,7 +4,7 @@ import { Icon } from "@/components/ui/icon"
 import { WorkspaceBranch } from "@/components/WorkspaceBranch"
 import { WebLink } from "@/components/WebLink"
 import { prColor, prIcons } from "@/features/Workbench"
-import { useChatGitStatus, type GitQuery } from "./useChatGitStatus"
+import { pullRequestsForQuery, useChatGitStatus, type GitQuery } from "./useChatGitStatus"
 
 export type OpenPullRequest = (url: string, root: { computerId: string; directory: string }) => void
 
@@ -37,13 +37,8 @@ export function ChatGitRows({ query, visible, iconOnly, openPullRequest, known }
   const { path } = query
   const data = status?.data
   const explicit = path.startsWith("https://github.com/")
-  const states = (data?.split("\n") ?? []).flatMap<keyof typeof prIcons>(line => {
-    const [branch, state, url] = line.split("\t")
-    if (!(explicit ? url === path : branch === path) || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url)) return []
-    if (state !== "open" && state !== "closed" && state !== "merged" && state !== "draft") return []
-    return [state]
-  })
-  const state = states.find(state => state === "open" || state === "draft") ?? states[0]
+  const prs = pullRequestsForQuery(path, data)
+  const state = (prs.find(row => row.state === "open" || row.state === "draft") ?? prs[0])?.state
   if (iconOnly) {
     if (!state) return null
     const label = `${path} · ${state} pull request`
@@ -53,11 +48,7 @@ export function ChatGitRows({ query, visible, iconOnly, openPullRequest, known }
   }
   if (explicit) return <PullRequestRow query={query} url={path} state={state} openPullRequest={openPullRequest} />
   // A branch's own pull requests, which the chat may not have mentioned, replace the plain branch row when this card lists links.
-  const own = known && (data?.split("\n") ?? []).flatMap<{ url: string; state: keyof typeof prIcons }>(line => {
-    const [branch, rowState, url] = line.split("\t")
-    return branch === path && !known.has(url) && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url) && (rowState === "open" || rowState === "closed" || rowState === "merged" || rowState === "draft")
-      ? [{ url, state: rowState }] : []
-  })
+  const own = known && prs.filter(row => !known.has(row.url))
   if (own?.length) return <>{own.map(row => <PullRequestRow key={row.url} query={query} url={row.url} state={row.state} openPullRequest={openPullRequest} />)}</>
   return <div className="flex min-w-0 items-center gap-2" title={state ? `${path} · ${state} PR` : path}>
     {state ? <Icon icon={prIcons[state]} className={`shrink-0 ${prColor(state)}`} /> : <WorkspaceBranch branch="" />}

@@ -12,6 +12,8 @@ export type QuickAction = {
   id: string
   label: string
   icon: HugeiconsIconProps["icon"]
+  iconClassName?: string
+  title?: string
   trailing?: ReactNode
   pressed?: boolean
   run: () => void
@@ -26,7 +28,9 @@ const railHidden = "@min-[75rem]/main:hidden"
  */
 export const quickRailInset = "@min-[75rem]/main:[&_[data-chat-pane=primary]]:[--quick-rail-inset:228px]"
 
-const rowClass = "flex h-[30px] w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[length:13px] outline-none [&_svg]:shrink-0"
+const rowClass = "flex h-[30px] w-full min-w-0 shrink-0 items-center gap-2 rounded-lg px-2 text-left text-[length:13px] outline-none [&_svg]:shrink-0"
+const railRow = `${rowClass} text-muted-foreground hover:bg-accent/60 hover:text-foreground focus-visible:bg-accent/60 focus-visible:text-foreground aria-pressed:text-foreground`
+const menuRow = `${rowClass} px-2! text-muted-foreground data-highlighted:text-foreground`
 
 /** A dim count beside a shortcut, such as open terminals or browser tabs; nothing when there are none. */
 export function QuickCount({ value, label }: { value?: number; label: string }) {
@@ -36,20 +40,21 @@ export function QuickCount({ value, label }: { value?: number; label: string }) 
 
 function Label({ action }: { action: QuickAction }) {
   return <>
-    <Icon icon={action.icon} size={16} />
+    <Icon icon={action.icon} size={16} className={action.iconClassName} />
     <span className="min-w-0 flex-1 truncate">{action.label}</span>
     {action.trailing}
   </>
 }
 
 /** A quiet list in the right gutter, shown only while the main pane is wide enough for it. */
-export function QuickActionsRail({ title, actions }: { title: string; actions: QuickAction[] }) {
-  return <nav aria-label="Workspace shortcuts" className={`absolute end-4 top-[60px] z-20 w-[196px] flex-col gap-0.5 ${railShown}`}>
-    <h2 className="flex h-6 min-w-0 items-center px-2 text-[length:12px] text-muted-foreground"><span className="truncate" title={title}>On {title}</span></h2>
-    {actions.map(action => <button key={action.id} type="button" aria-pressed={action.pressed} onClick={action.run}
-      className={`${rowClass} text-muted-foreground hover:bg-accent/60 hover:text-foreground focus-visible:bg-accent/60 focus-visible:text-foreground aria-pressed:text-foreground`}>
+export function QuickActionsRail({ title, actions, extra }: { title: string; actions: QuickAction[]; extra?: (rowClassName: string) => ReactNode }) {
+  return <nav aria-label="Workspace shortcuts" className={`absolute end-4 top-[60px] z-20 max-h-[calc(100%-76px)] w-[196px] flex-col gap-0.5 overflow-y-auto overscroll-contain ${railShown}`}>
+    <h2 className="flex h-6 min-w-0 shrink-0 items-center px-2 text-[length:12px] text-muted-foreground"><span className="truncate" title={title}>On {title}</span></h2>
+    {actions.map(action => <button key={action.id} type="button" aria-pressed={action.pressed} onClick={action.run} title={action.title}
+      className={railRow}>
       <Label action={action} />
     </button>)}
+    {extra?.(railRow)}
   </nav>
 }
 
@@ -57,7 +62,7 @@ export function QuickActionsRail({ title, actions }: { title: string; actions: Q
  * The same shortcuts in a floating card, for layouts without a free gutter: Wide width, split view, or an open workbench.
  * With `gutter`, the rail may be showing instead, so the trigger hides whenever the rail does.
  */
-export function QuickActionsMenu({ title, actions, gutter }: { title: string; actions: QuickAction[]; gutter?: boolean }) {
+export function QuickActionsMenu({ title, actions, gutter, extra }: { title: string; actions: QuickAction[]; gutter?: boolean; extra?: (rowClassName: string) => ReactNode }) {
   return <DropdownMenu.Root modal={false}>
     <DropdownMenu.Trigger asChild>
       <IconButton className={`${navButtonClass} data-[state=open]:bg-accent data-[state=open]:text-foreground ${gutter ? railHidden : ""}`} label="Workspace shortcuts" title="Workspace shortcuts">
@@ -67,10 +72,11 @@ export function QuickActionsMenu({ title, actions, gutter }: { title: string; ac
     <DropdownMenu.Portal>
       <WorkspaceMenu align="end" sideOffset={5} className="flex w-[228px] flex-col gap-0.5 rounded-[14px] border-border/30 p-1.5">
         <DropdownMenu.Label className="flex h-6 min-w-0 items-center px-2 text-[length:12px] text-muted-foreground"><span className="truncate" title={title}>On {title}</span></DropdownMenu.Label>
-        {actions.map(action => <DropdownMenu.Item key={action.id} onSelect={action.run} textValue={action.label}
-          className={`${rowClass} px-2! text-muted-foreground data-highlighted:text-foreground ${action.pressed ? "text-foreground" : ""}`}>
+        {actions.map(action => <DropdownMenu.Item key={action.id} onSelect={action.run} textValue={action.label} title={action.title}
+          className={`${menuRow} ${action.pressed ? "text-foreground" : ""}`}>
           <Label action={action} />
         </DropdownMenu.Item>)}
+        {extra?.(menuRow)}
       </WorkspaceMenu>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>

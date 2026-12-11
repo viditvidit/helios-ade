@@ -1,0 +1,7 @@
+# Run
+
+[Run Script](RunMenu.tsx) expands below **Side chat** in the workspace shortcuts rail and menu. On first expansion, [projectScripts](projectScripts.ts) lists the root files of every checkout in the chat's route and reads the manifests it recognizes: `package.json` (run with bun, pnpm, yarn, or npm from the lockfile), `deno.json` tasks, `composer.json`, `Makefile`, `justfile`, `Taskfile.yml`, Poe and PDM tasks in `pyproject.toml`, and `Procfile`, plus default commands for Cargo and Go modules. Common names such as `dev`, `test`, and `lint` sort first. If the checkout root declares no scripts, a bounded manifest search checks app folders beneath it. Results are cached by computer and checkout for the desktop session. **Refresh scripts** rereads the selected checkouts, and **Retry** is available after read errors.
+
+**Project Settings → Run Scripts** stores named commands against a registered folder and its computer. The shortcuts list shows custom scripts for the folders on the selected route.
+
+Choosing a script snapshots the checkout's listening ports before the [Desktop](../../app/Desktop.tsx) opens its [terminal](../Terminal/README.md) tab. The watcher compares later scans against that snapshot. Local ports come from the native `project_listeners` command. Device ports come from the checkout's listeners via the hub's `/project/preview-ports` endpoint. A toast names the port and offers **Open**, which opens it in a workbench browser tab (through the forward for a device).

@@ -37,14 +37,18 @@ import { ProjectRenameDialog } from "@/features/Settings"
 import type { SettingsSection } from "@/features/Settings"
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
-import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberLastEditor, useLastEditor, useComputerWorkingTrees, useProjectScratchpads, ScratchpadsPage, UncommittedDiffTotals, type EditorId, type OpenScratchpadTarget } from "@/features/Workbench"
+import { canOpenRemotely, closeBrowser, discardBrowser, EditorLogo, editors, fileRootKey, installedEditors, openInEditor, rememberLastEditor, useLastEditor, useComputerWorkingTrees, useProjectScratchpads, ScratchpadsPage, UncommittedDiffTotals, prColor, prIcons, type EditorId, type OpenScratchpadTarget } from "@/features/Workbench"
 import { DestinationHeader, HomeFloatingHeader, HomeHeaderActions, HomeHeaderNavigation, ProjectBreadcrumbPicker, RightSidebarToggle, SidebarHeader } from "./DesktopChrome"
+import { localPorts, RunMenu, watchNewPort, type ProjectScript } from "@/features/Run"
+import { showToast } from "@/shared/toasts"
 import { QuickActionsMenu, QuickActionsRail, QuickCount, quickRailInset, type QuickAction } from "./WorkspaceQuickActions"
 import { mentionedScratchpadIds } from "@/shared/scratchpadMentions"
 import { DestinationStrip } from "./DestinationStrip"
 import { SwipeIndicator } from "./SwipeIndicator"
 import { useNavigationHistory, type Destination, type NavigationEntry } from "./useNavigationHistory"
 import { ProjectSidebar } from "./Sidebar/ProjectSidebar"
+import { chatHoverGitQueries } from "./Sidebar/chatGitQueries"
+import { useShortcutPullRequests } from "./useShortcutPullRequests"
 import { useChatLifecycle } from "./Sidebar/useChatLifecycle"
 import { ComputerSelector } from "./ComputerSelector"
 import { SplitChatTab } from "./SplitChatHeader"
@@ -96,11 +100,12 @@ const appearanceModes = [
   { value: "system", label: "System mode", icon: ComputerIcon, keywords: ["os", "automatic"] },
 ] as const
 
-export function Desktop({ runner, initialState, persistence, projectFolderClient, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
+export function Desktop({ runner, initialState, persistence, projectFolderClient, listDevicePorts, settingsPanels, pluginsPage, runtimeRequests, readSource, queuedRuns = [], connecting = false }: {
   runner?: WorkspaceRunner
   initialState?: DesktopState
   persistence?: { save: (state: DesktopState) => Promise<void>; expireChat: (state: DesktopState, id: string) => Promise<boolean> }
   projectFolderClient?: ProjectFolderClient
+  listDevicePorts?: (projectId: string, root: FileRoot) => Promise<number[]>
   settingsPanels?: (state: DesktopState, restore: Dispatch<SetStateAction<DesktopState>>, saveFolders: SaveProjectFolders, browse: () => void, hostId: string | undefined, initialProjectId: string | undefined, terminals: SavedTerminalTab[]) => SettingsPanels
   /** Apps and skills shared by every agent, opened from the destination strip. */
   pluginsPage?: (sidebarHeader: ReactNode, header: ReactNode, active: boolean) => ReactNode
@@ -2039,8 +2044,18 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const sideChatCount = relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id)).length
   // Scratchpads count only when the chat's own messages mention them.
   const mentionedScratchpads = new Set(session?.turns.flatMap(turn => [turn.prompt, ...(turn.steers ?? []).map(steer => steer.prompt)].flatMap(mentionedScratchpadIds))).size
+  const pullRequests = useShortcutPullRequests(inHome && session && project && !draft
+    ? [...chatHoverGitQueries(project, session, runner?.lastChatRun, preferences.chatGitWork, runner?.workspaceFor).values()] : [])
   const quickActions: QuickAction[] = session && projectId && directory ? [
     { id: "changes", label: "Changes", icon: GitPullRequestIcon, trailing: <UncommittedDiffTotals trees={trees} />, run: () => showChanges() },
+    ...[...pullRequests].map(([label, { ref, root, state }]): QuickAction => ({
+      id: `pr:${label}`, label, icon: prIcons[state ?? "open"], iconClassName: prColor(state),
+      title: state ? `${label} · ${state} pull request` : `${label} · Pull request`,
+      run: () => {
+        editCurrent(current => openWorkbenchTab(current, { id: uid(), kind: "github", ref, root, threadId: session.id }))
+        setWorkbenchVisible(true)
+      },
+    })),
     { id: "files", label: "Files", icon: Folder01Icon, run: () => {
       setWorkbenchVisible(true)
       editCurrent(current => openWorkbenchTab(current, { kind: "panel", id: "files" }))
@@ -2053,7 +2068,33 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const quickTitle = project ? projectName(project) : ""
   // Normal width with no split or workbench leaves a gutter; the main pane's container width then picks the rail or the card.
   const quickGutter = quickActions.length > 0 && preferences.chatWidth === "normal" && !splitVisible && !sidePane
-  const quickMenu = quickActions.length > 0 && <QuickActionsMenu title={quickTitle} actions={quickActions} gutter={quickGutter} />
+  const runScript = async (root: FileRoot, script: ProjectScript) => {
+    if (!activeId) return
+    const local = root.computerId === "local"
+    const ports = local ? () => localPorts(root.directory)
+      : listDevicePorts && projectId ? () => listDevicePorts(projectId, root) : undefined
+    const baseline = await ports?.().catch(() => undefined)
+    if (projectId && draft) setDesktop(state => state.newDrafts?.[projectId] ? state :
+      { ...state, newDrafts: { ...state.newDrafts, [projectId]: draft } })
+    const tab = { id: uid(), root, computer: computerName(root.computerId), command: script.command }
+    editTerminalTabs(current => ({ ...current, visible: true, shells: [...current.shells ?? [], tab], active: tab.id }))
+    if (ports && baseline) watchNewPort(ports, baseline, port => {
+      const url = `http://localhost:${port}`
+      showToast({
+        tone: "success", title: `${script.name} is running on port ${port}`, description: local ? url : `${url} on ${tab.computer}`,
+        actions: [{ label: "Open", run: () => {
+          editCurrent(current => openWorkbenchTab(current, { id: uid(), kind: "browser", url, ...local ? {} : { preview: { computerId: root.computerId, directory: root.directory, url } } }))
+          setWorkbenchVisible(true)
+        } }],
+      })
+    })
+  }
+  const scriptFolders = useMemo(() => checkouts.filter(({ root }) => root.directory), [checkouts])
+  const runMenu = (rowClassName: string, inMenu = false) => <RunMenu key={activeId}
+    folders={scriptFolders} custom={project?.runScripts} run={runScript} rowClassName={rowClassName} inMenu={inMenu}
+    unavailable={unavailableName ? `${unavailableName} is unavailable.` : !scriptFolders.length ? "Waiting for a project folder…" : undefined} />
+  const quickMenu = quickActions.length > 0 && <QuickActionsMenu title={quickTitle} actions={quickActions}
+    gutter={quickGutter} extra={rowClassName => runMenu(rowClassName, true)} />
   const homeActions = (toggle?: ReactNode) => <HomeHeaderActions
     sideChats={relatedChats.filter(chat => !preferences.archivedChats.includes(chat.id))} visibleSideChatId={visibleSideChatId}
     openSideChat={id => selectSession(id)} quickActions={quickMenu}>{toggle}</HomeHeaderActions>
@@ -2158,7 +2199,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
             <div className="flex h-full min-w-0 flex-col">
               <main ref={inHome ? mainRef : undefined} tabIndex={-1} className={`${quickGutter ? quickRailInset : ""} @container/main relative flex min-h-0 min-w-0 flex-1 flex-col bg-background`}>
                 {!workbenchHeader && !splitTabs && homeHeader}
-                {quickGutter && <QuickActionsRail title={quickTitle} actions={quickActions} />}
+                {quickGutter && <QuickActionsRail title={quickTitle} actions={quickActions} extra={runMenu} />}
                 {!workbenchHeader && !splitTabs && splitNotice && <div className="mt-[44px] shrink-0">{splitNotice}</div>}
                 {session && projectId && directory
                   ? <ChatMentionCatalog.Provider value={chatCatalogValue}><ScratchpadMentionCatalog.Provider value={getScratchpadCatalog}><FlushScratchpads.Provider value={flushForProject}><FindReferencedThread.Provider value={stableFindReferencedThread}><Workspace key={session.id} computer={computer} commandComputer={mainComputer} openDelegation={selectSession} delegationComputerName={computerName} directory={directory} projectId={projectId} prWritingModelId={project?.prWritingModelId ?? undefined} projectFolders={projectFolders} projectComputers={rows} session={session} runner={runner} running={running.has(session.id) || inflight.current.has(session.id)}

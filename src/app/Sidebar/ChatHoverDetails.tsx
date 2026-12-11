@@ -7,10 +7,10 @@ import { Icon } from "@/components/ui/icon"
 import { effortLabel } from "@/components/Models/ReasoningEffortSlider"
 import type { TerminalTabs } from "@/features/Terminal"
 import type { ActivityStatus } from "./activityGroups"
-import { SessionTime, sideChatParent, summaryOf, type Project, type Session } from "@/features/Sessions"
+import { SessionTime, summaryOf, type Project, type Session } from "@/features/Sessions"
 import type { GitQuery } from "./useChatGitStatus"
 import { ChatGitRows, type OpenPullRequest } from "./ChatGitRows"
-import { chatGitQueries } from "./chatGitQueries"
+import { chatFamily, chatGitQueries, chatHoverGitQueries } from "./chatGitQueries"
 import { participantLabel } from "@/shared/runtime"
 import { recordedModelName } from "@/shared/recordedModel"
 import type { ReadSourceChat } from "@/shared/imports"
@@ -18,19 +18,6 @@ import type { WorkspaceRunner } from "@/shared/runner"
 import { chatTitleText } from "@/shared/previewText"
 import { usePreference } from "@/shared/PreferencesProvider"
 import type { DelegationView } from "@/shared/delegation"
-
-/** The chat, its side chats, and its delegated chats, parent first. */
-function chatFamily(project: Project, root: Session, delegations: readonly DelegationView[]) {
-  const chats = new Set([root])
-  for (const parent of chats) {
-    for (const child of project.sessions) if (sideChatParent(project, child)?.id === parent.id) chats.add(child)
-    for (const task of delegations) if (task.parentThreadId === parent.id) {
-      const child = project.sessions.find(chat => chat.id === task.child.id)
-      if (child) chats.add(child)
-    }
-  }
-  return chats
-}
 
 export function ChatHoverDetails({ project, session, terminalChat, delegations = [], lastChatRun, readSource, workspaceFor, chatTerminals, activity, open, onOpenChange, openPullRequest, children }: {
   chatTerminals: Record<string, TerminalTabs>
@@ -108,29 +95,14 @@ export function ChatHoverDetails({ project, session, terminalChat, delegations =
   }, [open, project, session, delegations, lastChatRun])
   const indicatorQuery = chatGitQueries(project, session, lastChatRun, chatGitWork[session.id], workspaceFor).indicator
   const { queries, terminals } = useMemo(() => {
-    const queries = new Map<string, GitQuery>()
     const terminals: { chatId: string; shell: NonNullable<TerminalTabs["shells"]>[number] }[] = []
-    if (!visible && !open) return { queries, terminals }
-    const family = (root: Session) => {
-      const chats = new Set([root])
-      for (const parent of chats) for (const child of project.sessions) {
-        if (sideChatParent(project, child)?.id === parent.id) chats.add(child)
-      }
-      return chats
-    }
-    for (const chat of family(terminalChat)) {
+    if (!visible && !open) return { queries: new Map<string, GitQuery>(), terminals }
+    for (const chat of chatFamily(project, terminalChat)) {
       for (const shell of chatTerminals[chat.id]?.shells ?? []) {
         if (shell.attached && shell.owner && !shell.unavailable) terminals.push({ chatId: chat.id, shell })
       }
     }
-    for (const chat of family(session)) {
-      const own = chatGitQueries(project, chat, lastChatRun, chatGitWork[chat.id], workspaceFor).queries
-      for (const [key, query] of own) {
-        // Only the hovered chat lists its linked pull requests.
-        if (chat.id === session.id || !key.startsWith("https://")) queries.set(key, query)
-      }
-    }
-    return { queries, terminals }
+    return { queries: chatHoverGitQueries(project, session, lastChatRun, chatGitWork, workspaceFor), terminals }
   }, [project, session, terminalChat, lastChatRun, chatGitWork, workspaceFor, chatTerminals, visible, open])
 
   const terminalKey = JSON.stringify(terminals)

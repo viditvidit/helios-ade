@@ -212,7 +212,7 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
   const [ended, setEnded] = useState(false)
   const [restarting, setRestarting] = useState(false)
   const reportDirectory = useEffectEvent((cwd: string) => { if (cwd !== tab.cwd) update({ cwd }) })
-  const attachmentState = useEffectEvent(() => ({ resumeOnly: Boolean(tab.attached), previousOwner: tab.owner }))
+  const attachmentState = useEffectEvent(() => ({ resumeOnly: Boolean(tab.attached), previousOwner: tab.owner, command: tab.command }))
   const mayAttach = useEffectEvent(canAttach)
   const record = useEffectEvent(update)
   const connecting = useEffectEvent(onAttach)
@@ -323,6 +323,12 @@ function TerminalShell({ tab, access: { invoke }, update, onAttach, canAttach }:
             ready = true
             if (!exited) {
               setStatus("")
+              const { command } = attachmentState()
+              if (command) {
+                // Clear at dispatch. A disposed attachment leaves the command pending, and an uncertain write is never replayed.
+                record({ command: undefined })
+                void control(sessionId, id, { kind: "write", bytes: Array.from(encoder.encode(command + "\r")) }).catch(report)
+              }
               void control(sessionId, id, { kind: "resize", size: { cols: terminal.cols, rows: terminal.rows } }).catch(report)
             }
           })
