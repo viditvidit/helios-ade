@@ -6,7 +6,13 @@ fn main() {
         println!("cargo:rerun-if-changed=src/preview_webkit.m");
         println!("cargo:rerun-if-changed=src/workspace_clipboard.m");
         println!("cargo:rerun-if-changed=src/workspace_menu.m");
-        cc::Build::new()
+        let mut native = cc::Build::new();
+        #[cfg(feature = "macos-promotion")]
+        {
+            println!("cargo:rerun-if-changed=src/display_refresh.m");
+            native.file("src/display_refresh.m");
+        }
+        native
             .file("src/navigation_swipe.m")
             .file("src/preview_webkit.m")
             .file("src/workspace_clipboard.m")

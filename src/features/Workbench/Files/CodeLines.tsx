@@ -49,16 +49,23 @@ export function CodeLines({ lines, view = "source", viewer = false, label, wrap,
   const horizontal = !wrap && view === "diff"
   useLayoutEffect(() => {
     const node = viewport.current
-    if (!node || !horizontal) return
+    const pane = node?.parentElement?.closest<HTMLElement>(reviewScroll)
+    const code = node?.firstElementChild
+    if (!node || !horizontal || !pane || !code) return
     const forward = (event: WheelEvent) => {
       if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
-      const pane = node.parentElement?.closest<HTMLElement>(reviewScroll)
-      if (!pane) return
       event.preventDefault()
       pane.scrollBy({ top: event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY })
     }
-    node.addEventListener("wheel", forward, { passive: false })
-    return () => node.removeEventListener("wheel", forward)
+    // Leave vertical scrolling native whenever the lines fit the review pane.
+    const update = () => {
+      if (node.scrollWidth > node.clientWidth) node.addEventListener("wheel", forward, { passive: false })
+      else node.removeEventListener("wheel", forward)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(node)
+    observer.observe(code)
+    return () => { observer.disconnect(); node.removeEventListener("wheel", forward) }
   }, [horizontal])
 
   const largest = lines.reduce((highest, line) => Math.max(highest, line.number ?? 0), 0)

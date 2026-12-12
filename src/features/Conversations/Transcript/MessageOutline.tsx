@@ -72,17 +72,24 @@ export function MessageOutline({ turns, partial, delegations, sourceChat, comput
   // Follow the transcript: the active dot is the last prompt scrolled past the top of the view.
   useEffect(() => {
     const scroller = transcript.current?.parentElement
-    if (!scroller || !ids) return
+    if (!scroller || !list.current) return
+    // Live collection follows prompt replacements. Read only the two prompts
+    // around the current position during steady scrolling.
+    const messages = scroller.getElementsByClassName("group/prompt")
+    let index = 0
+    let previous: string | undefined
     let frame = 0
     const update = () => {
       frame = 0
       const top = scroller.getBoundingClientRect().top + scroller.clientHeight / 3
-      let current: string | undefined
-      for (const element of scroller.querySelectorAll<HTMLElement>("[data-chat-prompt-id]")) {
-        if (element.getBoundingClientRect().top > top) break
-        current = element.dataset.chatPromptId
+      index = Math.min(index, Math.max(0, messages.length - 1))
+      while (index > 0 && messages[index].getBoundingClientRect().top > top) index--
+      while (index + 1 < messages.length && messages[index + 1].getBoundingClientRect().top <= top) index++
+      const current = messages[index]?.getAttribute("data-chat-prompt-id") ?? ids.split("\n")[0]
+      if (current !== previous) {
+        previous = current
+        setActive(current)
       }
-      setActive(current ?? ids.split("\n")[0])
     }
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update) }
     update()

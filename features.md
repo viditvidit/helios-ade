@@ -4,6 +4,8 @@ Helios lets several coding agents work on one project across your computer and c
 
 ## First session
 
+On a ProMotion Mac, the [optional local build](README.md#run-helios-locally) lets chat windows update at up to 120 fps when the display and WebKit support it.
+
 1. Start the desktop with `npm run tauri dev` after completing the development setup. Tauri starts the local hub. [Setup](README.md#run-helios-locally)
 2. In **Settings → Agents**, select the computer and check the accounts Helios detected. Use **Add a separate account** to set up another identity or connect an existing local Codex home. [Provider setup](docs/user/accounts-and-models.md#connect-the-account-on-the-right-computer)
 3. Choose **Open project**, add folders from this computer or a connected SSH device (or choose **Clone repository** to clone a Git URL or `owner/repo` into a new local folder), and start a chat. If a provider has several accounts, select its badged account icon before choosing a model and mode. Open the workbench to inspect the resulting changes. [Project setup](docs/device-workspaces.md#create-a-project-from-local-or-ssh-folders) · [Modes and permissions](docs/user/agents-and-chats.md#choose-a-mode)
