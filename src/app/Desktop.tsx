@@ -69,7 +69,7 @@ import {
 import { projectName, type FileRoot, type Project, type Session, type ThreadAction, type Turn, type TurnReview, type WorkbenchTab } from "@/features/Sessions"
 import { gitHubRefFromUrl } from "@/shared/github"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
-import { activeRun, delegationHoldsChat, isAcpKind } from "@/shared/runtime"
+import { activeRun, delegationHoldsChat, isAcpKind, runsByThread } from "@/shared/runtime"
 import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withNativeTitle } from "@/features/Sessions"
 import type { DesktopState, SessionEdit } from "@/features/Sessions"
 
@@ -210,11 +210,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   useEffect(() => {
     const receive = (runs: import("@/shared/runtime").RunView[]) => {
       runtimeSnapshot.current = runs
-      const byThread = new Map<string, typeof runs>()
-      for (const run of runs) {
-        const group = byThread.get(run.threadId)
-        if (group) group.push(run); else byThread.set(run.threadId, [run])
-      }
+      const byThread = runsByThread(runs)
       const nextRunning = new Set(runs.filter(r => !r.assignmentId && activeRun(r.state)).map(r => r.threadId))
       setRunning(current => current.size === nextRunning.size && [...nextRunning].every(id => current.has(id)) ? current : nextRunning)
       setRunThreads(current => current.size === byThread.size && [...byThread.keys()].every(id => current.has(id)) ? current : new Set(byThread.keys()))
@@ -511,10 +507,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     for (const id of ids) if (getChat(id)?.history === "none" && !getChat(id)?.historyError) requestRunHistory(id)
   }, [desktop.projects, running, delegations, getChat, requestRunHistory])
   useEffect(() => {
-    for (const chat of [selectedSession, ...relatedChats, paneChat, splitChat, primaryChild, secondaryChild]) if (chat?.history === "none" && !chat.historyError) {
+    for (const chat of [selectedSession, paneChat, splitChat, primaryChild, secondaryChild]) if (chat?.history === "none" && !chat.historyError) {
       void ensureHistory(chat.id).catch(error => setStorageError(String(error)))
     }
-  }, [selectedSession, relatedChats, paneChat, splitChat, primaryChild, secondaryChild, ensureHistory])
+  }, [selectedSession, paneChat, splitChat, primaryChild, secondaryChild, ensureHistory])
   useEffect(() => {
     if (!runner?.readThreadPage || !runner.forgetThreadHistory) return
     for (const id of [activeId, paneChat?.id, primaryChild?.id, secondaryChild?.id]) if (id) {
@@ -533,6 +529,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     })))
     if (!candidates.size) return
     for (const id of candidates.keys()) runner.forgetThreadHistory(id)
+    const lighter = runner.releaseRunTurns?.(candidates.keys())
+    if (lighter) runtimeSnapshot.current = lighter
     setDesktop(state => {
       const project = state.projects.find(project => projectKey(project) === state.projectId)
       const tasks = runner.delegations?.views() ?? []
@@ -739,6 +737,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const ownerId = projectKey(targetProject)
       const parent = workbenchParent(targetProject, chat, delegations)
       const openInWorkbench = parent && chatVisible(parent)
+      // Start the read before rendering the new pane. The visibility effect shares this request.
+      if (chat.history === "none" && !chat.historyError) void ensureHistory(chat.id).catch(error => setStorageError(String(error)))
       if (openInWorkbench) setWorkbenchVisible(true, parent.id)
       setDesktop(state => editProject({ ...state, projectId: ownerId, draftProjectId: undefined }, ownerId, current =>
         openInWorkbench ? openChat(current, chat.id, delegations) : openSession(current, chat.id)))
@@ -750,7 +750,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }
     setDestination("home")
     return true
-  }, [delegations, scratchpads, setWorkbenchVisible])
+  }, [delegations, scratchpads, setWorkbenchVisible, ensureHistory])
 
   const navHistory = useNavigationHistory(
     currentNavEntry,
@@ -1354,6 +1354,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (!selected || !chatVisible(selected)) return
     const owner = workbenchParent(target, selected, delegations)?.id ?? id
     if (await chatWindows.claim(owner)) return
+    if (selected.history === "none" && !selected.historyError) void ensureHistory(id).catch(error => setStorageError(String(error)))
     setSplitFeedback("")
     if (!forcePrimary && splitVisible && delegationByChild.has(id)) {
       const owners = new Set<string>([id])

@@ -4,6 +4,7 @@ import { ChatGitHubLinks } from "@/shared/githubLinks"
 import { AddToChat, AskInSideChat } from "../Selection/SelectionToChat"
 import { GenerativeUiSend } from "../GenerativeUi/send"
 import { SourceImageContext } from "../Attachments/ChatImage"
+import { ToolOutputSource } from "./ToolOutput"
 import { MentionComputerName, MessageFiles } from "./MessageText"
 import type { ComponentProps } from "react"
 
@@ -22,6 +23,7 @@ type Props = {
   ask?: Ask
   messageFiles?: ComponentProps<typeof MessageFiles.Provider>["value"]
   sourceImage?: ComponentProps<typeof SourceImageContext.Provider>["value"]
+  toolOutput?: ComponentProps<typeof ToolOutputSource.Provider>["value"]
   openGitHub?: ComponentProps<typeof ChatGitHubLinks.Provider>["value"]
   openPreview?: ComponentProps<typeof ChatPreviewLinks.Provider>["value"]
   computerName?: ComponentProps<typeof MentionComputerName.Provider>["value"]
@@ -29,10 +31,11 @@ type Props = {
   children: ReactNode
 }
 
-export function StableChatContexts({ addToChat, ask, messageFiles, sourceImage, openGitHub, openPreview, computerName, sendFromUi, children }: Props) {
+export function StableChatContexts({ addToChat, ask, messageFiles, sourceImage, toolOutput, openGitHub, openPreview, computerName, sendFromUi, children }: Props) {
   const stableAdd = useStableFn(addToChat)
   const stableAsk = useStableFn(ask?.ask)
   const stableSourceImage = useStableFn(sourceImage)
+  const stableToolOutput = useStableFn(toolOutput)
   const stableGitHub = useStableFn(openGitHub)
   const stablePreview = useStableFn(openPreview)
   const stableName = useStableFn(computerName)
@@ -42,7 +45,7 @@ export function StableChatContexts({ addToChat, ask, messageFiles, sourceImage, 
   const askValue = useMemo(() => models && stableAsk ? { models, defaultModelId, ask: stableAsk } : undefined, [models, defaultModelId, stableAsk])
   return <AddToChat.Provider value={stableAdd}><AskInSideChat.Provider value={askValue}><MessageFiles.Provider value={messageFiles}>
     <SourceImageContext.Provider value={stableSourceImage}><ChatGitHubLinks.Provider value={stableGitHub}><ChatPreviewLinks.Provider value={stablePreview}>
-      <MentionComputerName.Provider value={stableName}><GenerativeUiSend.Provider value={stableSend}>{children}</GenerativeUiSend.Provider></MentionComputerName.Provider>
+      <MentionComputerName.Provider value={stableName}><GenerativeUiSend.Provider value={stableSend}><ToolOutputSource.Provider value={stableToolOutput}>{children}</ToolOutputSource.Provider></GenerativeUiSend.Provider></MentionComputerName.Provider>
     </ChatPreviewLinks.Provider></ChatGitHubLinks.Provider></SourceImageContext.Provider>
   </MessageFiles.Provider></AskInSideChat.Provider></AddToChat.Provider>
 }

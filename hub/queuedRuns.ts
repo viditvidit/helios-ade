@@ -57,6 +57,11 @@ export class QueuedRuns {
     })
   }
 
+  /** Whether the thread has a waiting, ready or held follow-up, without parsing every queued request. */
+  hasThread(threadId: string): boolean {
+    return !!this.store.db.prepare("SELECT 1 FROM orchestration_queue WHERE thread_id=? AND state IN ('waiting','ready','held') LIMIT 1").get(threadId)
+  }
+
   view(runs?: Iterable<StoredRun>): QueuedRun[] {
     const rows = this.rows()
     const active = new Map<string, StoredRun>()

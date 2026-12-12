@@ -70,7 +70,7 @@ export class RemoteImports {
     if(validation.home!==source.home||input.keys.some(key=>!validation.bindings.some(b=>b.key===key&&b.continuation==='history-only')))throw new Error("A selected source transcript is unavailable or unsupported. No chats were linked.")
     const db=this.store.db
     return this.store.transaction(()=>{
-      if(this.store.snapshot().revision!==input.expectedRevision)throw new Conflict("Workspace changed while linking chats; reconnect before retrying")
+      if(this.store.revision()!==input.expectedRevision)throw new Conflict("Workspace changed while linking chats; reconnect before retrying")
       if(!db.prepare("SELECT 1 FROM projects WHERE id=?").get(input.projectId))throw new Error("Choose an existing Helios project")
       for(const chat of selected){
         const id=`codex-${createHash('sha256').update(`${source.hostId}\0${source.home}\0${chat.nativeId}`).digest('hex')}`

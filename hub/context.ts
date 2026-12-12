@@ -49,11 +49,21 @@ export class SharedContext {
     this.store.db.prepare("INSERT OR IGNORE INTO context_items(thread_id,item_id,participant_id,data) VALUES (?,?,?,?)")
       .run(threadId, turn.id, participantId ?? null, JSON.stringify(turn))
   }
-  seed(threadId: string, participant: Participant, excluded: Set<string>, completed: SavedTurn[] = []) {
+  /** Whether every listed turn already has a context item, so recovery can skip reading and rewriting the whole history. */
+  recordedAll(threadId: string, turnIds: string[]) {
+    const recorded = new Set(this.store.db.prepare("SELECT item_id FROM context_items WHERE thread_id=?").all(threadId).map(row => String(row.item_id)))
+    if (!turnIds.every(id => recorded.has(id))) return false
+    // Locally saved turns without run receipts also participate in shared history.
+    return !this.store.db.prepare(`SELECT 1 FROM orchestration_turns t
+      WHERE t.thread_id=? AND t.run_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM context_items c WHERE c.thread_id=t.thread_id AND c.item_id=t.turn_id
+      ) LIMIT 1`).get(threadId)
+  }
+  seed(threadId: string, participant: Participant, excluded: (id: string) => boolean, completed: SavedTurn[] = []) {
     const thread = this.store.db.prepare("SELECT data FROM threads WHERE id=?").get(threadId)
     if (!thread) throw new Error("Save this chat before preparing context")
     const turns = this.store.orchestration.history(threadId)
-    const history = [...turns.filter(turn => !excluded.has(turn.id)), ...completed].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))
+    const history = [...turns.filter(turn => !excluded(turn.id)), ...completed].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))
     for (const turn of history) this.record(threadId, { ...turn, participantName: turn.participantName ?? participant.name }, turn.participantId ?? participant.id)
   }
   private items(threadId: string): Item[] {
@@ -82,7 +92,7 @@ export class SharedContext {
   private async transcriptHistory(id: string) {
     const linked = this.store.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(id)
     const source = linked ? await this.readSource?.(id).catch(() => undefined) : undefined
-    const runs = this.store.runtimeTurns().filter(run => run.threadId === id).map(run => run.turn)
+    const runs = this.store.runtimeTurns(id).map(run => run.turn)
     const turns = new Map([...this.store.orchestration.history(id), ...(source?.turns ?? []), ...this.items(id).map(item => item.turn), ...runs].map(turn => [turn.id, turn]))
     return { turns: visibleConversationTurns([...turns.values()].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))), gaps: source?.gaps ?? (linked && !source ? ["The original provider transcript is unavailable."] : []) }
   }

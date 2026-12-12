@@ -1,13 +1,13 @@
 import type { ImportInfo } from "@/shared/imports"
 import { localFolderAccess } from "./Workspace/workspaceAccess"
 import { accountDevice } from "@/shared/devices"
-import { delegatedResponseInProgress } from "@/shared/delegation"
+import { delegatedResponseInProgress, delegationWait } from "@/shared/delegation"
 import { deviceWorkspace } from "./Workspace/deviceWorkspace"
 import { invoke as nativeInvoke } from "@tauri-apps/api/core"
 import type { HostCatalog, WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
 import type { DeviceCatalog } from "@/shared/devices"
 import type { ApprovalAnswer, Catalog, QueuedRunAction, RunView, RuntimeView, VisualReplies } from "@/shared/runtime"
-import { activeRun, CATALOG_VERSION, turnPermission } from "@/shared/runtime"
+import { activeRun, CATALOG_VERSION, runsByThread, turnPermission } from "@/shared/runtime"
 import { modelTurnSettings, type AcpModelOptions, type Model, type WorkspaceRunner } from "@/shared/runner"
 import { desktopStartedAt, desktopForStorage, projectKey, type DesktopState } from "@/features/Sessions"
 import type { HubSnapshot, ProjectFolderListing, SavedProject, WorkspaceProject } from "@/shared/hub"
@@ -48,9 +48,22 @@ export class HubClient implements WorkspaceRunner {
   computers = async (projectId: string, checkHostId?: string): Promise<WorkspaceComputer[]> =>
     (await this.folderCatalog(projectId, checkHostId)).computers
 
+  // Calls that overlap share one /devices and /hosts read, since several views ask for the computer list together.
+  private catalogReads = new Map<string, Promise<DeviceCatalog>>()
+  private readDeviceCatalog(catalogPath: string) {
+    let read = this.catalogReads.get(catalogPath)
+    if (!read) {
+      read = Promise.all([this.api<DeviceCatalog>(catalogPath), this.refreshHosts()]).then(([devices]) => devices)
+      this.catalogReads.set(catalogPath, read)
+      const done = () => { if (this.catalogReads.get(catalogPath) === read) this.catalogReads.delete(catalogPath) }
+      read.then(done, done)
+    }
+    return read
+  }
+
   folderCatalog = async (projectId: string, checkHostId?: string) => {
     const catalogPath = checkHostId ? "/devices?check=1&hostId=" + encodeURIComponent(checkHostId) : "/devices"
-    const [devices] = await Promise.all([this.api<DeviceCatalog>(catalogPath), this.refreshHosts()])
+    const devices = await this.readDeviceCatalog(catalogPath)
     const project = this.identities.get(projectId)
     const hosts = new Map(this.hosts.hosts.map(host => [host.id, host.name]))
     const mapped = devices.workspaces.filter(folder => folder.projectId === project?.id)
@@ -84,14 +97,17 @@ export class HubClient implements WorkspaceRunner {
   }
   chatWorktree = (threadId: string) => this.runtime.worktrees?.find(worktree => worktree.threadId === threadId)
   removeChatWorktree = async (threadId: string) => { await this.api("/worktrees/remove", { threadId }); await this.refreshRuntime() }
+  private chatRuns(threadId: string) {
+    return runsByThread(this.runtime.runs).get(threadId) ?? []
+  }
   lastCheckout = (threadId: string, computerId: string, folders: readonly string[]) => {
-    const run = this.runtime.runs.slice().reverse().find(run => run.threadId === threadId && !run.assignmentId &&
+    const run = this.chatRuns(threadId).slice().reverse().find(run => !run.assignmentId &&
       (run.runtimeHostId ?? run.hostId ?? "local") === computerId && Boolean(run.nativeTurnId || activeRun(run.state) || run.state === "completed") &&
       folders.includes(run.executionDirectory ?? run.projectDirectory ?? ""))
     return run?.executionDirectory ?? run?.projectDirectory
   }
-  recentFileChanges = (threadId: string): ProjectReference[] => this.runtime.runs
-    .filter(run => run.threadId === threadId && run.state === "completed" && run.fileChanges?.length)
+  recentFileChanges = (threadId: string): ProjectReference[] => this.chatRuns(threadId)
+    .filter(run => run.state === "completed" && run.fileChanges?.length)
     .sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))
     .slice(0, 5)
     .flatMap(run => {
@@ -113,11 +129,11 @@ export class HubClient implements WorkspaceRunner {
   }
 
   lastChatRun = (id: string) => {
-    const runs = this.runtime.runs
+    const runs = this.chatRuns(id)
     let index = runs.length - 1
     for (; index >= 0; index--) {
       const candidate = runs[index]
-      if (candidate.threadId === id && (candidate.modelId || candidate.nativeTurnId || candidate.state === "completed")) break
+      if (candidate.modelId || candidate.nativeTurnId || candidate.state === "completed") break
     }
     const run = runs[index]
     if (!run) return
@@ -137,8 +153,8 @@ export class HubClient implements WorkspaceRunner {
   }
   remoteExecutionHost = (_directory: string, threadId: string, participantId?: string, modelId?: string, computer?: WorkspaceComputer) => {
     if (computer) return computer.kind === "local" ? undefined : computer.name
-    const runs = this.runtime.runs.filter(run => run.threadId === threadId && (!participantId || run.participantId === participantId))
-    const current = this.runtime.runs.find(run => run.threadId === threadId && activeRun(run.state) && !run.assignmentId &&
+    const runs = this.chatRuns(threadId).filter(run => (!participantId || run.participantId === participantId))
+    const current = this.chatRuns(threadId).find(run => activeRun(run.state) && !run.assignmentId &&
       (!modelId || run.accountId === modelId.split("/")[0]))
     const last = runs.at(-1)
     const recorded = current ?? (participantId || !modelId ? last : runs.filter(run => run.accountId === modelId.split("/")[0]).at(-1))
@@ -153,7 +169,7 @@ export class HubClient implements WorkspaceRunner {
     const child = this.delegations.views().find(task => task.child.id === threadId)
     const checkout = child?.directory ?? computer?.directory ?? (host === "local" ? directory : undefined)
     if (!checkout) return
-    const matches = this.runtime.runs.filter(run => run.threadId === threadId && run.accountId === account &&
+    const matches = this.chatRuns(threadId).filter(run => run.accountId === account &&
       (!participantId || run.participantId === participantId) && !run.assignmentId && run.nativeThreadId &&
       (run.runtimeHostId ?? "local") === host && (run.executionDirectory ?? directory) === checkout).reverse()
     const latest = matches[0]
@@ -176,7 +192,7 @@ export class HubClient implements WorkspaceRunner {
     return pending
   }
   computerFor: NonNullable<WorkspaceRunner["computerFor"]> = async (directory, threadId, participantId, modelId) => {
-    const runs = this.runtime.runs.filter(run => run.threadId === threadId && !run.assignmentId)
+    const runs = this.chatRuns(threadId).filter(run => !run.assignmentId)
     const current = runs.find(run => activeRun(run.state) && (!modelId || run.accountId === modelId.split("/")[0]))
     const last = runs.filter(run => !participantId || run.participantId === participantId).at(-1)
     const account = modelId?.split("/")[0] ?? last?.accountId
@@ -217,12 +233,12 @@ export class HubClient implements WorkspaceRunner {
       }
       return this.deviceWorkspaces.get(key)!
     }
-    const previous = computer ? undefined : this.runtime.runs.filter(r => r.threadId === threadId && (!participantId || r.participantId === participantId)).at(-1)
+    const previous = computer ? undefined : this.chatRuns(threadId).filter(r => (!participantId || r.participantId === participantId)).at(-1)
     const hostId = computer?.id ?? accountDevice(modelId?.split("/")[0] ?? previous?.accountId ?? "")?.hostId ?? previous?.runtimeHostId
     const saved = this.threadProjects.get(threadId)
     let localFolder = computer?.kind === "local" ? computer.projectFolder : undefined
     if (!computer && !hostId) {
-      const recorded = this.runtime.runs.filter(run => run.threadId === threadId &&
+      const recorded = this.chatRuns(threadId).filter(run =>
         (!participantId || run.participantId === participantId) && (!modelId || run.accountId === modelId.split("/")[0]) &&
         run.state !== "failed").at(-1)
       const source = saved ? this.identities.get(saved)?.sources?.[threadId] : undefined
@@ -361,9 +377,9 @@ export class HubClient implements WorkspaceRunner {
   private runsChanged = false
   private notifyNext = false
   private applyRuntime(update: Pick<RuntimeView, "runs"> & Partial<RuntimeView>, snapshot = false) {
-    const runs = new Map(this.runtime.runs.map(run => [run.id, run]))
+    const runs = update.runs.length ? new Map(this.runtime.runs.map(run => [run.id, run])) : undefined
     const usageAccounts = new Set<string>()
-    for (const run of update.runs) {
+    if (runs) for (const run of update.runs) {
       const previous = runs.get(run.id)
       // Only the poll can insert unseen runs in admission order with their delegation receipts.
       if (snapshot) this.runtimeCursor = Math.max(this.runtimeCursor, run.sequence)
@@ -377,7 +393,7 @@ export class HubClient implements WorkspaceRunner {
         !previous?.turn?.steers?.some(prior => prior.id === steer.id && prior.state === "accepted"))
       if (dispatched || settled || steered) usageAccounts.add(run.accountId)
     }
-    this.runtime = { ...this.runtime, ...update, runs: [...runs.values()] }
+    this.runtime = { ...this.runtime, ...update, runs: runs ? [...runs.values()] : this.runtime.runs }
     if (usageAccounts.size) this.usage.refreshAccounts(usageAccounts)
   }
   private notifyRuntimeListeners() {
@@ -586,9 +602,15 @@ export class HubClient implements WorkspaceRunner {
     if (!Number.isSafeInteger(result.revision) || result.revision < 0) throw new Error("Invalid hub revision")
     return result
   }
+  async readToolOutput(threadId: string, turnId: string, position: number) {
+    const query = new URLSearchParams({ turnId, position: String(position) })
+    const { output } = await this.api<{ output: unknown }>(`/threads/${encodeURIComponent(threadId)}/tool-output?${query}`)
+    if (typeof output !== "string") throw new Error("The hub returned an invalid tool output.")
+    return output
+  }
   /** Reads managed turns in snapshot order, starting with the newest page. */
-  async readThreadPage(threadId: string, before?: string, signal?: AbortSignal) {
-    const query = new URLSearchParams({ limit: "50" })
+  async readThreadPage(threadId: string, before?: string, signal?: AbortSignal, limit = 50) {
+    const query = new URLSearchParams({ limit: String(limit), previews: "1" })
     if (before !== undefined) query.set("before", before)
     const page = await this.api<{ turns: Turn[]; before: string | null }>(`/threads/${encodeURIComponent(threadId)}/turns?${query}`, undefined, signal)
     if (!Array.isArray(page.turns) || !(page.before === null || typeof page.before === "string") ||
@@ -598,7 +620,32 @@ export class HubClient implements WorkspaceRunner {
     return page
   }
 
+  private savedChats = new Set<string>()
+  /** Workspace access objects are cached per chat and hold terminal polls, so release them only when a previously saved chat is deleted. */
+  private dropDeletedChatWorkspaces(projects: { sessions: { id: string }[] }[]) {
+    const chats = new Set(projects.flatMap(project => project.sessions.map(chat => chat.id)))
+    for (const key of this.deviceWorkspaces.keys()) {
+      if (key.startsWith("local-checkout:")) continue
+      const threadId = key.startsWith("delegation:") ? key.split(":")[1] : key.split(":")[0]
+      if (this.savedChats.has(threadId) && !chats.has(threadId)) this.deviceWorkspaces.delete(key)
+    }
+    this.savedChats = chats
+  }
   forgetThreadHistory(threadId: string) { this.acknowledgedTurns.delete(threadId) }
+  /** A snapshot already omits settled turns, so an unloaded chat keeps only light run metadata. Active, awaited, and unanswered runs keep theirs. */
+  releaseRunTurns(threadIds: Iterable<string>) {
+    const chats = new Set(threadIds)
+    const waiting = new Set(this.delegations.views().filter(task => delegationWait(task)).flatMap(task => [task.id, task.parentRunId]))
+    const released = (run: RunView) => run.turn !== undefined && chats.has(run.threadId) && !activeRun(run.state) && !waiting.has(run.id) &&
+      !this.runtime.approvals.some(approval => approval.runId === run.id)
+    if (!this.runtime.runs.some(released)) return
+    this.runtime = { ...this.runtime, runs: this.runtime.runs.map(run => {
+      if (!released(run)) return run
+      const { turn: _turn, ...light } = run
+      return light
+    }) }
+    return this.runtime.runs
+  }
   canUnloadThreadHistory(threadId: string, turns: Turn[]) {
     return this.pendingWorkspaceSaves === 0 && this.acknowledgedTurns.get(threadId) === turns
   }
@@ -645,14 +692,15 @@ export class HubClient implements WorkspaceRunner {
       snapshot = await this.request("/snapshot?history=0")
       this.revision = snapshot.revision
     }
-    await this.refreshHosts()
-    this.runtime = await this.api<RuntimeView>("/runtime")
+    const [runtime] = await Promise.all([this.api<RuntimeView>("/runtime"), this.refreshHosts()])
+    this.runtime = runtime
     this.runtimeCursor = Math.max(0, ...this.runtime.runs.map(run => run.sequence))
     localStorage.setItem(importKey, "complete")
     return this.restore(snapshot, local, true)
   }
   private restore(snapshot: HubSnapshot, local: DesktopState, metadataOnly = false) {
     this.acknowledgedTurns.clear()
+    this.savedChats = new Set(snapshot.projects.flatMap(project => project.sessions.map(chat => chat.id)))
     for (const project of snapshot.projects) this.rememberProject(project)
     const keys = new Map<string, string>()
     const projects = snapshot.projects.map(p => {
@@ -729,6 +777,7 @@ export class HubClient implements WorkspaceRunner {
       for (const project of snapshot.projects) this.rememberProject(project)
       if (expiring) this.expiredChats.add(expiring)
       this.previous = digest
+      this.dropDeletedChatWorkspaces(snapshot.projects)
       this.acknowledgedTurns = new Map(state.projects.flatMap(project => project.sessions.filter(thread => !this.expiredChats.has(thread.id) && thread.history !== "none" && thread.history !== "partial").map(thread => [thread.id, thread.turns] as const)))
       this.historyAdds = this.historyAdds.filter(addition => addition.epoch > captured)
     })

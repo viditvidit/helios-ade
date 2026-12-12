@@ -126,6 +126,8 @@ export function ProjectSidebar({ lifecycle, planDecisions, delegations, queue, c
   useEffect(() => {
     const held = (event: KeyboardEvent) => mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
     const sync = (event: KeyboardEvent) => {
+      // Only modifier transitions change whether the numbers show, so ignore other keys and auto-repeat.
+      if (event.repeat || !["Meta", "Control", "Alt", "Shift"].includes(event.key)) return
       if (!held(event) || event.altKey || event.shiftKey || selection.sidebar.current?.closest("[hidden]")) {
         return setChatNumbers(current => current ? undefined : current)
       }

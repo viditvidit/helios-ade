@@ -95,9 +95,9 @@ export class PrWatches {
       this.store.db.prepare("DELETE FROM pr_watches WHERE id=?").run(row.id)
       return
     }
-    const runs = this.runtime.recordedRuns().filter(run => run.threadId === row.threadId && !run.assignmentId)
+    const runs = this.runtime.recordedRuns(row.threadId).filter(run => !run.assignmentId)
     // The agent is busy or already has follow-ups waiting. Look again once the chat is idle, so one wake-up covers everything that changed.
-    if (runs.some(run => activeRun(run.state)) || this.runtime.view().queued?.some(item => item.threadId === row.threadId)) return
+    if (runs.some(run => activeRun(run.state)) || this.runtime.hasQueuedFollowUps(row.threadId)) return
     const last = runs.filter(run => run.participantId).sort((a, b) => a.sequence - b.sequence).at(-1)
     if (!last) return
     let pulse: GitHubPulse

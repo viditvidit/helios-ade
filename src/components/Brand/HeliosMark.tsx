@@ -22,7 +22,16 @@ export function HeliosMark({ size = 28, cubesOnly = false, loading = false, trig
       if (!reduceMotion) setPress(value => value + 1)
     }
   }, [reduceMotion, trigger])
-  const mode = reduceMotion ? "idle" : press ? "click" : loading ? "loading" : "idle"
+  // The loading animation runs only while the window is visible.
+  const [hidden, setHidden] = useState(document.hidden)
+  useEffect(() => {
+    if (!loading) return
+    const update = () => setHidden(document.hidden)
+    update()
+    document.addEventListener("visibilitychange", update)
+    return () => document.removeEventListener("visibilitychange", update)
+  }, [loading])
+  const mode = reduceMotion ? "idle" : press ? "click" : loading && !hidden ? "loading" : "idle"
   const fill = (name: string) => `url(#${id}-${name})`
 
   const artwork = <svg key={`${mode}-${press}`} width={size} height={size}
