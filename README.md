@@ -32,7 +32,7 @@ Tauri development mode starts and connects to the local hub on port 1421. Stop a
 
 Set `VITE_SHOW_DEVELOPMENT=true` in `.env` to show **DEVELOPMENT** in the Tauri development title bar. Otherwise, it shows **ALPHA**. Restart Tauri dev after changing the file.
 
-For a local Mac build with [adaptive high refresh rates](src-tauri/README.md#macos-refresh-rate), run `npm run tauri dev -- --features macos-promotion` or `npm run tauri build -- --bundles app --features macos-promotion`. This option uses a private WebKit API. Leave it off for App Store builds.
+Mac builds include [high refresh rate support](src-tauri/README.md#macos-refresh-rate) by default. Change it in **Settings → Appearance**. Helios uses a private WebKit API for this feature and targets direct macOS distribution.
 
 Build the renderer with `npm run build`. On an Apple Silicon Mac, use an arm64 Node.js 24 distribution with its `LICENSE` and run `npm run tauri build -- --bundles app`. The app includes that Node executable and its license with the hub. Open **Helios.app** to start the hub and connect automatically on port 1422 using state in `~/.helios/hub`. Tauri dev uses port 1421 and its own copy of that state in `~/.helios/hub-dev`, made on its first start, so you can run both at once.
 

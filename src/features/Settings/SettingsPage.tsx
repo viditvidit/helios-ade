@@ -21,7 +21,7 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { resolveBrowserAddress } from "@/features/Workbench"
 import { usePreferences } from "@/shared/PreferencesProvider"
-import { supportsKeepAwake } from "@/shared/useKeepAwake"
+import { isMacDesktop } from "@/shared/useMacPreference"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { SettingRow } from "./components/SettingRow"
@@ -166,7 +166,7 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
               </header>}
               {id === "general" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
                 {isTauri() && <DefaultEditorSetting />}
-                {supportsKeepAwake && <SettingRow id="keep-awake" title="Keep Mac awake while Helios is running"
+                {isMacDesktop && <SettingRow id="keep-awake" title="Keep Mac awake while Helios is running"
                   description={keepAwakeError || "Prevent idle sleep, even on battery. The screen can still turn off or lock."}>
                   <Switch id="keep-awake" checked={prefs.keepAwake} onCheckedChange={keepAwake => update({ keepAwake })} />
                 </SettingRow>}
