@@ -16,6 +16,8 @@
     "allow-focus-chat-window",
     "allow-return-chat-window",
     "allow-browser-pick",
+    "allow-set-high-refresh-rate",
+    "allow-set-keep-awake",
     "allow-set-workspace-shortcuts",
     "allow-composer-spelling",
     "allow-open-external-url",

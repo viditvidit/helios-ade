@@ -2,11 +2,15 @@ fn main() {
     println!("cargo:rerun-if-changed=icons");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/display_refresh.m");
+        println!("cargo:rerun-if-changed=src/keep_awake.m");
         println!("cargo:rerun-if-changed=src/navigation_swipe.m");
         println!("cargo:rerun-if-changed=src/preview_webkit.m");
         println!("cargo:rerun-if-changed=src/workspace_clipboard.m");
         println!("cargo:rerun-if-changed=src/workspace_menu.m");
         cc::Build::new()
+            .file("src/display_refresh.m")
+            .file("src/keep_awake.m")
             .file("src/navigation_swipe.m")
             .file("src/preview_webkit.m")
             .file("src/workspace_clipboard.m")
@@ -18,6 +22,8 @@ fn main() {
     }
 
     let commands = &[
+        "set_high_refresh_rate",
+        "set_keep_awake",
         "set_workspace_shortcuts",
         "composer_spelling",
         "browser_control",

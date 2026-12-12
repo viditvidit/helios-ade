@@ -1,4 +1,5 @@
 import type { SettingsSection } from "./sections"
+import { isMacDesktop } from "@/shared/useMacPreference"
 
 /**
  * Searchable settings shown under their section pill in the Settings sidebar.
@@ -6,6 +7,7 @@ import type { SettingsSection } from "./sections"
  */
 export const settingsIndex: { section: SettingsSection; title: string; anchor: string; keywords?: string }[] = [
   { section: "general", title: "Default editor", anchor: "default-editor", keywords: "open in editor vscode cursor" },
+  ...(isMacDesktop ? [{ section: "general" as const, title: "Keep Mac awake while Helios is running", anchor: "keep-awake", keywords: "sleep idle battery power" }] : []),
   { section: "general", title: "Open files in", anchor: "file-open-mode", keywords: "edit view read-only" },
   { section: "general", title: "Sidebar view", anchor: "sidebar-view", keywords: "project activity" },
   { section: "general", title: "Temporary chat lifetime", anchor: "temporary-hours", keywords: "expire hours" },
@@ -22,6 +24,7 @@ export const settingsIndex: { section: SettingsSection; title: string; anchor: s
   { section: "appearance", title: "Mode", anchor: "appearance-mode", keywords: "light dark system auto" },
   { section: "appearance", title: "Auto schedule", anchor: "appearance-light-at", keywords: "light dark hours" },
   { section: "appearance", title: "Interface font", anchor: "appearance-font", keywords: "typeface" },
+  ...(isMacDesktop ? [{ section: "appearance" as const, title: "High refresh rate", anchor: "appearance-high-refresh-rate", keywords: "ProMotion scrolling 120 Hz 120fps animation battery" }] : []),
   { section: "appearance", title: "Conversation width", anchor: "appearance-chat-width", keywords: "wide normal" },
   { section: "appearance", title: "Work while running", anchor: "appearance-live-work", keywords: "steps status activity" },
   { section: "browser", title: "Address bar search", anchor: "preference-search", keywords: "google duckduckgo" },
