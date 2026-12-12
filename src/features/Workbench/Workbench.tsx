@@ -22,7 +22,7 @@ import { IconButton } from "@/components/IconButton"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { ProjectFile, ProjectFiles } from "./Files/ProjectFiles"
 import { fileEditDraft, fileEditDirty, fileEditDirtyRevision, setFileEditDraft, subscribeFileEdits } from "./Files/fileEditDrafts"
-import { activeWorkbenchTab, appendToChatDraft, projectName, SessionTime, summaryOf, ThreadMenu, uid, workbenchTabs } from "@/features/Sessions"
+import { activeWorkbenchTab, addReferenceToChatDraft, appendToChatDraft, projectName, SessionTime, summaryOf, ThreadMenu, uid, workbenchTabs } from "@/features/Sessions"
 import type { Session, SessionEdit, WorkbenchTab } from "@/features/Sessions"
 import { WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import type { WorkspaceAccess } from "@/shared/hosts"
@@ -252,12 +252,7 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
     })
   }
 
-  // GitHub links and plan selections join the chat draft the way generative UI actions do during a run.
-  const addToChat = (text: string, separator?: string) => appendToChatDraft(edit, session.id, text, separator)
-  const addReferenceToChat = (text: string) => {
-    const field = document.querySelector<HTMLElement>(`[data-chat-id="${CSS.escape(session.id)}"] [role="textbox"]`)
-    if (!field || field.dispatchEvent(new CustomEvent("helios-insert-reference", { detail: text, cancelable: true }))) addToChat(text)
-  }
+  const addReferenceToChat = (text: string) => addReferenceToChatDraft(edit, session.id, text)
   const askModels = runner?.models ?? []
   const askContext = createSideChat && askModels.length ? { models: askModels, defaultModelId: session.modelId, ask: createSideChat } : undefined
 
@@ -480,12 +475,12 @@ export function Workbench({ projectId, prWritingModelId, runner, directory, root
       const focus = tab.kind === "github" ? "[&_:is(button,textarea):focus-visible]:outline-2 [&_:is(button,textarea):focus-visible]:-outline-offset-2 [&_:is(button,textarea):focus-visible]:outline-ring" : ""
       return <TabsContent key={tab.id} value={tab.id} className={`min-h-0 min-w-0 flex-col ${tab.kind === "browser" ? "overflow-clip" : tab.kind === "github" || tab.kind === "scratchpad" ? "overflow-hidden" : "overflow-auto"} data-[state=active]:flex data-[state=inactive]:hidden ${focus}`} data-slot="workbench-view">
         {tab.kind === "browser" && profilesSupported !== undefined && <BrowserPane directory={directory} projectRoots={roots} tabId={tab.id} url={tab.url} launcher={launcher} fullViewButton={fullViewButton} composerButton={composerButton}
-          pickElement={description => addToChat(`${elementToken(description)} `, "\n")}
+          pickElement={description => appendToChatDraft(edit, session.id, `${elementToken(description)} `, "\n")}
           root={tab.preview ?? activeRoot} preview={tab.preview} resolvePreview={runner?.resolvePreview && (route => runner.resolvePreview!(projectId, route))}
           profile={browserProfile(tab)} profiles={browserProfiles} onProfile={profile => saveProfile(tab.id, profile)}
           openTab={(url, preview) => openBrowserTab(url, browserProfile(tab), preview)} opened={openedBrowserTabs.current.has(tab.id)}
           onUrl={(url, preview) => saveUrl(tab.id, url, preview)} onPage={page => savePage(tab.id, page)} />}
-        {tab.kind === "plan" && <AddToChat.Provider value={addToChat}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
+        {tab.kind === "plan" && <AddToChat.Provider value={text => addReferenceToChatDraft(edit, session.id, text, " ")}><AskInSideChat.Provider value={askContext}><PlanPane markdown={tab.markdown} /></AskInSideChat.Provider></AddToChat.Provider>}
         {tab.kind === "scratchpad" && (() => {
           const pad = tab.scratchpadId ? scratchpads?.pads.find(entry => entry.id === tab.scratchpadId) : undefined
           const draft = tab.draftId ? scratchpads?.drafts.find(entry => entry.draftId === tab.draftId) : undefined

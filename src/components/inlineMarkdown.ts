@@ -123,7 +123,7 @@ function inlineMarkdown(text: string, lineStart: boolean): DocumentFragment {
   for (const match of inlineTokens(text, lineStart)) {
     const start = match.index!
     const { code, boldItalic, bold, italic, strike, highlight, link, heading, quote, list } = match.groups!
-    fragment.append(document.createTextNode(text.slice(cursor, start)))
+    if (!list || start > cursor) fragment.append(document.createTextNode(text.slice(cursor, start)))
     const span = document.createElement("span")
     const token = match[0]
     if (heading || quote) {
@@ -133,16 +133,17 @@ function inlineMarkdown(text: string, lineStart: boolean): DocumentFragment {
       if (heading) span.dataset.heading = String(prefix - 1)
       span.append(marker(token.slice(0, prefix)), inlineMarkdown(token.slice(prefix), false))
     } else if (list) {
-      span.className = "inline-block min-w-[1em] text-muted-foreground data-[bullet=true]:after:content-['•']"
+      span.className = "pointer-events-none inline-block text-foreground/80"
       span.dataset.listMarker = ""
-      const bullet = /[-+*] $/.test(token)
-      span.dataset.bullet = bullet ? "true" : "false"
-      const prefix = token.slice(0, -1)
-      span.append(bullet ? marker(prefix) : document.createTextNode(prefix))
-      // The editable separator gives the caret a text position after the marker.
-      fragment.append(span, document.createTextNode(" "))
-      cursor = start + token.length
-      continue
+      span.contentEditable = "false"
+      const label = token.trimStart()
+      const symbol = document.createElement("span")
+      symbol.className = "inline-block min-w-[var(--list-indent,1.6em)] text-center data-[bullet=true]:after:content-['•']"
+      const bullet = /[-+*] $/.test(label)
+      symbol.dataset.bullet = String(bullet)
+      symbol.append(bullet ? marker(label) : label)
+      // Keep the Markdown space inside the marker so it cannot be deleted on its own.
+      span.append(token.slice(0, token.length - label.length), symbol)
     } else {
       const delimiter = boldItalic ? 3 : bold || strike || highlight ? 2 : 1
       if (code) span.dataset.inlineCode = ""
@@ -163,19 +164,25 @@ function inlineMarkdown(text: string, lineStart: boolean): DocumentFragment {
     }
     fragment.append(span)
     cursor = start + token.length
+    if (list && (cursor === text.length || text[cursor] === "\n")) fragment.append(composerCaret())
   }
   fragment.append(document.createTextNode(text.slice(cursor)))
   return fragment
 }
 
-export function listContinuation(text: string, caret: number) {
+export function listContinuation(text: string, caret: number, end = caret) {
   const start = caret ? text.lastIndexOf("\n", caret - 1) + 1 : 0
   const line = text.slice(start, caret)
-  const item = /^([\t ]*)([-+*]|\d+[.)]) (?:\[[ xX]\] )?(.*)$/.exec(line)
-  if (!item) return { start: caret, text: "\n" }
-  if (!item[3].trim()) return { start, text: "" }
-  const number = /^(\d+)([.)])$/.exec(item[2])
-  const prefix = number ? `${Number(number[1]) + 1}${number[2]}` : item[2]
-  const checkbox = /^([\t ]*)([-+*]|\d+[.)]) \[[ xX]\] /.test(line) ? "[ ] " : ""
-  return { start: caret, text: `\n${item[1]}${prefix} ${checkbox}` }
+  const item = /^([\t ]*)([-+*]|\d+[.)]) (\[[ xX]\] )?(.*)$/.exec(line)
+  if (!item) return { start: caret, end, text: "\n" }
+  const [, indent, label, checkbox, before] = item
+  const lineEnd = text.indexOf("\n", end)
+  const after = text.slice(end, lineEnd === -1 ? text.length : lineEnd)
+  if (!before.trim() && !after.trim()) return { start, end: end + after.length, text: "" }
+  const number = /^(\d+)([.)])$/.exec(label)
+  const prefix = number ? `${Number(number[1]) + 1}${number[2]}` : label
+  // A space between words becomes the item break, whichever side the caret is on.
+  const left = before.endsWith(" ") && after ? caret - 1 : caret
+  const right = after.startsWith(" ") ? end + 1 : end
+  return { start: left, end: right, text: `\n${indent}${prefix} ${checkbox ? "[ ] " : ""}` }
 }
