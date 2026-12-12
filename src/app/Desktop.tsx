@@ -7,7 +7,7 @@ import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/sha
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Alert02Icon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, ArrowLeft01Icon, ArrowRight01Icon, ArrowLeftRightIcon, SquareArrowUpRight02Icon, ArrowExpand01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon, Sun01Icon, Moon02Icon, SunriseIcon } from "@hugeicons/core-free-icons"
-import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
+import { usePanelRef } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
@@ -634,9 +634,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const workbenchSource = useSourceChat(reviewInSplit ? undefined : paneChat, readSource, paneChat?.history !== "none" && paneChat?.history !== "partial")
   const paneSource = reviewInSplit ? splitSource : workbenchSource
   const reviewChat = changesTab?.chatId && paneSource.session?.id === changesTab.chatId ? paneSource.session : undefined
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: ownChatWindow ? `helios:projects:${ownChatWindow}` : "helios:projects", panelIds: ["projects", "main"], onlySaveAfterUserInteractions: true,
-  })
   // The sidebar collapses instead of unmounting, so reopening it doesn't rebuild every row.
   const sidebarPanel = usePanelRef()
   useLayoutEffect(() => {
@@ -2166,7 +2163,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       />
       {/* Share one viewport so Home and the cached Apps catalog keep their layout on navigation. */}
       <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-clip">
-        <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}
+        <ResizableGroup orientation="horizontal"
           className={`col-start-1 row-start-1 ${inHome ? "" : "invisible"}`} inert={!inHome}>
           <ResizablePanel id="projects" className="overflow-hidden!" panelRef={sidebarPanel} defaultSize="256px" minSize="180px" maxSize="36%" collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
             onResize={size => {
