@@ -21,6 +21,7 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { resolveBrowserAddress } from "@/features/Workbench"
 import { usePreferences } from "@/shared/PreferencesProvider"
+import { supportsKeepAwake } from "@/shared/useKeepAwake"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { SettingRow } from "./components/SettingRow"
@@ -103,7 +104,7 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
   /** Top row above the section content, such as notices. */
   header?: ReactNode
 }) {
-  const { preferences: prefs, update, reset, storageError } = usePreferences()
+  const { preferences: prefs, update, reset, storageError, keepAwakeError } = usePreferences()
   const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl"
   const heading = useRef<HTMLHeadingElement>(null)
   const [visitedPanels, setVisitedPanels] = useState<SettingsSection[]>([])
@@ -165,6 +166,10 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
               </header>}
               {id === "general" && <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
                 {isTauri() && <DefaultEditorSetting />}
+                {supportsKeepAwake && <SettingRow id="keep-awake" title="Keep Mac awake while Helios is running"
+                  description={keepAwakeError || "Prevent idle sleep, even on battery. The screen can still turn off or lock."}>
+                  <Switch id="keep-awake" checked={prefs.keepAwake} onCheckedChange={keepAwake => update({ keepAwake })} />
+                </SettingRow>}
                 <SettingRow id="file-open-mode" title="Open files in" description="Open project files ready to edit, or read-only with an Edit button.">
                   <PreferenceSelect id="file-open-mode" value={prefs.fileOpenMode} options={[["edit", "Edit mode"], ["view", "View only"]]} onChange={fileOpenMode => update({ fileOpenMode })} />
                 </SettingRow>

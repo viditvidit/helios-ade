@@ -14,6 +14,19 @@ mod workspace_menu;
 
 use tauri::Manager;
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn set_keep_awake(enabled: bool) -> Result<(), &'static str> {
+    extern "C" {
+        fn helios_set_keep_awake(enabled: bool) -> bool;
+    }
+    if unsafe { helios_set_keep_awake(enabled) } {
+        Ok(())
+    } else {
+        Err("macOS could not apply the sleep preference.")
+    }
+}
+
 #[tauri::command]
 fn dev_hub_token(app: tauri::AppHandle) -> Result<String, String> {
     if !tauri::is_dev() {
@@ -59,6 +72,8 @@ pub fn run() {
         .manage(chat_windows::ChatWindows::default())
         .on_window_event(chat_windows::on_window_event)
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            set_keep_awake,
             #[cfg(target_os = "macos")]
             workspace_menu::set_workspace_shortcuts,
             #[cfg(target_os = "macos")]
@@ -106,6 +121,8 @@ pub fn run() {
         .expect("failed to build Helios")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(target_os = "macos")]
+                let _ = set_keep_awake(false);
                 // Quitting ends every shell and the jobs running in it, on this computer and on devices.
                 let hub = app.state::<managed_hub::ManagedHub>();
                 let devices = hub.endpoint(app).map(|(port, token)| {
