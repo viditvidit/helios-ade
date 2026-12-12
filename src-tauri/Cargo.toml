@@ -7,6 +7,9 @@ rust-version = "1.90"
 [lib]
 name = "helios_lib"
 
+[features]
+macos-promotion = []
+
 [build-dependencies]
 cc = "1"
 tauri-build = { version = "2.7", features = [] }

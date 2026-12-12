@@ -61,7 +61,7 @@ const thinScrollbar = "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]
 const scrollbarTimers = new WeakMap<HTMLElement, number>()
 /** Custom scrollbars never fade on their own, so show the thumb only while scrolling or hovered, like macOS overlay scrollbars. */
 function revealScrollbar(element: HTMLElement) {
-  element.dataset.scrolling = ""
+  if (!element.hasAttribute("data-scrolling")) element.dataset.scrolling = ""
   window.clearTimeout(scrollbarTimers.get(element))
   scrollbarTimers.set(element, window.setTimeout(() => { delete element.dataset.scrolling }, 900))
 }
@@ -634,7 +634,13 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     <TranscriptFind transcript={transcript} revision={session.turns} pauseAutoFollow={pauseAutoFollow} loadFull={session.history === "partial" && history ? () => history.loadComplete(session.id) : undefined} />
     <MessageOutline key={session.id} turns={session.turns} partial={session.history === "partial"} delegations={childTasks}
       sourceChat={Boolean(session.importInfo)} computerName={delegationComputerName ?? runner?.computerName} transcript={transcript} pauseAutoFollow={pauseAutoFollow} />
-    <div data-workspace-focus data-focus-default className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={event => { revealScrollbar(event.currentTarget); events.onScroll(); if (!historyLoading && (scroller.current?.scrollTop ?? 1) <= 1) void pageOlder() }}>
+    <div data-workspace-focus data-focus-default className={`${thinScrollbar} min-h-0 min-w-0 flex-1 overflow-auto overscroll-none pe-(--quick-rail-inset,0px) ${underHeader ? "scroll-pt-14" : "scroll-pt-6"} scroll-pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))] [overflow-anchor:none]`} role="region" aria-label={session.title} tabIndex={0} ref={scroller} {...events} onScroll={event => {
+      const scroll = event.currentTarget
+      const top = scroll.scrollTop
+      events.onScroll(scroll, top)
+      revealScrollbar(scroll)
+      if (!historyLoading && top <= 1) void pageOlder()
+    }}>
       <div className={`mx-auto w-[min(100%,calc(max(var(--thread-fill),var(--thread-width))+var(--thread-gutter)*2))] ps-[max(var(--thread-gutter),var(--message-outline-inset,0px))] pe-(--thread-gutter) ${underHeader ? "pt-13" : "pt-6"} pb-[calc(var(--conversation-footer-height)+var(--conversation-bottom-fade))]`} ref={transcript}>
         {loadingOlder && <p role="status" className="text-xs text-muted-foreground">Loading earlier messages…</p>}
         {hasEarlier && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}

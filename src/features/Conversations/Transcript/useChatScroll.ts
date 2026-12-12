@@ -74,16 +74,15 @@ export function useChatScroll(id: string, empty: boolean, reply?: string, expand
       scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 24) setUnread(true)
   }, [id, reply])
   return { scroller, transcript, footer, atLatest, atTop, unread, latest, pauseAutoFollow, events: {
-    onScroll: () => {
-      const scroll = scroller.current
-      if (!scroll || restoreTop.current !== undefined) return
-      const bottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24
+    onScroll: (scroll: HTMLDivElement, top: number) => {
+      if (restoreTop.current !== undefined) return
+      const bottom = scroll.scrollHeight - top - scroll.clientHeight < 24
       if (bottom) {
         following.current = true
-        setUnread(false)
+        if (unread) setUnread(false)
       }
-      setAtLatest(bottom)
-      setAtTop(scroll.scrollTop <= 1)
+      if (atLatest !== bottom) setAtLatest(bottom)
+      if (atTop !== (top <= 1)) setAtTop(top <= 1)
     },
     onWheel: (event: React.WheelEvent) => {
       if (event.deltaY < 0 || (restoreTop.current !== undefined && event.deltaY > 0)) pauseAutoFollow()
