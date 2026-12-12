@@ -1,13 +1,17 @@
 # Helios
 
-Helios is a desktop workspace for working with coding agents. Open a project, keep its chats and drafts together, and inspect files, changes, terminals, and previews alongside the conversation. Connect the Helios hub to run Codex, Cursor, or Antigravity with the account and checkout you select.
+Helios is a desktop workspace for working with coding agents. Open a project, keep its chats and drafts together, and inspect files, changes, terminals, and previews alongside the conversation. Connect the Helios hub to run Codex, Claude Code, Cursor, Antigravity, or another ACP agent with the account and checkout you select.
+
+## Download
+
+Get the latest macOS build (Apple Silicon) from [Releases](https://github.com/viditvidit/helios-web/releases/latest). Early releases are marked as pre-releases. Each person signs in with their own agent accounts in **Settings → Agents**.
 
 ## What Helios can do
 
 - Organize projects and chats, switch between Plan and Build, and respond to approvals and questions as work runs.
-- Open linked agent history from your computer or a connected SSH computer when the provider can list and load it. Verified Codex chats can resume their original session.
-- Give a shared chat several agent participants. Assign work in isolated worktrees and review the resulting patches before integrating them.
-- Link a project to checkouts on other computers and choose where an agent works. Each device can use its own Codex account.
+- Import agent history from your computer or a connected SSH computer. Imported Codex, Claude Code, Cursor, and Antigravity chats continue their original native session.
+- Give a shared chat several agent participants. Delegate work to isolated worktrees and review the resulting changes before integrating them.
+- Link a project to checkouts on other computers and choose where an agent works. Each device can use its own provider accounts.
 
 ## How the project is organized
 
@@ -48,7 +52,17 @@ Local builds use ad hoc signing. To share outside the build Mac, install your De
 
 The desktop controls use shadcn/ui.
 
+## Contributing
+
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and report security problems as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Helios is released under the [MIT License](LICENSE).
+
 ## Third-party notices
+
+Helios includes Tauri, which is distributed under the following license.
 
 MIT License
 
