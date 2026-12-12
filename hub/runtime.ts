@@ -107,6 +107,9 @@ class ObservedMap<K, V> extends Map<K, V> {
   override clear() { if (this.size) { super.clear(); this.changed() } }
 }
 
+/** How long a successful non-Claude agent probe is reused by catalog reads. */
+const ACP_DISCOVERY_TTL = 30_000
+
 export class Runtime {
   private turnDiffs = new WeakMap<StoredRun, { turnId: string; diff: string }>()
   private turnDiffTimers = new WeakMap<StoredRun, ReturnType<typeof setTimeout>>()
@@ -133,9 +136,14 @@ export class Runtime {
   onChange: () => void = () => {}
   touch() { this.onChange() }
   recordedRun(id: string): StoredRun | undefined { return this.runs.get(id) }
-  /** Live run records without building the public view; callers must not mutate them. */
-  recordedRuns(): StoredRun[] { return [...this.runs.values()] }
-  recordedTurns(threadId: string) { return [...this.runs.values()].filter(run => run.threadId === threadId && !run.assignmentId).map(run => run.turn) }
+  /** Recorded runs in admission order; callers must not mutate them. */
+  recordedRuns(threadId?: string): StoredRun[] {
+    const runs = threadId === undefined ? this.runs.values() : this.runsByThread.get(threadId) ?? []
+    return [...runs]
+  }
+  hasApproval(id: string, runId: string) { return this.approvals.get(id)?.runId === runId }
+  hasQueuedFollowUps(threadId: string) { return this.followUps.hasThread(threadId) }
+  recordedTurns(threadId: string) { return this.recordedRuns(threadId).filter(run => !run.assignmentId).map(run => run.turn) }
 
   workspaceLockState: (directory: string) => "busy" | "uncertain" | undefined = () => undefined
   workspaceLocked(directory: string) { return this.workspaceLockState(directory) !== undefined }
@@ -171,6 +179,13 @@ export class Runtime {
   readonly agentSetup: AgentSetup
   private approvals = new ObservedMap<string, PendingApproval>(() => this.touch())
   private runs = new Map<string, StoredRun>()
+  private runsByThread = new Map<string, StoredRun[]>()
+  private rememberRun(run: StoredRun) {
+    this.runs.set(run.id, run)
+    const chat = this.runsByThread.get(run.threadId)
+    if (chat) chat.push(run)
+    else this.runsByThread.set(run.threadId, [run])
+  }
   catalogModels: Catalog["models"] = []
   private directory: string
   private store: Store
@@ -218,7 +233,7 @@ export class Runtime {
         run.turn.handoffFrom = participantLabel(previous.participantName ?? run.turn.handoffFrom, previous.turn.providerKind)
       }
       if (run.dispatched) previousByThread.set(run.threadId, run)
-      this.runs.set(run.id, run)
+      this.rememberRun(run)
       if (activeRun(run.state)) {
         if (run.state !== "uncertain") {
           run.state = run.dispatched ? "uncertain" : "failed"
@@ -229,10 +244,13 @@ export class Runtime {
         this.persist(run)
       }
     }
-    const excluded = new Set(this.runs.keys())
-    for (const threadId of new Set([...this.runs.values()].map(run => run.threadId))) {
+    const recorded = (id: string) => this.runs.has(id)
+    for (const [threadId, runs] of this.runsByThread) {
       const member = this.participants.list(threadId)[0]
-      if (member && store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(threadId)) this.context.seed(threadId, member, excluded, [...this.runs.values()].filter(run => run.threadId === threadId && !activeRun(run.state)).map(run => run.turn))
+      if (!member || !store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(threadId)) continue
+      const settled = runs.filter(run => !activeRun(run.state))
+      // A thread whose settled runs all have context items needs no repair, which spares reading and rewriting its whole history at startup.
+      if (!this.context.recordedAll(threadId, settled.map(run => run.id))) this.context.seed(threadId, member, recorded, settled.map(run => run.turn))
     }
     this.recovering = false
     for (const run of this.runs.values()) {
@@ -304,6 +322,7 @@ export class Runtime {
       if (run.context?.delivery === "acknowledged" && run.participantId) this.participants.acknowledge(run.participantId, run.context.through, run.request.modelId)
       if (!this.recovering && !activeRun(run.state)) this.context.record(run.threadId, run.turn, run.participantId)
     })
+    if (!activeRun(run.state)) this.store.orchestration.releaseRunBody(run)
     this.touch()
   }
   previewProcesses() {
@@ -800,10 +819,11 @@ export class Runtime {
     })
   }
   /**
-   * Claude's models, found once per account, adapter release and login and shared by concurrent catalog requests. Every
-   * Claude CLI that starts may refresh the login's single-use OAuth token, so a catalog refresh must not start another one.
+   * Models found by probing an agent, shared by concurrent catalog requests. Every Claude CLI that starts may refresh the login's
+   * single-use OAuth token, so Claude's result stays cached per account, adapter release and login until a probe fails. Other
+   * agents reuse a successful probe for `ACP_DISCOVERY_TTL`, since each probe starts an agent process.
    */
-  private claudeDiscoveries = new Map<string, Promise<{ models: AcpAgent["models"]; capabilities: AcpAgent["capabilities"] }>>()
+  private discoveries = new Map<string, { at: number; result: Promise<{ models: AcpAgent["models"]; capabilities: AcpAgent["capabilities"]; authMethods?: ReturnType<typeof acpAuthMethods> }> }>()
   async acpModelOptions(modelId: unknown): Promise<import("../src/shared/runner.ts").AcpModelOptions> {
     if (typeof modelId !== "string" || modelId.length > 4096) throw new Error("Select an ACP model")
     const separator = modelId.indexOf("/")
@@ -841,29 +861,32 @@ export class Runtime {
       const { binary, env, cwd } = await this.agentSetup.prepare(account)
       const discover = async () => {
         const agent = new AcpAgent(account, binary, cwd, env, () => {})
+        let authMethods: ReturnType<typeof acpAuthMethods> | undefined
         try {
           if (account.providerKind === "acp") {
             await agent.initialize()
-            account.acpAuthMethods = acpAuthMethods(agent.authMethods)
+            authMethods = acpAuthMethods(agent.authMethods)
+            account.acpAuthMethods = authMethods
           }
           await agent.open(cwd, [], undefined, this.agentSetup.authMethod(account))
           if (account.providerKind === "acp") await agent.waitForCatalog()
           // A subscription login refreshes its token on first use, and stopping the CLI before the new token is saved
           // leaves the stored one spent, which signs Claude Code out everywhere. An authenticated request finishes first.
           if (subscription) await agent.claudeUsage(8_000).catch(() => {})
-          return { models: agent.models, capabilities: agent.capabilities }
+          return { models: agent.models, capabilities: agent.capabilities, authMethods }
         } finally { await agent.rpc.close() }
       }
       const key = JSON.stringify([account.id, binary, account.usageAccountKey])
-      let discovery = account.providerKind === "claude" ? this.claudeDiscoveries.get(key) : undefined
-      if (!discovery) {
-        discovery = discover()
-        if (account.providerKind === "claude") {
-          this.claudeDiscoveries.set(key, discovery)
-          discovery.catch(() => this.claudeDiscoveries.delete(key))
-        }
+      let cached = this.discoveries.get(key)
+      if (cached && account.providerKind !== "claude" && Date.now() - cached.at > ACP_DISCOVERY_TTL) cached = undefined
+      if (!cached) {
+        const entry = { at: Date.now(), result: discover() }
+        cached = entry
+        this.discoveries.set(key, entry)
+        entry.result.catch(() => { if (this.discoveries.get(key) === entry) this.discoveries.delete(key) })
       }
-      const { models, capabilities } = await discovery
+      const { models, capabilities, authMethods } = await cached.result
+      if (authMethods) account.acpAuthMethods = authMethods
       account.capabilities = capabilities
       account.identity ??= account.providerKind === "acp" ? "ACP connected" : "Signed in"
       const agentId = account.providerKind === "acp" ? account.registryId ?? basename(account.binary ?? binary) : undefined
@@ -1140,7 +1163,7 @@ export class Runtime {
     const sideChat = deviceChat?.sideChat ?? Boolean(parentThreadId)
     const sideChatRootId = deviceChat?.rootId ?? parentThreadId ?? input.threadId
     const source = this.store.db.prepare("SELECT archive,native_id,host,home,source_directory FROM imports WHERE thread_id=?").get(input.threadId)
-    const chatRuns = [...this.runs.values()].filter(run => run.threadId === input.threadId)
+    const chatRuns = this.recordedRuns(input.threadId)
     const visibleHistory = () => visibleConversationTurns(
       [...this.store.orchestration.history(input.threadId), ...chatRuns.map(run => run.turn)]
         .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0)))
@@ -1262,7 +1285,7 @@ export class Runtime {
     const originalNativeId = source?.archive && member.nativeId === source.native_id && !previousRuns.some(run => run.participantId === member.id && run.contextStatus === "delivered") ? member.nativeId : undefined
     if (originalNativeId && ((device?.hostId ?? "local") !== source?.host ||
       (source?.source_directory && source.source_directory !== physicalDirectory))) throw new Error("Select the original session’s computer, folder, and account")
-    this.context.seed(input.threadId, this.participants.list(input.threadId)[0], new Set([...this.runs.keys(), input.id]))
+    this.context.seed(input.threadId, this.participants.list(input.threadId)[0], id => id === input.id || this.runs.has(id))
     const previousMember = previousRuns[0]
     const origin = continuationOf && this.runs.get(continuationOf)
     const references = origin && origin.threadId === input.threadId ? referencedChats(origin) : userReferences
@@ -1273,7 +1296,7 @@ export class Runtime {
     const run: StoredRun = { chatReferences: references?.length ? references : undefined, scratchpadReferences: padRefs.length ? padRefs : undefined, scratchpadImages: scratchpadImages?.length ? scratchpadImages : undefined, workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, resumeInput, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(!input.replacesTurnId && previousMember && previousMember.accountId !== accountId ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
-    this.persist(run); this.runs.set(run.id, run)
+    this.persist(run); this.rememberRun(run)
     void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run)
       // The result was delivered, so verify once that the agent exited. The run stays flagged for Reconcile only if that check fails.
       if (run.acpOutcome && !run.runtimeHostId) void this.reconcile(run.id).catch(() => undefined) })
@@ -1658,7 +1681,10 @@ export class Runtime {
     const run = this.runs.get(runId)
     for (const [id, approval] of this.approvals) if (approval.runId === runId) {
       this.approvals.delete(id)
-      if (run && !run.runtimeHostId && approval.method !== "helios/projectCommand") recordApprovalActivity(run, approval, "closed without a response")
+      if (run && !run.runtimeHostId && approval.method !== "helios/projectCommand") {
+        if (!activeRun(run.state) && !run.items.length) run.items = this.store.orchestration.nativeItems(run.id)
+        recordApprovalActivity(run, approval, "closed without a response")
+      }
     }
   }
   /** Keeps the title the agent gave the chat's original native session; delegated and later sessions don't rename it. */
@@ -1667,7 +1693,7 @@ export class Runtime {
     if (!text || run.assignmentId || !run.nativeThreadId || text === run.turn.nativeTitle) return false
     // A delegated chat keeps its request title: its first native prompt opens with Helios context, which agents may title instead.
     if (this.context.delegatedParent(run.threadId)) return false
-    const runs = [...this.runs.values()].filter(other => other.threadId === run.threadId && !other.assignmentId)
+    const runs = this.recordedRuns(run.threadId).filter(other => !other.assignmentId)
     const first = runs.find(other => !runs.some(later => later.turn.replacesTurnId === other.id))
     if (first?.nativeThreadId !== run.nativeThreadId) return false
     run.turn.nativeTitle = text
@@ -1685,7 +1711,9 @@ export class Runtime {
       if (named && this.recordNativeTitle(named, p.threadName)) this.persist(named)
       return
     }
-    const run = [...this.runs.values()].find(r => r.accountId === accountId && r.nativeThreadId === p.threadId && activeRun(r.state))
+    // Runs on every provider notification, so scan the map in place instead of copying it.
+    let run: StoredRun | undefined
+    for (const candidate of this.runs.values()) if (candidate.accountId === accountId && candidate.nativeThreadId === p.threadId && activeRun(candidate.state)) { run = candidate; break }
     if (!run) { if (frame.method && frame.id !== undefined) void this.processes.get(accountId)?.then(rpc => rpc.reject(frame.id!)).catch(() => {}); return }
     if (frame.method === "thread/tokenUsage/updated") {
       const { last, modelContextWindow } = record(p.tokenUsage), used = record(last).totalTokens
@@ -1985,7 +2013,7 @@ export class Runtime {
   }
   holdFollowUps(threadId: string) { this.followUps.hold(threadId, "Stop was requested.") }
   async stop(threadId: string, runId?: string) {
-    const run = [...this.runs.values()].find(r => r.threadId === threadId && (runId ? r.id === runId : !r.assignmentId) && activeRun(r.state))
+    const run = this.runsByThread.get(threadId)?.find(r => (runId ? r.id === runId : !r.assignmentId) && activeRun(r.state))
     if (!run) return this.view()
     if (!run.assignmentId) this.holdFollowUps(run.threadId)
     if (run.acpOutcome && run.state === "running") return this.view()
@@ -2038,7 +2066,10 @@ export class Runtime {
   private preserveExpiredPlan(run: StoredRun) {
     if (run.turn.providerKind !== "cursor" || run.stopRequested) return false
     const plan = this.store.orchestration.lastRequest(run.id, cursorPlanRequest, "closed")
-    if (!plan || !run.items.some(item => item.type === "plan" && item.text === plan.details)) return false
+    if (!plan) return false
+    const items = run.items.length ? run.items : this.store.orchestration.nativeItems(run.id)
+    if (!items.some(item => item.type === "plan" && item.text === plan.details)) return false
+    run.items = items
     recordApprovalActivity(run, plan, "closed without a response")
     run.turn.error = undefined
     run.turn.stopped = undefined

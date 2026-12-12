@@ -37,7 +37,9 @@ export type TurnFileChange = { path: string; additions?: number; deletions?: num
 
 export const toolActionKinds = ["read", "edit", "delete", "move", "execute", "list", "search", "fetch"] as const
 export type ToolAction = { kind: typeof toolActionKinds[number]; targets: string[] }
-export type ToolPart = { type: "tool"; name: string; status: string; output: string; activity?: string; editedPaths?: string[]; toolCallId?: string; locations?: string[]; action?: ToolAction }
+export type ToolPart = { type: "tool"; name: string; status: string; output: string; activity?: string; editedPaths?: string[]; toolCallId?: string; locations?: string[]; action?: ToolAction
+  /** Set on a transcript page that sent only the start and end of this output; read the full text from the hub. */
+  outputOmitted?: { turnId: string; position: number; length: number } }
 
 export type TranscriptPart =
   | { type: "text"; text: string; phase?: "commentary" | "reasoning" }
@@ -47,8 +49,11 @@ export type RunnerUpdate = TranscriptPart | { type: "changes"; files: Change[] }
 
 export interface WorkspaceRunner {
   /** Pages of hub-owned turns, ordered from oldest to newest within each page. */
-  readThreadPage?: (threadId: string, before?: string, signal?: AbortSignal) => Promise<{ turns: import("./hub.js").SavedTurn[]; before: string | null }>
+  readToolOutput?: (threadId: string, turnId: string, position: number) => Promise<string>
+  readThreadPage?: (threadId: string, before?: string, signal?: AbortSignal, limit?: number) => Promise<{ turns: import("./hub.js").SavedTurn[]; before: string | null }>
   forgetThreadHistory?: (threadId: string) => void
+  /** Drops the stored turn of settled runs in unloaded chats; their transcripts reload from hub history. */
+  releaseRunTurns?: (threadIds: Iterable<string>) => import("./runtime.js").RunView[] | undefined
   canUnloadThreadHistory?: (threadId: string, turns: import("./hub.js").SavedTurn[]) => boolean
   writePullRequest?: (modelId: string, evidence: string) => Promise<{ title: string; body: string }>
   checkoutInUse?: (computerId: string, directory: string) => boolean

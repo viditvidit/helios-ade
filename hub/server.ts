@@ -218,7 +218,7 @@ const resumeImport = (input: { threadId: unknown; expectedRevision: number; mode
   const source = store.db.prepare("SELECT provider FROM imports WHERE thread_id=?").get(String(input.threadId))
   return source && source.provider !== "codex" ? history.resume(input) : imports.resume(input)
 }
-store.runtimeTurns = () => runtime.recordedRuns()
+store.runtimeTurns = threadId => runtime.recordedRuns(threadId)
 await imports.reconcileManagedLinks()
 runtime.context.readSource = id => readImport(id)
 let deviceRequests = 0
@@ -256,7 +256,9 @@ const server = createServer(async (request, response) => {
       if (!Number.isSafeInteger(after) || after < 0) throw new Error("Invalid cursor")
       // The delegation list is large and rarely changes, so send it only when its version differs from the client's.
       const version = delegations.version()
-      result = { ...wireRuntime(runtime.view(after), () => delegations.list(), after), ...(url.searchParams.get("delegations") === version ? {} : { delegations: delegations.list() }), delegationsVersion: version }
+      let list: ReturnType<Delegations["list"]> | undefined
+      const current = () => list ??= delegations.list()
+      result = { ...wireRuntime(runtime.view(after), current, after), ...(url.searchParams.get("delegations") === version ? {} : { delegations: current() }), delegationsVersion: version }
     }
     else if (request.method === "GET" && url.pathname === "/imports/remote/sources") result = remoteImports.sources()
     else if (request.method === "GET" && url.pathname === "/project/previews") result = previews.list(store.registeredProjectId(url.searchParams.get("projectId"), url.searchParams.get("directory")) ?? "")
@@ -292,7 +294,10 @@ const server = createServer(async (request, response) => {
       }
     }
     else if (request.method === "GET" && /^\/threads\/[a-zA-Z0-9_-]+\/turns$/.test(url.pathname)) {
-      result = store.threadTurns(url.pathname.split("/")[2], url.searchParams.get("before"), Number(url.searchParams.get("limit") ?? 50))
+      result = store.threadTurns(url.pathname.split("/")[2], url.searchParams.get("before"), Number(url.searchParams.get("limit") ?? 50), url.searchParams.get("previews") === "1")
+    }
+    else if (request.method === "GET" && /^\/threads\/[a-zA-Z0-9_-]+\/tool-output$/.test(url.pathname)) {
+      result = store.toolOutput(url.pathname.split("/")[2], url.searchParams.get("turnId") ?? "", Number(url.searchParams.get("position") ?? -1))
     }
     else if (request.method === "GET" && url.pathname === "/snapshot") {
       const history = url.searchParams.get("history")

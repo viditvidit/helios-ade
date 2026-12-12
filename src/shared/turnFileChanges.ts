@@ -5,6 +5,7 @@ import type { TurnFileChange } from "./runner.ts"
 
 type Edit = { path: string; before?: string; after?: string; patch?: string }
 export type FileChanges = TurnFileChange & { patches?: string[] }
+export type FileChangeTurn = Pick<SavedTurn, "id" | "providerKind" | "fileChanges" | "parts">
 
 function list(output: string): unknown[] {
   if (!output.startsWith("[")) return []
@@ -60,7 +61,7 @@ function lineCounts(patch: string) {
   return { additions, deletions }
 }
 
-function historicalChanges(turn: SavedTurn) {
+function historicalChanges(turn: FileChangeTurn) {
   const files = new Map<string, Edit[]>()
   function record(edit: Edit) {
     const edits = files.get(edit.path) ?? []
@@ -85,7 +86,7 @@ function historicalChanges(turn: SavedTurn) {
 }
 
 // Only the saved turn and its successful edit receipts describe what this reply changed.
-export function turnFileChanges(turn: SavedTurn, checkout?: string): FileChanges[] {
+export function turnFileChanges(turn: FileChangeTurn, checkout?: string): FileChanges[] {
   if (turn.fileChanges?.every(file => file.patch)) return turn.fileChanges
   const edits = historicalChanges(turn)
   if (turn.fileChanges) return turn.fileChanges.map(file => {

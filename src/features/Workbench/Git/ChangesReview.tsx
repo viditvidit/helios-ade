@@ -50,11 +50,15 @@ export function ChangesReview({ session, prWritingModelId, review, runner, trees
   if (polledTrees.current.length !== trees.length || trees.some((tree, index) => tree !== polledTrees.current[index])) polledTrees.current = trees
   const stableTrees = polledTrees.current
   useEffect(() => {
-    const poll = () => { if (!document.hidden && !pane.current?.closest("[inert]")) stableTrees.forEach(tree => tree.poll()) }
+    let last = 0
+    const poll = () => { if (!document.hidden && !pane.current?.closest("[inert]")) { last = Date.now(); stableTrees.forEach(tree => tree.poll()) } }
+    // An unfocused window polls at most every 5 s, and catches up as soon as it regains focus.
+    const tick = () => { if (document.hasFocus() || Date.now() - last >= 5_000) poll() }
     poll()
-    const timer = window.setInterval(poll, stableTrees.some(tree => tree.access.remote(tree.root.directory)) ? 3_000 : 1_500)
+    const timer = window.setInterval(tick, stableTrees.some(tree => tree.access.remote(tree.root.directory)) ? 3_000 : 1_500)
     document.addEventListener("visibilitychange", poll)
-    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", poll) }
+    window.addEventListener("focus", poll)
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", poll); window.removeEventListener("focus", poll) }
   }, [stableTrees])
   const [repositoryKey, setRepositoryKey] = useState<string>()
   const repositories = trees.filter(tree => tree.data?.repository)

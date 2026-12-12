@@ -6,7 +6,7 @@ The hub client reads runs from `/runtime` and its WebSocket. `RunView.turn` is o
 
 ## Chat summaries
 
-The hub derives a compact summary from each chat's stored turns for snapshots and caches it until that thread changes. It includes the latest reply preview and status, turn ancestry, and GitHub and branch references. The renderer loads the newest page for opened and active chats, derives current information from loaded turns, and loads complete history before actions that need earlier turns. Older pages load when scrolling upward. Histories outside the active family and recent set can be released after changes are saved. Read markers remain local to the desktop.
+The hub derives a compact summary from each chat's stored turns for snapshots and stores it in SQLite for reuse across launches until the thread or summary format changes. It includes the latest reply preview and status, turn ancestry, and GitHub and branch references. The renderer loads the newest page for opened and active chats, derives current information from loaded turns, and loads complete history before actions that need earlier turns. Older pages load when scrolling upward. Histories outside the active family and recent set can be released after changes are saved. Read markers remain local to the desktop.
 
 The workspace client sends changed complete chat turn arrays and omits arrays already acknowledged by the hub. It never sends a partial or unloaded array as a replacement. Startup restores metadata and summaries; local-only chats carry their full turns when first imported.
 

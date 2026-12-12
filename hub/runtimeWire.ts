@@ -1,6 +1,20 @@
 import { delegationWait, type DelegationView } from "../src/shared/delegation.ts"
 import { activeRun, type HubRunView, type HubRuntimeView, type RunView, type RuntimeView } from "../src/shared/runtime.ts"
 import { turnFileChanges } from "../src/shared/turnFileChanges.ts"
+import { turnForFileSummary } from "./orchestrationStore.ts"
+
+type LightFiles = NonNullable<RunView["fileChanges"]>
+// Diffing a completed turn's edits is costly and its transcript is final, so reuse the result until the run's sequence advances.
+// Keyed on the turn object (shared across runtime.view() calls) so entries are collected once a run is dropped.
+const fileChangeCache = new WeakMap<HubRunView["turn"], { sequence: number; files: LightFiles }>()
+
+function lightFileChanges(run: HubRunView): LightFiles {
+  const cached = fileChangeCache.get(run.turn)
+  if (cached?.sequence === run.sequence) return cached.files
+  const files = turnFileChanges(turnForFileSummary(run.turn), run.executionDirectory ?? run.projectDirectory).map(({ patches: _patches, ...file }) => file)
+  fileChangeCache.set(run.turn, { sequence: run.sequence, files })
+  return files
+}
 
 /**
  * Shapes a runtime view for the desktop. Every run gets the few turn fields the desktop reads outside the transcript.
@@ -20,8 +34,7 @@ export function wireRuntime<T>(value: T, delegations: () => DelegationView[], af
   for (const run of view.runs) if (run.turn.commands !== undefined) commands.set(`${run.threadId}|${run.participantId}|${run.nativeThreadId}`, run.id)
   const runs = view.runs.map((run): RunView => {
     const { turn, ...rest } = run
-    const fileChanges = run.state === "completed"
-      ? turnFileChanges(turn, run.executionDirectory ?? run.projectDirectory).map(({ patches: _patches, ...file }) => file) : []
+    const fileChanges = run.state === "completed" ? lightFileChanges(run) : []
     const meta = {
       providerKind: turn.providerKind, continuationOf: turn.continuationOf, finishedAt: turn.finishedAt, reasoningEffort: turn.reasoningEffort,
       ...(fileChanges.length ? { fileChanges } : {}),

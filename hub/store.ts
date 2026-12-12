@@ -19,12 +19,11 @@ export class DuplicateProjectFolders extends Conflict {
 }
 
 export class Store {
-  runtimeTurns: () => HubRunView[] = () => []
+  runtimeTurns: (threadId?: string) => HubRunView[] = () => []
   /** Called after a workspace save, which can add or remove the chats that delegations belong to. */
   onSaved: () => void = () => {}
   /** Signature of each chat's saved transcript as last written, so an unchanged chat costs no database reads on save. */
   private savedChats = new Map<string, string>()
-  private summaries = new Map<string, { event: string; summary: ChatSummary }>()
   retainChild: (id: string) => boolean = () => false
   threadBusy: (id: string) => boolean = () => false
   private owner: DatabaseSync
@@ -44,6 +43,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, workspace_id TEXT UNIQUE NOT NULL, host_id TEXT NOT NULL, directory TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS device_workspaces (project_id TEXT NOT NULL,host_id TEXT NOT NULL,directory TEXT NOT NULL,PRIMARY KEY(project_id,host_id));
       CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat_summaries (
+        thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+        event_id TEXT NOT NULL, version INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, digest TEXT NOT NULL, response TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS imports(thread_id TEXT PRIMARY KEY,provider TEXT NOT NULL,host TEXT NOT NULL,home TEXT NOT NULL,native_id TEXT NOT NULL,archive TEXT NOT NULL,gaps TEXT NOT NULL, UNIQUE(provider,host,home,native_id));
@@ -108,11 +110,16 @@ export class Store {
   /** Event payload: the migration only needs project identities, so the saved workspace is not copied into every event. */
   projectIdsPayload() { return JSON.stringify(this.db.prepare("SELECT id FROM projects ORDER BY rowid").all().map(row => ({ id: String(row.id) }))) }
 
-  threadTurns(id: string, before: string | null, limit: number) {
+  threadTurns(id: string, before: string | null, limit: number, previews: boolean) {
     if (!/^[a-zA-Z0-9_-]{1,120}$/.test(id) || !this.db.prepare("SELECT 1 FROM threads WHERE id=?").get(id)) throw new Error("Chat not found")
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error("Invalid page size")
     const imported = Boolean(this.db.prepare("SELECT 1 FROM imports WHERE thread_id=?").get(id))
-    return this.orchestration.historyPage(id, imported, before, limit)
+    return this.orchestration.historyPage(id, imported, before, limit, previews)
+  }
+
+  toolOutput(threadId: string, turnId: string, position: number) {
+    if (!/^[a-zA-Z0-9_-]{1,120}$/.test(threadId) || !Number.isSafeInteger(position) || position < 0) throw new Error("Tool output not found")
+    return { output: this.orchestration.toolOutput(threadId, turnId, position) }
   }
 
   /** Returns the event sequence committed by a prior workspace command, or null if not committed. */
@@ -122,10 +129,26 @@ export class Store {
     return row ? Number(row.sequence) : null
   }
 
+  /** The committed event sequence, for callers that only compare workspace revisions. */
+  revision(): number {
+    return Number(this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS revision FROM events").get()!.revision)
+  }
+
   /** Without history, sessions carry no turns; saves use this to avoid rebuilding every transcript. */
   snapshot(history = true, summaries = true): HubSnapshot {
     this.classifyProjects()
-    const revision = Number((this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS revision FROM events").get()!).revision)
+    const revision = this.revision()
+    const imports = new Map(this.db.prepare(`SELECT thread_id,native_id,parent_native_id,host,home,archive,provider,source_directory,shown
+      FROM imports WHERE thread_id IN (SELECT id FROM threads)`).all().map(row => [row.thread_id, row]))
+    // Only reuse summaries from the same transcript projection and summary format.
+    const summaryVersion = 1
+    const cached = new Map(history || summaries ? this.db.prepare(`
+      SELECT t.id, s.data, s.event_id, COALESCE((SELECT event_id FROM orchestration_events
+        WHERE thread_id=t.id ORDER BY sequence DESC LIMIT 1),'') AS latest,
+        EXISTS(SELECT 1 FROM orchestration_turns WHERE thread_id=t.id) AS has_turns
+      FROM threads t LEFT JOIN chat_summaries s ON s.thread_id=t.id AND s.version=?`)
+      .all(summaryVersion).map(row => [row.id, row] as const) : [])
+    const changed: { id: string; event: string; summary: ChatSummary }[] = []
     const projects = this.db.prepare("SELECT * FROM projects ORDER BY rowid").all().map(row => ({
       id: String(row.id), workspaceId: String(row.workspace_id), hostId: String(row.host_id), directory: String(row.directory),
       registration: row.registration === "removed" ? "removed" as const : row.registration === "suggested" ? "suggested" as const : "added" as const,
@@ -140,7 +163,7 @@ export class Store {
       sessions: this.db.prepare("SELECT data FROM threads WHERE project_id=? ORDER BY rowid").all(row.id).map(t => JSON.parse(String(t.data))),
     }))
     for (const p of projects) for (const thread of p.sessions) {
-      const imported = this.db.prepare("SELECT native_id,parent_native_id,host,home,archive,provider,source_directory,shown FROM imports WHERE thread_id=?").get(thread.id)
+      const imported = imports.get(thread.id)
       if (imported) {
         thread.importInfo = { providerKind: String(imported.provider), sourceHost: String(imported.host), sourceHome: String(imported.home), ...(imported.source_directory ? { sourceDirectory: String(imported.source_directory) } : {}), nativeId: String(imported.native_id), ...(imported.parent_native_id ? { parentNativeId: String(imported.parent_native_id) } : {}), continuation: imported.archive ? "resumed" : "history-only", ...(imported.shown !== null ? { added: true as const } : {}), ...(imported.shown ? { shown: true as const } : {}) }
         if (imported.host !== "local") { const host = this.db.prepare("SELECT data FROM hosts WHERE id=?").get(imported.host); thread.importInfo.sourceName = host ? JSON.parse(String(host.data)).name : "Unavailable source" }
@@ -149,13 +172,18 @@ export class Store {
       // Workspace save checks and acknowledgements only need thread shells. Avoid re-reading
       // an active transcript for every save while its run is streaming.
       if (!history && !summaries) { thread.turns = []; continue }
-      const event = String(this.db.prepare("SELECT event_id FROM orchestration_events WHERE thread_id=? ORDER BY sequence DESC LIMIT 1").get(thread.id)?.event_id ?? "")
-      let cached = this.summaries.get(thread.id)
-      if (!cached || cached.event !== event || history) {
+      const row = cached.get(thread.id)!
+      if (!row.has_turns) {
+        thread.turns = []
+        thread.summary = summarizeThread(thread)
+        continue
+      }
+      thread.summary = row.event_id === row.latest ? JSON.parse(String(row.data)) : undefined
+      if (!thread.summary || history) {
         // Start order keeps turns saved without a run, such as rejected admissions, where they happened (matching history pages).
         const turns = [...(imported ? [] : this.orchestration.history(thread.id)), ...this.orchestration.history(thread.id, true)]
           .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))
-        if (!cached || cached.event !== event) {
+        if (!thread.summary) {
           const rows = this.db.prepare(`SELECT id, json_extract(data,'$.hostId') AS hostId,
             json_extract(data,'$.executionDirectory') AS executionDirectory,
             json_extract(data,'$.request.directory') AS projectDirectory, json_extract(data,'$.context.branch') AS branch
@@ -164,13 +192,16 @@ export class Store {
             executionDirectory: typeof row.executionDirectory === "string" ? row.executionDirectory : undefined,
             projectDirectory: typeof row.projectDirectory === "string" ? row.projectDirectory : undefined,
             branch: typeof row.branch === "string" ? row.branch : undefined }))
-          cached = { event, summary: summarizeThread({ turns }, runs) }
-          this.summaries.set(thread.id, cached)
+          thread.summary = summarizeThread({ turns }, runs)
+          changed.push({ id: thread.id, event: String(row.latest), summary: thread.summary })
         }
         thread.turns = history ? turns : []
       } else thread.turns = []
-      thread.summary = cached.summary
     }
+    // One SQLite write even when an existing workspace first populates the cache.
+    if (changed.length) this.db.prepare(`INSERT OR REPLACE INTO chat_summaries(thread_id,event_id,version,data)
+      SELECT json_extract(value,'$.id'),json_extract(value,'$.event'),?,json_extract(value,'$.summary') FROM json_each(?)`)
+      .run(summaryVersion, JSON.stringify(changed))
     return { hubId: this.hubId, revision, projects }
   }
   private classifyProjects() {
@@ -269,9 +300,16 @@ export class Store {
           if (thread.importInfo?.continuation === "resumed" && command.projects.some(p => p.id !== project.id && p.sessions.some(t => t.id === thread.id))) throw new Conflict("A resumed Codex chat stays in its original project folder")
         }
       }
+      // The first project listing a thread owns it, as in a linear find, so build each lookup once per save.
+      const projectByThread = <P extends { sessions: { id: string }[] }>(projects: P[]) => {
+        const owners = new Map<string, P>()
+        for (const project of projects) for (const thread of project.sessions) if (!owners.has(thread.id)) owners.set(thread.id, project)
+        return owners
+      }
+      const nextOwners = projectByThread(command.projects), currentOwners = projectByThread(current.projects)
       for (const run of this.runtimeTurns()) {
-        const nextProject = command.projects.find(p => p.sessions.some(t => t.id === run.threadId))
-        const currentProject = current.projects.find(p => p.sessions.some(t => t.id === run.threadId))
+        const nextProject = nextOwners.get(run.threadId)
+        const currentProject = currentOwners.get(run.threadId)
         if (activeRun(run.state) && !nextProject && !(this.retainChild(run.threadId) && command.projects.some(p => p.id === currentProject?.id))) throw new ChatDeletionBusy("Stop or reconcile active work before deleting its thread")
         if (nextProject && currentProject && nextProject.id !== currentProject.id) throw new Conflict("Native workspace relocation is not supported yet")
       }
