@@ -54,11 +54,11 @@ The desktop controls use shadcn/ui.
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and report security problems as described in [SECURITY.md](SECURITY.md).
+Feature ideas start in [Discussions](https://github.com/viditvidit/helios-ade/discussions/categories/ideas), and bugs go in [Issues](https://github.com/viditvidit/helios-ade/issues/new/choose). Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and report security problems as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-Helios is released under the [MIT License](LICENSE).
+Helios is released under the [MIT License](LICENSE). The license covers the code, not the Helios name or logo; see the [trademark policy](TRADEMARK.md).
 
 ## Third-party notices
 

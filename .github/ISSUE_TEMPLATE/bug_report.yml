@@ -1,0 +1,67 @@
+name: Bug report
+description: Something in Helios doesn't work as documented.
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: Feature requests go to Discussions → Ideas. Report security issues privately.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you file
+      options:
+        - label: I searched existing issues and found no duplicate.
+          required: true
+        - label: I included enough detail to reproduce the problem.
+          required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Chat and composer, Workbench (changes, files, terminal, browser), Hub and runs, Devices and SSH, Settings and accounts, Desktop app (macOS), Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options: [Codex, Claude Code, Cursor, Antigravity, Other ACP agent, Not agent-specific]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Helios version or commit
+      placeholder: v0.1.0 or a commit SHA
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. …\n2. …\n3. …"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: macOS version, Apple Silicon or Intel, local or SSH device (Linux distro)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Remove tokens, account emails, and private paths before pasting.
+      render: shell
