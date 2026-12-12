@@ -88,13 +88,13 @@ export class Imports {
     const modelId = device ? `${account.id}/${(await this.runtime.devices!.call<string>(host, "/device/source-model", { home, nativeId, directory, modelId: input.modelId && device.accountId + input.modelId.slice(account.id.length) })).split("/").slice(1).join("/")}` : await this.runtime.importedModel(account, nativeId, directory, input.modelId)
     return this.store.transaction(() => {
       const current = lookup.get(threadId)
-      const snapshot = this.store.snapshot()
-      if (!current || current.host !== host || current.home !== home || current.native_id !== nativeId || current.directory !== source.directory || current.source_directory !== source.source_directory || snapshot.revision !== expectedRevision) throw new Conflict("The workspace changed. Reload before resuming this chat.")
+      const revision = this.store.revision()
+      if (!current || current.host !== host || current.home !== home || current.native_id !== nativeId || current.directory !== source.directory || current.source_directory !== source.source_directory || revision !== expectedRevision) throw new Conflict("The workspace changed. Reload before resuming this chat.")
       const registered = (remote ? this.runtime.devices?.accounts() : this.runtime.accounts())?.find(candidate => candidate.id === account.id)
       if (!registered || (remote ? registered.home : realpathSync(registered.home)) !== home) throw new Error("The original Codex account is no longer available")
       const owner = db.prepare("SELECT p.id,p.thread_id,p.model_id FROM participants p JOIN orchestration_provider_threads b ON b.participant_id=p.id WHERE b.account_id=? AND b.native_id=?").get(account.id, nativeId)
       if (current.archive && owner?.thread_id === threadId) {
-        return { revision: snapshot.revision, participantId: String(owner.id), modelId: input.modelId ?? String(owner.model_id) }
+        return { revision, participantId: String(owner.id), modelId: input.modelId ?? String(owner.model_id) }
       }
       if (!history || owner) throw new Error("This native session already has a Helios participant")
       if ((source.host_id === "local" && this.runtime.workspaceLocked(String(source.directory))) || this.runtime.workspaceActive(directory, false, remote ? host : undefined)) throw new Error("Resolve active work in this project before resuming the chat")

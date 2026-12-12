@@ -43,7 +43,7 @@ import { usePublishNotices } from "@/shared/ChatNotices"
 import { modelTurnSettings, type AcpModelOptions, type ChatPermission, type SendPrompt, type WorkspaceRunner } from "@/shared/runner"
 import { latestProposedPlan, PlanDecision } from "./Plans/PlanView"
 import { ConversationTimeline } from "./Transcript/ConversationTimeline"
-import { appendToChatDraft, pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
+import { addReferenceToChatDraft, pausedThisSession, projectName, sessionStatus, setSessionPause, unreadReplyAt } from "@/features/Sessions"
 import type { Session, SessionEdit } from "@/features/Sessions"
 import { ChatAttachments } from "./Attachments/ChatAttachments"
 import type { ChatAttachment } from "@/shared/chatAttachments"
@@ -624,7 +624,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
     requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true }))
   }
   // Selections from replies join this chat's draft, except in chats that cannot take a new message.
-  const addToChat = session.importInfo || !runner ? undefined : (text: string, separator?: string) => appendToChatDraft(edit, session.id, text, separator)
+  const addToChat = session.importInfo || !runner ? undefined : (text: string) => addReferenceToChatDraft(edit, session.id, text, " ")
   const askContext = createSideChat && models.length ? { models, defaultModelId: memberModel, ask: createSideChat } : undefined
   // The main chat scrolls beneath the floating header, so its top fade is solid behind the header and eases out below it.
   const underHeader = !splitPane && !sideChat && !expanded
@@ -639,6 +639,7 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
         {loadingOlder && <p role="status" className="text-xs text-muted-foreground">Loading earlier messages…</p>}
         {hasEarlier && !loadingOlder && <Button size="xs" variant="ghost" onClick={() => void pageOlder()}>Load earlier messages</Button>}
         <StableChatContexts addToChat={addToChat} ask={askContext} messageFiles={remoteSource ? undefined : messageFiles} sourceImage={remoteSource ? sourceImage ?? unavailableSourceImage : undefined}
+          toolOutput={runner?.readToolOutput ? (turnId, position) => runner.readToolOutput!(session.id, turnId, position) : undefined}
           openGitHub={openGitHub && runner?.readGitHub ? openGitHubLink : undefined} openPreview={openPreview ? openPreviewLink : undefined} computerName={delegationComputerName ?? runner?.computerName} sendFromUi={sendFromUi}><ConversationTimeline delegatedTurnId={childTask?.id} models={runner?.models} turns={session.turns} partial={session.history === "partial"} running={nativeRunning} approvalActivity={approvalActivity} sourceChat={Boolean(session.importInfo)} monochrome={sideChat} readAttachment={runner?.readAttachment} editFrom={canRun && !session.importInfo && !queued ? editFrom : undefined}
           reviewChanges={reviewChanges} delegations={childTasks} renderDelegation={task => openDelegation && runner?.delegations && <DelegationCard task={task} access={runner.delegations}
             open={openDelegation} models={runner.models} computerName={delegationComputerName ?? runner.computerName} />}

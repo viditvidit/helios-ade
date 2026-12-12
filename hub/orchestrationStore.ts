@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "./database.ts"
 import type { SavedThread, SavedTurn } from "../src/shared/hub.ts"
 import type { ContextPacket } from "../src/shared/participants.ts"
-import type { TranscriptPart } from "../src/shared/runner.ts"
+import type { ToolPart, TranscriptPart } from "../src/shared/runner.ts"
 import type { Approval, NativeItem, RunRequest, HubRunView } from "../src/shared/runtime.ts"
+import { activeRun, isAcpKind } from "../src/shared/runtime.ts"
 import type { ScratchpadImage } from "../src/shared/scratchpads.ts"
+import type { FileChangeTurn } from "../src/shared/turnFileChanges.ts"
 
 export type StoredRun = HubRunView & {
   chatReferences?: string[]
@@ -32,18 +34,62 @@ export function isProviderChild(item: NativeItem) {
 const json = <T>(value: unknown): T => JSON.parse(String(value)) as T
 
 /** What a run's transcript parts looked like when last persisted; the event that recorded them proves the write was not rolled back. */
-type PersistedParts = { eventId?: string; parts: { json: string; type: string; text?: string; phase?: string }[] }
+type EncodedPart = { json: string; type: string; text?: string; phase?: string }
+type PersistedParts = { eventId?: string; parts: EncodedPart[] }
+const encodePart = (part: TranscriptPart): EncodedPart => ({
+  json: JSON.stringify(part), type: part.type, ...(part.type === "text" && { text: part.text, phase: part.phase }),
+})
 const PERSISTED_PARTS_LIMIT = 64
 const startedAt = "COALESCE(json_extract(t.data,'$.startedAt'),0)"
+
+const savedFileActivity = new WeakMap<SavedTurn, () => TranscriptPart[]>()
+
+export function turnForFileSummary(turn: SavedTurn): FileChangeTurn {
+  const read = savedFileActivity.get(turn)
+  if (!read) return turn
+  const { id, providerKind, fileChanges } = turn
+  return { id, providerKind, fileChanges, get parts() { return read() } }
+}
+
+const OUTPUT_PREVIEW_LIMIT = 8192
+const OUTPUT_PREVIEW_EDGE = 2048
+
+/** Delegation cards match task IDs in these outputs, and file summaries parse edit records unless the turn saved every patch. */
+function keepsFullOutput(turn: SavedTurn, part: ToolPart) {
+  if (part.name.endsWith("helios_delegate_task")) return true
+  // Loaded chat summaries also derive branch names and PR links from command output.
+  if (/^(?:On branch |Switched to (?:a new )?branch |## )/m.test(part.output) || /github\.com\//i.test(part.output)) return true
+  if (turn.fileChanges?.every(file => file.patch)) return false
+  return part.name === "fileChange" || (turn.id.startsWith("import-") && part.name === "Edited files") ||
+    (isAcpKind(turn.providerKind) && (Array.isArray(part.editedPaths) || part.output.startsWith("[")))
+}
+
+/** Transcript pages send the start and end of a long tool output; Work details reads the rest when expanded. */
+function previewTurn(turn: SavedTurn): SavedTurn {
+  if (!turn.parts.some(part => part.type === "tool" && part.output.length > OUTPUT_PREVIEW_LIMIT)) return turn
+  return { ...turn, parts: turn.parts.map((part, position) => {
+    if (part.type !== "tool" || part.output.length <= OUTPUT_PREVIEW_LIMIT || keepsFullOutput(turn, part)) return part
+    return { ...part, output: part.output.slice(0, OUTPUT_PREVIEW_EDGE) + "\n…\n" + part.output.slice(-OUTPUT_PREVIEW_EDGE),
+      outputOmitted: { turnId: turn.id, position, length: part.output.length } }
+  }) }
+}
 
 export class OrchestrationStore {
   private db: DatabaseSync
   private artifact: (bytes: Buffer) => string
+  private fileActivity: ReturnType<DatabaseSync["prepare"]>
+  private transcriptRows: ReturnType<DatabaseSync["prepare"]>
   private persistedParts = new Map<string, PersistedParts>()
   private lastEventId = ""
   constructor(db: DatabaseSync, artifact: (bytes: Buffer) => string) {
     this.db = db
     this.artifact = artifact
+    this.fileActivity = db.prepare(`SELECT data FROM orchestration_activity
+      WHERE turn_id=? AND status='completed' AND (json_extract(data,'$.name')='fileChange'
+        OR (? AND (json_type(data,'$.editedPaths')='array' OR substr(json_extract(data,'$.output'),1,1)='['))
+        OR (? AND json_extract(data,'$.name')='Edited files')) ORDER BY position`)
+    this.transcriptRows = db.prepare(`SELECT position,body,phase,NULL AS data FROM orchestration_messages WHERE turn_id=? AND position>=?
+      UNION ALL SELECT position,NULL,NULL,data FROM orchestration_activity WHERE turn_id=? ORDER BY position`)
   }
 
   static schema(db: DatabaseSync) {
@@ -82,6 +128,7 @@ export class OrchestrationStore {
         sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,thread_id TEXT NOT NULL,after_run_id TEXT NOT NULL,
         request TEXT NOT NULL,state TEXT NOT NULL,reason TEXT);
       CREATE INDEX IF NOT EXISTS orchestration_queue_by_thread ON orchestration_queue(thread_id,state,sequence);
+      CREATE INDEX IF NOT EXISTS orchestration_queue_by_state ON orchestration_queue(state,sequence);
       CREATE TABLE IF NOT EXISTS orchestration_children(
         id TEXT PRIMARY KEY,parent_run_id TEXT NOT NULL,thread_id TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS orchestration_children_by_parent ON orchestration_children(parent_run_id);
@@ -166,13 +213,42 @@ export class OrchestrationStore {
   }
 
   loadRuns(): StoredRun[] {
-    return this.db.prepare("SELECT id,data FROM runs ORDER BY rowid").all().map(row => {
-      const metadata = json<Omit<StoredRun, "turn" | "items">>(row.data)
-      const turn = this.db.prepare("SELECT * FROM orchestration_turns WHERE run_id=?").get(row.id)
-      if (!turn) throw new Error("A saved run is missing its transcript projection")
-      const items = this.db.prepare("SELECT data FROM orchestration_native_items WHERE run_id=? ORDER BY ordinal").all(row.id).map(item => json<NativeItem>(item.data))
-      return { ...metadata, turn: { modelId: metadata.request.modelId, reasoningEffort: metadata.request.reasoningEffort, ...this.readTurn(turn) }, items }
+    return this.db.prepare(`SELECT r.data AS receipt,t.turn_id,t.data,m.body AS prompt FROM runs r
+      LEFT JOIN orchestration_turns t ON t.run_id=r.id
+      LEFT JOIN orchestration_messages m ON m.turn_id=t.turn_id AND m.position=-1 ORDER BY r.rowid`).all().map(row => {
+      if (row.turn_id == null) throw new Error("A saved run is missing its transcript projection")
+      const metadata = json<Omit<StoredRun, "turn" | "items">>(row.receipt)
+      const live = activeRun(metadata.state)
+      const run = { ...metadata, turn: {
+        modelId: metadata.request.modelId, reasoningEffort: metadata.request.reasoningEffort,
+        ...json<Omit<SavedTurn, "prompt" | "parts">>(row.data), prompt: String(row.prompt ?? ""),
+        parts: live ? this.parts(String(row.turn_id)) : [],
+      }, items: live ? this.nativeItems(metadata.id) : [] }
+      if (!live) this.releaseRunBody(run)
+      return run
     })
+  }
+
+  nativeItems(runId: string): NativeItem[] {
+    return this.db.prepare("SELECT data FROM orchestration_native_items WHERE run_id=? ORDER BY ordinal")
+      .all(runId).map(item => json<NativeItem>(item.data))
+  }
+
+  /** Keep the turn's identity and metadata. Historical consumers read its parts without keeping them in the runtime. */
+  releaseRunBody(run: StoredRun) {
+    const turn = run.turn
+    const { id } = turn
+    this.persistedParts.delete(id)
+    run.items = []
+    let updated: TranscriptPart[] | undefined
+    Object.defineProperty(turn, "parts", {
+      configurable: true, enumerable: true,
+      get: () => updated ?? this.parts(id),
+      set: (parts: TranscriptPart[]) => { updated = parts },
+    })
+    // File totals only need successful edit receipts. Keep other tool output and prose off the snapshot path.
+    savedFileActivity.set(turn, () => updated ?? this.fileActivity
+      .all(id, Number(isAcpKind(turn.providerKind)), Number(id.startsWith("import-"))).map(row => json<TranscriptPart>(row.data)))
   }
 
   writeThread(thread: Omit<SavedThread, "turns"> & { turns?: SavedTurn[] }, projectId: string) {
@@ -218,13 +294,13 @@ export class OrchestrationStore {
   }
 
   /** Pages turns in start order, so a turn saved without a run (such as a rejected admission) keeps its place among run turns. */
-  historyPage(threadId: string, imported: boolean, before: string | null, limit: number) {
+  historyPage(threadId: string, imported: boolean, before: string | null, limit: number, previews: boolean) {
     const anchor = before === null ? undefined : this.db.prepare(`SELECT ${startedAt} AS started,(t.run_id IS NOT NULL) AS managed,t.ordinal
       FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
       WHERE t.thread_id=? AND t.turn_id=? AND (?=0 OR t.run_id IS NOT NULL) AND (t.run_id IS NULL OR r.id IS NOT NULL)`)
       .get(threadId, before, Number(imported))
     if (before !== null && !anchor) throw new Error("Turn not found")
-    const rows = this.db.prepare(`SELECT t.*,json_extract(r.data,'$.request.modelId') AS model,json_extract(r.data,'$.request.reasoningEffort') AS effort
+    const rows = this.db.prepare(`SELECT t.*,r.status AS run_status,json_extract(r.data,'$.request.modelId') AS model,json_extract(r.data,'$.request.reasoningEffort') AS effort
       FROM orchestration_turns t LEFT JOIN runs r ON r.id=t.run_id
       WHERE t.thread_id=? AND (?=0 OR t.run_id IS NOT NULL) AND (t.run_id IS NULL OR r.id IS NOT NULL)
         AND (?=0 OR (${startedAt},t.run_id IS NOT NULL,t.ordinal,t.turn_id)<(?,?,?,?))
@@ -233,19 +309,37 @@ export class OrchestrationStore {
     const more = rows.length > limit
     if (more) rows.pop()
     rows.reverse()
-    return { turns: rows.map(row => this.readTurn(row)), before: more ? String(rows[0].turn_id) : null }
+    const turns = rows.map(row => {
+      const turn = this.readTurn(row)
+      // Only settled, hub-owned turns are immutable and excluded from renderer saves.
+      return previews && ["completed", "failed", "interrupted"].includes(String(row.run_status)) ? previewTurn(turn) : turn
+    })
+    return { turns, before: more ? String(rows[0].turn_id) : null }
+  }
+
+  /** The full output of one saved tool part, for a transcript page that sent only its preview. */
+  toolOutput(threadId: string, turnId: string, position: number): string {
+    const row = this.db.prepare(`SELECT a.data FROM orchestration_activity a JOIN orchestration_turns t ON t.turn_id=a.turn_id
+      JOIN threads h ON h.id=t.thread_id
+      WHERE t.thread_id=? AND t.run_id IS NOT NULL AND a.turn_id=? AND a.position=?`).get(threadId, turnId, position)
+    if (!row) throw new Error("Tool output not found")
+    return json<ToolPart>(row.data).output
   }
 
   private readTurn(row: Record<string, unknown>): SavedTurn {
     const id = String(row.turn_id)
-    const prompt = String(this.db.prepare("SELECT body FROM orchestration_messages WHERE turn_id=? AND position=-1").get(id)?.body ?? "")
-    const parts = this.parts(id)
+    // The prompt lives at position -1. Fetch it with the response in one ordered read per turn.
+    const rows = this.transcriptRows.all(id, -1, id)
+    const prompt = rows[0]?.position === -1 ? String(rows.shift()!.body) : ""
+    const parts = this.decodeParts(rows)
     return { ...(typeof row.model === "string" && { modelId: row.model }), ...(typeof row.effort === "string" && { reasoningEffort: row.effort }), ...json<Omit<SavedTurn, "prompt" | "parts">>(row.data), prompt, parts }
   }
 
   private parts(id: string): TranscriptPart[] {
-    const rows = this.db.prepare(`SELECT position,body,phase,NULL AS data FROM orchestration_messages WHERE turn_id=? AND position>=0
-      UNION ALL SELECT position,NULL,NULL,data FROM orchestration_activity WHERE turn_id=? ORDER BY position`).all(id, id)
+    return this.decodeParts(this.transcriptRows.all(id, 0, id))
+  }
+
+  private decodeParts(rows: Record<string, unknown>[]): TranscriptPart[] {
     return rows.map(row => row.data !== null ? json<TranscriptPart>(row.data) : {
       type: "text", text: String(row.body), ...(row.phase ? { phase: String(row.phase) as "reasoning" | "commentary" } : {}),
     })
@@ -256,7 +350,7 @@ export class OrchestrationStore {
     const cached = remembered ? this.persistedParts.get(turnId) : undefined
     if (cached?.eventId && this.db.prepare("SELECT 1 FROM orchestration_events WHERE event_id=?").get(cached.eventId)) return cached.parts
     this.persistedParts.delete(turnId)
-    return this.parts(turnId).map(part => ({ json: JSON.stringify(part), type: part.type, ...(part.type === "text" && { text: part.text, phase: part.phase }) }))
+    return this.parts(turnId).map(encodePart)
   }
 
   private writeTurn(threadId: string, turn: SavedTurn, ordinal: number, runId: string | null) {
@@ -275,24 +369,25 @@ export class OrchestrationStore {
     if (oldPrompt !== prompt) this.db.prepare(`INSERT INTO orchestration_messages VALUES (?,-1,'user',?,NULL)
       ON CONFLICT(turn_id,position) DO UPDATE SET body=excluded.body`).run(turn.id, prompt)
     const changes = []
+    const nextParts = parts.map(encodePart)
     for (let index = 0; index < Math.max(parts.length, oldParts.length); index++) {
       const part = parts[index], previous = oldParts[index]
-      const encodedPart = part === undefined ? undefined : JSON.stringify(part)
-      if (encodedPart === previous?.json) continue
+      const next = nextParts[index]
+      if (next?.json === previous?.json) continue
       if (previous?.type === "text" && part?.type !== "text") this.db.prepare("DELETE FROM orchestration_messages WHERE turn_id=? AND position=?").run(turn.id, index)
       if (previous?.type === "tool" && part?.type !== "tool") this.db.prepare("DELETE FROM orchestration_activity WHERE turn_id=? AND position=?").run(turn.id, index)
       if (part?.type === "text") this.db.prepare(`INSERT INTO orchestration_messages VALUES (?,?,'assistant',?,?)
         ON CONFLICT(turn_id,position) DO UPDATE SET body=excluded.body,phase=excluded.phase`).run(turn.id, index, part.text, part.phase ?? null)
       if (part?.type === "tool") this.db.prepare(`INSERT INTO orchestration_activity VALUES (?,?,?,?,?)
         ON CONFLICT(turn_id,position) DO UPDATE SET kind=excluded.kind,status=excluded.status,data=excluded.data`)
-        .run(turn.id, index, part.activity ?? part.name, part.status, JSON.stringify(part))
+        .run(turn.id, index, part.activity ?? part.name, part.status, next.json)
       const suffix = part?.type === "text" && previous?.type === "text" && part.phase === previous.phase && part.text.startsWith(previous.text ?? "")
         ? part.text.slice((previous.text ?? "").length) : undefined
       changes.push(suffix !== undefined ? { position: index, append: suffix } : { position: index, part: part ?? null })
     }
     if (runId) {
       this.persistedParts.delete(turn.id)
-      this.persistedParts.set(turn.id, { parts: parts.map(part => ({ json: JSON.stringify(part), type: part.type, ...(part.type === "text" && { text: part.text, phase: part.phase }) })) })
+      this.persistedParts.set(turn.id, { parts: nextParts })
       if (this.persistedParts.size > PERSISTED_PARTS_LIMIT) this.persistedParts.delete(this.persistedParts.keys().next().value!)
     }
     if (!old || changes.length || old.data !== encoded || old.ordinal !== ordinal || oldPrompt !== prompt) return {

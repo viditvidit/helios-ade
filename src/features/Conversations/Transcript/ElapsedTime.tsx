@@ -5,8 +5,11 @@ export function ElapsedTime({ durationMs = 0, runningSince }: { durationMs?: num
   useEffect(() => {
     if (runningSince === undefined) return
     setNow(Date.now())
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
+    // A hidden window skips its ticks and catches up when it becomes visible again.
+    const tick = () => { if (!document.hidden) setNow(Date.now()) }
+    const timer = window.setInterval(tick, 1000)
+    document.addEventListener("visibilitychange", tick)
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", tick) }
   }, [runningSince])
   const liveMs = runningSince === undefined ? 0 : Math.max(0, now - runningSince)
   const seconds = Math.floor((durationMs + liveMs) / 1000)

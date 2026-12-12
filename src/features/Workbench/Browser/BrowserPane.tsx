@@ -82,11 +82,13 @@ export function closeBrowser(tabId: string) {
 }
 
 export function discardBrowser(tabId: string) {
-  for (const id of [tabId, ...computerTabs.get(tabId)?.values() ?? []]) {
+  const ids = [tabId, ...computerTabs.get(tabId)?.values() ?? []]
+  for (const id of ids) {
     void browser(id, { kind: "layout", bounds: null }).catch(() => {})
     closedTabs.add(id)
   }
-  return closeBrowser(tabId)
+  // Tab ids are never reused, so once the native close settles nothing is left for the guard to block.
+  return closeBrowser(tabId).finally(() => { for (const id of ids) closedTabs.delete(id) })
 }
 
 const modalSelector = 'dialog[open], [data-slot="dialog-overlay"], [aria-modal="true"]'
@@ -484,6 +486,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     }
 
     openUrl.current = (url, replace = true) => {
+      begin()
       desired = url
       requestedByUser = replace
       failed = ""
@@ -499,19 +502,30 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     // Defer to rAF so nested panel groups finish preserve-pixel-size before measuring bounds.
     const size = new ResizeObserver(schedule)
     size.observe(element)
-    // Native views paint above DOM overlays. Popper also positions its wrapper after mounting.
-    const overlays = new MutationObserver(schedule)
-    overlays.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-state", "hidden", "inert", "style"] })
-    document.addEventListener("animationend", schedule, true)
-    document.addEventListener("transitionend", schedule, true)
-    window.addEventListener("resize", schedule)
-    window.addEventListener("scroll", schedule, true)
-    document.addEventListener("visibilitychange", schedule)
-    const watch = window.setInterval(locate, 750)
+    // Page watchers start with the first requested URL, so an empty tab costs nothing while idle.
+    let started = false
+    let overlays: MutationObserver | undefined
+    let watch = 0
+    let reconnect = 0
+    function begin() {
+      if (started || stopped) return
+      started = true
+      // Native views paint above DOM overlays. Popper also positions its wrapper after mounting.
+      overlays = new MutationObserver(schedule)
+      overlays.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-state", "hidden", "inert", "style"] })
+      document.addEventListener("animationend", schedule, true)
+      document.addEventListener("transitionend", schedule, true)
+      window.addEventListener("resize", schedule)
+      window.addEventListener("scroll", schedule, true)
+      document.addEventListener("visibilitychange", schedule)
+      watch = window.setInterval(locate, 750)
+      reconnect = window.setInterval(checkConnection, 5000)
+    }
     let resolving = false
     let connectionLost = false
     async function restore() {
       if (!initial.current) return
+      begin()
       const version = requestVersion.current
       resolving = true
       try {
@@ -531,7 +545,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
       } finally { resolving = false }
     }
     void restore()
-    const reconnect = window.setInterval(() => {
+    function checkConnection() {
       const active = proxy.current
       const route = active?.route ?? pendingRoute.current
       if (resolving || !route || route.computerId === "local" || !resolve.current || document.hidden) return
@@ -552,7 +566,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
           setConnectionError(String(error))
         }
       }).finally(() => { resolving = false })
-    }, 5000)
+    }
     schedule()
 
     return () => {
@@ -563,7 +577,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
       window.clearInterval(watch)
       window.clearInterval(reconnect)
       size.disconnect()
-      overlays.disconnect()
+      overlays?.disconnect()
       document.removeEventListener("animationend", schedule, true)
       document.removeEventListener("transitionend", schedule, true)
       window.removeEventListener("resize", schedule)

@@ -43,6 +43,8 @@ export class PreviewDiscovery {
       snapshot = local
       for (const pid of local.terminals) for (const directory of localDirectories) owners.push({ pid, directory, terminal: true })
     } else if (process.platform === "linux") {
+      // Nothing can match a listener without an owner or a remembered port, so skip the Python scan.
+      if (!owners.length && !this.known.size) return []
       const script = fileURLToPath(new URL("./preview_listeners.py", import.meta.url))
       const { stdout } = await exec("python3", [script], { timeout: 4500, maxBuffer: 4 * 1024 * 1024 })
       snapshot = JSON.parse(stdout) as PreviewSnapshot

@@ -108,7 +108,7 @@ function ToolGroup({ parts, live, monochrome }: ToolActivityProps) {
         const detail = [...new Set([...targets, ...(part.locations ?? []), ...name])]
         return <div key={part.toolCallId ?? index} className="min-w-0">
           <div className="ps-5 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{detail.join("\n") || toolLabel(part, live)}</div>
-          {part.output && <ToolOutput label={`${toolLabel(part, live)} output`}>{part.output}</ToolOutput>}
+          {part.output && <ToolOutput key={part.outputOmitted && JSON.stringify(part.outputOmitted)} label={`${toolLabel(part, live)} output`} omitted={part.outputOmitted}>{part.output}</ToolOutput>}
         </div>
       })}
     </CollapsibleContent>

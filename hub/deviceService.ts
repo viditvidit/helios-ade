@@ -45,7 +45,7 @@ export class DeviceService {
     const old = this.store.db.prepare('SELECT digest FROM device_admissions WHERE id=?').get(input.request.id)
     if (old) {
       if (old.digest !== digest) throw new Error('Device command identity reused')
-      if (!this.runtime.view().runs.some(r => r.id === input.request.id)) throw new Error('Admission interrupted before dispatch. No prompt was replayed; reconcile this receipt.')
+      if (!this.runtime.recordedRun(input.request.id)) throw new Error('Admission interrupted before dispatch. No prompt was replayed; reconcile this receipt.')
       return this.runtime.view()
     }
     const directory = await realpath(input.request.directory)
@@ -140,7 +140,7 @@ export class DeviceService {
       this.store.db.prepare('INSERT OR IGNORE INTO device_rejected VALUES (?)').run(input.id)
       return { missing: true, runtime: this.runtime.view() }
     }
-    const run = this.runtime.view().runs.find(r => r.id === input.id)
+    const run = this.runtime.recordedRun(input.id)
     if (!run) return { missing: true, runtime: this.runtime.view() }
     if (input.action === 'stop') return this.runtime.stop(run.threadId, run.id)
     if (input.action === 'reconcile') return run.state === 'uncertain' ? this.runtime.reconcile(run.id) : this.runtime.view()
@@ -148,7 +148,7 @@ export class DeviceService {
       importChatAttachments(this.store, input.steer.attachments, input.steerData)
       return this.runtime.steer(input.steer, undefined, input.steerContext)
     }
-    if (input.action === 'answer' && input.approval && this.runtime.view().approvals.some(a => a.id === input.approval!.id && a.runId === run.id)) return this.runtime.answer(input.approval)
+    if (input.action === 'answer' && input.approval && this.runtime.hasApproval(input.approval.id, run.id)) return this.runtime.answer(input.approval)
     throw new Error('Invalid device action')
   }
   async workspace(input: { id?: string; command: string; directory: string; workerId?: string; worktreeBranch?: boolean; allowDirty?: boolean; worktree?: string; parentRunId?: string }) {
