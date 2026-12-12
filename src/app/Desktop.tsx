@@ -7,7 +7,7 @@ import { compareProjectFolders, projectVisible, type ProjectFolder } from "@/sha
 import { checkoutAccess, localFolderAccess, WorkspaceAccessContext, useWorkspaceAccess } from "@/features/Hub"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Alert02Icon, GitPullRequestIcon, Globe02Icon, MessageMultiple01Icon, ArrowLeft01Icon, ArrowRight01Icon, ArrowLeftRightIcon, SquareArrowUpRight02Icon, ArrowExpand01Icon, ArtificialIntelligence04Icon, BubbleChatIcon, ComputerIcon, File01Icon, Note01Icon, Search01Icon, Shield01Icon, ComputerTerminal01Icon, Folder01Icon, GlobalIcon, LayoutRightIcon, SidebarLeftIcon, Clock01Icon, SourceCodeIcon, PaintBoardIcon, Sun01Icon, Moon02Icon, SunriseIcon } from "@hugeicons/core-free-icons"
-import { useDefaultLayout, usePanelRef } from "react-resizable-panels"
+import { usePanelRef } from "react-resizable-panels"
 import { DropdownMenu } from "radix-ui"
 import { Icon } from "@/components/ui/icon"
 import { IconButton } from "@/components/IconButton"
@@ -69,7 +69,7 @@ import {
 import { projectName, type FileRoot, type Project, type Session, type ThreadAction, type Turn, type TurnReview, type WorkbenchTab } from "@/features/Sessions"
 import { gitHubRefFromUrl } from "@/shared/github"
 import { accountDevice, modelRunsOn } from "@/shared/devices"
-import { activeRun, delegationHoldsChat, isAcpKind } from "@/shared/runtime"
+import { activeRun, delegationHoldsChat, isAcpKind, runsByThread } from "@/shared/runtime"
 import { activeWorkbenchTab, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withNativeTitle } from "@/features/Sessions"
 import type { DesktopState, SessionEdit } from "@/features/Sessions"
 
@@ -210,11 +210,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   useEffect(() => {
     const receive = (runs: import("@/shared/runtime").RunView[]) => {
       runtimeSnapshot.current = runs
-      const byThread = new Map<string, typeof runs>()
-      for (const run of runs) {
-        const group = byThread.get(run.threadId)
-        if (group) group.push(run); else byThread.set(run.threadId, [run])
-      }
+      const byThread = runsByThread(runs)
       const nextRunning = new Set(runs.filter(r => !r.assignmentId && activeRun(r.state)).map(r => r.threadId))
       setRunning(current => current.size === nextRunning.size && [...nextRunning].every(id => current.has(id)) ? current : nextRunning)
       setRunThreads(current => current.size === byThread.size && [...byThread.keys()].every(id => current.has(id)) ? current : new Set(byThread.keys()))
@@ -511,10 +507,10 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     for (const id of ids) if (getChat(id)?.history === "none" && !getChat(id)?.historyError) requestRunHistory(id)
   }, [desktop.projects, running, delegations, getChat, requestRunHistory])
   useEffect(() => {
-    for (const chat of [selectedSession, ...relatedChats, paneChat, splitChat, primaryChild, secondaryChild]) if (chat?.history === "none" && !chat.historyError) {
+    for (const chat of [selectedSession, paneChat, splitChat, primaryChild, secondaryChild]) if (chat?.history === "none" && !chat.historyError) {
       void ensureHistory(chat.id).catch(error => setStorageError(String(error)))
     }
-  }, [selectedSession, relatedChats, paneChat, splitChat, primaryChild, secondaryChild, ensureHistory])
+  }, [selectedSession, paneChat, splitChat, primaryChild, secondaryChild, ensureHistory])
   useEffect(() => {
     if (!runner?.readThreadPage || !runner.forgetThreadHistory) return
     for (const id of [activeId, paneChat?.id, primaryChild?.id, secondaryChild?.id]) if (id) {
@@ -533,6 +529,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     })))
     if (!candidates.size) return
     for (const id of candidates.keys()) runner.forgetThreadHistory(id)
+    const lighter = runner.releaseRunTurns?.(candidates.keys())
+    if (lighter) runtimeSnapshot.current = lighter
     setDesktop(state => {
       const project = state.projects.find(project => projectKey(project) === state.projectId)
       const tasks = runner.delegations?.views() ?? []
@@ -636,9 +634,6 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
   const workbenchSource = useSourceChat(reviewInSplit ? undefined : paneChat, readSource, paneChat?.history !== "none" && paneChat?.history !== "partial")
   const paneSource = reviewInSplit ? splitSource : workbenchSource
   const reviewChat = changesTab?.chatId && paneSource.session?.id === changesTab.chatId ? paneSource.session : undefined
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: ownChatWindow ? `helios:projects:${ownChatWindow}` : "helios:projects", panelIds: ["projects", "main"], onlySaveAfterUserInteractions: true,
-  })
   // The sidebar collapses instead of unmounting, so reopening it doesn't rebuild every row.
   const sidebarPanel = usePanelRef()
   useLayoutEffect(() => {
@@ -739,6 +734,8 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const ownerId = projectKey(targetProject)
       const parent = workbenchParent(targetProject, chat, delegations)
       const openInWorkbench = parent && chatVisible(parent)
+      // Start the read before rendering the new pane. The visibility effect shares this request.
+      if (chat.history === "none" && !chat.historyError) void ensureHistory(chat.id).catch(error => setStorageError(String(error)))
       if (openInWorkbench) setWorkbenchVisible(true, parent.id)
       setDesktop(state => editProject({ ...state, projectId: ownerId, draftProjectId: undefined }, ownerId, current =>
         openInWorkbench ? openChat(current, chat.id, delegations) : openSession(current, chat.id)))
@@ -750,7 +747,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     }
     setDestination("home")
     return true
-  }, [delegations, scratchpads, setWorkbenchVisible])
+  }, [delegations, scratchpads, setWorkbenchVisible, ensureHistory])
 
   const navHistory = useNavigationHistory(
     currentNavEntry,
@@ -1354,6 +1351,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (!selected || !chatVisible(selected)) return
     const owner = workbenchParent(target, selected, delegations)?.id ?? id
     if (await chatWindows.claim(owner)) return
+    if (selected.history === "none" && !selected.historyError) void ensureHistory(id).catch(error => setStorageError(String(error)))
     setSplitFeedback("")
     if (!forcePrimary && splitVisible && delegationByChild.has(id)) {
       const owners = new Set<string>([id])
@@ -2165,7 +2163,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       />
       {/* Share one viewport so Home and the cached Apps catalog keep their layout on navigation. */}
       <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-clip">
-        <ResizableGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}
+        <ResizableGroup orientation="horizontal"
           className={`col-start-1 row-start-1 ${inHome ? "" : "invisible"}`} inert={!inHome}>
           <ResizablePanel id="projects" className="overflow-hidden!" panelRef={sidebarPanel} defaultSize="256px" minSize="180px" maxSize="36%" collapsible collapsedSize={0} groupResizeBehavior="preserve-pixel-size"
             onResize={size => {

@@ -7,7 +7,30 @@ type Page = { turns: Session["turns"]; before: string | null }
 type Waiter = { id: string; resolve: (chat: Session) => void; reject: (error: Error) => void }
 
 function findChat(state: DesktopState, id: string) {
-  return state.projects.flatMap(project => project.sessions).find(chat => chat.id === id)
+  for (const project of state.projects) {
+    const chat = project.sessions.find(chat => chat.id === id)
+    if (chat) return chat
+  }
+}
+
+function openingPageSize(chat: Session) {
+  if (chat.importInfo) return undefined // Linked chats need all managed turns before source replay.
+  const ancestry = chat.summary?.ancestry
+  let limit = 6
+  // Include the original prompt when the page would start midway through a response.
+  while (limit < 200 && ancestry?.at(-limit)?.continuationOf) limit++
+  return limit
+}
+
+function updateChat(state: DesktopState, id: string, update: (chat: Session) => Session) {
+  const projects = state.projects.map(project => {
+    const index = project.sessions.findIndex(chat => chat.id === id)
+    if (index < 0) return project
+    const sessions = project.sessions.slice()
+    sessions[index] = update(sessions[index])
+    return { ...project, sessions }
+  })
+  return { ...state, projects }
 }
 
 /** Loads managed history into the owning chat without replacing later renderer updates. */
@@ -43,20 +66,17 @@ export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateA
     if (!mounted.current) { reject(new Error("The workspace closed while history was loading.")); return }
     const token = ++sequence.current
     waiting.current.set(token, { id, resolve, reject })
-    setState(previous => ({ ...previous, projects: previous.projects.map(project => ({
-      ...project, sessions: project.sessions.map(chat => {
-        if (chat.id !== id) return chat
-        if (chat.history !== expected.history || chat.historyBefore !== expected.before) return { ...chat, historyPageToken: token, historyError: undefined }
-        const ids = new Set(page.turns.map(turn => turn.id))
-        const overlap = chat.turns.findIndex(turn => ids.has(turn.id))
-        if (overlap > 0 && chat.turns.slice(0, overlap).some(turn => !ids.has(turn.id))) {
-          return { ...chat, historyPageToken: token, historyError: "The loaded turns overlap out of order. Reload the conversation before continuing." }
-        }
-        return { ...chat, turns: [...page.turns, ...chat.turns.filter(turn => !ids.has(turn.id))],
-          history: page.before === null ? "complete" as const : "partial" as const,
-          historyBefore: page.before ?? undefined, historyPageToken: token, historyError: undefined }
-      }),
-    })) }))
+    setState(previous => updateChat(previous, id, chat => {
+      if (chat.history !== expected.history || chat.historyBefore !== expected.before) return { ...chat, historyPageToken: token, historyError: undefined }
+      const ids = new Set(page.turns.map(turn => turn.id))
+      const overlap = chat.turns.findIndex(turn => ids.has(turn.id))
+      if (overlap > 0 && chat.turns.slice(0, overlap).some(turn => !ids.has(turn.id))) {
+        return { ...chat, historyPageToken: token, historyError: "The loaded turns overlap out of order. Reload the conversation before continuing." }
+      }
+      return { ...chat, turns: [...page.turns, ...chat.turns.filter(turn => !ids.has(turn.id))],
+        history: page.before === null ? "complete" as const : "partial" as const,
+        historyBefore: page.before ?? undefined, historyPageToken: token, historyError: undefined }
+    }))
   }), [setState])
 
   const page = useCallback((id: string, older: boolean): Promise<Session> => {
@@ -67,11 +87,11 @@ export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateA
     if (chat.history !== "none" && (!older || chat.history !== "partial")) return Promise.resolve(chat)
     if (!runner?.readThreadPage) return Promise.reject(new Error("Connect to the hub to load this conversation."))
     if (older && !chat.historyBefore) return Promise.reject(new Error("The transcript page cursor is missing."))
-    const request = runner.readThreadPage(id, older ? chat.historyBefore : undefined)
+    const read = older ? runner.readThreadPage(id, chat.historyBefore) : runner.readThreadPage(id, undefined, undefined, openingPageSize(chat))
+    const request = read
       .then(result => applyPage(id, result, { history: chat.history, before: chat.historyBefore }))
       .catch(error => {
-        if (mounted.current) setState(state => ({ ...state, projects: state.projects.map(project => ({ ...project,
-          sessions: project.sessions.map(chat => chat.id === id ? { ...chat, historyError: String(error) } : chat) })) }))
+        if (mounted.current) setState(state => updateChat(state, id, chat => ({ ...chat, historyError: String(error) })))
         throw error
       })
     inflight.current.set(id, request)
@@ -89,12 +109,31 @@ export function useChatHistory(state: DesktopState, setState: Dispatch<SetStateA
     if (existing) return existing
     const request = (async () => {
       let chat = await ensureHistory(id)
-      while (chat.history === "none" || chat.history === "partial") chat = chat.history === "none" ? await ensureHistory(id) : await loadOlder(id)
+      while (chat.history === "none" || chat.history === "partial") {
+        if (chat.history === "none" || !chat.historyBefore || !runner?.readThreadPage) {
+          chat = chat.history === "none" ? await ensureHistory(id) : await loadOlder(id)
+          continue
+        }
+        // Read every older page first and commit them together, so the transcript renders and summarizes once.
+        const start = { history: chat.history, before: chat.historyBefore }
+        const pages: Session["turns"][] = []
+        try {
+          for (let before: string | null = chat.historyBefore; before;) {
+            const older = await runner.readThreadPage(id, before)
+            pages.push(older.turns)
+            before = older.before
+          }
+        } catch (error) {
+          if (mounted.current) setState(state => updateChat(state, id, chat => ({ ...chat, historyError: String(error) })))
+          throw error
+        }
+        chat = await applyPage(id, { turns: pages.reverse().flat(), before: null }, start)
+      }
       return chat
     })()
     completing.current.set(id, request)
     void request.finally(() => { if (completing.current.get(id) === request) completing.current.delete(id) }).catch(() => {})
     return request
-  }, [ensureHistory, loadOlder])
+  }, [ensureHistory, loadOlder, applyPage, runner, setState])
   return { ensureHistory, loadOlder, loadComplete, getChat, isLoading }
 }

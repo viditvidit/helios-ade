@@ -265,11 +265,11 @@ export class ProviderHistory {
       } catch (error) { warnings.push(String(error instanceof Error ? error.message : error)) }
     }
     return this.store.transaction(() => {
-      if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during import. Refresh before importing again.")
+      if (this.store.revision() !== input.expectedRevision) throw new Conflict("Workspace changed during import. Refresh before importing again.")
       let changed = false
       for (const source of sources) changed = this.insert(source) || changed
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "history.synced", this.store.projectIdsPayload(), Date.now())
-      return { ...this.store.snapshot(), warnings }
+      return { ...this.store.snapshot(false), warnings }
     })
   }
 
@@ -278,12 +278,12 @@ export class ProviderHistory {
     if (!Number.isSafeInteger(input.expectedRevision) || !Array.isArray(input.threadIds) || input.threadIds.length > 1000 || input.threadIds.some(id => typeof id !== "string")) throw new Error("Invalid import request")
     const db = this.store.db
     return this.store.transaction(() => {
-      if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during import. Refresh before importing again.")
+      if (this.store.revision() !== input.expectedRevision) throw new Conflict("Workspace changed during import. Refresh before importing again.")
       const update = db.prepare("UPDATE imports SET shown=1 WHERE thread_id=? AND shown=0")
       let changed = false
       for (const id of input.threadIds) changed = Number(update.run(id).changes) > 0 || changed
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)").run(randomUUID(), "history.synced", this.store.projectIdsPayload(), Date.now())
-      return this.store.snapshot()
+      return this.store.snapshot(false)
     })
   }
 
@@ -292,12 +292,12 @@ export class ProviderHistory {
     const { candidates, warnings } = await this.scan(input)
     const db = this.store.db
     return this.store.transaction(() => {
-      if (this.store.snapshot().revision !== input.expectedRevision) throw new Conflict("Workspace changed during history refresh")
+      if (this.store.revision() !== input.expectedRevision) throw new Conflict("Workspace changed during history refresh")
       let changed = false
       for (const source of candidates.slice(0, 1000)) changed = this.insert(source) || changed
       if (changed) db.prepare("INSERT INTO events(command_id,kind,payload,created_at) VALUES (?,?,?,?)")
         .run(randomUUID(), "history.synced", this.store.projectIdsPayload(), Date.now())
-      return { ...this.store.snapshot(), warnings }
+      return { ...this.store.snapshot(false), warnings }
     })
   }
 
@@ -323,10 +323,10 @@ export class ProviderHistory {
     const directory = this.store.threadFolder(threadId, host, source.source_directory ? String(source.source_directory) : undefined)
     return this.store.transaction(() => {
       const current = lookup.get(threadId)
-      const snapshot = this.store.snapshot()
-      if (!current || current.native_id !== nativeId || current.host !== host || snapshot.revision !== expectedRevision) throw new Conflict("The workspace changed. Try again.")
+      const revision = this.store.revision()
+      if (!current || current.native_id !== nativeId || current.host !== host || revision !== expectedRevision) throw new Conflict("The workspace changed. Try again.")
       const owner = db.prepare("SELECT p.id,p.thread_id,p.model_id FROM participants p JOIN orchestration_provider_threads b ON b.participant_id=p.id WHERE b.account_id=? AND b.native_id=?").get(account.id, nativeId)
-      if (current.archive && owner?.thread_id === threadId) return { revision: snapshot.revision, participantId: String(owner.id), modelId }
+      if (current.archive && owner?.thread_id === threadId) return { revision, participantId: String(owner.id), modelId }
       if (!transcript || owner) throw new Error("This native session already has a Helios participant")
       if (this.runtime.workspaceActive(directory, false, host === "local" ? undefined : host)) throw new Error("Resolve active work in this project before resuming the chat")
       const participantId = randomUUID()

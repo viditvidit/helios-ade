@@ -10,7 +10,7 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import type { Model } from "@/shared/runner"
 
 /** Adds text to the draft of the chat that owns the surrounding content. */
-export const AddToChat = createContext<((text: string, separator?: string) => void) | undefined>(undefined)
+export const AddToChat = createContext<((text: string) => void) | undefined>(undefined)
 
 /** Where Ask opens its side chat: the models it can use, the chat's own model, and the side-chat creator. */
 export const AskInSideChat = createContext<{ models: readonly Model[]; defaultModelId?: string; ask: (modelId: string | undefined, prompt: string) => void } | undefined>(undefined)
@@ -84,12 +84,13 @@ export function SelectableText({ children, className }: { children: ReactNode; c
   return <div ref={root} className={cn("select-text", className)} onPointerDown={begin} onKeyUp={event => { if (!fromActions(event) && (event.shiftKey || event.key.startsWith("Arrow"))) read() }}>
     {children}
     {pick && <SelectionActions pick={pick} close={close} ask={asking} add={(question, modelId) => {
-      const text = `${quoteToken(pick.text)} ${question ?? ""}`
-      // A question opens a side chat when one can start; a plain selection joins the draft.
-      if (question && asking) asking.ask(modelId, text.trim())
-      else add(text, "\n")
+      const quote = quoteToken(pick.text)
+      const text = question ? `${quote} ${question}` : quote
       window.getSelection()?.removeAllRanges()
       setPick(undefined)
+      // A question opens a side chat when one can start; a plain selection joins the draft.
+      if (question && asking) asking.ask(modelId, text)
+      else add(text)
     }} />}
   </div>
 }

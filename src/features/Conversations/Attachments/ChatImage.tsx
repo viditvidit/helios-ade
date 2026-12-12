@@ -52,7 +52,7 @@ export function ChatImage({ directory, source, alt, clipboard = false, thumbnail
   const current = preview?.source === source && preview.directory === directory ? preview : undefined
   const url = embedded ? source : current?.url
   if (url && broken !== url) {
-    const image = <img src={url} alt={alt} decoding="async"
+    const image = <img src={url} alt={alt} decoding="async" loading="lazy"
       className={thumbnail ? "block size-full object-contain" : full ? "mx-auto block max-h-[65dvh] max-w-full object-contain" : workspace ? "block h-auto max-w-full object-contain" : "block max-h-96 max-w-full rounded-md object-contain"} onError={() => setBroken(url)} />
     if (onOpen) return <button type="button" aria-label={`Open ${alt}`} onClick={onOpen}
       className={thumbnail ? "size-full cursor-zoom-in overflow-hidden rounded-md" : "block max-w-full cursor-zoom-in rounded-md"}>{image}</button>

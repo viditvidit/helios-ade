@@ -164,6 +164,11 @@ export function validateProjects(value: unknown, options?: { allowMissingTurns?:
             if (part.activity !== undefined) string(part.activity)
             if (part.locations !== undefined) array(part.locations).forEach(string)
             if (part.toolCallId !== undefined) string(part.toolCallId)
+            if (part.outputOmitted !== undefined) {
+              const omitted = object(part.outputOmitted)
+              string(omitted.turnId)
+              if (!Number.isSafeInteger(omitted.position) || !Number.isSafeInteger(omitted.length)) throw new Error("Invalid omitted tool output")
+            }
             if (part.action !== undefined) {
               const action = object(part.action)
               if (!toolActionKinds.some(kind => kind === action.kind)) throw new Error("Invalid tool action")

@@ -70,6 +70,22 @@ export type AcpAuthMethod = { id: string; name: string; type: "agent" | "termina
 export type AccountView = { acpArgs?: string[]; registryId?: string; registryVersion?: string; acpAuthMethods?: AcpAuthMethod[]; providerKind?: ProviderKind; capabilities?: ProviderCapabilities; binary?: string; authMethod?: string; cloudProject?: string; cloudLocation?: string; keySaved?: boolean; hostId?: string; hostName?: string; id: string; name: string; home: string; source: "detected" | "managed"; identity?: string; usageAccountKey?: string; authRequired?: boolean; plan?: string; error?: string }
 export const CATALOG_VERSION = 19
 export type Catalog = { deviceKind?: DeviceKind; version?: number; removedAccounts?: AccountView[]; accounts: AccountView[]; models: Model[]; detection?: { binary: string; codexVersion?: string; codexUpdate?: string; antigravity?: boolean; error?: string; homeFound: boolean } }
+// Runtime updates replace the array. Share its admission-order index across the desktop and sidebar.
+const threadIndexes = new WeakMap<RunView[], Map<string, RunView[]>>()
+export function runsByThread(runs: RunView[]): ReadonlyMap<string, readonly RunView[]> {
+  let index = threadIndexes.get(runs)
+  if (!index) {
+    index = new Map<string, RunView[]>()
+    for (const run of runs) {
+      const group = index.get(run.threadId)
+      if (group) group.push(run)
+      else index.set(run.threadId, [run])
+    }
+    threadIndexes.set(runs, index)
+  }
+  return index
+}
+
 export const activeRun = (state: RunState) => state === "starting" || state === "running" || state === "uncertain"
 export function delegationHoldsChat(task: Pick<import("./delegation.js").DelegationView, "state" | "continuation">) {
   return task.state === "queued" || task.state === "preparing" || activeRun(task.state) || task.continuation === "ready" || task.continuation === "held"

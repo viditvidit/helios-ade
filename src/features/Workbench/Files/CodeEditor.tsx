@@ -260,6 +260,8 @@ export function CodeEditor({ path, text, wrap = false, autoFocus = false, viewRe
   const parent = useRef<HTMLDivElement>(null)
   const initialText = useRef(text)
   initialText.current = text
+  // The editor's current document text, so syncing the prop never has to serialize the document.
+  const documentText = useRef(text)
   const initialWrap = useRef(wrap)
   initialWrap.current = wrap
   const initialAutoFocus = useRef(autoFocus)
@@ -318,7 +320,10 @@ export function CodeEditor({ path, text, wrap = false, autoFocus = false, viewRe
           indentWithTab,
         ])),
         EditorView.updateListener.of(update => {
-          if (update.docChanged) changed(update.state.doc.toString())
+          if (update.docChanged) {
+            documentText.current = update.state.doc.toString()
+            changed(documentText.current)
+          }
           if (hasLanguage && (update.viewportChanged || update.docChanged) && !syntaxTreeAvailable(update.state, update.view.viewport.to)) {
             remainingSlices = Math.max(remainingSlices, 20)
             scheduleParse(update.view)
@@ -327,6 +332,7 @@ export function CodeEditor({ path, text, wrap = false, autoFocus = false, viewRe
       ],
     })
     viewRef.current = view
+    documentText.current = initialText.current
     if (initialAutoFocus.current) view.focus()
     if (cached) {
       warmParse(view)
@@ -355,8 +361,7 @@ export function CodeEditor({ path, text, wrap = false, autoFocus = false, viewRe
   useLayoutEffect(() => {
     const view = viewRef.current
     if (!view) return
-    const current = view.state.doc.toString()
-    if (current !== text) view.dispatch({ changes: { from: 0, to: current.length, insert: text } })
+    if (documentText.current !== text) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
   }, [text, viewRef])
 
   return <div ref={parent} className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-md bg-background" />

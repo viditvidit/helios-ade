@@ -13,6 +13,7 @@ import { AlertCircleIcon, ArrowRight01Icon, Edit03Icon, HelpCircleIcon, ReloadIc
 import type { ComponentProps, ReactNode } from "react"
 import { latestProposedPlan, PlanMessage } from "../Plans/PlanView"
 import { MessageFiles, MessageText, messageAttachments } from "./MessageText"
+import { StreamingReply } from "./MessageCode"
 import { SelectableText } from "../Selection/SelectionToChat"
 import { GenerativeUiChoicesSlot, GenerativeUiReply, withoutGenerativeUi } from "../GenerativeUi/send"
 import { SourcePrompt } from "./SourcePrompt"
@@ -274,8 +275,10 @@ const TimelineGroup = memo(function TimelineGroup({ segments, previousParts, pre
         <div className="flex items-center gap-[7px] font-medium select-none">{agent && <AgentIcon agent={turn.providerKind ?? agent} identity={currentAgentId} compact />}<span className="flex min-w-0 gap-2"><span className="text-xs font-normal text-muted-foreground">{participantDisplayLabel(turn.participantName, turn.providerKind)}</span>
           {model && <span className="truncate text-xs">{model}{effort && ` · ${effort}`}</span>}
         </span></div>
+        <StreamingReply.Provider value={active}>
         <ResponseParts parts={parts} responseId={response.id} readAttachment={readAttachment} renderDelegation={renderDelegation} delegationStatus={delegationStatus} activeRunId={active ? response.id : undefined} status={status} needsInput={waiting} loading={active || waitingForChild || sending}
           monochrome={monochrome} durationMs={durationMs} runningSince={active && !response.finishedAt ? response.startedAt : undefined} planDecision={latest && !delegationStatus ? planDecision : undefined} />
+        </StreamingReply.Provider>
         {!delegationStatus && !active && <TurnFiles segments={segments} reviewChanges={reviewChanges} />}
         {complete && responseText && <div className={`${messageActions} group-hover/response:opacity-100 group-focus-within/response:opacity-100`}>
           {copyText && <CopyButton text={copyText} content="message" />}

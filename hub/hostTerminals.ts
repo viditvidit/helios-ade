@@ -30,7 +30,7 @@ export class HostTerminals {
       launchPipe.end(JSON.stringify(launch.env))
     }
     const session:Session={owner:input.owner,hostId:location.hostId,directory:location.directory,process:child,events:[],sequence:0,ended:false,commands:new Set(),waiters:new Set(),statuses:new Map()};this.sessions.set(input.sessionId,session)
-    const event=(value:Omit<Event,'sequence'>)=>{session.events.push({...value,sequence:++session.sequence});while(session.events.reduce((n,e)=>n+(e.bytes?.length??0),0)>1024*1024)session.events.shift();for(const wake of [...session.waiters])wake()}
+    let buffered=0;const event=(value:Omit<Event,'sequence'>)=>{session.events.push({...value,sequence:++session.sequence});buffered+=value.bytes?.length??0;while(buffered>1024*1024){buffered-=session.events.shift()?.bytes?.length??0};for(const wake of [...session.waiters])wake()}
     createInterface({input:child.stdout}).on('line',line=>{try{const value=JSON.parse(line);if(value.type==='status'){session.statuses.get(value.id)?.(value.error ? undefined : value.active);return}if(value.type==='exit')session.exitCode=value.code;event(value)}catch{child.kill()}})
     child.stderr.resume();child.stdin.on('error',()=>{})
     const exit=()=>{if(session.ended)return;session.ended=true;for(const done of session.statuses.values())done();if(session.exitCode===undefined){session.exitCode=null;event({type:'exit',code:null})}else for(const wake of [...session.waiters])wake();if(this.sessions.get(input.sessionId)===session)this.store.db.prepare("UPDATE host_terminals SET state='ended' WHERE id=?").run(input.sessionId)}
