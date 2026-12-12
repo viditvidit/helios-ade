@@ -81,6 +81,7 @@ Keep runtime recovery available for paired devices whose service is down. Bundle
 ## UI rules
 
 - Keep the private WebKit refresh preference behind the opt-in `macos-promotion` build feature. Apply it only to the main and detached chat webviews. Leave previews and website popups on WebKit defaults.
+- On macOS, **Settings → General → Keep Mac awake while Helios is running** defaults to on. Hold one idle system sleep activity per app process until disabled or the app quits. Allow display sleep and locking.
 
 - Split view shows two top-level chats (from the same or different projects) with independent composers, routes, approvals, and questions. Sidebar selection follows the active pane, and an **Open in split view** section lists both panes with close controls. Show each chat as a tab at the leading edge of its own pane, with its agent and computer. Hide the project and chat selectors in split view, keeping the sidebar and history controls. Use a selected tab background to show which pane is active. Offer Swap beside the leading tab and Maximize and Close on the active tab. Maximize keeps that chat and Close keeps the other. Keep the workbench and terminal with the primary chat, and use the originating checkout for secondary reply reviews and file links. Give each chat at least 360px.
 

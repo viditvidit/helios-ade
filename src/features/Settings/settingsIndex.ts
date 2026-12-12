@@ -1,4 +1,5 @@
 import type { SettingsSection } from "./sections"
+import { supportsKeepAwake } from "@/shared/useKeepAwake"
 
 /**
  * Searchable settings shown under their section pill in the Settings sidebar.
@@ -6,6 +7,7 @@ import type { SettingsSection } from "./sections"
  */
 export const settingsIndex: { section: SettingsSection; title: string; anchor: string; keywords?: string }[] = [
   { section: "general", title: "Default editor", anchor: "default-editor", keywords: "open in editor vscode cursor" },
+  ...(supportsKeepAwake ? [{ section: "general" as const, title: "Keep Mac awake while Helios is running", anchor: "keep-awake", keywords: "sleep idle battery power" }] : []),
   { section: "general", title: "Open files in", anchor: "file-open-mode", keywords: "edit view read-only" },
   { section: "general", title: "Sidebar view", anchor: "sidebar-view", keywords: "project activity" },
   { section: "general", title: "Temporary chat lifetime", anchor: "temporary-hours", keywords: "expire hours" },
