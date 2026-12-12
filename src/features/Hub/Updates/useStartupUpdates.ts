@@ -33,13 +33,18 @@ export function useStartupUpdates(client: HubClient | undefined, controls: Contr
     if (!client) return
     const controller = new AbortController()
     async function run(client: HubClient) {
-      const catalog = await client.api<DeviceCatalog>("/devices?check=1", undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]))
+      const catalog = await client.api<DeviceCatalog>("/updates", undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]))
       publish(catalog)
       const pending: Pending[] = []
       const computers = [{ id: "local", name: "This computer", ready: true }, ...client.hosts.hosts.map(host => {
         const device = catalog.devices.find(item => item.hostId === host.id)
         return { id: host.id, name: host.name, ready: device?.status === "connected" && device.runtimeUpdate === "current" }
       })]
+      const local = catalog.localCodex
+      if (local?.codexVersion && local.codexUpdate && !local.overridden) pending.push({
+        id: "local/codex", label: "Codex on this computer", blocked: false,
+        install: () => client.api("/hosts/update", { id: "local", version: local.codexUpdate }, AbortSignal.any([controller.signal, AbortSignal.timeout(200_000)])).then(() => {}),
+      })
       for (const device of catalog.devices) {
         if (device.status !== "connected") continue
         const name = client.computerName(device.hostId) ?? device.hostId
@@ -47,7 +52,7 @@ export function useStartupUpdates(client: HubClient | undefined, controls: Contr
         if (device.runtimeUpdate === "available") pending.push({ id: `${device.hostId}/runtime`, label: `${name} runtime`, blocked,
           install: () => client.api("/devices/update", { hostId: device.hostId, stopProcesses: false }, AbortSignal.any([controller.signal, AbortSignal.timeout(200_000)])).then(() => {}) })
         else if (device.runtimeUpdate === "current" && device.detection?.codexUpdate) pending.push({ id: `${device.hostId}/codex`, label: `Codex on ${name}`, blocked,
-          install: () => client.api("/hosts/update", { id: device.hostId, stopProcesses: false }, AbortSignal.any([controller.signal, AbortSignal.timeout(200_000)])).then(() => {}) })
+          install: () => client.api("/hosts/update", { id: device.hostId, version: device.detection?.codexUpdate, stopProcesses: false }, AbortSignal.any([controller.signal, AbortSignal.timeout(200_000)])).then(() => {}) })
       }
       for (const computer of computers) {
         if (!computer.ready || controller.signal.aborted) continue
@@ -86,7 +91,7 @@ export function useStartupUpdates(client: HubClient | undefined, controls: Contr
           await item.install().catch(() => { if (!controller.signal.aborted) failed.push(item.label) })
         }
         if (controller.signal.aborted) return
-        const latest = await client.api<DeviceCatalog>("/devices?check=1", undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)])).catch(() => catalog)
+        const latest = await client.api<DeviceCatalog>("/updates", undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)])).catch(() => catalog)
         if (controller.signal.aborted) return
         publish(latest)
       }
@@ -94,7 +99,7 @@ export function useStartupUpdates(client: HubClient | undefined, controls: Contr
       const rest = [...failed, ...waiting.map(item => item.label)]
       if (rest.length) showToast({ id: toastId, tone: "warning", persistent: true, title: failed.length ? "Some updates didn’t install" : "Updates are waiting for running work",
         description: names(pending.filter(item => rest.includes(item.label))), actions: [{ label: "Later", run: () => {} }, { label: "Open Updates", run: openUpdates }] })
-      else if (ready.length) showToast({ id: toastId, tone: "success", title: ready.length === 1 ? "Helios is up to date" : `Installed ${ready.length} updates`, description: names(ready) })
+      else if (ready.length) showToast({ id: toastId, tone: "success", title: ready.length === 1 ? "Helios is up to date" : `Installed ${ready.length} updates`, description: names(ready) + (ready.some(item => item.id === "local/codex") ? ". Restart Helios to use the new Codex version." : "") })
       else dismissToast(toastId)
     }
     const timer = setTimeout(() => void run(client).catch(() => {}), 4000)

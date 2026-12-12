@@ -419,13 +419,11 @@ export class Runtime {
     // Keep a running process pinned to its executable until the hub restarts.
     const detection: NonNullable<Catalog["detection"]> = { binary: this.binary, homeFound: false }
     try {
-      const found = await this.resolveCodex()
-      detection.binary = found.binary
-      detection.codexVersion = found.version
-      if (found.version !== CODEX_VERSION && codexAtLeast(CODEX_VERSION, found.version)) detection.codexUpdate = CODEX_VERSION
+      const running = this.processes.values().next().value
+      detection.codexVersion = running ? (await running).version : (await this.resolveCodex()).version
+      detection.binary = this.binary
     } catch (error) {
       detection.error = error instanceof Error ? error.message : String(error)
-      detection.codexUpdate = CODEX_VERSION
     }
     try {
       const home = codexHome()
