@@ -3,7 +3,7 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path"
-import { Codex } from "./codex.ts"
+import { Codex, codexAtLeast } from "./codex.ts"
 
 export async function codexBinary() {
   // An explicit override must never silently fall back to another installation.
@@ -18,7 +18,9 @@ export async function codexBinary() {
     for (const bundle of ["Codex.app/Contents/Resources/codex", "ChatGPT.app/Contents/Resources/codex", "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"]) candidates.push(join(applications, bundle))
   }
   const seen = new Set<string>()
-  const deadline = Date.now() + 12_000
+  const managed = join(home, ".helios/tools/codex-current")
+  try { candidates.push(join(realpathSync(managed), "node_modules/.bin/codex")) } catch { /* no managed installation */ }
+  const checks: Promise<{ binary: string; version: string } | undefined>[] = []
   let failure = "Codex was not found. Install Codex, then choose Detect again."
   for (const candidate of candidates) {
     try {
@@ -28,11 +30,17 @@ export async function codexBinary() {
       if (seen.has(canonical)) continue
       seen.add(canonical)
     } catch { continue }
-    const remaining = deadline - Date.now()
-    if (remaining <= 0) break
-    try { return { binary: candidate, version: await Codex.verify(candidate, Math.min(remaining, 4000)) } }
-    catch (error) { failure = error instanceof Error ? error.message : String(error) }
+    checks.push(Codex.verify(candidate, 4000).then(version => ({ binary: candidate, version }), error => {
+      failure = error instanceof Error ? error.message : String(error)
+      return undefined
+    }))
   }
+  // Keep PATH precedence for ties, regardless of which verification finished first.
+  let newest: { binary: string; version: string } | undefined
+  for (const found of await Promise.all(checks)) {
+    if (found && (!newest || !codexAtLeast(newest.version, found.version))) newest = found
+  }
+  if (newest) return newest
   throw new Error(failure)
 }
 
@@ -60,7 +68,10 @@ async function executableDirectories() {
  * fail. Adds the login shell's and the usual install folders to this process's PATH, after the folders it already has.
  */
 export async function adoptLoginPath() {
-  process.env.PATH = [...new Set(await executableDirectories())].join(delimiter)
+  const paths = await executableDirectories()
+  // Finder may have no node or npm for the managed Codex launcher.
+  try { paths.push(...globSync(join(homedir(), ".nvm/versions/node/*/bin")).sort().reverse()) } catch { /* no nvm installation */ }
+  process.env.PATH = [...new Set(paths)].join(delimiter)
 }
 
 /** An installed command on PATH, the usual install folders, or the login shell's PATH, for a hub launched from Finder. */

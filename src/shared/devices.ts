@@ -8,7 +8,8 @@ export type Device = { kind?: DeviceKind; hostId: string; deviceId: string; stat
 export type DeviceHealth = { release?: string; codex?: string; catalogVersion?: number; active: boolean; canStopForUpdate?: boolean; blockers?: string[]; openTerminals?: OpenDeviceTerminal[] }
 export const isTerminalUpdateBlocker = (message: string) => /^Close \d+ open Helios terminals? on this device\.$/.test(message)
 export type DeviceWorkspace = { projectId: string; hostId: string; directory: string }
-export type DeviceCatalog = { expectedCatalogVersion?: number; checks?: { hostId: string; state: 'checking' | 'failed'; error?: string }[]; devices: Device[]; workspaces: DeviceWorkspace[] }
+export type LocalCodex = { binary?: string; codexVersion?: string; codexUpdate?: string; overridden?: boolean; error?: string }
+export type DeviceCatalog = { localCodex?: LocalCodex; codexCheckError?: string; expectedCatalogVersion?: number; checks?: { hostId: string; state: 'checking' | 'failed'; error?: string }[]; devices: Device[]; workspaces: DeviceWorkspace[] }
 export type DeviceRun = { workspaceRoots?: string[]; parentRunId?: string; parentThreadId?: string; continuationOf?: string; coordinatorId: string; sharedProjectId?: string; projectHostId?: string; request: RunRequest; attachmentData?: string[]; scratchpadAttachments?: ScratchpadImage[]; scratchpadAttachmentData?: string[]; participantName: string; context: string; nativeId?: string; sourceHome?: string; sideChat?: true }
 export type DevicePoll = { runtime: HubRuntimeView; requests: { id: string; runId: string; remainingMs: number; path: 'read' | 'team'; input: unknown }[] }
 export type DeviceConnection = Device & { port: number; token: string; catalog?: Catalog }

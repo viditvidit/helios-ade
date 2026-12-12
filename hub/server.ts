@@ -249,6 +249,7 @@ const server = createServer(async (request, response) => {
     }
     else if (request.method === "GET" && url.pathname === "/device/preview-ports" && previewDiscovery) result = await previewDiscovery.list()
     else if (request.method === "GET" && url.pathname === "/device/poll") result = deviceService.poll(Number(url.searchParams.get("after") ?? 0))
+    else if (request.method === "GET" && url.pathname === "/updates") result = await devices.checkUpdates()
     else if (request.method === "GET" && url.pathname === "/devices") result = url.searchParams.get("check") === "1" ? await devices.check(url.searchParams.get("hostId") ?? undefined) : devices.catalog()
     else if (request.method === "GET" && url.pathname === "/runtime") {
       const after = Number(url.searchParams.get("after") ?? 0)
@@ -428,7 +429,7 @@ const server = createServer(async (request, response) => {
             result = input.hostId === "local" ? await runtime.manageAntigravity(input.action, input.checkUpdate === true)
               : await devices.call(input.hostId, "/updates/antigravity", { hostId: "local", action: input.action, checkUpdate: input.checkUpdate === true })
             break
-          case "/hosts/update": result = await devices.updateCodex(input.id, input.stopProcesses === true ? () => stopHostRuns(input.id) : undefined); break
+          case "/hosts/update": result = await devices.updateCodex(input.id, input.version, input.stopProcesses === true ? () => stopHostRuns(input.id) : undefined); break
           case "/hosts/password": hosts.password(input.id,input.password); result = input.password ? await hosts.probe(input.id) : hosts.catalog(); break
           case "/hosts/save":
             if (devices.catalog().checks?.some(check => check.hostId === input.id && check.state === "checking")) throw new Error("Wait for this device’s agent check to finish before editing it")
