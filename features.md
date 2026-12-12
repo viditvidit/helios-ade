@@ -120,5 +120,4 @@ Use **Stop watching** to release a route. After hub shutdown, enable it again. A
 | Priority | Proposed Helios workflow | Why add it |
 | --- | --- | --- |
 | 1 | Select a line in **Review result**, write feedback, and return it to the same worker with the patch revision and line attached. | The worker can act on an exact review comment while the lead keeps the original result available for comparison. |
-| 2 | Select a rendered element in Preview and attach its selector and relevant styles to a participant’s next turn. | This would give a remote agent precise UI feedback from the page the user actually inspected. |
-| 3 | Pair a phone to the hub and show pending approvals, questions, and worker results. | Users could unblock running agents while away from the desktop. The existing durable receipts give the mobile response a specific run to address. |
+| 2 | Pair a phone to the hub and show pending approvals, questions, and worker results. | Users could unblock running agents while away from the desktop. The existing durable receipts give the mobile response a specific run to address. |
