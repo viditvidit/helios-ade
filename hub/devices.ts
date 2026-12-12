@@ -9,7 +9,7 @@ import { WorktreePreparationRejected } from './gitWorktree.ts'
 import { quote, remoteRuntime } from './remoteRuntime.ts'
 import { DEVICE_PROTOCOL, accountDevice, deviceAccount, isTerminalUpdateBlocker } from '../src/shared/devices.ts'
 import type { DeviceCatalog, DeviceConnection, DeviceHealth, OpenDeviceTerminal } from '../src/shared/devices.ts'
-import { CODEX_VERSION } from './codex.ts'
+import { CodexUpdates } from './codexUpdates.ts'
 import type { Catalog } from '../src/shared/runtime.ts'
 import { CATALOG_VERSION } from '../src/shared/runtime.ts'
 
@@ -21,6 +21,7 @@ function packageDevice() {
 export class Devices {
   private store: Store
   private hosts: Hosts
+  private codex = new CodexUpdates()
   private failures = new Map<string, string>()
   private connecting = new Map<string, Promise<DeviceCatalog>>()
   private bundle?: ReturnType<typeof packageDevice>
@@ -35,7 +36,8 @@ export class Devices {
       const version = catalog?.version
       const runtimeUpdate = version === undefined || version === CATALOG_VERSION ? device.runtimeUpdate
         : version > CATALOG_VERSION ? 'newer' as const : 'available' as const
-      return { ...device, catalogVersion: version, runtimeUpdate }
+      const detection = device.detection && { ...device.detection, codexUpdate: this.codex.available(device.detection.codexVersion) }
+      return { ...device, detection, catalogVersion: version, runtimeUpdate }
     })
     const checks: NonNullable<DeviceCatalog['checks']> = []
     for (const host of this.hosts.hosts()) {
@@ -43,7 +45,11 @@ export class Devices {
       else if (this.failures.has(host.id)) checks.push({ hostId: host.id, state: 'failed', error: this.failures.get(host.id) })
     }
     const workspaces = this.store.db.prepare('SELECT project_id AS projectId,host_id AS hostId,directory FROM device_workspaces').all() as DeviceCatalog['workspaces']
-    return { expectedCatalogVersion: CATALOG_VERSION, checks, devices, workspaces }
+    return { expectedCatalogVersion: CATALOG_VERSION, checks, devices, workspaces, localCodex: this.codex.local, codexCheckError: this.codex.error }
+  }
+  async checkUpdates() {
+    await Promise.all([this.check(), this.codex.check()])
+    return this.catalog()
   }
   async check(hostId?: string) {
     const known = new Set(this.hosts.hosts().map(host => host.id))
@@ -115,17 +121,19 @@ export class Devices {
     this.connection(hostId)
     return this.connect(hostId, false, stopProcesses)
   }
-  async updateCodex(hostId: string, stopRuns?: () => Promise<void>) {
+  async updateCodex(hostId: string, version: string, stopRuns?: () => Promise<void>) {
+    if (hostId === 'local') return this.codex.installLocal(version)
     if (this.connecting.has(hostId)) throw new Error("Wait for the device connection to finish")
-    if (this.connection(hostId).catalog?.detection?.codexUpdate !== CODEX_VERSION) throw new Error("Check the device for an available Codex update")
+    const detection = this.connection(hostId).catalog?.detection
+    if (!detection || !version || version !== this.codex.available(detection.codexVersion)) throw new Error("Check the device for an available Codex update")
     const work = async () => {
       if (stopRuns) {
         const health = await this.call<DeviceHealth>(hostId, '/device/health')
         if (health.active && health.canStopForUpdate === false) throw new Error(health.blockers?.join(" ") || "Resolve pending device work before updating.")
         await stopRuns()
       }
-      await this.hosts.update(hostId, CODEX_VERSION, async binary => {
-        try { await this.install(hostId, binary, CODEX_VERSION, false, Boolean(stopRuns)) }
+      await this.hosts.update(hostId, version, async binary => {
+        try { await this.install(hostId, binary, version, false, Boolean(stopRuns)) }
         catch (error) {
           // If replacement began, restore the previous service configuration.
           await this.install(hostId).catch(() => {})

@@ -1,5 +1,5 @@
 // Installs a verified, user-owned CLI without overwriting the device's existing installation.
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, rename, rm, symlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
@@ -16,6 +16,11 @@ try {
   const codex = join(directory, 'node_modules', '.bin', 'codex')
   const { stdout } = await execute(codex, ['--version'], { timeout: 15000 })
   if (stdout.trim() !== `codex-cli ${input.version}`) throw Error('The installed Codex version could not be verified')
+  if (input.local) {
+    const link = join(directory, 'current')
+    await symlink(directory, link)
+    await rename(link, join(root, 'codex-current'))
+  }
   console.log(JSON.stringify({ result: { codex, version: stdout.trim() } }))
 } catch (error) {
   if (directory) await rm(directory, { recursive: true, force: true })

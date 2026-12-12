@@ -15,7 +15,7 @@ import { AntigravityUpdate } from "./AntigravityUpdate"
 import { TerminalUpdateBlockers } from "./TerminalUpdateBlockers"
 
 export function UpdateSettings({ client, controls, terminals }: { client: HubClient; controls: Controls; terminals: SavedTerminalTab[] }) {
-  type Update = { id: string; name: string; kind: "runtime" | "codex" }
+  type Update = { id: string; name: string; kind: "runtime" | "codex"; version?: string }
   const [confirmation, setConfirmation] = useState<Update>()
   const [busy, setBusy] = useState("")
   const [error, setError] = useState<{ message: string; hostId?: string }>()
@@ -25,7 +25,7 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
 
   async function check() {
     await refresh()
-    setDevices(await client.api<DeviceCatalog>("/devices?check=1", undefined, AbortSignal.timeout(120_000)))
+    setDevices(await client.api<DeviceCatalog>("/updates", undefined, AbortSignal.timeout(120_000)))
   }
 
   async function perform(operation: string, action?: () => Promise<unknown>, hostId?: string) {
@@ -45,7 +45,7 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
     setConfirmation(undefined)
     const codex = target.kind === "codex"
     void perform(target.id + "/" + target.kind, () => client.api(codex ? "/hosts/update" : "/devices/update",
-      { ...(codex ? { id: target.id } : { hostId: target.id }), stopProcesses }, AbortSignal.timeout(200_000)), target.id)
+      { ...(codex ? { id: target.id, version: target.version } : { hostId: target.id }), stopProcesses }, AbortSignal.timeout(200_000)), target.id)
   }
 
   const checkOnOpen = useEffectEvent(() => { void perform("check") })
@@ -66,7 +66,9 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
       const device = devices.devices.find(item => item.hostId === id)
       const online = device?.status === "connected"
       const runtime = device?.runtimeUpdate
-      const detection = device?.detection
+      const detection = local ? devices.localCodex : device?.detection
+      const activeVersion = local ? catalog.detection?.codexVersion : undefined
+      const restart = activeVersion && detection?.codexVersion && activeVersion !== detection.codexVersion
       const deviceCheck = devices.checks?.find(check => check.hostId === id)
       const pending = deviceCheck?.state === "checking"
       const recover = Boolean(devices.expectedCatalogVersion && device && !online && runtime !== "newer")
@@ -75,7 +77,7 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
       const canStop = blockers.length > 0 && device?.canStopForUpdate !== false
       const disabled = Boolean(busy || pending || (blockers.length > 0 && !canStop))
       function update(kind: Update["kind"]) {
-        const target = { id, name, kind }
+        const target = { id, name, kind, version: kind === "codex" ? detection?.codexUpdate : undefined }
         if (canStop) setConfirmation(target)
         else install(target)
       }
@@ -92,8 +94,15 @@ export function UpdateSettings({ client, controls, terminals }: { client: HubCli
             <SettingRow title="Helios device runtime" description={runtimeStatus}>
               {(recover || (online && runtime === "available")) && <Button size="sm" disabled={disabled} onClick={() => update("runtime")}>{busy === id + "/runtime" ? "Updating…" : recover ? "Recover runtime" : canStop ? "Stop processes and update…" : "Update runtime"}</Button>}
             </SettingRow>}
-          {!local && detection && <SettingRow title="Codex" description={online ? [detection.codexVersion && `Installed ${detection.codexVersion}`, detection.codexUpdate && `Available ${detection.codexUpdate}`].filter(Boolean).join(" · ") || detection.error || "Version unavailable" : "Device unavailable"}>
-            {online && detection.codexUpdate && <Button size="sm" variant="outline" disabled={disabled || runtime !== "current"} onClick={() => update("codex")}>{busy === id + "/codex" ? "Updating…" : canStop ? "Stop processes and update…" : "Install " + detection.codexUpdate}</Button>}
+          {(local || detection) && <SettingRow title="Codex" description={!local && !online ? "Device unavailable" : [
+            detection?.codexVersion ? `Installed ${detection.codexVersion}` : detection?.error ?? (busy ? "Checking…" : "Version unavailable"),
+            detection?.codexUpdate && `Available ${detection.codexUpdate}`,
+            devices.codexCheckError,
+            local && devices.localCodex?.overridden && "Managed by HELIOS_CODEX_BIN",
+            restart && `Running ${activeVersion}. Restart Helios to use the installed version.`,
+            local && detection?.binary,
+          ].filter(Boolean).join(" · ")}>
+            {(local ? !devices.localCodex?.overridden : online) && detection?.codexUpdate && <Button size="sm" variant="outline" disabled={disabled || (!local && runtime !== "current")} onClick={() => update("codex")}>{busy === id + "/codex" ? "Updating…" : canStop ? "Stop processes and update…" : "Install " + detection.codexUpdate}</Button>}
           </SettingRow>}
           {error?.hostId === id && <p role="alert" className="wrap-anywhere p-3 text-sm text-destructive">{error.message}</p>}
           {online && device && (runtime === "available" || detection?.codexUpdate) && <>
