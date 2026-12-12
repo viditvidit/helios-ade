@@ -4,7 +4,7 @@ Helios lets several coding agents work on one project across your computer and c
 
 ## First session
 
-On a ProMotion Mac, the [optional local build](README.md#run-helios-locally) lets chat windows update at up to 120 fps when the display and WebKit support it.
+On macOS, **Settings → Appearance → High refresh rate** is on by default. Chat windows can update at up to 120 fps on ProMotion displays. Turn it off to prefer updates near 60 fps and save battery. The change applies to open chats without restarting Helios.
 
 On macOS, **Settings → General → Keep Mac awake while Helios is running** is on by default, including on battery. The screen can still turn off or lock. Turn it off or quit Helios to let the Mac sleep when idle.
 

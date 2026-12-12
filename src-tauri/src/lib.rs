@@ -16,6 +16,24 @@ use tauri::Manager;
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
+async fn set_high_refresh_rate(webview: tauri::Webview, enabled: bool) -> Result<(), String> {
+    extern "C" {
+        fn helios_set_high_refresh_rate(view: *mut std::ffi::c_void, enabled: bool) -> bool;
+    }
+    // Apply only to the calling workspace webview, never its website previews.
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    webview.with_webview(move |platform| {
+        let applied = unsafe { helios_set_high_refresh_rate(platform.inner(), enabled) };
+        let _ = sender.try_send(applied);
+    }).map_err(|error| error.to_string())?;
+    match receiver.recv().await {
+        Some(true) => Ok(()),
+        _ => Err("This version of WebKit cannot change the refresh rate.".into()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
 fn set_keep_awake(enabled: bool) -> Result<(), &'static str> {
     extern "C" {
         fn helios_set_keep_awake(enabled: bool) -> bool;
@@ -72,6 +90,8 @@ pub fn run() {
         .manage(chat_windows::ChatWindows::default())
         .on_window_event(chat_windows::on_window_event)
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            set_high_refresh_rate,
             #[cfg(target_os = "macos")]
             set_keep_awake,
             #[cfg(target_os = "macos")]

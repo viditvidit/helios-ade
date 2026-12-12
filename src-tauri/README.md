@@ -18,6 +18,6 @@ Start the app from the repository root using the [development setup](../README.m
 
 ## macOS refresh rate
 
-Local builds with `--features macos-promotion` use the [webview initialization hook](src/navigation_swipe.rs) to let the main workspace and detached chats follow the display refresh rate. [The native helper](src/display_refresh.m) disables WebKit’s private preference for page updates near 60 fps when available. macOS still controls the actual rate. Preview tabs and website popups keep their defaults.
+Standard macOS builds enable **Settings → Appearance → High refresh rate** by default. Each workspace webview applies the shared preference on startup and when it changes. The `set_high_refresh_rate` command calls [the native helper](src/display_refresh.m) on that webview alone. Switching off restores WebKit’s preference for page updates near 60 fps. macOS controls the actual rate. Preview tabs and website popups keep their defaults.
 
-The helper is excluded from normal builds. Rebuild without the feature to restore the default. Private APIs can change with macOS updates and are unsuitable for Mac App Store distribution.
+This private API targets direct distribution. If WebKit lacks the preference or rejects the request, it keeps its defaults and Settings reports the limitation.

@@ -6,7 +6,7 @@ import type { ShortcutOverrides } from "./workspaceShortcuts"
 import type { VisualReplies } from "./runtime"
 import { applyAppearance, colorTheme, type ColorThemeId, type UiFont } from "./colorThemes"
 import { saveShared, watchShared } from "./sharedStorage"
-import { useKeepAwake } from "./useKeepAwake"
+import { useMacPreference } from "./useMacPreference"
 
 export type ChatLifecycle = {
   state: "completed" | "reopened"
@@ -67,6 +67,7 @@ export type Preferences = {
   usageAlertsSeen: Record<string, 1 | 2>
   visualReplies: VisualReplies
   keepAwake: boolean
+  highRefreshRate: boolean
   defaultMode: Mode
   defaultModel?: string
   /** The model Ask uses for its side chat; unset follows the current chat. */
@@ -125,6 +126,7 @@ const defaults: Preferences = {
   usageAlertsSeen: {},
   visualReplies: "prefer",
   keepAwake: true,
+  highRefreshRate: true,
   defaultMode: "plan",
   terminalFont: 12,
   terminalScrollback: 3000,
@@ -183,6 +185,7 @@ type PreferencesValue = {
   colorThemeId: ColorThemeId
   storageError: boolean
   keepAwakeError?: string
+  highRefreshRateError?: string
   update: (patch: Partial<Preferences> | ((current: Preferences) => Partial<Preferences>)) => void
   reset: () => void
 }
@@ -198,7 +201,8 @@ const PreferencesContext = createContext<PreferencesStore | null>(null)
 
 export function PreferencesProvider({ children }: PropsWithChildren) {
   const [preferences, setPreferences] = useState(readPreferences)
-  const keepAwakeError = useKeepAwake(preferences.keepAwake)
+  const keepAwakeError = useMacPreference("set_keep_awake", preferences.keepAwake)
+  const highRefreshRateError = useMacPreference("set_high_refresh_rate", preferences.highRefreshRate)
   const [systemDark, setSystemDark] = useState(() => window.matchMedia(colorQuery).matches)
   const [storageError, setStorageError] = useState(false)
   const [minute, setMinute] = useState(minuteOfDay)
@@ -253,7 +257,9 @@ export function PreferencesProvider({ children }: PropsWithChildren) {
   const reset = useCallback(() => {
     setPreferences(current => ({ ...defaults, reviewStartedAt: current.reviewStartedAt, readReplies: current.readReplies }))
   }, [])
-  const value = useMemo<PreferencesValue>(() => ({ preferences, dark, colorThemeId, storageError, keepAwakeError, update, reset }), [preferences, dark, colorThemeId, storageError, keepAwakeError, update, reset])
+  const value = useMemo<PreferencesValue>(() => ({
+    preferences, dark, colorThemeId, storageError, keepAwakeError, highRefreshRateError, update, reset,
+  }), [preferences, dark, colorThemeId, storageError, keepAwakeError, highRefreshRateError, update, reset])
   // A stable store lets selective consumers skip unrelated preference updates (such as sidebar toggles).
   const storeRef = useRef<PreferencesStore>(null)
   if (!storeRef.current) {

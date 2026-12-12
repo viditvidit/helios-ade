@@ -41,11 +41,6 @@ fn chat_of(label: &str) -> Option<&str> {
     label.strip_prefix(PREFIX)
 }
 
-#[cfg(all(target_os = "macos", feature = "macos-promotion"))]
-pub fn is_workspace(label: &str) -> bool {
-    label == MAIN || chat_of(label).is_some()
-}
-
 // Look windows up as plain windows: a window holding browser previews is no longer a single-webview window.
 fn reveal(window: &Window) {
     let _ = window.unminimize();

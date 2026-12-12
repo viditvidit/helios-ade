@@ -4,6 +4,8 @@ import { useState } from "react"
 import type { CSSProperties, ReactNode } from "react"
 import { FieldGroup } from "@/components/ui/field"
 import { Icon } from "@/components/ui/icon"
+import { Switch } from "@/components/ui/switch"
+import { isMacDesktop } from "@/shared/useMacPreference"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { colorThemes, type ColorTheme, type ColorThemeId } from "@/shared/colorThemes"
 import { selectedColorTheme, usePreferences, type Preferences } from "@/shared/PreferencesProvider"
@@ -119,7 +121,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
 }
 
 export function AppearanceSettings() {
-  const { preferences, update } = usePreferences()
+  const { preferences, update, highRefreshRateError } = usePreferences()
   return <>
     <ThemePicker />
     <Section id="settings-customize" title="Customize">
@@ -142,6 +144,11 @@ export function AppearanceSettings() {
         <SettingRow id="appearance-font" title="Interface font" description="Code and the terminal keep Geist Mono.">
           <Choice id="appearance-font" setting="uiFont" options={[["geist", "Geist"], ["system", "System"]]} />
         </SettingRow>
+        {isMacDesktop && <SettingRow id="appearance-high-refresh-rate" title="High refresh rate"
+          description={highRefreshRateError || "Match the display’s refresh rate for smoother scrolling and animations. May use more battery."}>
+          <Switch id="appearance-high-refresh-rate" checked={preferences.highRefreshRate}
+            onCheckedChange={highRefreshRate => update({ highRefreshRate })} />
+        </SettingRow>}
       </FieldGroup>
     </Section>
     <Section id="settings-chat-view" title="Chat view">
