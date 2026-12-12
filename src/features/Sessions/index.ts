@@ -10,6 +10,6 @@ export {
 } from "./workspaceState"
 export type { Project, Session, SessionEdit, Turn, TurnReview, WorkbenchTab } from "./workspaceState"
 export { closeWorkbenchTab, desktopForStorage, mergeHistory, newSessionDraft, openWorkbenchTab, promptTitle, selectWorkbenchTab, withNativeTitle } from "./workspaceState"
-export { appendToChatDraft } from "./addToChat"
+export { addReferenceToChatDraft, appendToChatDraft } from "./addToChat"
 export { workbenchParent } from "./workbenchParent"
 export type { DesktopState, FileRoot } from "./workspaceState"

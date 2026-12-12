@@ -7,6 +7,7 @@ import { codeBodyEnd, codeFences, inCodeFence } from "@/shared/codeFences"
 
 const arrowKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const
 const legacyArrowKeys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"] as const
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
 export type ArrowKey = typeof arrowKeys[number]
 
 function appKitArrow(key: string): ArrowKey | undefined {
@@ -77,6 +78,19 @@ function editorSelection(editor: HTMLElement) {
   let lastToken: { start: number; end: number } | undefined
   const beforeCaret = editorText(contents, (start, end) => { lastToken = { start, end } })
   return { caret: beforeCaret.length, beforeCaret, selection, lastToken }
+}
+
+// Home, clicks and native word movement can land before a list marker.
+function keepCaretAfterMarker(editor: HTMLElement) {
+  const selection = window.getSelection()
+  const node = selection?.focusNode
+  if (!selection?.isCollapsed || !node || !editor.contains(node)) return
+  const offset = selection.focusOffset
+  const next = node instanceof Text ? (offset === node.length ? node.nextSibling : null) : node.childNodes[offset]
+  if (!(next instanceof HTMLElement && next.hasAttribute("data-list-marker"))) return
+  const after = next.nextSibling
+  if (after instanceof HTMLElement && after.hasAttribute("data-code-caret")) selection.collapse(after.firstChild, 1)
+  else if (after) selection.collapse(after, 0)
 }
 
 function placeCaret(editor: HTMLElement, offset: number) {
@@ -266,7 +280,9 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
   }
   const trackSelection = useEffectEvent(() => {
     const editor = field.current
-    if (editor && document.activeElement === editor) reportSelection(editor)
+    if (!editor || document.activeElement !== editor || composing.current) return
+    keepCaretAfterMarker(editor)
+    reportSelection(editor)
   })
   useEffect(() => {
     if (!track && !onSelection) return
@@ -277,6 +293,7 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (readOnly || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    keepCaretAfterMarker(event.currentTarget)
     const modified = (event.ctrlKey || event.metaKey) && !event.altKey
     const key = event.key.toLowerCase()
     if (modified && (key === "z" || key === "y")) {
@@ -297,25 +314,29 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
         return
       }
     }
-    if (event.key === "Backspace" &&
-        !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    if (event.key === "Backspace" || event.key === "Delete") {
       const current = editorSelection(event.currentTarget)
       if (current?.selection.isCollapsed) {
-        const fence = codeFences(value).find(block => block.bodyStart === current.caret)
-        if (fence) {
+        if (deleteInCode(event, current.caret, current.selection)) {
           event.preventDefault()
-          if (codeBodyEnd(value, fence) === current.caret) {
-            replaceSource(fence.start, value[fence.end] === "\n" ? fence.end + 1 : fence.end, "")
-          }
           return
         }
+        if (event.key === "Delete") return onKeyDown?.(event)
         const lineStart = value.lastIndexOf("\n", current.caret - 1) + 1
+        if (lineStart > 0 && lineStart === current.caret &&
+            tokens.some(({ start, token }) => start === lineStart && token.startsWith("@quote:"))) {
+          event.preventDefault()
+          const beforeNewline = value[lineStart - 2]
+          replaceSource(lineStart - 1, lineStart, beforeNewline && /\S/.test(beforeNewline) ? " " : "")
+          return
+        }
         const beforeCaret = value.slice(lineStart, current.caret)
-        if (/^[\t ]*[-+*] ?$/.test(beforeCaret) && !inCodeFence(value, current.caret)) {
+        if (/^[\t ]*(?:[-+*] ?|\d+[.)] )$/.test(beforeCaret) && !inCodeFence(value, current.caret)) {
           event.preventDefault()
           replaceSource(lineStart, current.caret, "")
           return
         }
+        if (event.altKey || event.ctrlKey || event.metaKey) return onKeyDown?.(event)
         const skipped = !inCodeFence(value, current.caret) && backspaceOverDelimiters(value, current.caret)
         if (skipped) {
           event.preventDefault()
@@ -332,7 +353,8 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
       const token = current?.lastToken
       if (current?.selection.isCollapsed && token && /^[ \u00a0]?$/.test(current.beforeCaret.slice(token.end))) {
         event.preventDefault()
-        replaceSource(token.start, current.caret, "")
+        const doubledSpace = value[token.start - 1] === " " && value[current.caret] === " "
+        replaceSource(token.start, current.caret + Number(doubledSpace), "")
         return
       }
     }
@@ -345,6 +367,16 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
         return
       }
       onKeyDown?.(event)
+      if (!event.defaultPrevented && arrow === "ArrowLeft" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+        const current = editorSelection(editor)
+        const prefix = current?.selection.isCollapsed && /(?:^|\n)([\t ]*(?:[-+*]|\d+[.)]) $)/.exec(current.beforeCaret)
+        if (prefix && !inCodeFence(value, current.caret)) {
+          event.preventDefault()
+          const start = current.caret - prefix[1].length
+          if (start > 0) placeCaret(editor, start - 1)
+          return
+        }
+      }
       if (!event.defaultPrevented && (event.key !== arrow || (isTauri() && navigator.platform.startsWith("Mac")))) {
         event.preventDefault()
         moveCaret(editor, arrow, event)
@@ -363,8 +395,8 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
       if (!inFence) onKeyDown?.(event)
       if (!event.defaultPrevented) {
         event.preventDefault()
-        const continuation = inFence ? { start, text: "\n" } : listContinuation(value, start)
-        replaceSource(continuation.start, end, continuation.text)
+        const split = inFence ? { start, end, text: "\n" } : listContinuation(value, start, end)
+        replaceSource(split.start, split.end, split.text)
       }
     } else onKeyDown?.(event)
     if (event.key === "Home" || event.key === "End") history.current.lastTyping = 0
@@ -401,13 +433,17 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
   }
 
   function moveCaret(editor: HTMLDivElement, arrow: ArrowKey, modifiers?: KeyboardEvent<HTMLDivElement>) {
-    const current = editorSelection(editor)
-    if (!current) return
+    const selection = window.getSelection()
+    if (!selection || !editor.contains(selection.focusNode)) return
     const vertical = arrow === "ArrowUp" || arrow === "ArrowDown"
-    const direction = arrow === "ArrowUp" ? "backward" : arrow === "ArrowDown" ? "forward" : arrow === "ArrowLeft" ? "left" : "right"
     const granularity = modifiers?.metaKey ? vertical ? "documentboundary" : "lineboundary"
       : vertical ? "line" : modifiers?.altKey || modifiers?.ctrlKey ? "word" : "character"
-    current.selection.modify(modifiers?.shiftKey ? "extend" : "move", direction, granularity)
+    // Use logical word movement. WebKit treats visual left/right as bidi navigation.
+    const direction = vertical || granularity === "word"
+      ? arrow === "ArrowUp" || arrow === "ArrowLeft" ? "backward" : "forward"
+      : arrow === "ArrowLeft" ? "left" : "right"
+    selection.modify(modifiers?.shiftKey ? "extend" : "move", direction, granularity)
+    keepCaretAfterMarker(editor)
   }
 
   function leaveCode(editor: HTMLDivElement, arrow: ArrowKey) {
@@ -429,6 +465,43 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
     else if (fence.end === value.length || fences.some(block => block.start === fence.end + 1)) replaceSource(fence.end, fence.end, "\n")
     else placeCaret(editor, fence.end + 1)
     return true
+  }
+
+  // Native deletion can remove the hidden fence or turn the empty-line caret into a <br>.
+  function deleteInCode(event: KeyboardEvent<HTMLDivElement>, caret: number, selection: Selection) {
+    const backward = event.key === "Backspace"
+    for (const block of codeFences(value)) {
+      const end = codeBodyEnd(value, block)
+      if (!backward && caret === block.start - 1) {
+        placeCaret(event.currentTarget, block.bodyStart)
+        return true
+      }
+      if (backward && block.closed && caret === block.end + 1 && value[block.end] === "\n") {
+        if (caret === value.length) replaceSource(block.end, caret, "", end)
+        else placeCaret(event.currentTarget, end)
+        return true
+      }
+      if (caret < block.bodyStart || caret > end) continue
+      if (backward && caret === block.bodyStart) {
+        if (caret === end) replaceSource(block.start, block.end + Number(value[block.end] === "\n"), "")
+        return true
+      }
+      if (!backward && caret === end) return true
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        selection.modify("extend", backward ? "backward" : "forward", event.metaKey ? "lineboundary" : "word")
+        const range = selectionRange(event.currentTarget)
+        replaceSource(Math.max(block.bodyStart, range.start), Math.min(end, range.end), "")
+        return true
+      }
+      const body = value.slice(block.bodyStart, end)
+      const part = graphemes.segment(body).containing(caret - block.bodyStart - Number(backward))
+      if (part) {
+        const start = block.bodyStart + part.index
+        replaceSource(start, start + part.segment.length, "")
+      }
+      return true
+    }
+    return false
   }
 
   /** Notion-style formatting: wraps or unwraps a selection, or turns the format on or off for the next typed text. */
@@ -455,6 +528,9 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
   function replaceSource(start: number, end: number, text: string, caret = start + text.length) {
     const updated = value.slice(0, start) + text + value.slice(end)
     if (updated === value) { if (field.current) placeCaret(field.current, caret); return }
+    // Undo a split or deletion at the position where the edit was made.
+    const previous = history.current.items[history.current.index]
+    if (field.current && previous.text === value) previous.caret = editorSelection(field.current)?.caret ?? previous.caret
     editKind.current = "edit"
     nextCaret.current = caret
     change(updated)
@@ -509,7 +585,7 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
     }
     if (event.data !== " ") return
     const start = value.lastIndexOf("\n", current.caret - 1) + 1
-    if (!/^[\t ]*[-+*]$/.test(value.slice(start, current.caret)) || inCodeFence(value, current.caret)) return
+    if (!/^[\t ]*(?:[-+*]|\d+[.)])$/.test(value.slice(start, current.caret)) || inCodeFence(value, current.caret)) return
     event.preventDefault()
     replaceSource(current.caret, current.caret, " ")
   })
@@ -560,6 +636,7 @@ export function MarkdownEditor<T extends EditorToken = EditorToken>({
       onCompositionEnd={event => { composing.current = false; input(event.currentTarget) }}
       onPointerDown={() => { history.current.lastTyping = 0 }}
       onKeyDown={keyDown}
+      onKeyUp={event => { if (!composing.current) keepCaretAfterMarker(event.currentTarget) }}
       onBlur={onBlur}
       onPaste={event => {
         event.preventDefault()
