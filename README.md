@@ -4,7 +4,7 @@ Helios is a desktop workspace for working with coding agents. Open a project, ke
 
 ## Download
 
-Get the latest macOS build (Apple Silicon) from [Releases](https://github.com/viditvidit/helios-ade/releases/latest). Early releases are marked as pre-releases. Each person signs in with their own agent accounts in **Settings → Agents**.
+Get the latest macOS build (Apple Silicon) from [Releases](https://github.com/viditvidit/helios-ade/releases). Early releases are marked as pre-releases. Each person signs in with their own agent accounts in **Settings → Agents**.
 
 ## What Helios can do
 

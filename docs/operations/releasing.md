@@ -9,7 +9,6 @@ A release is a Git tag (`vX.Y.Z`) plus a GitHub Release with the macOS build att
 
    ```sh
    npm ci
-   npm run build
    npm run tauri build -- --bundles app,dmg
    ```
 
@@ -25,7 +24,7 @@ A release is a Git tag (`vX.Y.Z`) plus a GitHub Release with the macOS build att
 
 ## Signing
 
-Local builds use ad hoc signing, so macOS blocks them on other computers. To open one anyway, right-click **Helios.app** and choose **Open**, or run `xattr -dr com.apple.quarantine /Applications/Helios.app`. Stable releases should use Developer ID signing and notarization. [Tauri macOS signing](https://v2.tauri.app/distribute/sign/macos/)
+Local builds use ad hoc signing, so macOS blocks them on other computers. To open one anyway, try opening **Helios.app**, then choose **Open Anyway** in **System Settings → Privacy & Security**, or run `xattr -dr com.apple.quarantine /Applications/Helios.app`. Stable releases should use Developer ID signing and notarization. [Tauri macOS signing](https://v2.tauri.app/distribute/sign/macos/)
 
 ## Not yet in place
 

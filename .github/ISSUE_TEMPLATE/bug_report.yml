@@ -64,4 +64,3 @@ body:
     attributes:
       label: Logs or screenshots
       description: Remove tokens, account emails, and private paths before pasting.
-      render: shell
