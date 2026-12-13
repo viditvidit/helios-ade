@@ -8,6 +8,7 @@ import { Icon } from "@/components/ui/icon"
 
 const zoomLevels = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500]
 export type BrowserTool = { kind: "inspect" | "hardReload" } | { kind: "zoom"; percent: number }
+  | { kind: "appearance"; dark: boolean | null }
 
 function Submenu({ label, children }: { label: string; children: ReactNode }) {
   return <Menu.Sub>
@@ -22,6 +23,7 @@ function Submenu({ label, children }: { label: string; children: ReactNode }) {
 
 type Props = {
   find: () => void
+  dark: boolean | null
   zoom: number
   device: boolean
   toggleDevice: () => void
@@ -29,7 +31,7 @@ type Props = {
   run: (action: BrowserTool) => void
 }
 
-export function BrowserMenu({ ready, run, find, zoom, device, toggleDevice }: Props) {
+export function BrowserMenu({ ready, run, find, dark, zoom, device, toggleDevice }: Props) {
   const always = usePreference(state => state.preferences.browserDeviceToolbar)
   const update = usePreference(state => state.update)
   function adjust(step: number) {
@@ -78,6 +80,15 @@ export function BrowserMenu({ ready, run, find, zoom, device, toggleDevice }: Pr
           <Menu.CheckboxItem checked={always} onCheckedChange={value => update({ browserDeviceToolbar: value === true })}>
             Always show in new tabs <Menu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></Menu.ItemIndicator>
           </Menu.CheckboxItem>
+        </Submenu>
+        <Submenu label="Appearance">
+          <Menu.RadioGroup value={dark === null ? "follow" : dark ? "dark" : "light"}
+            onValueChange={value => run({ kind: "appearance", dark: value === "follow" ? null : value === "dark" })}>
+            {[["follow", "Follow Helios"], ["light", "Light"], ["dark", "Dark"]].map(([value, label]) =>
+              <Menu.RadioItem key={value} value={value} disabled={!ready}>
+                {label}<Menu.ItemIndicator><Icon icon={Tick02Icon} size={14} /></Menu.ItemIndicator>
+              </Menu.RadioItem>)}
+          </Menu.RadioGroup>
         </Submenu>
       </WorkspaceMenu>
     </Menu.Portal>

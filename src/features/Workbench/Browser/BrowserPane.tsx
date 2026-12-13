@@ -36,7 +36,7 @@ type BrowserAction =
 
 let browserQueue = Promise.resolve()
 const closedTabs = new Set<string>()
-const zoomLevelsByTab = new Map<string, number>()
+const pagePreferences = new Map<string, { zoom: number; dark: boolean | null }>()
 const devices = new Map<string, Device>()
 const liveAddresses = new Map<string, string>()
 const computerTabs = new Map<string, Map<string, string>>()
@@ -44,7 +44,7 @@ const computerTabs = new Map<string, Map<string, string>>()
 function browser(tabId: string, action: BrowserAction) {
   if (action.kind === "close") {
     devices.delete(tabId)
-    zoomLevelsByTab.delete(tabId)
+    pagePreferences.delete(tabId)
   }
   if (action.kind !== "close" && action.kind !== "hideAll" && action.kind !== "closeAll" && closedTabs.has(tabId)) return Promise.resolve(null)
   // Layout and lifetime changes must reach the native child view in React's order.
@@ -302,7 +302,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   useEffect(() => { resolve.current = resolvePreview }, [resolvePreview])
   const host = useRef<HTMLDivElement>(null)
   const [finding, setFinding] = useState(false)
-  const [zoom, setZoom] = useState(() => zoomLevelsByTab.get(tabId) ?? 100)
+  const [page, setPage] = useState(() => pagePreferences.get(tabId) ?? { zoom: 100, dark: null })
   const defaultDevice = usePreference(state => state.preferences.browserDeviceToolbar)
   const [device, setDevice] = useState<Device>(() => devices.get(tabId) ?? { visible: defaultDevice && isTauri() && navigator.platform.startsWith("Mac") })
   const [available, setAvailable] = useState({ width: 0, height: 0 })
@@ -727,10 +727,11 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   function runTool(action: BrowserTool) {
     setToolbarError("")
     void browser(tabId, action).then(() => {
-      if (action.kind === "zoom" && devices.has(tabId)) {
-        zoomLevelsByTab.set(tabId, action.percent)
-        setZoom(action.percent)
-      }
+      if (!devices.has(tabId) || (action.kind !== "zoom" && action.kind !== "appearance")) return
+      const current = pagePreferences.get(tabId) ?? page
+      const next = action.kind === "zoom" ? { ...current, zoom: action.percent } : { ...current, dark: action.dark }
+      pagePreferences.set(tabId, next)
+      setPage(next)
     }).catch(error => setToolbarError(String(error)))
   }
 
@@ -779,7 +780,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         {isTauri() && navigator.platform.startsWith("Mac") && <>
           <button type="button" hidden data-workspace-find data-state={finding ? "open" : "closed"} disabled={!ready || pageFailed}
             onClick={() => setFinding(true)}>Find in page</button>
-          <BrowserMenu find={() => setFinding(true)} zoom={zoom} device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })} ready={ready && !pageFailed} run={runTool} />
+          <BrowserMenu find={() => setFinding(true)} zoom={page.zoom} dark={page.dark}
+            device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })} ready={ready && !pageFailed} run={runTool} />
         </>}</div>
         {finding && !pageFailed && <BrowserFind tabId={tabId} close={() => setFinding(false)} />}
         {device.visible && <DeviceToolbar device={device} available={available} change={setDevice} />}

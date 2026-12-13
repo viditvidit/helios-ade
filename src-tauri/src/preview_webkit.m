@@ -346,8 +346,17 @@ char *helios_browser_safari_version(void) {
     return version.length ? strdup(version.UTF8String) : NULL;
 }
 
-// Pages read prefers-color-scheme from the web view's appearance, so follow the app's theme
-// rather than the system's.
+// Keep the override on the live page, including when it moves between windows.
+static char appearanceKey;
+
+void helios_preview_appearance(void *nativeView, bool follow, bool dark) {
+    NSView *view = (__bridge NSView *)nativeView;
+    objc_setAssociatedObject(view, &appearanceKey, follow ? nil : @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    view.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+}
+
 void helios_preview_set_dark(void *view, bool dark) {
-    ((__bridge NSView *)view).appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    if (!objc_getAssociatedObject((__bridge NSView *)view, &appearanceKey)) {
+        helios_preview_appearance(view, true, dark);
+    }
 }

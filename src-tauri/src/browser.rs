@@ -151,6 +151,8 @@ pub enum Action {
     HardReload,
     Zoom { percent: u16 },
     #[cfg(target_os = "macos")]
+    Appearance { dark: Option<bool> },
+    #[cfg(target_os = "macos")]
     Inspect,
     #[cfg(target_os = "macos")]
     Find { query: String, backwards: bool },
@@ -293,7 +295,7 @@ fn apply_theme(view: &Webview) {
     let _ = view;
 }
 
-/// Follows the app's theme instead of the system's in every browser tab and popup.
+/// Tabs without an explicit override and all popups follow Helios.
 #[tauri::command]
 pub fn browser_theme(app: AppHandle, dark: bool) {
     DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
@@ -830,6 +832,14 @@ pub async fn browser_control(
                 fn helios_preview_reload_origin(view: *mut std::ffi::c_void);
             }
             helios_preview_reload_origin(platform.inner());
+        }),
+        #[cfg(target_os = "macos")]
+        Action::Appearance { dark } => view.with_webview(move |platform| unsafe {
+            extern "C" {
+                fn helios_preview_appearance(view: *mut std::ffi::c_void, follow: bool, dark: bool);
+            }
+            let value = dark.unwrap_or_else(|| DARK.load(std::sync::atomic::Ordering::Relaxed));
+            helios_preview_appearance(platform.inner(), dark.is_none(), value);
         }),
         Action::Zoom { percent } => {
             if !(25..=500).contains(&percent) {
