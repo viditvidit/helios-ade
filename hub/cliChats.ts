@@ -6,6 +6,7 @@ import { basename } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { activeRun, type RuntimeView } from "../src/shared/runtime.ts"
 import type { HubSnapshot, SavedTurn } from "../src/shared/hub.ts"
+import { delegationWait } from "../src/shared/delegation.ts"
 import { readConnection } from "./hubConnection.ts"
 
 type State = "working" | "needs input" | "needs attention" | "idle"
@@ -31,11 +32,28 @@ type Hub = ReturnType<typeof hub>
 const chatRuns = (view: RuntimeView, threadId: string) =>
   view.runs.filter(run => run.threadId === threadId && run.participantId && !run.assignmentId).sort((a, b) => a.sequence - b.sequence)
 
+/** Delegated work belongs to the chat that asked for it, including work its children delegated in turn. */
+function delegatedTasks(view: RuntimeView, threadId: string) {
+  const threads = new Set([threadId])
+  const tasks = []
+  for (let added = true; added;) {
+    added = false
+    for (const task of view.delegations ?? []) {
+      if (threads.has(task.parentThreadId) && !threads.has(task.child.id)) { threads.add(task.child.id); tasks.push(task); added = true }
+    }
+  }
+  return { threads, tasks }
+}
+
 function stateOf(view: RuntimeView, threadId: string): State {
-  if (view.approvals.some(approval => approval.threadId === threadId)) return "needs input"
+  const { threads, tasks } = delegatedTasks(view, threadId)
+  if (view.approvals.some(approval => threads.has(approval.threadId))) return "needs input"
   const runs = chatRuns(view, threadId)
-  if (runs.some(run => run.state === "uncertain") || view.queued?.some(item => item.threadId === threadId && item.state === "held")) return "needs attention"
-  return runs.some(run => activeRun(run.state)) || view.queued?.some(item => item.threadId === threadId) ? "working" : "idle"
+  if (runs.some(run => run.state === "uncertain") || view.queued?.some(item => item.threadId === threadId && item.state === "held") ||
+    tasks.some(task => delegationWait(task) === "held")) return "needs attention"
+  // A parent stays open until its children settle and their results come back through a continuation.
+  return runs.some(run => activeRun(run.state)) || view.queued?.some(item => item.threadId === threadId) ||
+    tasks.some(task => delegationWait(task) === "waiting") ? "working" : "idle"
 }
 
 async function listChats(request: Hub) {
