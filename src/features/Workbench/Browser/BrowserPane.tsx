@@ -2,6 +2,7 @@ import { previewLoopback, type PreviewRoute } from "@/shared/previewPorts"
 import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
 import type { FileRoot } from "@/features/Sessions"
 import { useWorkspaceAccess } from "@/features/Hub"
+import type { DownloadNotice } from "./BrowserLibrary"
 import { BrowserFind } from "./BrowserFind"
 import { DeviceToolbar, ResizeViewport, fitDevice, type Device } from "./DeviceToolbar"
 import { BrowserMenu, type BrowserTool } from "./BrowserMenu"
@@ -147,6 +148,7 @@ type BrowserProps = {
   resolvePreview?: (route: PreviewRoute) => Promise<string>
   /** Receives the description of an element the person clicked in the browser. */
   pickElement?: (description: string) => void
+  openSettings: () => void
   attachScreenshot?: (file: File) => Promise<void>
   fullViewButton?: ReactNode
   /** Shows or hides the chat's floating composer in full view. */
@@ -162,7 +164,6 @@ type BrowserProps = {
   opened?: boolean
 }
 type PermissionRequest = { origin: string; capability: "camera" | "microphone"; view: string }
-type DownloadNotice = { name: string; path: string | null; state: "started" | "finished" | "failed" }
 
 function scopedBrowserTab(id: string, scope: string) {
   let scopes = computerTabs.get(id)
@@ -291,7 +292,7 @@ export function BrowserPane(props: BrowserProps) {
   return <BrowserView key={tabId} {...props} tabId={tabId} />
 }
 
-function BrowserView({ attachScreenshot, tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, composerButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {
+function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, composerButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {
   const browserRemember = usePreference(state => state.preferences.browserRemember)
   const browserHome = usePreference(state => state.preferences.browserHome)
   const browserSearch = usePreference(state => state.preferences.browserSearch)
@@ -747,7 +748,7 @@ function BrowserView({ attachScreenshot, tabId, url, root, preview, resolvePrevi
   }
 
   const profilePicker = isTauri() && <Select value={profile} onValueChange={onProfile}>
-    <SelectTrigger size="sm" aria-label="Browser profile" title="Browser profile" className="h-6 max-w-32 shrink-0 gap-1 border-0 bg-transparent px-1.5 text-[12px] text-muted-foreground hover:text-foreground">
+    <SelectTrigger size="sm" aria-label="Browser profile" title="Browser profile" className="h-6 max-w-32 min-w-0 gap-1 border-0 bg-transparent px-1.5 text-[12px] text-muted-foreground hover:text-foreground">
       <SelectValue />
     </SelectTrigger>
     <SelectContent position="popper" align="end">
@@ -758,6 +759,11 @@ function BrowserView({ attachScreenshot, tabId, url, root, preview, resolvePrevi
     </SelectContent>
   </Select>
   const capability = permission?.capability === "camera" ? "camera" : "microphone"
+  const menu = isTauri() && navigator.platform.startsWith("Mac") && <BrowserMenu
+    tabId={tabId} profile={profiles.find(entry => entry.id === profile)} openSettings={openSettings} navigate={url => void navigate(url)}
+    captureError={setToolbarError} attachScreenshot={attachScreenshot} find={() => setFinding(true)}
+    zoom={page.zoom} dark={page.dark} device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })}
+    ready={ready && !pageFailed} run={runTool} />
   const notices = <>
     {permission && <div role="alert" className="flex flex-wrap items-center gap-2 border-t border-border/30 px-3 py-1.5 text-xs">
       <span className="min-w-0 flex-1 wrap-anywhere"><span className="font-medium">{new URL(permission.origin).host}</span> wants to use your {capability}.</span>
@@ -777,20 +783,18 @@ function BrowserView({ attachScreenshot, tabId, url, root, preview, resolvePrevi
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)] data-start:overflow-y-auto" data-slot="browser-pane" data-start={!requested || undefined}>
-      {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{profilePicker}{composerButton}{picker}{fullViewButton}{external}
-        {isTauri() && navigator.platform.startsWith("Mac") && <>
+      {requested ? <><div className="flex shrink-0 flex-wrap items-center justify-end gap-1 pe-2 [&_form]:min-w-[min(100%,168px)] [&_form]:flex-1">{addressBar}{profilePicker}{composerButton}{picker}{fullViewButton}{external}
+        {menu && <>
           <button type="button" hidden data-workspace-find data-state={finding ? "open" : "closed"} disabled={!ready || pageFailed}
             onClick={() => setFinding(true)}>Find in page</button>
-          <BrowserMenu tabId={tabId} captureError={setToolbarError} attachScreenshot={attachScreenshot}
-            find={() => setFinding(true)} zoom={page.zoom} dark={page.dark}
-            device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })} ready={ready && !pageFailed} run={runTool} />
+          {menu}
         </>}</div>
         {finding && !pageFailed && <BrowserFind tabId={tabId} close={() => setFinding(false)} />}
         {device.visible && <DeviceToolbar device={device} available={available} change={setDevice} />}
         {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
         {addressFeedback}{notices}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
-        {profilePicker && <div className="-mt-3 flex justify-end">{profilePicker}</div>}
+        {profilePicker && <div className="-mt-3 flex items-center justify-end gap-1">{profilePicker}{menu}</div>}
         {addressFeedback}
         {servers.length > 0 && <section aria-labelledby={`${tabId}-servers`} className="flex flex-col gap-0.5">
           <h2 id={`${tabId}-servers`} className="mb-1 px-2 text-[length:12px] text-muted-foreground">Running on this computer</h2>

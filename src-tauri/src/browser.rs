@@ -1,10 +1,12 @@
 #[cfg(target_os = "macos")]
 mod tools;
+mod downloads;
+use downloads::download_handler;
 
 use serde::{Deserialize, Serialize};
 use tauri::{
     webview::{
-        DownloadEvent, NewWindowFeatures, NewWindowResponse, PermissionKind, PermissionResponse,
+        NewWindowFeatures, NewWindowResponse, PermissionKind, PermissionResponse,
         WebviewBuilder,
     },
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl,
@@ -115,6 +117,7 @@ fn hide_window_previews(app: &AppHandle, window_label: &str, except: Option<&str
 fn close_window_previews(app: &AppHandle, window_label: &str) {
     for (label, view) in app.webviews() {
         if label.starts_with("preview-") && view.window().label() == window_label {
+            downloads::forget(&label);
             let _ = layout_preview(&view, None, Vec::new());
             let _ = view.close();
         }
@@ -147,6 +150,9 @@ pub enum Action {
     Back,
     Forward,
     Reload,
+    Downloads,
+    #[cfg(target_os = "macos")]
+    Print,
     #[cfg(target_os = "macos")]
     HardReload,
     Zoom { percent: u16 },
@@ -367,6 +373,7 @@ fn track_profile(label: &str, profile: &str) {
 
 /// Closes every tab view and popup using `profile` and returns their labels.
 pub fn close_profile_views(app: &AppHandle, profile: &str) -> Vec<String> {
+    downloads::forget(profile);
     let labels: Vec<String> = profile_views()
         .lock()
         .map(|mut views| {
@@ -429,67 +436,6 @@ fn permission_handler(
             }
         }
     }
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DownloadNotice {
-    name: String,
-    path: Option<String>,
-    state: &'static str,
-}
-
-/// Downloads save to the Downloads folder under WebKit's suggested, de-duplicated name.
-fn download_handler(
-    app: &AppHandle,
-    label: String,
-) -> impl Fn(Webview, DownloadEvent<'_>) -> bool + Send + Sync + 'static {
-    let app = app.clone();
-    // WebKit reports completions by URL only; repeated downloads of one URL finish in order.
-    let started = std::sync::Mutex::new(std::collections::HashMap::<
-        String,
-        std::collections::VecDeque<std::path::PathBuf>,
-    >::new());
-    move |_view, event| {
-        let notice = match event {
-            DownloadEvent::Requested { url, destination } => {
-                if let Ok(mut started) = started.lock() {
-                    started.entry(url.to_string()).or_default().push_back(destination.clone());
-                }
-                DownloadNotice { name: file_name(destination), path: None, state: "started" }
-            }
-            DownloadEvent::Finished { url, path, success } => {
-                // macOS reports no path on completion, so use the one chosen when it started.
-                let path = path
-                    .filter(|path| !path.as_os_str().is_empty())
-                    .or_else(|| {
-                        let mut started = started.lock().ok()?;
-                        let queue = started.get_mut(url.as_str())?;
-                        let path = queue.pop_front();
-                        if queue.is_empty() {
-                            started.remove(url.as_str());
-                        }
-                        path
-                    });
-                DownloadNotice {
-                    name: path.as_deref().map(file_name).unwrap_or_else(|| "File".into()),
-                    path: path.filter(|_| success).map(|path| path.to_string_lossy().into_owned()),
-                    state: if success { "finished" } else { "failed" },
-                }
-            }
-            _ => return true,
-        };
-        if let Some(window) = notice_window(&app, &label) {
-            let _ = app.emit_to(window.as_str(), "browser-download", (&label, notice));
-        }
-        true
-    }
-}
-
-fn file_name(path: &std::path::Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "File".into())
 }
 
 /// Sized `window.open` calls, such as sign-in popups, open in a small window that keeps
@@ -720,6 +666,7 @@ pub struct Location {
 pub enum Response {
     Location(Location),
     Snapshot(String),
+    Downloads(Vec<downloads::DownloadNotice>),
     #[cfg(target_os = "macos")]
     Found(bool),
 }
@@ -828,6 +775,9 @@ pub async fn browser_control(
         Action::Back => view.eval("window.history.back()"),
         Action::Forward => view.eval("window.history.forward()"),
         Action::Reload => view.reload(),
+        Action::Downloads => return Ok(Some(Response::Downloads(downloads::recent(&label)))),
+        #[cfg(target_os = "macos")]
+        Action::Print => view.print(),
         #[cfg(target_os = "macos")]
         Action::HardReload => view.with_webview(|platform| unsafe {
             extern "C" {
@@ -881,6 +831,7 @@ pub async fn browser_control(
             view.navigate(destination(&app, &failed)?)
         }
         Action::Close => {
+            downloads::forget(&label);
             if let Ok(mut views) = profile_views().lock() {
                 views.remove(&label);
             }

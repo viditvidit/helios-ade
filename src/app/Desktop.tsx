@@ -2209,6 +2209,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
                           }}>{projectName(item)}</DropdownMenu.Item>)}
                         </WorkspaceMenu></DropdownMenu.Portal>
                       </DropdownMenu.Root>}
+                      openBrowserSettings={() => openSettings("browser")}
                       openAgentSettings={() => { setSettingsSection("agent"); setDestination("settings") }} openUsageSettings={() => { setSettingsSection("usage"); setDestination("settings") }}
                       sourceAccountId={source.accountId} sourceImage={source.readImage} sourceError={source.error} sourceLoading={source.loading} retrySource={source.retry}
                       runtimeRequests={draft ? undefined : runtimeRequests?.(session, hiddenDelegations.filter(task => task.parentThreadId !== visibleSideChatId))}

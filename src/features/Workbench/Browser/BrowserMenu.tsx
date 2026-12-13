@@ -1,14 +1,15 @@
 import { Add01Icon, MinusSignIcon, ReloadIcon, ArrowRight01Icon, MoreHorizontalIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { DropdownMenu as Menu } from "radix-ui"
-import { usePreference } from "@/shared/PreferencesProvider"
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react"
+import { BrowserLibrary, type LibraryPage } from "./BrowserLibrary"
+import { usePreference, type BrowserProfile } from "@/shared/PreferencesProvider"
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { captureScreenshot, type ScreenshotDestination } from "./captureScreenshot"
 import { IconButton } from "@/components/IconButton"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { Icon } from "@/components/ui/icon"
 
 const zoomLevels = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500]
-export type BrowserTool = { kind: "inspect" | "hardReload" } | { kind: "zoom"; percent: number }
+export type BrowserTool = { kind: "inspect" | "hardReload" | "print" } | { kind: "zoom"; percent: number }
   | { kind: "appearance"; dark: boolean | null }
 
 function Submenu({ label, children }: { label: string; children: ReactNode }) {
@@ -23,6 +24,9 @@ function Submenu({ label, children }: { label: string; children: ReactNode }) {
 }
 
 type Props = {
+  profile?: BrowserProfile
+  openSettings: () => void
+  navigate: (url: string) => void
   tabId: string
   captureError: (message: string) => void
   attachScreenshot?: (file: File) => Promise<void>
@@ -35,7 +39,9 @@ type Props = {
   run: (action: BrowserTool) => void
 }
 
-export function BrowserMenu({ tabId, attachScreenshot, captureError, ready, run, find, dark, zoom, device, toggleDevice }: Props) {
+export function BrowserMenu({ profile, openSettings, navigate, tabId, attachScreenshot, captureError, ready, run, find, dark, zoom, device, toggleDevice }: Props) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [library, setLibrary] = useState<LibraryPage>()
   const [capturing, setCapturing] = useState(false)
   const [result, setResult] = useState("")
   async function capture(destination: ScreenshotDestination) {
@@ -59,6 +65,7 @@ export function BrowserMenu({ tabId, attachScreenshot, captureError, ready, run,
     if (percent && percent !== zoom) run({ kind: "zoom", percent })
   }
   const shortcut = useEffectEvent((event: Event) => {
+    if (!trigger.current?.getClientRects().length || trigger.current.closest("[inert]")) return
     if (document.querySelector('dialog[open], [role="dialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]')) return
     const { tool, focused } = (event as CustomEvent).detail
     if (tool === "inspect" || tool === "hardReload") run({ kind: tool })
@@ -78,11 +85,12 @@ export function BrowserMenu({ tabId, attachScreenshot, captureError, ready, run,
     {result && <span role="status" className="shrink-0 text-xs text-muted-foreground">{result}</span>}
     <Menu.Root modal={false}>
     <Menu.Trigger asChild>
-      <IconButton label="Browser menu" title="Browser menu" size="icon-xs"><Icon icon={MoreHorizontalIcon} /></IconButton>
+      <IconButton ref={trigger} label="Browser menu" title="Browser menu" size="icon-xs"><Icon icon={MoreHorizontalIcon} /></IconButton>
     </Menu.Trigger>
     <Menu.Portal>
       <WorkspaceMenu align="end" sideOffset={5} className="min-w-60 text-[13px]">
         <Menu.Item disabled={!ready} onSelect={() => requestAnimationFrame(find)}>Find in page</Menu.Item>
+        <Menu.Item disabled={!ready} onSelect={() => run({ kind: "print" })}>Print…</Menu.Item>
         <Menu.Item disabled={!ready} onSelect={() => run({ kind: "hardReload" })}>
           Hard reload <span className="text-xs text-muted-foreground">⇧⌘R</span>
         </Menu.Item>
@@ -117,8 +125,15 @@ export function BrowserMenu({ tabId, attachScreenshot, captureError, ready, run,
           <Menu.Item disabled={!ready || capturing} onSelect={() => void capture("save")}>Save as PNG…</Menu.Item>
           <Menu.Item disabled={!ready || capturing || !attachScreenshot} onSelect={() => void capture("attach")}>Attach to chat</Menu.Item>
         </Submenu>
+        <Menu.Separator />
+        <Menu.Item disabled={!ready} onSelect={() => setLibrary("Downloads")}>Downloads</Menu.Item>
+        <Menu.Item disabled={!profile} onSelect={() => setLibrary("History")}>History</Menu.Item>
+        <Menu.Item disabled={!profile} onSelect={() => setLibrary("Clear browsing data")}>Clear browsing data…</Menu.Item>
+        <Menu.Separator />
+        <Menu.Item onSelect={openSettings}>Browser settings</Menu.Item>
       </WorkspaceMenu>
     </Menu.Portal>
     </Menu.Root>
+    {library && <BrowserLibrary page={library} tabId={tabId} profile={profile} open={navigate} close={() => setLibrary(undefined)} />}
   </>
 }
