@@ -122,3 +122,7 @@ Use **Stop watching** to release a route. After hub shutdown, enable it again. A
 | 1 | Select a line in **Review result**, write feedback, and return it to the same worker with the patch revision and line attached. | The worker can act on an exact review comment while the lead keeps the original result available for comparison. |
 | 2 | Select a rendered element in Preview and attach its selector and relevant styles to a participant’s next turn. | This would give a remote agent precise UI feedback from the page the user actually inspected. |
 | 3 | Pair a phone to the hub and show pending approvals, questions, and worker results. | Users could unblock running agents while away from the desktop. The existing durable receipts give the mobile response a specific run to address. |
+
+## Background hub on macOS
+
+The packaged app keeps runs, queued follow-ups and PR watches going after quit. Local and device terminals still close. In **Settings → General → Background hub**, choose whether to keep running and start at login, inspect uptime and active runs, restart or stop the service, view logs, or install the `helios` command. Enabling background mode takes effect on the next app launch. macOS may announce a new background item. When the bundled release changes, open **Update hub** in the title bar notices to review blockers before restarting.
