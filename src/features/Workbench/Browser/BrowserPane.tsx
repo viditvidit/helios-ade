@@ -2,6 +2,7 @@ import { previewLoopback, type PreviewRoute } from "@/shared/previewPorts"
 import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
 import type { FileRoot } from "@/features/Sessions"
 import { useWorkspaceAccess } from "@/features/Hub"
+import { BrowserMenu, type BrowserTool } from "./BrowserMenu"
 import { resolveBrowserAddress } from "./browserAddress"
 import { useSearchSuggestions } from "./useSearchSuggestions"
 import { useProjectServers } from "./useProjectServers"
@@ -25,6 +26,7 @@ type HistoryAction = "back" | "forward" | "reload"
 type Navigation = { loading: boolean | null; canGoBack: boolean | null; canGoForward: boolean | null }
 type BrowserLocation = Navigation & { url: string | null; loadFailed: boolean }
 type BrowserAction =
+  | BrowserTool
   | { kind: "attach"; url: string; bounds: Bounds; navigate: boolean; cutouts: Cutout[]; profile: string | null }
   | { kind: "navigate"; url: string }
   | { kind: "layout"; bounds: Bounds | null; cutouts?: Cutout[] }
@@ -693,6 +695,11 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     label="Open in external browser" onClick={() => void browser(tabId, { kind: "openExternal" }).catch(error => setToolbarError(String(error)))}>
     <Icon icon={LinkSquare01Icon} />
   </IconButton>
+  function runTool(action: BrowserTool) {
+    setToolbarError("")
+    void browser(tabId, action).catch(error => setToolbarError(String(error)))
+  }
+
   const addressFeedback = toolbarError && <p role="alert" className="px-3 py-1 text-xs text-destructive wrap-anywhere">{toolbarError}</p>
 
   function decide(allow: boolean) {
@@ -734,7 +741,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)] data-start:overflow-y-auto" data-slot="browser-pane" data-start={!requested || undefined}>
-      {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{profilePicker}{composerButton}{picker}{fullViewButton}{external}</div>
+      {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{profilePicker}{composerButton}{picker}{fullViewButton}{external}
+        {isTauri() && navigator.platform.startsWith("Mac") && <BrowserMenu ready={ready && !pageFailed} run={runTool} />}</div>
         {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
         {addressFeedback}{notices}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}

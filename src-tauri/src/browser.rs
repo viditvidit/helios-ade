@@ -138,6 +138,8 @@ pub enum Action {
     Back,
     Forward,
     Reload,
+    #[cfg(target_os = "macos")]
+    Inspect,
     Retry,
     OpenExternal,
     Location,
@@ -513,9 +515,18 @@ fn popup_window(
     track_profile(&popup, profile);
     let nested_app = app.clone();
     let nested_label = popup.clone();
+    #[cfg(target_os = "macos")]
+    unsafe {
+        extern "C" {
+            fn helios_popup_preferences(configuration: *mut std::ffi::c_void);
+        }
+        let configuration = &*features.opener().target_configuration;
+        helios_popup_preferences(std::ptr::from_ref(configuration).cast_mut().cast());
+    }
     let mut builder = WebviewWindowBuilder::new(app, &popup, WebviewUrl::External("about:blank".parse().unwrap()))
         .title(url.host_str().unwrap_or("Sign in"))
         .user_agent(user_agent())
+        .devtools(false)
         .window_features(features)
         .on_navigation(navigation_guard(app))
         .on_permission_request(permission_handler(app, opener.to_owned(), profile.to_owned()))
@@ -797,6 +808,20 @@ pub async fn browser_control(
         Action::Back => view.eval("window.history.back()"),
         Action::Forward => view.eval("window.history.forward()"),
         Action::Reload => view.reload(),
+        #[cfg(target_os = "macos")]
+        Action::Inspect => {
+            extern "C" {
+                fn helios_preview_inspect(view: *mut std::ffi::c_void) -> bool;
+            }
+            let (tx, mut rx) = tauri::async_runtime::channel(1);
+            view.with_webview(move |platform| {
+                let _ = tx.try_send(unsafe { helios_preview_inspect(platform.inner()) });
+            }).map_err(|error| error.to_string())?;
+            if rx.recv().await != Some(true) {
+                return Err("Web Inspector is unavailable for this preview.".into());
+            }
+            return Ok(None);
+        }
         Action::Retry => {
             let failed = current_location(&view)
                 .await?

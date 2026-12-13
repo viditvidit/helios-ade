@@ -14,6 +14,7 @@ const NEW_TAB: &str = "helios-new-tab";
 const NEXT_TAB: &str = "helios-next-tab";
 const PREVIOUS_TAB: &str = "helios-previous-tab";
 const BROWSER_ADDRESS: &str = "helios-browser-address";
+const BROWSER_INSPECT: &str = "helios-browser-inspect";
 const BROWSER_REFRESH: &str = "helios-browser-refresh";
 const SHOW_CONVERSATION: &str = "helios-show-conversation";
 const HIDE_CONVERSATION: &str = "helios-hide-conversation";
@@ -89,6 +90,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         Some("Cmd+R"),
     )?)?;
+    shortcuts.append(&MenuItem::with_id(app, BROWSER_INSPECT, "Open Developer Tools", true, Some("Cmd+Alt+I"))?)?;
     shortcuts.append(&MenuItem::with_id(app, SHOW_CONVERSATION, "Show Conversation", true, Some("Cmd+Shift+Up"))?)?;
     shortcuts.append(&MenuItem::with_id(app, HIDE_CONVERSATION, "Hide Conversation", true, Some("Cmd+Shift+Down"))?)?;
     shortcuts.append(&MenuItem::with_id(
@@ -253,6 +255,11 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             if let Some(main) = renderer(app) {
                 let action = if event.id().as_ref() == SHOW_CONVERSATION { "show" } else { "hide" };
                 let _ = main.eval(format!("window.dispatchEvent(new CustomEvent('helios-conversation-shortcut', {{ detail: '{action}' }}))"));
+            }
+        }
+        BROWSER_INSPECT => {
+            if let Some(main) = renderer(app).filter(|view| view.window().is_focused().unwrap_or(false)) {
+                let _ = main.eval("window.dispatchEvent(new CustomEvent('helios-browser-tool', { detail: 'inspect' }))");
             }
         }
         BROWSER_ADDRESS | BROWSER_REFRESH => {

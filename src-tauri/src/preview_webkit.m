@@ -174,10 +174,51 @@ void helios_preview_layout(void *nativeView, const HeliosBounds *bounds, const H
 }
 @end
 
+// Only preview children opt into WebKit's private in-process inspector.
+@protocol HeliosInspector <NSObject>
+- (void)show;
+@end
+
+@interface WKWebView (HeliosInspector)
+- (id<HeliosInspector>)_inspector;
+@end
+
+static bool enableInspector(WKWebView *view) {
+    @try {
+        [view.configuration.preferences setValue:@YES forKey:@"developerExtrasEnabled"];
+        return true;
+    } @catch (NSException *exception) {
+        return false;
+    }
+}
+
+bool helios_preview_inspect(void *nativeView) {
+    WKWebView *view = (__bridge WKWebView *)nativeView;
+    @try {
+        if (!view.window || view.hidden || ![view respondsToSelector:@selector(_inspector)] || !enableInspector(view)) return false;
+        id<HeliosInspector> inspector = [view _inspector];
+        if (![inspector respondsToSelector:@selector(show)]) return false;
+        [inspector show];
+        return true;
+    } @catch (NSException *exception) {
+        return false;
+    }
+}
+
+// WebKit supplies the opener's configuration. Keep its data store and opener
+// relationship but avoid sharing the preview's developer preferences.
+void helios_popup_preferences(void *configuration) {
+    WKWebViewConfiguration *config = (__bridge WKWebViewConfiguration *)configuration;
+    WKPreferences *preferences = [WKPreferences new];
+    preferences.javaScriptCanOpenWindowsAutomatically = config.preferences.javaScriptCanOpenWindowsAutomatically;
+    config.preferences = preferences;
+}
+
 static char navigationKey;
 
 void helios_preview_observe_navigation(void *nativeView) {
     WKWebView *view = (__bridge WKWebView *)nativeView;
+    enableInspector(view);
     HeliosPreviewNavigation *delegate = [HeliosPreviewNavigation new];
     delegate.upstream = view.navigationDelegate;
     objc_setAssociatedObject(view, &navigationKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
