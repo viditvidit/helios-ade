@@ -6,6 +6,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/keep_awake.m");
         println!("cargo:rerun-if-changed=src/navigation_swipe.m");
         println!("cargo:rerun-if-changed=src/preview_webkit.m");
+        println!("cargo:rerun-if-changed=src/preview_tools.m");
         println!("cargo:rerun-if-changed=src/workspace_clipboard.m");
         println!("cargo:rerun-if-changed=src/workspace_menu.m");
         cc::Build::new()
@@ -13,6 +14,7 @@ fn main() {
             .file("src/keep_awake.m")
             .file("src/navigation_swipe.m")
             .file("src/preview_webkit.m")
+            .file("src/preview_tools.m")
             .file("src/workspace_clipboard.m")
             .file("src/workspace_menu.m")
             .flag("-fobjc-arc")

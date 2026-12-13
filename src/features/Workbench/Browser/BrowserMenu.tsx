@@ -21,6 +21,7 @@ function Submenu({ label, children }: { label: string; children: ReactNode }) {
 }
 
 type Props = {
+  find: () => void
   zoom: number
   device: boolean
   toggleDevice: () => void
@@ -28,7 +29,7 @@ type Props = {
   run: (action: BrowserTool) => void
 }
 
-export function BrowserMenu({ ready, run, zoom, device, toggleDevice }: Props) {
+export function BrowserMenu({ ready, run, find, zoom, device, toggleDevice }: Props) {
   const always = usePreference(state => state.preferences.browserDeviceToolbar)
   const update = usePreference(state => state.update)
   function adjust(step: number) {
@@ -57,6 +58,7 @@ export function BrowserMenu({ ready, run, zoom, device, toggleDevice }: Props) {
     </Menu.Trigger>
     <Menu.Portal>
       <WorkspaceMenu align="end" sideOffset={5} className="min-w-60 text-[13px]">
+        <Menu.Item disabled={!ready} onSelect={() => requestAnimationFrame(find)}>Find in page</Menu.Item>
         <Menu.Item disabled={!ready} onSelect={() => run({ kind: "inspect" })}>
           Open Developer Tools <span className="text-xs text-muted-foreground">⌥⌘I</span>
         </Menu.Item>

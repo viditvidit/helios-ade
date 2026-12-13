@@ -2,6 +2,7 @@ import { previewLoopback, type PreviewRoute } from "@/shared/previewPorts"
 import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
 import type { FileRoot } from "@/features/Sessions"
 import { useWorkspaceAccess } from "@/features/Hub"
+import { BrowserFind } from "./BrowserFind"
 import { DeviceToolbar, ResizeViewport, fitDevice, type Device } from "./DeviceToolbar"
 import { BrowserMenu, type BrowserTool } from "./BrowserMenu"
 import { resolveBrowserAddress } from "./browserAddress"
@@ -300,6 +301,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   const resolve = useRef(resolvePreview)
   useEffect(() => { resolve.current = resolvePreview }, [resolvePreview])
   const host = useRef<HTMLDivElement>(null)
+  const [finding, setFinding] = useState(false)
   const [zoom, setZoom] = useState(() => zoomLevelsByTab.get(tabId) ?? 100)
   const defaultDevice = usePreference(state => state.preferences.browserDeviceToolbar)
   const [device, setDevice] = useState<Device>(() => devices.get(tabId) ?? { visible: defaultDevice && isTauri() && navigator.platform.startsWith("Mac") })
@@ -390,7 +392,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
       visitedTitle = page.title
       recordVisit(profile, page.url, page.title, arrived)
     })
-    subscribe<string>("browser-load", payload => { if (payload === label) locate() })
+    subscribe<string>("browser-load", payload => { if (payload === label) { setFinding(false); locate() } })
     subscribe<[string, PermissionRequest]>("browser-permission", ([id, request]) => { if (id === label) setPermission(request) })
     subscribe<[string, DownloadNotice]>("browser-download", ([id, notice]) => { if (id === label) setDownload(notice) })
     subscribe<[string, string]>("browser-new-tab", ([id, url]) => {
@@ -412,6 +414,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
 
     function remember(current: string) {
       if (current === loaded) return
+      setFinding(false)
       loaded = current
       setPageUrl(current)
       liveAddresses.set(tabId, current)
@@ -773,7 +776,12 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)] data-start:overflow-y-auto" data-slot="browser-pane" data-start={!requested || undefined}>
       {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{profilePicker}{composerButton}{picker}{fullViewButton}{external}
-        {isTauri() && navigator.platform.startsWith("Mac") && <BrowserMenu zoom={zoom} device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })} ready={ready && !pageFailed} run={runTool} />}</div>
+        {isTauri() && navigator.platform.startsWith("Mac") && <>
+          <button type="button" hidden data-workspace-find data-state={finding ? "open" : "closed"} disabled={!ready || pageFailed}
+            onClick={() => setFinding(true)}>Find in page</button>
+          <BrowserMenu find={() => setFinding(true)} zoom={zoom} device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })} ready={ready && !pageFailed} run={runTool} />
+        </>}</div>
+        {finding && !pageFailed && <BrowserFind tabId={tabId} close={() => setFinding(false)} />}
         {device.visible && <DeviceToolbar device={device} available={available} change={setDevice} />}
         {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
         {addressFeedback}{notices}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">

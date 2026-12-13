@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+mod tools;
+
 use serde::{Deserialize, Serialize};
 use tauri::{
     webview::{
@@ -147,6 +150,8 @@ pub enum Action {
     Zoom { percent: u16 },
     #[cfg(target_os = "macos")]
     Inspect,
+    #[cfg(target_os = "macos")]
+    Find { query: String, backwards: bool },
     Retry,
     OpenExternal,
     Location,
@@ -709,6 +714,8 @@ pub struct Location {
 pub enum Response {
     Location(Location),
     Snapshot(String),
+    #[cfg(target_os = "macos")]
+    Found(bool),
 }
 
 #[cfg(target_os = "macos")]
@@ -820,6 +827,11 @@ pub async fn browser_control(
                 return Err("Page zoom must be between 25% and 500%.".into());
             }
             view.set_zoom(f64::from(percent) / 100.0)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Find { query, backwards } => {
+            let found = tools::find(&view, query, backwards).await?;
+            return Ok(Some(Response::Found(found)));
         }
         #[cfg(target_os = "macos")]
         Action::Inspect => {
