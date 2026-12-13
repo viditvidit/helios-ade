@@ -1,6 +1,6 @@
 # Native desktop shell
 
-Tauri hosts the React renderer and exposes native commands for local workspace operations. [`src/lib.rs`](src/lib.rs) registers the command handlers and stops the managed hub when the app exits. [Managed hub](src/managed_hub.rs) starts the packaged Node and hub, checks readiness, and supplies the loopback token through native IPC. The packaged hub uses port 1422 and `~/.helios/hub`; the development hub uses `~/.helios/hub-dev`, so both can run at once. The hub exits when the app closes its control pipe.
+Tauri hosts the React renderer and exposes native commands for local workspace operations. The packaged macOS desktop gets its hub connection from `managed_hub_token` and runs Settings actions through `background_hub`, both in [background_hub.rs](src/background_hub.rs). It checks the loopback health endpoint using the private connection file, then calls the bundled CLI to ensure the per-user LaunchAgent if needed. Rust stores enabled and runAtLoad in `~/.helios/hub/background.json`, both defaulting to true. The hub uses port 1422 and survives desktop exit. With background mode off, [ManagedHub](src/managed_hub.rs) starts a child and closes its control pipe on quit. Both modes end local and device terminals on quit. Tauri dev keeps port 1421, `~/.helios/hub-dev` and `dev_hub_token`.
 
 The main window passes file drops to the renderer so the composer can accept attachments through the webview.
 

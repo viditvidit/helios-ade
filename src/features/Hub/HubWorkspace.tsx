@@ -26,7 +26,8 @@ import { useApprovalDrafts } from "./Approvals/useApprovalDrafts"
 import { usePreference } from "@/shared/PreferencesProvider"
 import { useStartupUpdates } from "./Updates/useStartupUpdates"
 
-const managedHubPort = 1422
+import { listen } from "@tauri-apps/api/event"
+import { BackgroundHub } from "@/features/Settings"
 
 async function connectHub(token: string, port?: number) {
   const client = new HubClient(token, port)
@@ -38,7 +39,6 @@ async function connectHub(token: string, port?: number) {
 export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   const devHub = import.meta.env.DEV && import.meta.env.MODE === "tauri"
   const automaticHub = isTauri() && !runner && (devHub || !import.meta.env.DEV && navigator.platform.startsWith("Mac"))
-  const hubTokenCommand = devHub ? "dev_hub_token" : "managed_hub_token"
   const [client, setClient] = useState<HubClient>()
   const [initialState, setInitialState] = useState<DesktopState>()
   const [starting, setStarting] = useState(automaticHub)
@@ -60,14 +60,27 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
   useEffect(() => {
     if (!automaticHub) return
     let cancelled = false
-    void invoke<string>(hubTokenCommand).then(token => connectHub(token, devHub ? undefined : managedHubPort)).then(({ client, state }) => {
+    const connection = devHub
+      ? invoke<string>("dev_hub_token").then(token => connectHub(token))
+      : invoke<{ token: string; port: number }>("managed_hub_token").then(({ token, port }) => connectHub(token, port))
+    void connection.then(({ client, state }) => {
       if (cancelled) return
       setInitialState(state); setClient(client)
     }).catch(error => {
       if (!cancelled) setError(error instanceof Error ? error.message : String(error))
     }).finally(() => { if (!cancelled) setStarting(false) })
     return () => { cancelled = true }
-  }, [automaticHub, devHub, hubTokenCommand, attempt])
+  }, [automaticHub, devHub, attempt])
+
+  // The background hub restarted with a new connection, so start over with a fresh token.
+  useEffect(() => {
+    if (!automaticHub || devHub) return
+    const listening = listen("hub-reconnect", () => {
+      setClient(undefined)
+      retry()
+    })
+    return () => { void listening.then(unlisten => unlisten()) }
+  }, [automaticHub, devHub])
 
   function retry() {
     setError(""); setStarting(true); setAttempt(value => value + 1)
@@ -125,6 +138,8 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
       </> : <p className="text-sm text-muted-foreground">The Helios hub is not connected.</p>,
     })} />
   return client ? <WorkspaceAccessContext.Provider value={client.workspace}>
-    <PendingApprovals.Provider value={controls.pendingApprovals}>{desktop}</PendingApprovals.Provider>
+    <PendingApprovals.Provider value={controls.pendingApprovals}>
+      {automaticHub && !devHub ? <BackgroundHub client={client}>{desktop}</BackgroundHub> : desktop}
+    </PendingApprovals.Provider>
   </WorkspaceAccessContext.Provider> : desktop
 }

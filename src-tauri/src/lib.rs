@@ -1,6 +1,7 @@
 mod browser;
 mod browser_profiles;
 mod chat_windows;
+mod background_hub;
 mod managed_hub;
 #[cfg(target_os = "macos")]
 mod navigation_swipe;
@@ -117,7 +118,8 @@ pub fn run() {
             browser_profiles::browser_profile_delete,
             browser_profiles::browser_search_suggestions,
             dev_hub_token,
-            managed_hub::managed_hub_token,
+            background_hub::managed_hub_token,
+            background_hub::background_hub,
             project::project_files,
             project::listeners::project_listeners,
             project::project_file,
@@ -152,7 +154,9 @@ pub fn run() {
                 if let Some(devices) = devices {
                     let _ = devices.join();
                 }
-                hub.stop();
+                if hub.has_child() {
+                    hub.stop();
+                }
             }
         });
 }

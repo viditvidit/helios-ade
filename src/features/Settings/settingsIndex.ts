@@ -15,6 +15,7 @@ export const settingsIndex: { section: SettingsSection; title: string; anchor: s
   { section: "general", title: "Follow-ups during a run", anchor: "running-message-action", keywords: "queue steer" },
   { section: "general", title: "Visual replies", anchor: "visual-replies", keywords: "charts tables generative ui" },
   { section: "general", title: "Ask model", anchor: "ask-model", keywords: "side chat selection" },
+  { section: "general", title: "Background hub", anchor: "settings-background", keywords: "start login keep Helios running install command cli restart logs" },
   { section: "general", title: "Terminal", anchor: "settings-terminal", keywords: "font size cursor blink scrollback" },
   { section: "general", title: "Terminal cursor style", anchor: "preference-cursor" },
   { section: "general", title: "Terminal scrollback", anchor: "preference-scrollback", keywords: "lines history" },

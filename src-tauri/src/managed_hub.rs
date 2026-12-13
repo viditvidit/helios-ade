@@ -1,10 +1,12 @@
+use crate::background_hub::{Bundle, Connection};
 use std::sync::Mutex;
 
 #[cfg(target_os = "macos")]
-const MANAGED_HUB_PORT: &str = "1422";
+pub const MANAGED_HUB_PORT: &str = "1422";
 
 #[derive(Default)]
 pub struct ManagedHub {
+    pub background: Mutex<Option<Connection>>,
     #[cfg(target_os = "macos")]
     child: Mutex<Option<RunningHub>>,
 }
@@ -32,9 +34,19 @@ impl RunningHub {
 }
 
 impl ManagedHub {
+    pub fn has_child(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.child.lock().is_ok_and(|child| child.is_some());
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
     /// The port and token of the hub this desktop talks to: the bundled one, or the dev hub.
     pub fn endpoint(&self, app: &tauri::AppHandle) -> Option<(u16, String)> {
         use tauri::Manager;
+        if let Some(connection) = self.background.lock().ok()?.as_ref() {
+            return Some((connection.port, connection.token.clone()));
+        }
         #[cfg(target_os = "macos")]
         if let Some(running) = self.child.lock().ok()?.as_ref() {
             return Some((MANAGED_HUB_PORT.parse().ok()?, running.token.clone()));
@@ -44,7 +56,10 @@ impl ManagedHub {
         }
         let home = app.path().home_dir().ok()?;
         let token = std::fs::read_to_string(home.join(".helios/hub-dev/.env.helios-dev")).ok()?;
-        let port = std::env::var("HELIOS_HUB_PORT").ok().and_then(|port| port.parse().ok()).unwrap_or(1421);
+        let port = std::env::var("HELIOS_HUB_PORT")
+            .ok()
+            .and_then(|port| port.parse().ok())
+            .unwrap_or(1421);
         Some((port, token.trim().to_owned()))
     }
 
@@ -58,7 +73,7 @@ impl ManagedHub {
     }
 
     #[cfg(target_os = "macos")]
-    fn start(&self, app: &tauri::AppHandle) -> Result<String, String> {
+    pub fn start_child(&self, app: &tauri::AppHandle) -> Result<String, String> {
         use std::io::{BufRead, BufReader};
         use std::process::{Command, Stdio};
         use std::time::Duration;
@@ -90,7 +105,11 @@ impl ManagedHub {
             .home_dir()
             .map_err(|error| error.to_string())?
             .join(".helios/hub");
-        let child = Command::new(executable)
+        let mut command = Command::new(executable);
+        if let Some(release) = Bundle::new(app)?.release() {
+            command.env("HELIOS_HUB_RELEASE", release);
+        }
+        let child = command
             .arg(resources.join("managed-hub/hub/server.js"))
             .arg("--data-dir")
             .arg(data_dir)
@@ -136,28 +155,14 @@ impl ManagedHub {
             }
             Ok(message) if message.starts_with("HELIOS_HUB_UPGRADE_BLOCKED ") => {
                 running.stop();
-                Err(message.trim_start_matches("HELIOS_HUB_UPGRADE_BLOCKED ").into())
+                Err(message
+                    .trim_start_matches("HELIOS_HUB_UPGRADE_BLOCKED ")
+                    .into())
             }
             _ => {
                 running.stop();
                 Err("The bundled hub could not start. Quit other Helios instances using the same data directory and retry.".into())
             }
         }
-    }
-}
-
-#[tauri::command]
-pub async fn managed_hub_token(app: tauri::AppHandle) -> Result<String, String> {
-    #[cfg(target_os = "macos")]
-    {
-        use tauri::Manager;
-        tauri::async_runtime::spawn_blocking(move || app.state::<ManagedHub>().start(&app))
-            .await
-            .map_err(|error| error.to_string())?
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        Err("The bundled hub is available on macOS.".into())
     }
 }

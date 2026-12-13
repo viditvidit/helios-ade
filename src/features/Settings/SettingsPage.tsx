@@ -24,6 +24,7 @@ import { usePreferences } from "@/shared/PreferencesProvider"
 import { isMacDesktop } from "@/shared/useMacPreference"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { ModelPicker } from "@/components/Models/ModelPicker"
+import { BackgroundHubSettings } from "./BackgroundHub"
 import { SettingRow } from "./components/SettingRow"
 import { SettingsNav } from "./components/SettingsNav"
 import { UsagePage } from "@/features/Usage"
@@ -193,6 +194,7 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
                     usage={runner.usage} label="Same as the chat" choose={askModelId => update({ askModelId })} />
                 </SettingRow> : null}
               </FieldGroup>}
+              {id === "general" && <BackgroundHubSettings />}
               {id === "appearance" && <AppearanceSettings />}
               {(id === "agent" || id === "devices" || id === "imports" || id === "project" || id === "updates") && panels?.[id]}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-terminal">
