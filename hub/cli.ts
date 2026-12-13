@@ -1,0 +1,213 @@
+import { execFileSync } from "node:child_process"
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { hubAgent, releaseOf } from "./hubAgent.ts"
+import { alive, lockOwner, readConnection } from "./hubConnection.ts"
+
+type Agent = ReturnType<typeof hubAgent>
+type Health = {
+  pid: number, release: string, uptimeMs: number, activeRuns: number,
+  uncertainRuns: number, blockers: string[], canStopForUpdate: boolean,
+}
+
+async function probe(agent: Agent, previousPid?: number) {
+  const connection = readConnection(agent.dataDir)
+  if (!connection || connection.pid === previousPid || !alive(connection.pid)) return
+  try {
+    const response = await fetch(`http://127.0.0.1:${connection.port}/hub/health`, {
+      headers: { Authorization: "Bearer " + connection.token }, redirect: "error", signal: AbortSignal.timeout(1000),
+    })
+    if (!response.ok) return
+    const health = await response.json() as Health
+    if (health.pid === connection.pid) return { connection, health }
+  } catch { return }
+}
+
+function startupError(agent: Agent) {
+  try {
+    const error = JSON.parse(readFileSync(join(agent.dataDir, "startup-error.json"), "utf8"))
+    if (error.code === "port_in_use") error.message = `Port ${agent.port} is already in use. Stop the process using it and retry.`
+    return error
+  } catch { return undefined }
+}
+
+function fail(code: string, message: string): never {
+  throw Object.assign(new Error(message), { code })
+}
+
+/** Waits up to 15 s for a hub other than previousPid to answer, failing early on a recorded startup error. */
+async function started(agent: Agent, since: number, previousPid?: number, lockHeld?: string | false) {
+  const deadline = Date.now() + 15_000
+  for (;;) {
+    const live = await probe(agent, previousPid)
+    if (live) return live
+    const error = startupError(agent)
+    if (error?.at >= since) fail(error.code, error.message)
+    if (Date.now() >= deadline) {
+      if (lockHeld) fail("lock_held", lockHeld)
+      fail("timeout", "The bundled hub could not start. Quit other Helios instances using the same data directory and retry.")
+    }
+    await delay(100)
+  }
+}
+
+async function ensure(agent: Agent, options: Parameters<Agent["install"]>[0]) {
+  const bundledRelease = releaseOf(options.source)
+  agent.rotate()
+  const previousPid = readConnection(agent.dataDir)?.pid
+  let live = await probe(agent)
+  if (!live) {
+    const since = Date.now()
+    // A hub holding the lock is starting or being respawned by launchd: wait for it rather than start another.
+    const owner = lockOwner(agent.dataDir)
+    if (!owner) {
+      // Nothing is running, so this is the safe moment to move the agent to the bundled release.
+      agent.install(options)
+      agent.reload()
+      agent.start()
+    }
+    live = await started(agent, since, owner ? undefined : previousPid, owner && `Another Helios hub (pid ${owner.pid}) is using ${agent.dataDir} and is not answering. Stop it before starting a new one.`)
+    if (!owner) agent.prune()
+  }
+  const { port, token, pid } = live.connection
+  const { release } = live.health
+  return { ok: true, port, token, pid, release, bundledRelease, updateAvailable: release !== bundledRelease }
+}
+
+async function checkStop(agent: Agent, force: boolean) {
+  const live = await probe(agent)
+  if (!live) {
+    if (lockOwner(agent.dataDir)) fail("lock_held", "Cannot verify whether the running hub can stop.")
+    return
+  }
+  const { canStopForUpdate, blockers } = live.health
+  if (!canStopForUpdate || (blockers.length && !force)) {
+    fail("upgrade_blocked", blockers.join(" ") || "Reconcile pending work before stopping the hub.")
+  }
+}
+
+export async function run(args: string[], agent = hubAgent()) {
+  const json = args.includes("--json")
+  const [group, command, ...flags] = args.filter(arg => arg !== "--json")
+  const take = (name: string) => {
+    const index = flags.indexOf(name)
+    if (index < 0) return
+    const value = flags.splice(index, 2)[1]
+    if (!value || value.startsWith("-")) throw new Error("Missing value for " + name)
+    return value
+  }
+  const flag = (name: string) => {
+    const index = flags.indexOf(name)
+    if (index < 0) return false
+    flags.splice(index, 1)
+    return true
+  }
+  const done = () => {
+    if (flags.length) throw new Error("Unexpected argument " + flags[0])
+  }
+  if (group === "open") {
+    done()
+    execFileSync("/usr/bin/open", ["-a", "Helios"])
+    return { ok: true, message: command ? "Opened Helios. Chat links are unsupported." : "Opened Helios." }
+  }
+  if (group === "cli" && command === "install") {
+    const dir = resolve(take("--dir") ?? join(homedir(), ".local/bin"))
+    done()
+    mkdirSync(dir, { recursive: true })
+    const path = join(dir, "helios")
+    const target = join(agent.current, "helios")
+    if (!existsSync(target)) throw new Error("Install the hub first.")
+    const existing = lstatSync(path, { throwIfNoEntry: false })
+    if (existing && !existing.isSymbolicLink()) throw new Error(`${path} already exists and is not a symlink.`)
+    if (!existing || readlinkSync(path) !== target) {
+      rmSync(path, { force: true })
+      symlinkSync(target, path)
+    }
+    return { path, onPath: process.env.PATH?.split(":").includes(dir) ?? false }
+  }
+  if (group !== "hub") throw new Error("Expected hub, cli install or open.")
+  switch (command) {
+    case "status": {
+      done()
+      const plist = agent.installedPlist()
+      const installed = Boolean(plist)
+      const live = await probe(agent)
+      if (!live) return { running: false, installed, startupError: startupError(agent) }
+      const { pid, release, uptimeMs, activeRuns, uncertainRuns, blockers, canStopForUpdate } = live.health
+      return { running: true, pid, release, uptimeMs, activeRuns, uncertainRuns, blockers, canStopForUpdate, installed, plist }
+    }
+    case "logs": {
+      const follow = flag("-f")
+      done()
+      if (json) return { logs: execFileSync("/usr/bin/tail", ["-n", "100", agent.log], { encoding: "utf8" }) }
+      execFileSync("/usr/bin/tail", [...follow ? ["-f"] : [], "-n", "100", agent.log], { stdio: "inherit" })
+      return
+    }
+    case "start": {
+      done()
+      if (await probe(agent)) break
+      const since = Date.now()
+      agent.start()
+      await started(agent, since)
+      break
+    }
+    case "uninstall":
+      done()
+      await checkStop(agent, false)
+      agent.uninstall()
+      break
+    case "stop": {
+      const force = flag("--force")
+      done()
+      await checkStop(agent, force)
+      await agent.stop()
+      break
+    }
+    case "install":
+    case "restart":
+    case "ensure": {
+      const force = command === "restart" && flag("--force")
+      const source = take("--source")
+      const node = take("--node")
+      const load = take("--run-at-load")
+      done()
+      if (load !== undefined && load !== "true" && load !== "false") throw new Error("Expected --run-at-load true or false.")
+      if ((source || node || load || command !== "restart") && (!source || !node)) throw new Error("Supply both --source and --node.")
+      const options = source && node ? { source, node, runAtLoad: load === undefined ? undefined : load === "true" } : undefined
+      if (command === "ensure") return ensure(agent, options!)
+      // Install only rewrites files and the plist, so changing Start at login never stops the hub.
+      if (command === "install") return { ok: true, release: agent.install(options!) }
+      await checkStop(agent, force)
+      const since = Date.now()
+      const previousPid = readConnection(agent.dataDir)?.pid
+      if (options) {
+        agent.install(options)
+        await agent.stop()
+        agent.reload()
+        agent.start()
+      } else agent.restart()
+      await started(agent, since, previousPid)
+      if (options) agent.prune()
+      break
+    }
+    default: throw new Error("Unknown hub command.")
+  }
+  return { ok: true }
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2)
+  const json = args.includes("--json")
+  try {
+    const result = await run(args)
+    if (result) console.log(json ? JSON.stringify(result) : "token" in result ? "Hub ready." : result)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    const code = (error as NodeJS.ErrnoException).code
+    if (json) console.log(JSON.stringify({ ok: false, code: ["port_in_use", "upgrade_blocked", "lock_held", "timeout"].includes(String(code)) ? code : "launchctl", message }))
+    else console.error(message)
+    process.exitCode = 1
+  }
+}
