@@ -122,7 +122,7 @@ if (scratchpads) {
 }
 const chatWorktrees = new ChatWorktrees(store, runtime, directory)
 const deviceTerminals = runtime.agentSetup.terminals = new HostTerminals(store)
-const discovery = new PreviewDiscovery(runtime, deviceTerminals, desktopManaged ? "a" : process.send ? "d" : undefined)
+const discovery = new PreviewDiscovery(runtime, deviceTerminals, desktopManaged || launchd ? "a" : process.send ? "d" : undefined)
 const previewDiscovery = process.env.HELIOS_DEVICE === "1" ? discovery : undefined
 const previewPorts = new PreviewPorts(store, hosts, devices, previewDiscovery ? undefined : { discovery, shares: previews })
 const deviceWorkbench = new DeviceWorkbench(store, runtime, devices, hosts)
