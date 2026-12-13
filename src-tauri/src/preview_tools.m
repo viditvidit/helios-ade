@@ -1,5 +1,9 @@
 #import <WebKit/WebKit.h>
 
+void helios_preview_reload_origin(void *nativeView) {
+    [(__bridge WKWebView *)nativeView reloadFromOrigin];
+}
+
 void helios_preview_find(void *nativeView, const char *query, bool backwards,
                          void *context, void (*complete)(void *, int)) {
     WKWebView *view = (__bridge WKWebView *)nativeView;

@@ -7,7 +7,7 @@ import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { Icon } from "@/components/ui/icon"
 
 const zoomLevels = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500]
-export type BrowserTool = { kind: "inspect" } | { kind: "zoom"; percent: number }
+export type BrowserTool = { kind: "inspect" | "hardReload" } | { kind: "zoom"; percent: number }
 
 function Submenu({ label, children }: { label: string; children: ReactNode }) {
   return <Menu.Sub>
@@ -39,7 +39,7 @@ export function BrowserMenu({ ready, run, find, zoom, device, toggleDevice }: Pr
   const shortcut = useEffectEvent((event: Event) => {
     if (document.querySelector('dialog[open], [role="dialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]')) return
     const { tool, focused } = (event as CustomEvent).detail
-    if (tool === "inspect") run({ kind: tool })
+    if (tool === "inspect" || tool === "hardReload") run({ kind: tool })
     else if (focused || document.activeElement?.closest('[data-slot="browser-pane"]')) {
       if (tool === "zoomIn") adjust(1)
       if (tool === "zoomOut") adjust(-1)
@@ -59,6 +59,9 @@ export function BrowserMenu({ ready, run, find, zoom, device, toggleDevice }: Pr
     <Menu.Portal>
       <WorkspaceMenu align="end" sideOffset={5} className="min-w-60 text-[13px]">
         <Menu.Item disabled={!ready} onSelect={() => requestAnimationFrame(find)}>Find in page</Menu.Item>
+        <Menu.Item disabled={!ready} onSelect={() => run({ kind: "hardReload" })}>
+          Hard reload <span className="text-xs text-muted-foreground">⇧⌘R</span>
+        </Menu.Item>
         <Menu.Item disabled={!ready} onSelect={() => run({ kind: "inspect" })}>
           Open Developer Tools <span className="text-xs text-muted-foreground">⌥⌘I</span>
         </Menu.Item>

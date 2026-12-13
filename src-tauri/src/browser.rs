@@ -147,6 +147,8 @@ pub enum Action {
     Back,
     Forward,
     Reload,
+    #[cfg(target_os = "macos")]
+    HardReload,
     Zoom { percent: u16 },
     #[cfg(target_os = "macos")]
     Inspect,
@@ -822,6 +824,13 @@ pub async fn browser_control(
         Action::Back => view.eval("window.history.back()"),
         Action::Forward => view.eval("window.history.forward()"),
         Action::Reload => view.reload(),
+        #[cfg(target_os = "macos")]
+        Action::HardReload => view.with_webview(|platform| unsafe {
+            extern "C" {
+                fn helios_preview_reload_origin(view: *mut std::ffi::c_void);
+            }
+            helios_preview_reload_origin(platform.inner());
+        }),
         Action::Zoom { percent } => {
             if !(25..=500).contains(&percent) {
                 return Err("Page zoom must be between 25% and 500%.".into());
