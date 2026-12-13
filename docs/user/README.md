@@ -19,4 +19,5 @@ Follow this order to start with one agent, then use several agents and computers
 | Revise an earlier prompt after the agent has edited files | [Edit a sent message](agents-and-chats.md#edit-a-sent-message) |
 | Run two writers or integrate a completed task | [Delegate and review work](collaboration.md#run-independent-work) |
 | Inspect files, stage changes, or run a preview | [Project tools](../../features.md#project-tools) · [Preview tunnels](../../features.md#preview-tunnels-for-cross-device-testing) |
+| Inspect a page, check a phone layout or capture a screenshot | [Browser tools on macOS](browser-tools.md) |
 | Find out what happened after a device stopped responding | [Recover a run](../operations/hub-and-recovery.md#recover-a-run) |

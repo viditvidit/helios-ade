@@ -16,6 +16,12 @@ The renderer updates the macOS Dock badge from pending agent input and uses the 
 
 Start the app from the repository root using the [development setup](../README.md#run-helios-locally).
 
+## macOS browser tools
+
+The [browser controller](src/browser.rs) checks the preview label and owning window before dispatch. The [WebKit layer](src/preview_webkit.m) enables the private Web Inspector on preview children. The packaged workspace and sign-in popups keep developer tools off. Like high refresh rate, direct inspector launch targets direct distribution. An inner AppKit view maps logical dimensions onto the fitted frame while the outer view handles menu cutouts.
+
+[Native page tools](src/preview_tools.m) handle search, reload from origin and user-requested PNGs. Saving uses a native sheet. Clipboard and file captures stay on the Mac. Only **Attach to chat** passes a screenshot into the composer upload flow. The [download list](src/browser/downloads.rs) retains up to 100 records in memory across profiles and private tabs.
+
 ## macOS refresh rate
 
 Standard macOS builds enable **Settings → Appearance → High refresh rate** by default. Each workspace webview applies the shared preference on startup and when it changes. The `set_high_refresh_rate` command calls [the native helper](src/display_refresh.m) on that webview alone. Switching off restores WebKit’s preference for page updates near 60 fps. macOS controls the actual rate. Preview tabs and website popups keep their defaults.
