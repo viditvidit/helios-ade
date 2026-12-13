@@ -35,12 +35,14 @@ type Props = {
   zoom: number
   device: boolean
   toggleDevice: () => void
+  modernPageTools: boolean
   ready: boolean
   run: (action: BrowserTool) => void
 }
 
-export function BrowserMenu({ profile, openSettings, navigate, tabId, attachScreenshot, captureError, ready, run, find, dark, zoom, device, toggleDevice }: Props) {
+export function BrowserMenu({ profile, openSettings, navigate, tabId, attachScreenshot, captureError, modernPageTools, ready, run, find, dark, zoom, device, toggleDevice }: Props) {
   const trigger = useRef<HTMLButtonElement>(null)
+  const supported = ready && modernPageTools
   const [library, setLibrary] = useState<LibraryPage>()
   const [capturing, setCapturing] = useState(false)
   const [result, setResult] = useState("")
@@ -69,7 +71,7 @@ export function BrowserMenu({ profile, openSettings, navigate, tabId, attachScre
     if (document.querySelector('dialog[open], [role="dialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]')) return
     const { tool, focused } = (event as CustomEvent).detail
     if (tool === "inspect" || tool === "hardReload") run({ kind: tool })
-    else if (focused || document.activeElement?.closest('[data-slot="browser-pane"]')) {
+    else if (supported && (focused || document.activeElement?.closest('[data-slot="browser-pane"]'))) {
       if (tool === "zoomIn") adjust(1)
       if (tool === "zoomOut") adjust(-1)
       if (tool === "zoomReset") adjust(0)
@@ -89,8 +91,8 @@ export function BrowserMenu({ profile, openSettings, navigate, tabId, attachScre
     </Menu.Trigger>
     <Menu.Portal>
       <WorkspaceMenu align="end" sideOffset={5} className="min-w-60 text-[13px]">
-        <Menu.Item disabled={!ready} onSelect={() => requestAnimationFrame(find)}>Find in page</Menu.Item>
-        <Menu.Item disabled={!ready} onSelect={() => run({ kind: "print" })}>Print…</Menu.Item>
+        <Menu.Item disabled={!supported} onSelect={() => requestAnimationFrame(find)}>Find in page</Menu.Item>
+        <Menu.Item disabled={!supported} onSelect={() => run({ kind: "print" })}>Print…</Menu.Item>
         <Menu.Item disabled={!ready} onSelect={() => run({ kind: "hardReload" })}>
           Hard reload <span className="text-xs text-muted-foreground">⇧⌘R</span>
         </Menu.Item>
@@ -100,10 +102,10 @@ export function BrowserMenu({ profile, openSettings, navigate, tabId, attachScre
         <Menu.Separator />
         <div className="flex items-center ps-2.5 [&_[role=menuitem]]:px-1.5!">
           <span className="me-auto">Zoom</span>
-          <Menu.Item aria-label="Zoom out" disabled={!ready || zoom === 25} onSelect={event => { event.preventDefault(); adjust(-1) }}><Icon icon={MinusSignIcon} size={14} /></Menu.Item>
+          <Menu.Item aria-label="Zoom out" disabled={!supported || zoom === 25} onSelect={event => { event.preventDefault(); adjust(-1) }}><Icon icon={MinusSignIcon} size={14} /></Menu.Item>
           <span className="min-w-11 text-center tabular-nums">{zoom}%</span>
-          <Menu.Item aria-label="Zoom in" disabled={!ready || zoom === 500} onSelect={event => { event.preventDefault(); adjust(1) }}><Icon icon={Add01Icon} size={14} /></Menu.Item>
-          <Menu.Item aria-label="Reset zoom" disabled={!ready || zoom === 100} onSelect={event => { event.preventDefault(); adjust(0) }}><Icon icon={ReloadIcon} size={14} /></Menu.Item>
+          <Menu.Item aria-label="Zoom in" disabled={!supported || zoom === 500} onSelect={event => { event.preventDefault(); adjust(1) }}><Icon icon={Add01Icon} size={14} /></Menu.Item>
+          <Menu.Item aria-label="Reset zoom" disabled={!supported || zoom === 100} onSelect={event => { event.preventDefault(); adjust(0) }}><Icon icon={ReloadIcon} size={14} /></Menu.Item>
         </div>
         <Submenu label="Device toolbar">
           <Menu.Item onSelect={toggleDevice}>{device ? "Hide" : "Show"} device toolbar</Menu.Item>
@@ -121,9 +123,9 @@ export function BrowserMenu({ profile, openSettings, navigate, tabId, attachScre
           </Menu.RadioGroup>
         </Submenu>
         <Submenu label="Take a screenshot">
-          <Menu.Item disabled={!ready || capturing} onSelect={() => void capture("copy")}>Copy to clipboard</Menu.Item>
-          <Menu.Item disabled={!ready || capturing} onSelect={() => void capture("save")}>Save as PNG…</Menu.Item>
-          <Menu.Item disabled={!ready || capturing || !attachScreenshot} onSelect={() => void capture("attach")}>Attach to chat</Menu.Item>
+          <Menu.Item disabled={!supported || capturing} onSelect={() => void capture("copy")}>Copy to clipboard</Menu.Item>
+          <Menu.Item disabled={!supported || capturing} onSelect={() => void capture("save")}>Save as PNG…</Menu.Item>
+          <Menu.Item disabled={!supported || capturing || !attachScreenshot} onSelect={() => void capture("attach")}>Attach to chat</Menu.Item>
         </Submenu>
         <Menu.Separator />
         <Menu.Item disabled={!ready} onSelect={() => setLibrary("Downloads")}>Downloads</Menu.Item>

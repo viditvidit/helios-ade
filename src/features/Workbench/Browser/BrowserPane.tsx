@@ -27,7 +27,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 type Bounds = { left: number; top: number; width: number; height: number; logicalWidth?: number; logicalHeight?: number }
 type HistoryAction = "back" | "forward" | "reload"
 type Navigation = { loading: boolean | null; canGoBack: boolean | null; canGoForward: boolean | null }
-type BrowserLocation = Navigation & { url: string | null; loadFailed: boolean }
+type BrowserLocation = Navigation & { modernPageTools: boolean; url: string | null; loadFailed: boolean }
 type BrowserAction =
   | BrowserTool
   | { kind: "attach"; url: string; bounds: Bounds; navigate: boolean; cutouts: Cutout[]; profile: string | null }
@@ -303,6 +303,7 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
   const resolve = useRef(resolvePreview)
   useEffect(() => { resolve.current = resolvePreview }, [resolvePreview])
   const host = useRef<HTMLDivElement>(null)
+  const [modernPageTools, setModernPageTools] = useState(false)
   const [finding, setFinding] = useState(false)
   const [page, setPage] = useState(() => pagePreferences.get(tabId) ?? { zoom: 100, dark: null })
   const defaultDevice = usePreference(state => state.preferences.browserDeviceToolbar)
@@ -509,6 +510,7 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
           const { url, loading, canGoBack, canGoForward, loadFailed } = location
           setNavigation(current => current.loading === loading && current.canGoBack === canGoBack && current.canGoForward === canGoForward
             ? current : { loading, canGoBack, canGoForward })
+          setModernPageTools(location.modernPageTools)
           setLoadFailed(loadFailed)
           if (url && !loadFailed) remember(url)
         })
@@ -763,7 +765,7 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
     tabId={tabId} profile={profiles.find(entry => entry.id === profile)} openSettings={openSettings} navigate={url => void navigate(url)}
     captureError={setToolbarError} attachScreenshot={attachScreenshot} find={() => setFinding(true)}
     zoom={page.zoom} dark={page.dark} device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })}
-    ready={ready && !pageFailed} run={runTool} />
+    modernPageTools={modernPageTools} ready={ready && !pageFailed} run={runTool} />
   const notices = <>
     {permission && <div role="alert" className="flex flex-wrap items-center gap-2 border-t border-border/30 px-3 py-1.5 text-xs">
       <span className="min-w-0 flex-1 wrap-anywhere"><span className="font-medium">{new URL(permission.origin).host}</span> wants to use your {capability}.</span>
@@ -785,7 +787,7 @@ function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)] data-start:overflow-y-auto" data-slot="browser-pane" data-start={!requested || undefined}>
       {requested ? <><div className="flex shrink-0 flex-wrap items-center justify-end gap-1 pe-2 [&_form]:min-w-[min(100%,168px)] [&_form]:flex-1">{addressBar}{profilePicker}{composerButton}{picker}{fullViewButton}{external}
         {menu && <>
-          <button type="button" hidden data-workspace-find data-state={finding ? "open" : "closed"} disabled={!ready || pageFailed}
+          <button type="button" hidden data-workspace-find data-state={finding ? "open" : "closed"} disabled={!modernPageTools || !ready || pageFailed}
             onClick={() => setFinding(true)}>Find in page</button>
           {menu}
         </>}</div>

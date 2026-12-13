@@ -155,6 +155,7 @@ pub enum Action {
     Print,
     #[cfg(target_os = "macos")]
     HardReload,
+    #[cfg(target_os = "macos")]
     Zoom { percent: u16 },
     #[cfg(target_os = "macos")]
     Appearance { dark: Option<bool> },
@@ -626,6 +627,7 @@ async fn current_location(view: &Webview) -> Result<Location, String> {
             loading: Some(state & 1 != 0),
             can_go_back: Some(state & 2 != 0),
             can_go_forward: Some(state & 4 != 0),
+            modern_page_tools: tools::supported(),
             load_failed: failed_url.is_some(),
             failed_url,
         });
@@ -644,6 +646,7 @@ async fn current_location(view: &Webview) -> Result<Location, String> {
         loading: None,
         can_go_back: None,
         can_go_forward: None,
+        modern_page_tools: false,
         load_failed: false,
         failed_url: None,
     })
@@ -656,6 +659,7 @@ pub struct Location {
     loading: Option<bool>,
     can_go_back: Option<bool>,
     can_go_forward: Option<bool>,
+    modern_page_tools: bool,
     #[serde(skip)]
     failed_url: Option<String>,
     load_failed: bool,
@@ -777,6 +781,12 @@ pub async fn browser_control(
         Action::Reload => view.reload(),
         Action::Downloads => return Ok(Some(Response::Downloads(downloads::recent(&label)))),
         #[cfg(target_os = "macos")]
+        Action::Print | Action::Zoom { .. } | Action::Find { .. } | Action::Screenshot { .. }
+            if !tools::supported() =>
+        {
+            return Err("This browser action requires macOS 11 or later.".into());
+        }
+        #[cfg(target_os = "macos")]
         Action::Print => view.print(),
         #[cfg(target_os = "macos")]
         Action::HardReload => view.with_webview(|platform| unsafe {
@@ -793,6 +803,7 @@ pub async fn browser_control(
             let value = dark.unwrap_or_else(|| DARK.load(std::sync::atomic::Ordering::Relaxed));
             helios_preview_appearance(platform.inner(), dark.is_none(), value);
         }),
+        #[cfg(target_os = "macos")]
         Action::Zoom { percent } => {
             if !(25..=500).contains(&percent) {
                 return Err("Page zoom must be between 25% and 500%.".into());

@@ -1,6 +1,12 @@
 #import <WebKit/WebKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+// Match the version check used by browser profiles. Rust guards the entry
+// points below because the Rust linker does not supply Clang's availability helper.
+bool helios_modern_page_tools(void) {
+    return [NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){11, 0, 0}];
+}
+
 // Output one pixel per logical viewport point, independent of Retina and fit scale.
 static NSData *viewportPNG(NSImage *image, NSSize size) {
     NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
@@ -16,6 +22,7 @@ static NSData *viewportPNG(NSImage *image, NSSize size) {
     return [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
 
+API_AVAILABLE(macos(11.0))
 void helios_preview_capture(void *nativeView, int destination, void *context,
                             void (*complete)(void *, const char *, const char *)) {
     WKWebView *view = (__bridge WKWebView *)nativeView;
@@ -61,6 +68,7 @@ void helios_preview_reload_origin(void *nativeView) {
     [(__bridge WKWebView *)nativeView reloadFromOrigin];
 }
 
+API_AVAILABLE(macos(11.0))
 void helios_preview_find(void *nativeView, const char *query, bool backwards,
                          void *context, void (*complete)(void *, int)) {
     WKWebView *view = (__bridge WKWebView *)nativeView;

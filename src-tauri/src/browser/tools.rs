@@ -1,6 +1,13 @@
 use std::ffi::{c_char, c_void, CStr, CString};
 use tauri::{async_runtime, Webview};
 
+pub(super) fn supported() -> bool {
+    extern "C" {
+        fn helios_modern_page_tools() -> bool;
+    }
+    unsafe { helios_modern_page_tools() }
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[repr(i32)]
@@ -10,7 +17,10 @@ pub enum Destination {
     Attach,
 }
 
-pub(super) async fn capture(view: &Webview, destination: Destination) -> Result<Option<super::Response>, String> {
+pub(super) async fn capture(
+    view: &Webview,
+    destination: Destination,
+) -> Result<Option<super::Response>, String> {
     type Sender = async_runtime::Sender<Result<Option<String>, String>>;
     extern "C" {
         fn helios_preview_capture(
@@ -20,7 +30,11 @@ pub(super) async fn capture(view: &Webview, destination: Destination) -> Result<
             complete: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
         );
     }
-    unsafe extern "C" fn complete(context: *mut c_void, value: *const c_char, error: *const c_char) {
+    unsafe extern "C" fn complete(
+        context: *mut c_void,
+        value: *const c_char,
+        error: *const c_char,
+    ) {
         let sender = Box::from_raw(context.cast::<Sender>());
         let result = if error.is_null() {
             Ok((!value.is_null()).then(|| CStr::from_ptr(value).to_string_lossy().into_owned()))

@@ -257,11 +257,16 @@ char *helios_preview_copy_location(void *nativeView, uint8_t *state, char **fail
     return url ? strdup(url) : NULL;
 }
 
+API_AVAILABLE(macos(10.15))
+static void snapshotWithoutWaiting(WKSnapshotConfiguration *config) {
+    config.afterScreenUpdates = NO;
+}
+
 void helios_preview_snapshot(void *nativeView, void *context, void (*complete)(void *, const char *)) {
     WKWebView *view = (__bridge WKWebView *)nativeView;
     WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
     config.snapshotWidth = @(MIN(view.bounds.size.width, 1200));
-    config.afterScreenUpdates = NO;
+    if ([config respondsToSelector:@selector(setAfterScreenUpdates:)]) snapshotWithoutWaiting(config);
 
     // A stalled page must not keep the native view above an open menu.
     __block BOOL finished = NO;
@@ -349,10 +354,16 @@ char *helios_browser_safari_version(void) {
 // Keep the override on the live page, including when it moves between windows.
 static char appearanceKey;
 
+API_AVAILABLE(macos(10.14))
+static NSAppearance *darkAppearance(void) {
+    return [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+}
+
 void helios_preview_appearance(void *nativeView, bool follow, bool dark) {
     NSView *view = (__bridge NSView *)nativeView;
     objc_setAssociatedObject(view, &appearanceKey, follow ? nil : @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    view.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    bool supportsDark = [NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){10, 14, 0}];
+    view.appearance = dark && supportsDark ? darkAppearance() : [NSAppearance appearanceNamed:NSAppearanceNameAqua];
 }
 
 void helios_preview_set_dark(void *view, bool dark) {
