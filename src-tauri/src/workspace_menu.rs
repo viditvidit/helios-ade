@@ -14,6 +14,9 @@ const NEW_TAB: &str = "helios-new-tab";
 const NEXT_TAB: &str = "helios-next-tab";
 const PREVIOUS_TAB: &str = "helios-previous-tab";
 const BROWSER_ADDRESS: &str = "helios-browser-address";
+const ZOOM_IN: &str = "helios-zoom-in";
+const ZOOM_OUT: &str = "helios-zoom-out";
+const ZOOM_RESET: &str = "helios-zoom-reset";
 const BROWSER_INSPECT: &str = "helios-browser-inspect";
 const BROWSER_REFRESH: &str = "helios-browser-refresh";
 const SHOW_CONVERSATION: &str = "helios-show-conversation";
@@ -90,6 +93,13 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         Some("Cmd+R"),
     )?)?;
+    for (id, label, key) in [
+        (ZOOM_IN, "Zoom In on Page", "Cmd+Equal"),
+        (ZOOM_OUT, "Zoom Out on Page", "Cmd+Minus"),
+        (ZOOM_RESET, "Reset Page Zoom", "Cmd+0"),
+    ] {
+        shortcuts.append(&MenuItem::with_id(app, id, label, true, Some(key))?)?;
+    }
     shortcuts.append(&MenuItem::with_id(app, BROWSER_INSPECT, "Open Developer Tools", true, Some("Cmd+Alt+I"))?)?;
     shortcuts.append(&MenuItem::with_id(app, SHOW_CONVERSATION, "Show Conversation", true, Some("Cmd+Shift+Up"))?)?;
     shortcuts.append(&MenuItem::with_id(app, HIDE_CONVERSATION, "Hide Conversation", true, Some("Cmd+Shift+Down"))?)?;
@@ -257,9 +267,16 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
                 let _ = main.eval(format!("window.dispatchEvent(new CustomEvent('helios-conversation-shortcut', {{ detail: '{action}' }}))"));
             }
         }
-        BROWSER_INSPECT => {
+        action @ (BROWSER_INSPECT | ZOOM_IN | ZOOM_OUT | ZOOM_RESET) => {
             if let Some(main) = renderer(app).filter(|view| view.window().is_focused().unwrap_or(false)) {
-                let _ = main.eval("window.dispatchEvent(new CustomEvent('helios-browser-tool', { detail: 'inspect' }))");
+                let tool = match action {
+                    ZOOM_IN => "zoomIn",
+                    ZOOM_OUT => "zoomOut",
+                    ZOOM_RESET => "zoomReset",
+                    _ => "inspect",
+                };
+                let focused = preview_focused(&main);
+                let _ = main.eval(format!("window.dispatchEvent(new CustomEvent('helios-browser-tool', {{ detail: {{ tool: '{tool}', focused: {focused} }} }}))"));
             }
         }
         BROWSER_ADDRESS | BROWSER_REFRESH => {

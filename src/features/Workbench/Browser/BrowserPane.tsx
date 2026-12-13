@@ -35,12 +35,16 @@ type BrowserAction =
 
 let browserQueue = Promise.resolve()
 const closedTabs = new Set<string>()
+const zoomLevelsByTab = new Map<string, number>()
 const devices = new Map<string, Device>()
 const liveAddresses = new Map<string, string>()
 const computerTabs = new Map<string, Map<string, string>>()
 
 function browser(tabId: string, action: BrowserAction) {
-  if (action.kind === "close") devices.delete(tabId)
+  if (action.kind === "close") {
+    devices.delete(tabId)
+    zoomLevelsByTab.delete(tabId)
+  }
   if (action.kind !== "close" && action.kind !== "hideAll" && action.kind !== "closeAll" && closedTabs.has(tabId)) return Promise.resolve(null)
   // Layout and lifetime changes must reach the native child view in React's order.
   const result = browserQueue.then(() => invoke<BrowserLocation | string | null>("browser_control", { sessionId: tabId, action }))
@@ -296,6 +300,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   const resolve = useRef(resolvePreview)
   useEffect(() => { resolve.current = resolvePreview }, [resolvePreview])
   const host = useRef<HTMLDivElement>(null)
+  const [zoom, setZoom] = useState(() => zoomLevelsByTab.get(tabId) ?? 100)
   const defaultDevice = usePreference(state => state.preferences.browserDeviceToolbar)
   const [device, setDevice] = useState<Device>(() => devices.get(tabId) ?? { visible: defaultDevice && isTauri() && navigator.platform.startsWith("Mac") })
   const [available, setAvailable] = useState({ width: 0, height: 0 })
@@ -718,7 +723,12 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   </IconButton>
   function runTool(action: BrowserTool) {
     setToolbarError("")
-    void browser(tabId, action).catch(error => setToolbarError(String(error)))
+    void browser(tabId, action).then(() => {
+      if (action.kind === "zoom" && devices.has(tabId)) {
+        zoomLevelsByTab.set(tabId, action.percent)
+        setZoom(action.percent)
+      }
+    }).catch(error => setToolbarError(String(error)))
   }
 
   const addressFeedback = toolbarError && <p role="alert" className="px-3 py-1 text-xs text-destructive wrap-anywhere">{toolbarError}</p>
@@ -763,7 +773,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)] data-start:overflow-y-auto" data-slot="browser-pane" data-start={!requested || undefined}>
       {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{profilePicker}{composerButton}{picker}{fullViewButton}{external}
-        {isTauri() && navigator.platform.startsWith("Mac") && <BrowserMenu device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })} ready={ready && !pageFailed} run={runTool} />}</div>
+        {isTauri() && navigator.platform.startsWith("Mac") && <BrowserMenu zoom={zoom} device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })} ready={ready && !pageFailed} run={runTool} />}</div>
         {device.visible && <DeviceToolbar device={device} available={available} change={setDevice} />}
         {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
         {addressFeedback}{notices}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">

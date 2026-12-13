@@ -1,12 +1,13 @@
-import { ArrowRight01Icon, MoreHorizontalIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, MinusSignIcon, ReloadIcon, ArrowRight01Icon, MoreHorizontalIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { DropdownMenu as Menu } from "radix-ui"
 import { usePreference } from "@/shared/PreferencesProvider"
-import { useEffect, type ReactNode } from "react"
+import { useEffect, useEffectEvent, type ReactNode } from "react"
 import { IconButton } from "@/components/IconButton"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { Icon } from "@/components/ui/icon"
 
-export type BrowserTool = { kind: "inspect" }
+const zoomLevels = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500]
+export type BrowserTool = { kind: "inspect" } | { kind: "zoom"; percent: number }
 
 function Submenu({ label, children }: { label: string; children: ReactNode }) {
   return <Menu.Sub>
@@ -20,25 +21,35 @@ function Submenu({ label, children }: { label: string; children: ReactNode }) {
 }
 
 type Props = {
+  zoom: number
   device: boolean
   toggleDevice: () => void
   ready: boolean
   run: (action: BrowserTool) => void
 }
 
-export function BrowserMenu({ ready, run, device, toggleDevice }: Props) {
+export function BrowserMenu({ ready, run, zoom, device, toggleDevice }: Props) {
   const always = usePreference(state => state.preferences.browserDeviceToolbar)
   const update = usePreference(state => state.update)
+  function adjust(step: number) {
+    const percent = step === 0 ? 100 : zoomLevels[zoomLevels.indexOf(zoom) + step]
+    if (percent && percent !== zoom) run({ kind: "zoom", percent })
+  }
+  const shortcut = useEffectEvent((event: Event) => {
+    if (document.querySelector('dialog[open], [role="dialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]')) return
+    const { tool, focused } = (event as CustomEvent).detail
+    if (tool === "inspect") run({ kind: tool })
+    else if (focused || document.activeElement?.closest('[data-slot="browser-pane"]')) {
+      if (tool === "zoomIn") adjust(1)
+      if (tool === "zoomOut") adjust(-1)
+      if (tool === "zoomReset") adjust(0)
+    }
+  })
   useEffect(() => {
     if (!ready) return
-    function shortcut(event: Event) {
-      if (document.querySelector('dialog[open], [role="dialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]')) return
-      const action = (event as CustomEvent).detail
-      if (action === "inspect") run({ kind: action })
-    }
     window.addEventListener("helios-browser-tool", shortcut)
     return () => window.removeEventListener("helios-browser-tool", shortcut)
-  }, [ready, run])
+  }, [ready])
 
   return <Menu.Root modal={false}>
     <Menu.Trigger asChild>
@@ -49,6 +60,14 @@ export function BrowserMenu({ ready, run, device, toggleDevice }: Props) {
         <Menu.Item disabled={!ready} onSelect={() => run({ kind: "inspect" })}>
           Open Developer Tools <span className="text-xs text-muted-foreground">⌥⌘I</span>
         </Menu.Item>
+        <Menu.Separator />
+        <div className="flex items-center ps-2.5 [&_[role=menuitem]]:px-1.5!">
+          <span className="me-auto">Zoom</span>
+          <Menu.Item aria-label="Zoom out" disabled={!ready || zoom === 25} onSelect={event => { event.preventDefault(); adjust(-1) }}><Icon icon={MinusSignIcon} size={14} /></Menu.Item>
+          <span className="min-w-11 text-center tabular-nums">{zoom}%</span>
+          <Menu.Item aria-label="Zoom in" disabled={!ready || zoom === 500} onSelect={event => { event.preventDefault(); adjust(1) }}><Icon icon={Add01Icon} size={14} /></Menu.Item>
+          <Menu.Item aria-label="Reset zoom" disabled={!ready || zoom === 100} onSelect={event => { event.preventDefault(); adjust(0) }}><Icon icon={ReloadIcon} size={14} /></Menu.Item>
+        </div>
         <Submenu label="Device toolbar">
           <Menu.Item onSelect={toggleDevice}>{device ? "Hide" : "Show"} device toolbar</Menu.Item>
           <Menu.CheckboxItem checked={always} onCheckedChange={value => update({ browserDeviceToolbar: value === true })}>

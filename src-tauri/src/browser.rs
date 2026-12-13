@@ -144,6 +144,7 @@ pub enum Action {
     Back,
     Forward,
     Reload,
+    Zoom { percent: u16 },
     #[cfg(target_os = "macos")]
     Inspect,
     Retry,
@@ -814,6 +815,12 @@ pub async fn browser_control(
         Action::Back => view.eval("window.history.back()"),
         Action::Forward => view.eval("window.history.forward()"),
         Action::Reload => view.reload(),
+        Action::Zoom { percent } => {
+            if !(25..=500).contains(&percent) {
+                return Err("Page zoom must be between 25% and 500%.".into());
+            }
+            view.set_zoom(f64::from(percent) / 100.0)
+        }
         #[cfg(target_os = "macos")]
         Action::Inspect => {
             extern "C" {
