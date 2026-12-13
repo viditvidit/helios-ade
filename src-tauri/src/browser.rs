@@ -155,6 +155,8 @@ pub enum Action {
     #[cfg(target_os = "macos")]
     Inspect,
     #[cfg(target_os = "macos")]
+    Screenshot { destination: tools::Destination },
+    #[cfg(target_os = "macos")]
     Find { query: String, backwards: bool },
     Retry,
     OpenExternal,
@@ -846,6 +848,10 @@ pub async fn browser_control(
                 return Err("Page zoom must be between 25% and 500%.".into());
             }
             view.set_zoom(f64::from(percent) / 100.0)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Screenshot { destination } => {
+            return tools::capture(&view, destination).await;
         }
         #[cfg(target_os = "macos")]
         Action::Find { query, backwards } => {

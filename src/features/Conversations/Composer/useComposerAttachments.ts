@@ -20,7 +20,7 @@ export function useComposerAttachments(files: ChatAttachment[], upload: Workspac
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   async function add(incoming: File[], pasted = false) {
-    if (!upload || !incoming.length || pending.current) return
+    if (!upload || !incoming.length || pending.current) return "Attachments are unavailable right now."
     pending.current = true
     setBusy(true)
     setError("")
@@ -47,7 +47,11 @@ export function useComposerAttachments(files: ChatAttachment[], upload: Workspac
       const added = await Promise.all(prepared.map(({ file, name, mimeType }) => upload(file, name, mimeType)))
       validateChatAttachments(added)
       edit(current => ({ draftAttachments: [...(current.draftAttachments ?? []), ...added] }))
-    } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setError(message)
+      return message
+    }
     finally { pending.current = false; setBusy(false) }
   }
   function remove(index: number) {

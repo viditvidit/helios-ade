@@ -9,7 +9,7 @@ import { antigravityPlanCommand, cursorPlanRequest, isAcpKind, participantDispla
 import { composerModes, composerModeValue, resolveAcpMode } from "@/shared/acpMode"
 import { AlertCircleIcon, ArrowDown02Icon, ArrowUp02Icon, FlashIcon, GitPullRequestIcon, HelpCircleIcon, PlayIcon, PlusSignIcon, ReloadIcon, PauseIcon } from "@hugeicons/core-free-icons"
 import { useChatScroll } from "./Transcript/useChatScroll"
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { PendingApprovals } from "@/features/Hub"
 import { MessageFiles } from "./Transcript/MessageText"
@@ -102,9 +102,10 @@ type Props = {
   createSideChat?: (modelId?: string) => void
   isSideChat?: boolean
   splitPane?: boolean
+  attachRef?: React.Ref<(chatId: string, file: File) => Promise<string | undefined>>
 }
 
-export function AssistantWorkspace({ computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat, splitPane }: Props) {
+export function AssistantWorkspace({ attachRef, computer, commandComputer = computer, openDelegation, delegationComputerName, directory, projectSelector, routeControls, session, runner, running: nativeRunning, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, updatingFiles, changeCount, runtimeRequests, edit, send, editFrom, stop, reviewChanges, createSideChat, isSideChat, splitPane }: Props) {
   const history = useContext(ChatHistoryContext)
   const messageFiles = useContext(MessageFiles)
   const openPreview = useContext(PreviewLinks)
@@ -268,6 +269,10 @@ export function AssistantWorkspace({ computer, commandComputer = computer, openD
   const canAttach = Boolean(runner?.uploadAttachment && !sendingFollowUp)
   const imagesAllowed = !commandModel || commandModel.providerKind === "codex" || commandModel.capabilities?.images === true
   const attachments = useComposerAttachments(files, runner?.uploadAttachment, edit, imagesAllowed)
+  useImperativeHandle(attachRef, () => async (chatId: string, file: File) => {
+    if (chatId !== session.id || !canAttach || sourceOnly) return "The original chat cannot accept attachments right now."
+    return attachments.add([file])
+  })
   const commands = useComposerCommands({ session, model: commandModel, canRun: canRun && !files.length && !attachments.busy, running, edit, send, setNotice: setComposerNotice,
     nativeCommands: Boolean(commandModel?.capabilities?.nativeChatOperations) })
   const form = useRef<HTMLFormElement>(null)

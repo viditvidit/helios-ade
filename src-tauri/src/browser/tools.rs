@@ -1,5 +1,47 @@
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{c_char, c_void, CStr, CString};
 use tauri::{async_runtime, Webview};
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[repr(i32)]
+pub enum Destination {
+    Copy,
+    Save,
+    Attach,
+}
+
+pub(super) async fn capture(view: &Webview, destination: Destination) -> Result<Option<super::Response>, String> {
+    type Sender = async_runtime::Sender<Result<Option<String>, String>>;
+    extern "C" {
+        fn helios_preview_capture(
+            view: *mut c_void,
+            destination: i32,
+            context: *mut c_void,
+            complete: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
+        );
+    }
+    unsafe extern "C" fn complete(context: *mut c_void, value: *const c_char, error: *const c_char) {
+        let sender = Box::from_raw(context.cast::<Sender>());
+        let result = if error.is_null() {
+            Ok((!value.is_null()).then(|| CStr::from_ptr(value).to_string_lossy().into_owned()))
+        } else {
+            Err(CStr::from_ptr(error).to_string_lossy().into_owned())
+        };
+        let _ = sender.try_send(result);
+    }
+    let (sender, mut receiver): (Sender, _) = async_runtime::channel(1);
+    view.with_webview(move |platform| unsafe {
+        helios_preview_capture(
+            platform.inner(),
+            destination as i32,
+            Box::into_raw(Box::new(sender)).cast(),
+            complete,
+        );
+    })
+    .map_err(|error| error.to_string())?;
+    let value = receiver.recv().await.ok_or("The preview closed.")??;
+    Ok(value.map(super::Response::Snapshot))
+}
 
 pub(super) async fn find(view: &Webview, query: String, backwards: bool) -> Result<bool, String> {
     type Sender = async_runtime::Sender<i32>;
@@ -17,7 +59,7 @@ pub(super) async fn find(view: &Webview, query: String, backwards: bool) -> Resu
         let _ = sender.try_send(result);
     }
     let query = CString::new(query).map_err(|_| "Invalid search text.")?;
-    let (sender, mut receiver) = async_runtime::channel(1);
+    let (sender, mut receiver): (Sender, _) = async_runtime::channel(1);
     view.with_webview(move |platform| unsafe {
         helios_preview_find(
             platform.inner(),

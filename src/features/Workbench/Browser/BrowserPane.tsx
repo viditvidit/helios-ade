@@ -147,6 +147,7 @@ type BrowserProps = {
   resolvePreview?: (route: PreviewRoute) => Promise<string>
   /** Receives the description of an element the person clicked in the browser. */
   pickElement?: (description: string) => void
+  attachScreenshot?: (file: File) => Promise<void>
   fullViewButton?: ReactNode
   /** Shows or hides the chat's floating composer in full view. */
   composerButton?: ReactNode
@@ -290,7 +291,7 @@ export function BrowserPane(props: BrowserProps) {
   return <BrowserView key={tabId} {...props} tabId={tabId} />
 }
 
-function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, composerButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {
+function BrowserView({ attachScreenshot, tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, composerButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {
   const browserRemember = usePreference(state => state.preferences.browserRemember)
   const browserHome = usePreference(state => state.preferences.browserHome)
   const browserSearch = usePreference(state => state.preferences.browserSearch)
@@ -780,7 +781,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         {isTauri() && navigator.platform.startsWith("Mac") && <>
           <button type="button" hidden data-workspace-find data-state={finding ? "open" : "closed"} disabled={!ready || pageFailed}
             onClick={() => setFinding(true)}>Find in page</button>
-          <BrowserMenu find={() => setFinding(true)} zoom={page.zoom} dark={page.dark}
+          <BrowserMenu tabId={tabId} captureError={setToolbarError} attachScreenshot={attachScreenshot}
+            find={() => setFinding(true)} zoom={page.zoom} dark={page.dark}
             device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })} ready={ready && !pageFailed} run={runTool} />
         </>}</div>
         {finding && !pageFailed && <BrowserFind tabId={tabId} close={() => setFinding(false)} />}

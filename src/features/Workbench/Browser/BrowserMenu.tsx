@@ -1,7 +1,8 @@
 import { Add01Icon, MinusSignIcon, ReloadIcon, ArrowRight01Icon, MoreHorizontalIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { DropdownMenu as Menu } from "radix-ui"
 import { usePreference } from "@/shared/PreferencesProvider"
-import { useEffect, useEffectEvent, type ReactNode } from "react"
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react"
+import { captureScreenshot, type ScreenshotDestination } from "./captureScreenshot"
 import { IconButton } from "@/components/IconButton"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { Icon } from "@/components/ui/icon"
@@ -22,6 +23,9 @@ function Submenu({ label, children }: { label: string; children: ReactNode }) {
 }
 
 type Props = {
+  tabId: string
+  captureError: (message: string) => void
+  attachScreenshot?: (file: File) => Promise<void>
   find: () => void
   dark: boolean | null
   zoom: number
@@ -31,7 +35,23 @@ type Props = {
   run: (action: BrowserTool) => void
 }
 
-export function BrowserMenu({ ready, run, find, dark, zoom, device, toggleDevice }: Props) {
+export function BrowserMenu({ tabId, attachScreenshot, captureError, ready, run, find, dark, zoom, device, toggleDevice }: Props) {
+  const [capturing, setCapturing] = useState(false)
+  const [result, setResult] = useState("")
+  async function capture(destination: ScreenshotDestination) {
+    setCapturing(true)
+    setResult("")
+    captureError("")
+    try {
+      setResult(await captureScreenshot(tabId, destination, attachScreenshot))
+    } catch (error) { captureError(error instanceof Error ? error.message : String(error)) }
+    finally { setCapturing(false) }
+  }
+  useEffect(() => {
+    if (!result) return
+    const timer = window.setTimeout(() => setResult(""), 2400)
+    return () => window.clearTimeout(timer)
+  }, [result])
   const always = usePreference(state => state.preferences.browserDeviceToolbar)
   const update = usePreference(state => state.update)
   function adjust(step: number) {
@@ -54,7 +74,9 @@ export function BrowserMenu({ ready, run, find, dark, zoom, device, toggleDevice
     return () => window.removeEventListener("helios-browser-tool", shortcut)
   }, [ready])
 
-  return <Menu.Root modal={false}>
+  return <>
+    {result && <span role="status" className="shrink-0 text-xs text-muted-foreground">{result}</span>}
+    <Menu.Root modal={false}>
     <Menu.Trigger asChild>
       <IconButton label="Browser menu" title="Browser menu" size="icon-xs"><Icon icon={MoreHorizontalIcon} /></IconButton>
     </Menu.Trigger>
@@ -90,7 +112,13 @@ export function BrowserMenu({ ready, run, find, dark, zoom, device, toggleDevice
               </Menu.RadioItem>)}
           </Menu.RadioGroup>
         </Submenu>
+        <Submenu label="Take a screenshot">
+          <Menu.Item disabled={!ready || capturing} onSelect={() => void capture("copy")}>Copy to clipboard</Menu.Item>
+          <Menu.Item disabled={!ready || capturing} onSelect={() => void capture("save")}>Save as PNG…</Menu.Item>
+          <Menu.Item disabled={!ready || capturing || !attachScreenshot} onSelect={() => void capture("attach")}>Attach to chat</Menu.Item>
+        </Submenu>
       </WorkspaceMenu>
     </Menu.Portal>
-  </Menu.Root>
+    </Menu.Root>
+  </>
 }

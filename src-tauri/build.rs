@@ -20,6 +20,7 @@ fn main() {
             .flag("-fobjc-arc")
             .compile("helios_preview_webkit");
         println!("cargo:rustc-link-lib=framework=WebKit");
+        println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");
         println!("cargo:rustc-link-lib=framework=QuartzCore");
     }
 
