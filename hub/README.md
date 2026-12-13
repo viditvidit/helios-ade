@@ -33,9 +33,44 @@ export HELIOS_HUB_TOKEN="$(openssl rand -hex 32)"
 npm run hub
 ```
 
-The desktop connects only to the hub it starts, and shows a **Retry** screen if that hub does not start. The default listener of a standalone hub is `127.0.0.1:1421`. Use `npm run hub -- --data-dir /absolute/path` to select a data directory.
+The desktop connects only to its own hub: the packaged background hub found through `connection.json` (see [Background mode](#background-mode)), a hub child it starts, or the Tauri dev hub. It shows a **Retry** screen if that hub does not start. The default listener of a standalone hub is `127.0.0.1:1421`. Use `npm run hub -- --data-dir /absolute/path` to select a data directory.
 
 Runtime updates use authenticated WebSockets from the desktop to the hub and from the hub to active devices through SSH. Each reconnect reads a fresh runtime snapshot; commands are not replayed. A heartbeat detects a lost connection, and device identity is checked before accepting its updates. Update connected device runtimes in Settings → Updates to use this transport.
+
+## Background mode
+
+With `HELIOS_HUB_SUPERVISOR=launchd`, the hub loads the login shell’s PATH and keeps running when stdin closes. Leave the token out of the plist. Unless `HELIOS_HUB_TOKEN` is set, the hub reuses its saved token or generates one. After binding to loopback, both launchd and desktop-managed hubs publish the token, port, PID, release and start time in the data directory’s private `connection.json`. Use its bearer token with `GET /hub/health` to verify the running process and check run counts and update blockers.
+
+Every hub takes `hub.lock` before opening storage. SIGTERM shuts down cleanly and releases the lock. A new process can reclaim a dead owner’s lock. Under launchd, an occupied port or blocked workspace upgrade writes `startup-error.json` and exits successfully to prevent a restart loop. Resolve the reported issue and start the hub again. A successful listen clears the error. Launchd directs output to `logs/hub.log`.
+
+## Command line
+
+On macOS, install the background hub from a staged release, then link the command into a directory on your PATH. From the stage root, run
+
+```sh
+./helios-node service/hub/cli.js hub ensure --source service --node ./helios-node --run-at-load true
+./helios cli install --dir "$HOME/.local/bin"
+helios hub status --json
+```
+
+The link follows the current release under `~/.helios/runtime/hub`. Run `helios open` to open the app. Chat links are unavailable.
+
+- `helios hub start`, `stop`, and `restart` control the per-user launch agent. `start` and `restart` wait up to 15 seconds for the new hub to answer `/hub/health`.
+- `helios hub install --source … --node … [--run-at-load true|false]` copies the release and rewrites the plist without stopping a running hub; launchd reads the new plist at the next login or restart. Because `KeepAlive.SuccessfulExit` implies `RunAtLoad`, the plist lives in `~/Library/LaunchAgents` only when Start at login is on; otherwise it sits beside the runtime in `~/.helios/runtime/hub` and is bootstrapped on demand. To update, run `helios hub restart --source service --node ./helios-node` from the new stage. Check `hub status` for blockers first. Only use `--force` with stop or restart if you accept interrupting active work. Uncertain work still requires reconciliation.
+- `helios hub logs -f` follows the log. JSON mode returns a snapshot of the last 100 lines.
+- `helios hub uninstall` removes the launch agent and keeps the runtime and data.
+
+### Chats from the command line
+
+[cliChats.ts](cliChats.ts) reaches chats through the running hub with the token in `connection.json`.
+
+- `helios chats [--project <name>] [--attention]` lists top-level chats, newest first, with their state: working, needs input (an approval or question is waiting), needs attention (a held follow-up or a run to reconcile), or idle. Side chats and delegated chats are left out.
+- `helios send <chat> "<message>"` queues the message on the chat's saved route, the same way a PR watch wakes a chat: the account, model, computer, checkout and mode of its latest turn. It runs once the chat is idle. A chat that has never run refuses, because it has no route yet.
+- `helios watch <chat>` prints the reply as it streams and returns when the chat's queued and running work settles. Exit codes: 0 completed, 1 failed or stopped, 2 needs input, 3 needs attention.
+
+A chat argument is a chat ID, a unique ID prefix, or a unique part of its title. Approvals and questions stay in the desktop; `watch` stops and says so.
+
+All commands accept `--json`. The desktop uses `hub ensure --source service --node ./helios-node --run-at-load true --json` to reuse a healthy hub, wait for one that launchd is still starting, or move the stopped agent to the bundled release and start it. Its response contains a bearer token. Keep it out of logs and bug reports.
 
 ## Storage
 

@@ -46,6 +46,7 @@ fn main() {
         "browser_search_suggestions",
         "dev_hub_token",
         "managed_hub_token",
+        "background_hub",
         "project_files",
         "project_listeners",
         "project_file",

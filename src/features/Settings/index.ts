@@ -1,3 +1,4 @@
+export { BackgroundHub } from "./BackgroundHub"
 export { OpenUpdates } from "./OpenUpdates"
 export { ProjectRenameDialog } from "./Projects/ProjectRenameDialog"
 export { ProjectsSettings } from "./Projects/ProjectsSettings"

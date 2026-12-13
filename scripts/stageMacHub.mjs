@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+import { launcher } from "../hub/hubAgent.ts"
 import { execFileSync } from "node:child_process"
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, chmodSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -22,6 +24,9 @@ if (process.platform === "darwin") {
   execFileSync("/usr/bin/codesign", ["--force", "--sign", identity,
     ...(identity === "-" ? ["--timestamp=none"] : ["--timestamp", "--options", "runtime",
       "--entitlements", join(root, "scripts/node-entitlements.plist")]), node], { stdio: "inherit" })
+  const release = createHash("sha256").update(JSON.stringify(files)).digest("hex")
+  writeFileSync(join(stage, "service", "RELEASE"), release)
+  writeFileSync(join(stage, "helios"), launcher, { mode: 0o755 })
   writeFileSync(join(stage, "service", "NODE-LICENSE.txt"), license)
   for (const [path, content] of Object.entries(files)) {
     const destination = join(stage, "service", path)
