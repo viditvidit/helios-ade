@@ -2,6 +2,7 @@ import { previewLoopback, type PreviewRoute } from "@/shared/previewPorts"
 import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
 import type { FileRoot } from "@/features/Sessions"
 import { useWorkspaceAccess } from "@/features/Hub"
+import { DeviceToolbar, ResizeViewport, fitDevice, type Device } from "./DeviceToolbar"
 import { BrowserMenu, type BrowserTool } from "./BrowserMenu"
 import { resolveBrowserAddress } from "./browserAddress"
 import { useSearchSuggestions } from "./useSearchSuggestions"
@@ -21,7 +22,7 @@ import type { KeyboardEvent, ReactNode, Ref } from "react"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 
-type Bounds = { left: number; top: number; width: number; height: number }
+type Bounds = { left: number; top: number; width: number; height: number; logicalWidth?: number; logicalHeight?: number }
 type HistoryAction = "back" | "forward" | "reload"
 type Navigation = { loading: boolean | null; canGoBack: boolean | null; canGoForward: boolean | null }
 type BrowserLocation = Navigation & { url: string | null; loadFailed: boolean }
@@ -34,10 +35,12 @@ type BrowserAction =
 
 let browserQueue = Promise.resolve()
 const closedTabs = new Set<string>()
+const devices = new Map<string, Device>()
 const liveAddresses = new Map<string, string>()
 const computerTabs = new Map<string, Map<string, string>>()
 
 function browser(tabId: string, action: BrowserAction) {
+  if (action.kind === "close") devices.delete(tabId)
   if (action.kind !== "close" && action.kind !== "hideAll" && action.kind !== "closeAll" && closedTabs.has(tabId)) return Promise.resolve(null)
   // Layout and lifetime changes must reach the native child view in React's order.
   const result = browserQueue.then(() => invoke<BrowserLocation | string | null>("browser_control", { sessionId: tabId, action }))
@@ -293,6 +296,16 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   const resolve = useRef(resolvePreview)
   useEffect(() => { resolve.current = resolvePreview }, [resolvePreview])
   const host = useRef<HTMLDivElement>(null)
+  const defaultDevice = usePreference(state => state.preferences.browserDeviceToolbar)
+  const [device, setDevice] = useState<Device>(() => devices.get(tabId) ?? { visible: defaultDevice && isTauri() && navigator.platform.startsWith("Mac") })
+  const [available, setAvailable] = useState({ width: 0, height: 0 })
+  const layout = useRef<() => void>(undefined)
+  const currentDevice = useRef(device)
+  useLayoutEffect(() => {
+    devices.set(tabId, device)
+    currentDevice.current = device
+    layout.current?.()
+  }, [tabId, device])
   const input = useRef<HTMLInputElement>(null)
   const initial = useRef(preview?.url || liveAddresses.get(tabId) || ((browserRemember || opened) && url) || browserHome)
   const [address, setAddress] = useState(initial.current)
@@ -429,7 +442,13 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         if (slot) size.observe(slot)
         composer = slot
       }
-      const bounds = paneBounds(element!)
+      const area = paneBounds(element!)
+      let bounds = area
+      if (area && currentDevice.current.visible) {
+        const { size, frame } = fitDevice(currentDevice.current, area)
+        setAvailable(old => old.width === area.width && old.height === area.height ? old : { width: area.width, height: area.height })
+        bounds = { ...frame, left: area.left + frame.left, top: area.top + frame.top, logicalWidth: size.width, logicalHeight: size.height }
+      }
       const cutouts = bounds ? browserOverlays(bounds) : []
       if (!attached) {
         if (!bounds || !cutouts || !desired || attaching || desired === failed) return
@@ -502,6 +521,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     }
 
     // Defer to rAF so nested panel groups finish preserve-pixel-size before measuring bounds.
+    layout.current = schedule
     const size = new ResizeObserver(schedule)
     size.observe(element)
     // Page watchers start with the first requested URL, so an empty tab costs nothing while idle.
@@ -574,6 +594,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     return () => {
       stopped = true
       for (const unlisten of unlisteners) unlisten()
+      layout.current = undefined
       openUrl.current = undefined
       cancelAnimationFrame(frame)
       window.clearInterval(watch)
@@ -742,7 +763,8 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)] data-start:overflow-y-auto" data-slot="browser-pane" data-start={!requested || undefined}>
       {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{profilePicker}{composerButton}{picker}{fullViewButton}{external}
-        {isTauri() && navigator.platform.startsWith("Mac") && <BrowserMenu ready={ready && !pageFailed} run={runTool} />}</div>
+        {isTauri() && navigator.platform.startsWith("Mac") && <BrowserMenu device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })} ready={ready && !pageFailed} run={runTool} />}</div>
+        {device.visible && <DeviceToolbar device={device} available={available} change={setDevice} />}
         {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
         {addressFeedback}{notices}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
@@ -769,7 +791,11 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         {(loadFailed || address.trim()) && <Button type="button" size="sm" variant="outline" onClick={retry}>Retry</Button>}
       </div>}
       <div className="relative min-h-0 flex-1 overflow-hidden bg-background data-open:border-t data-open:border-border/30" ref={host} hidden={!requested || pageFailed} data-open={requested || undefined}>
-        {still && <img src={still} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full object-cover object-left-top" />}
+        {device.visible && <div className="absolute inset-0 bg-muted/50" />}
+        <div className="absolute bg-background" style={device.visible ? fitDevice(device, available).frame : { inset: 0 }}>
+          {device.visible && <ResizeViewport device={device} available={available} change={setDevice} />}
+          {still && <img src={still} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full object-cover object-left-top" />}
+        </div>
       </div>
     </div>
   )

@@ -4,7 +4,7 @@
 #import <string.h>
 
 typedef struct { double left, top, width, height, radius; } HeliosCutout;
-typedef struct { double left, top, width, height; } HeliosBounds;
+typedef struct { double left, top, width, height, logicalWidth, logicalHeight; } HeliosBounds;
 
 // The child browser paints above the app renderer. Cut the same holes in its
 // compositing layer and hit testing so the renderer can draw and receive clicks.
@@ -21,6 +21,19 @@ typedef struct { double left, top, width, height; } HeliosBounds;
         CGContextAddPath(context, (__bridge CGPathRef)cutout);
         CGContextFillPath(context);
     }
+}
+@end
+
+// Keep the mask in window coordinates. AppKit maps events into the logical
+// viewport via the inner view's frame-to-bounds transform.
+@interface HeliosViewport : NSView
+@end
+@implementation HeliosViewport
+- (void)willRemoveSubview:(NSView *)subview {
+    [super willRemoveSubview:subview];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.subviews.count) [self removeFromSuperview];
+    });
 }
 @end
 
@@ -51,8 +64,10 @@ void helios_preview_layout(void *nativeView, const HeliosBounds *bounds, const H
     WKWebView *view = (__bridge WKWebView *)nativeView;
     HeliosPreviewClip *clip;
     NSView *parent = view.superview;
-    if ([parent isKindOfClass:HeliosPreviewClip.class]) {
-        clip = (HeliosPreviewClip *)parent;
+    HeliosViewport *viewport;
+    if ([parent isKindOfClass:HeliosViewport.class]) {
+        viewport = (HeliosViewport *)parent;
+        clip = (HeliosPreviewClip *)viewport.superview;
     } else if (!bounds) {
         view.hidden = YES;
         return;
@@ -65,8 +80,11 @@ void helios_preview_layout(void *nativeView, const HeliosBounds *bounds, const H
         clip.wantsLayer = YES;
         [parent addSubview:clip positioned:NSWindowAbove relativeTo:view];
         [view removeFromSuperview];
-        view.frame = [clip convertRect:frame fromView:nil];
-        [clip addSubview:view];
+        viewport = [[HeliosViewport alloc] initWithFrame:[clip convertRect:frame fromView:nil]];
+        viewport.autoresizesSubviews = NO;
+        [clip addSubview:viewport];
+        view.autoresizingMask = NSViewNotSizable;
+        [viewport addSubview:view];
         if (restoreFocus) [view.window makeFirstResponder:focused];
     } else {
         return;
@@ -79,7 +97,11 @@ void helios_preview_layout(void *nativeView, const HeliosBounds *bounds, const H
     if (bounds) {
         NSRect frame = NSMakeRect(bounds->left, NSHeight(clip.bounds) - bounds->top - bounds->height,
                                   bounds->width, bounds->height);
-        if (!NSEqualRects(view.frame, frame)) view.frame = frame;
+        NSRect logical = NSMakeRect(0, 0, bounds->logicalWidth ?: frame.size.width,
+                                    bounds->logicalHeight ?: frame.size.height);
+        if (!NSEqualRects(viewport.frame, frame)) viewport.frame = frame;
+        if (!NSEqualRects(viewport.bounds, logical)) viewport.bounds = logical;
+        if (!NSEqualRects(view.frame, logical)) view.frame = logical;
     }
     if (!bounds || !count) {
         clip.cutouts = nil;

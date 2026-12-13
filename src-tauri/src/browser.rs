@@ -17,6 +17,10 @@ pub struct Bounds {
     top: f64,
     width: f64,
     height: f64,
+    #[serde(default, rename = "logicalWidth")]
+    logical_width: f64,
+    #[serde(default, rename = "logicalHeight")]
+    logical_height: f64,
 }
 
 impl Bounds {
@@ -24,6 +28,8 @@ impl Bounds {
         if ![self.left, self.top, self.width, self.height]
             .iter()
             .all(|value| (0.0..=32768.0).contains(value))
+            || !((self.logical_width == 0.0 && self.logical_height == 0.0)
+                || [self.logical_width, self.logical_height].iter().all(|v| (1.0..=32768.0).contains(v)))
             || self.width < 1.0
             || self.height < 1.0
         {
