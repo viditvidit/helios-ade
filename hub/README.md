@@ -60,6 +60,16 @@ The link follows the current release under `~/.helios/runtime/hub`. Run `helios 
 - `helios hub logs -f` follows the log. JSON mode returns a snapshot of the last 100 lines.
 - `helios hub uninstall` removes the launch agent and keeps the runtime and data.
 
+### Chats from the command line
+
+[cliChats.ts](cliChats.ts) reaches chats through the running hub with the token in `connection.json`.
+
+- `helios chats [--project <name>] [--attention]` lists top-level chats, newest first, with their state: working, needs input (an approval or question is waiting), needs attention (a held follow-up or a run to reconcile), or idle. Side chats and delegated chats are left out.
+- `helios send <chat> "<message>"` queues the message on the chat's saved route, the same way a PR watch wakes a chat: the account, model, computer, checkout and mode of its latest turn. It runs once the chat is idle. A chat that has never run refuses, because it has no route yet.
+- `helios watch <chat>` prints the reply as it streams and returns when the chat's queued and running work settles. Exit codes: 0 completed, 1 failed or stopped, 2 needs input, 3 needs attention.
+
+A chat argument is a chat ID, a unique ID prefix, or a unique part of its title. Approvals and questions stay in the desktop; `watch` stops and says so.
+
 All commands accept `--json`. The desktop uses `hub ensure --source service --node ./helios-node --run-at-load true --json` to reuse a healthy hub, wait for one that launchd is still starting, or move the stopped agent to the bundled release and start it. Its response contains a bearer token. Keep it out of logs and bug reports.
 
 ## Storage

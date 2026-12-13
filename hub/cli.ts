@@ -4,6 +4,7 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { hubAgent, releaseOf } from "./hubAgent.ts"
+import { chats, send, watch } from "./cliChats.ts"
 import { alive, lockOwner, readConnection } from "./hubConnection.ts"
 
 type Agent = ReturnType<typeof hubAgent>
@@ -127,7 +128,30 @@ export async function run(args: string[], agent = hubAgent()) {
     }
     return { path, onPath: process.env.PATH?.split(":").includes(dir) ?? false }
   }
-  if (group !== "hub") throw new Error("Expected hub, cli install or open.")
+  if (group === "chats") {
+    const rest = [command, ...flags].filter(Boolean) as string[]
+    flags.splice(0, flags.length, ...rest)
+    const project = take("--project")
+    const attention = flag("--attention")
+    done()
+    const list = await chats(agent.dataDir, { project, attention })
+    if (json) return { chats: list }
+    return list.map(chat => `${chat.id.slice(0, 8)}  ${chat.state.padEnd(15)}  ${chat.project}  ·  ${chat.title}`).join("\n") || "No chats."
+  }
+  if (group === "send") {
+    const [prompt, ...extra] = flags
+    if (!command || prompt === undefined || extra.length) throw new Error('Usage: helios send <chat> "<message>"')
+    const result = await send(agent.dataDir, command, prompt)
+    return json ? result : `Queued for "${result.title}". It runs on the chat's saved route once the chat is idle. Follow it with: helios watch ${result.chat.slice(0, 8)}`
+  }
+  if (group === "watch") {
+    if (!command) throw new Error("Usage: helios watch <chat>")
+    done()
+    const result = await watch(agent.dataDir, command, text => { if (!json) process.stdout.write(text) })
+    process.exitCode = result.exitCode
+    return json ? result : result.message ? "\n" + result.message : undefined
+  }
+  if (group !== "hub") throw new Error("Expected hub, chats, send, watch, cli install or open.")
   switch (command) {
     case "status": {
       done()
@@ -202,11 +226,11 @@ if (import.meta.main) {
   const json = args.includes("--json")
   try {
     const result = await run(args)
-    if (result) console.log(json ? JSON.stringify(result) : "token" in result ? "Hub ready." : result)
+    if (result !== undefined) console.log(typeof result === "string" ? result : json ? JSON.stringify(result) : "token" in result ? "Hub ready." : result)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     const code = (error as NodeJS.ErrnoException).code
-    if (json) console.log(JSON.stringify({ ok: false, code: ["port_in_use", "upgrade_blocked", "lock_held", "timeout"].includes(String(code)) ? code : "launchctl", message }))
+    if (json) console.log(JSON.stringify({ ok: false, code: ["port_in_use", "upgrade_blocked", "lock_held", "timeout"].includes(String(code)) ? code : ["chats", "send", "watch"].includes(args[0]) ? "hub" : "launchctl", message }))
     else console.error(message)
     process.exitCode = 1
   }
