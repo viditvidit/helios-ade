@@ -37,7 +37,7 @@ function Downloads({ tabId }: { tabId: string }) {
       const request = ++version
       try {
         const rows = await invoke<DownloadNotice[] | null>("browser_control", { sessionId: tabId, action: { kind: "downloads" } })
-        if (request === version) setItems(rows ?? [])
+        if (request === version) { setItems(rows ?? []); setError("") }
       } catch (error) { setError(String(error)) }
     }
     const ready = listen("browser-download", refresh)
