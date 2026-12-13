@@ -126,3 +126,5 @@ Use **Stop watching** to release a route. After hub shutdown, enable it again. A
 ## Background hub on macOS
 
 The packaged app keeps runs, queued follow-ups and PR watches going after quit. Local and device terminals still close. In **Settings → General → Background hub**, choose whether to keep running and start at login, inspect uptime and active runs, restart or stop the service, view logs, or install the `helios` command. Enabling background mode takes effect on the next app launch. macOS may announce a new background item. When the bundled release changes, open **Update hub** in the title bar notices to review blockers before restarting.
+
+From a terminal, `helios chats` lists chats and their state, `helios send <chat> "<message>"` queues a follow-up on the chat's saved route, and `helios watch <chat>` follows the reply until it settles. Answer approvals and questions in Helios.
