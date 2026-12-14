@@ -214,6 +214,20 @@ async function writeGitHub(write: GitHubWrite) {
       await connection.send("PUT", `/repos/${write.repo}/pulls/${write.number}/merge`, { merge_method: write.method, sha: write.sha })
       return { note: write.deleteBranch === true ? await deleteMergedBranch(connection, write.repo, write.number) : undefined }
     }
+    case "draft": {
+      if (!validNode(write.pullId)) break
+      const mutation = write.draft === true ? "convertPullRequestToDraft" : "markPullRequestReadyForReview"
+      await connection.graph(`mutation Draft($id: ID!) { ${mutation}(input: { pullRequestId: $id }) { clientMutationId } }`, { id: write.pullId })
+      return {}
+    }
+    case "state":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.number)) break
+      await connection.send("PATCH", `/repos/${write.repo}/issues/${write.number}`, { state: write.open === true ? "open" : "closed" })
+      return {}
+    case "updateBranch":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || !/^[a-f\d]{40}$/.test(write.sha)) break
+      await connection.send("PUT", `/repos/${write.repo}/pulls/${write.number}/update-branch`, { expected_head_sha: write.sha })
+      return {}
     case "rerun":
       if (!gitHubRepository.test(write.repo) || !validNumber(write.runId)) break
       await connection.send("POST", `/repos/${write.repo}/actions/runs/${write.runId}/rerun-failed-jobs`)

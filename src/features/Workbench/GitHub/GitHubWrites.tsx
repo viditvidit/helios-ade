@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { WorkspaceMenu } from "@/components/WorkspaceMenu"
 import { gitHubReactions, type GitHubActivity, type GitHubReaction, type GitHubReactionGroup, type GitHubRoute, type GitHubWrite } from "@/shared/github"
 import type { ReadGitHub } from "./githubCache"
+import { prIcons } from "../Git/pullRequestStatus"
 
 type Actions = {
   send: (write: GitHubWrite) => Promise<unknown>
@@ -144,6 +145,26 @@ export function GitHubReactions({ subjectId, groups }: { subjectId?: string; gro
       </WorkspaceMenu></DropdownMenu.Portal>
     </DropdownMenu.Root>
     {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
+  </>
+}
+
+/** Close or Reopen for an issue or pull request this login can change. */
+export function GitHubStateButton({ item }: { item: { kind: "issue" | "pull"; repo: string; number: number; state: string } }) {
+  const actions = useContext(GitHubActions)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  if (!actions) return null
+  const open = item.state === "open"
+  const noun = item.kind === "pull" ? "pull request" : "issue"
+  async function toggle() {
+    setBusy(true); setError(undefined)
+    try { await actions!.send({ kind: "state", repo: item.repo, number: item.number, open: !open }) }
+    catch (cause) { setError(errorText(cause)) } finally { setBusy(false) }
+  }
+  return <>
+    <Button size="xs" variant="ghost" className="text-muted-foreground" disabled={busy} onClick={() => void toggle()}>
+      <Icon icon={open ? prIcons.closed : prIcons.open} />{open ? `Close ${noun}` : `Reopen ${noun}`}</Button>
+    {error && <span role="alert" className="basis-full text-end text-xs text-destructive wrap-anywhere">{error}</span>}
   </>
 }
 

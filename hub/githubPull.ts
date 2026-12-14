@@ -5,7 +5,7 @@ type PullStatusResult = { repository: {
   mergeCommitAllowed: boolean; squashMergeAllowed: boolean; rebaseMergeAllowed: boolean; deleteBranchOnMerge: boolean; viewerPermission: string | null
   pullRequest: {
     id: string; headRefOid: string; mergeable: GitHubPullStatus["mergeable"]; mergeStateStatus: string
-    viewerCanDeleteHeadRef: boolean; viewerCanEnableAutoMerge: boolean; viewerCanDisableAutoMerge: boolean
+    viewerCanDeleteHeadRef: boolean; viewerCanUpdateBranch: boolean; viewerCanEnableAutoMerge: boolean; viewerCanDisableAutoMerge: boolean
     autoMergeRequest: { mergeMethod: string } | null
     commits: { nodes: { commit: { statusCheckRollup: { contexts: { nodes: (CheckRun | StatusContext | null)[] } } | null } }[] }
   } | null
@@ -30,7 +30,7 @@ export async function pullStatus(connection: GitHubConnection, repo: string, num
   const [owner, name] = repo.split("/")
   const result = await connection.graph<PullStatusResult>(`query PullStatus($owner: String!, $name: String!, $number: Int!) {
     repository(owner: $owner, name: $name) { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge viewerPermission
-      pullRequest(number: $number) { id headRefOid mergeable mergeStateStatus viewerCanDeleteHeadRef
+      pullRequest(number: $number) { id headRefOid mergeable mergeStateStatus viewerCanDeleteHeadRef viewerCanUpdateBranch
         viewerCanEnableAutoMerge viewerCanDisableAutoMerge autoMergeRequest { mergeMethod }
         commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename
           ... on CheckRun { name status conclusion detailsUrl checkSuite { workflowRun { databaseId } } }
@@ -45,7 +45,7 @@ export async function pullStatus(connection: GitHubConnection, repo: string, num
   const autoMerge = pull.autoMergeRequest?.mergeMethod.toLowerCase()
   return {
     id: pull.id, headSha: pull.headRefOid, mergeable: pull.mergeable, mergeState: pull.mergeStateStatus, methods,
-    canMerge: writers.has(repository.viewerPermission ?? ""), canDeleteHead: pull.viewerCanDeleteHeadRef, deletesBranch: repository.deleteBranchOnMerge,
+    canMerge: writers.has(repository.viewerPermission ?? ""), canDeleteHead: pull.viewerCanDeleteHeadRef, deletesBranch: repository.deleteBranchOnMerge, canUpdateBranch: pull.viewerCanUpdateBranch,
     autoMerge: methods.includes(autoMerge as GitHubMergeMethod) ? autoMerge as GitHubMergeMethod : undefined,
     canEnableAutoMerge: pull.viewerCanEnableAutoMerge, canDisableAutoMerge: pull.viewerCanDisableAutoMerge,
     checks: (pull.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []).flatMap(node => node ? [check(node)] : []),

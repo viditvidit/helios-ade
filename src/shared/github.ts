@@ -54,6 +54,11 @@ export type GitHubWrite =
   /** Merges at `sha`, so GitHub refuses a branch that moved since the read. */
   | { kind: "merge"; repo: string; number: number; method: GitHubMergeMethod; sha: string; deleteBranch: boolean }
   | { kind: "autoMerge"; pullId: string; method?: GitHubMergeMethod; enabled: boolean }
+  | { kind: "draft"; pullId: string; draft: boolean }
+  /** Closes or reopens an issue or pull request. */
+  | { kind: "state"; repo: string; number: number; open: boolean }
+  /** Merges the base branch into the head, refused if the head moved past `sha`. */
+  | { kind: "updateBranch"; repo: string; number: number; sha: string }
   /** Re-runs the failed jobs of one Actions workflow run. */
   | { kind: "rerun"; repo: string; runId: number }
 
@@ -63,7 +68,7 @@ export const gitHubMergeMethods: Record<GitHubMergeMethod, string> = { merge: "C
 /** What a pull request's merge controls need, read for this login. `mergeState` is GitHub's merge state status, such as CLEAN or BEHIND. */
 export type GitHubPullStatus = {
   id: string; headSha: string; mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN"; mergeState: string
-  methods: GitHubMergeMethod[]; canMerge: boolean; canDeleteHead: boolean; deletesBranch: boolean
+  methods: GitHubMergeMethod[]; canMerge: boolean; canDeleteHead: boolean; deletesBranch: boolean; canUpdateBranch: boolean
   autoMerge?: GitHubMergeMethod; canEnableAutoMerge: boolean; canDisableAutoMerge: boolean
   /** Checks and commit statuses on the head commit. `runId` names the Actions workflow run that can re-run a failed check. */
   checks: GitHubCheck[]

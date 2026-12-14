@@ -16,7 +16,7 @@ import { GitHubFiles } from "./GitHubFiles"
 import { GitHubLabels } from "./GitHubLabels"
 import { PullStatusCard } from "./PullStatusCard"
 import { GitHubMarkdown, LoadGitHubImage } from "./GitHubMarkdown"
-import { chatReference, useGitHubDraft, GitHubActions, GitHubCommentForm, GitHubEditForm, GitHubReactions, quoted, useGitHubEdit, useGitHubWrite } from "./GitHubWrites"
+import { chatReference, useGitHubDraft, GitHubActions, GitHubCommentForm, GitHubEditForm, GitHubReactions, GitHubStateButton, quoted, useGitHubEdit, useGitHubWrite } from "./GitHubWrites"
 import { readGitHubImage, useGitHubRead, type ReadGitHub } from "./githubCache"
 
 type Tab = Extract<WorkbenchTab, { kind: "github" }>
@@ -242,6 +242,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
         {view.nodeId && view.reactions && <GitHubReactions subjectId={view.nodeId} groups={view.reactions} />}
         {view.canEdit && !description.editing && <Button size="xs" variant="ghost" className="ms-auto text-muted-foreground"
           onClick={() => description.start(view.body)}><Icon icon={PencilEdit01Icon} />Edit</Button>}
+        {view.canEdit && !description.editing && view.state !== "merged" && <GitHubStateButton item={view} />}
       </div>}
     </div>
     <section className="space-y-3" aria-label="Conversation">

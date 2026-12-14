@@ -27,7 +27,8 @@ function mergeSummary(status: GitHubPullStatus, draft: boolean): { text: string;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 /**
- * The merge box for an open pull request: GitHub's merge state, its checks, Merge with a method choice, and auto-merge.
+ * The merge box for an open pull request: GitHub's merge state, its checks, Merge with a method choice, auto-merge,
+ * Update branch when the base moved ahead, and the draft toggle.
  * Merging asks for confirmation and merges at the head commit that was read, so a branch that moved is refused.
  */
 export function PullStatusCard({ view, status, send, reload }: {
@@ -60,6 +61,7 @@ export function PullStatusCard({ view, status, send, reload }: {
 
   const summary = mergeSummary(status, draft)
   const conflicted = status.mergeable === "CONFLICTING"
+  const behind = status.mergeState === "BEHIND" && status.canUpdateBranch
   const canMerge = status.canMerge && !!method && !draft && !conflicted
   const merge = () => run({ kind: "merge", repo: view.repo, number: view.number, method: method!, sha: status.headSha,
     deleteBranch: preferences.deleteMergedBranch && status.canDeleteHead && !status.deletesBranch })
@@ -87,6 +89,12 @@ export function PullStatusCard({ view, status, send, reload }: {
           : status.canEnableAutoMerge && <Button size="xs" variant="ghost" disabled={busy || !method}
           onClick={() => void run({ kind: "autoMerge", pullId: status.id, method, enabled: true })}>Merge when ready</Button>}
       </div>)}
+    {(view.canEdit || behind) && <div className="flex flex-wrap items-center gap-1.5 border-t border-border/30 pt-2">
+      {behind && <Button size="xs" variant="ghost" className="text-muted-foreground" disabled={busy}
+        onClick={() => void run({ kind: "updateBranch", repo: view.repo, number: view.number, sha: status.headSha }, "GitHub is merging the base branch into this branch.")}>Update branch</Button>}
+      {view.canEdit && <Button size="xs" variant={draft ? "secondary" : "ghost"} className={draft ? undefined : "text-muted-foreground"} disabled={busy}
+        onClick={() => void run({ kind: "draft", pullId: status.id, draft: !draft })}>{draft ? "Ready for review" : "Convert to draft"}</Button>}
+    </div>}
     {message && <p role={message.error ? "alert" : "status"} className={`wrap-anywhere text-xs ${message.error ? "text-destructive" : "text-muted-foreground"}`}>{message.text}</p>}
   </section>
 }
