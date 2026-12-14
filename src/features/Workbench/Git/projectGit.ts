@@ -125,6 +125,10 @@ export class WorkingTree {
     try {
       const success = await this.write(action)
       if ((success || action.kind === "commitChanges") && this.updatingFiles) this.filesRevision++
+      // Show the branch Git just switched to while the full status read, which counts every change, catches up.
+      if (success && this.data && (action.kind === "createBranch" || (action.kind === "switchBranch" && !action.remote))) {
+        this.data = { ...this.data, branch: action.name, detached: false }
+      }
       return success
     } finally {
       this.exclusiveBusy = false
