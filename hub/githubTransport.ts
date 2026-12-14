@@ -83,7 +83,10 @@ export async function githubConnection(refresh = false) {
       if (!reading && response.status >= 500) throw new GitHubError("GitHub didn’t confirm this change. Refresh to check before trying again.")
       throw new GitHubError(typeof result?.message === "string" ? result.message.slice(0, 400) : `GitHub rejected the request (${response.status}).`)
     }
-    const data = response.status === 204 ? null as T : await response.json().catch(() => { throw new GitHubError("GitHub returned an unreadable response.") }) as T
+    // Some writes, such as re-running failed jobs, succeed with an empty body.
+    const text = response.status === 204 ? "" : await response.text().catch(() => { throw new GitHubError("GitHub returned an unreadable response.") })
+    let data = null as T
+    if (text.trim()) try { data = JSON.parse(text) as T } catch { throw new GitHubError("GitHub returned an unreadable response.") }
     const links = response.headers.get("link") ?? ""
     const lastPage = /<[^>]*[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(links)?.[1]
     const result = { data, more: /rel="next"/.test(links), lastPage: lastPage === undefined ? undefined : Number(lastPage) }

@@ -157,12 +157,17 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set(["summary", "files"]))
   const [comment, setComment] = useGitHubDraft(`${tab.id}:comment`)
   const description = useGitHubEdit(`${tab.id}:edit:item`)
+  const taskEdits = useRef<{ source: string; body: string; queue: Promise<unknown> }>(undefined)
   const commentBox = useRef<HTMLDivElement>(null)
   const route: GitHubRoute = { projectId, threadId: tab.threadId, hostId: tab.root.computerId, directory: tab.root.directory }
   const { hostId, directory } = route
   const loadImage = useCallback((url: string) => readGitHubImage(read, { projectId, threadId: tab.threadId, hostId, directory }, url), [read, projectId, tab.threadId, hostId, directory])
-  const result = useGitHubRead<GitHubView>(read, { ...route, read: { kind: "item", ref: tab.ref } }, revision, pollMs)
+  // Open items re-read every minute so new comments appear; a merged or closed one stops polling.
+  const [polling, setPolling] = useState(true)
+  const result = useGitHubRead<GitHubView>(read, { ...route, read: { kind: "item", ref: tab.ref } }, revision, polling ? pollMs : undefined)
   const view = result.value
+  const settled = view !== undefined && view.kind !== "choose" && (view.kind === "commit" || view.state !== "open")
+  useEffect(() => setPolling(!settled), [settled])
   const status = view && view.kind !== "choose" && view.kind !== "commit" ? gitHubItemStatus(view) : undefined
   const title = view && view.kind !== "choose" ? `${view.kind === "commit" ? view.sha.slice(0, 7) : `#${view.number}`} ${view.title}` : undefined
   const isPull = view?.kind === "pull"
@@ -239,11 +244,17 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
     : Promise.reject(new Error("This message can’t be edited."))
   // A task item starts with its list marker; only its `[ ]` or `[x]` changes, and the whole description saves.
   const item = view
+  // Ticks save one at a time, each applied to the description the previous tick produced, so quick ticks never overwrite each other.
   const toggleTask = (offset: number, checked: boolean) => {
-    const marker = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)[ xX]\]/.exec(item.body.slice(offset))
+    const pending = taskEdits.current?.source === item.body ? taskEdits.current : { source: item.body, body: item.body, queue: Promise.resolve() as Promise<unknown> }
+    const marker = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)[ xX]\]/.exec(pending.body.slice(offset))
     if (!marker) return Promise.reject(new Error("This task changed on GitHub. Refresh and try again."))
     const at = offset + marker[1].length
-    return send({ kind: "edit", repo: item.repo, number: item.number, target: "item", body: `${item.body.slice(0, at)}${checked ? "x" : " "}${item.body.slice(at + 1)}` })
+    const body = `${pending.body.slice(0, at)}${checked ? "x" : " "}${pending.body.slice(at + 1)}`
+    const queue = pending.queue.catch(() => {}).then(() => send({ kind: "edit", repo: item.repo, number: item.number, target: "item", body }))
+    taskEdits.current = { source: item.body, body, queue }
+    queue.catch(() => { if (taskEdits.current?.queue === queue) taskEdits.current = undefined })
+    return queue
   }
   const remove = (entry: Entry) => entry.kind === "comment" || entry.kind === "inline"
     ? send({ kind: "delete", repo: view.repo, target: entry.kind, commentId: entry.commentId! })
