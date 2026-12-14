@@ -14,6 +14,8 @@ import { prColor, prIcons } from "../Git/pullRequestStatus"
 import { GitHubActivity } from "./GitHubActivity"
 import { GitHubFiles } from "./GitHubFiles"
 import { GitHubLabels } from "./GitHubLabels"
+import { CopyButton } from "@/components/CopyButton"
+import { ChecksIndicator } from "./PullChecks"
 import { PullReviewForm } from "./PullReviewForm"
 import { PullStatusCard } from "./PullStatusCard"
 import { GitHubMarkdown, LoadGitHubImage } from "./GitHubMarkdown"
@@ -203,7 +205,11 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
       {toolbar}
     </div>
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-      {view.kind === "pull" ? view.pull && <code className="wrap-anywhere">{view.pull.headRef} → {view.pull.baseRef}</code> : <>
+      {view.kind === "pull" ? view.pull && <span className="inline-flex min-w-0 items-center gap-1">
+        <code className="wrap-anywhere">{view.pull.headRef} → {view.pull.baseRef}</code>
+        <CopyButton text={view.pull.headRef} content="branch name" />
+        {view.pull.status && <ChecksIndicator checks={view.pull.status.checks} />}
+      </span> : <>
         {view.kind === "commit" ? <Icon icon={GitCommitIcon} size={13} /> : <span className={`font-medium capitalize ${prColor(status)}`}>{view.state}</span>}
         <span className="wrap-anywhere">{view.repo}</span>
       </>}

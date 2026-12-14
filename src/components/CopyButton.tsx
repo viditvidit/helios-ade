@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
 
-export function CopyButton({ text, content }: { text: string; content: "code" | "message" | "file path" }) {
+export function CopyButton({ text, content }: { text: string; content: "code" | "message" | "file path" | "branch name" }) {
   const [state, setState] = useState<"copied" | "failed">()
   const reset = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(reset.current), [])

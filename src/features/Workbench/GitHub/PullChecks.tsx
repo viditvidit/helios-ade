@@ -9,6 +9,22 @@ import type { GitHubCheck, GitHubWrite } from "@/shared/github"
 const order: GitHubCheck["state"][] = ["failure", "pending", "success", "neutral"]
 const words: Record<GitHubCheck["state"], string> = { failure: "failed", pending: "running", success: "passed", neutral: "skipped" }
 
+/** "2 failed, 5 passed" with the worst state first, and that worst state. */
+function summarize(checks: GitHubCheck[]) {
+  const counts = order.flatMap(state => {
+    const count = checks.filter(check => check.state === state).length
+    return count ? [`${count} ${words[state]}`] : []
+  })
+  return { text: `${checks.length === 1 ? "1 check" : `${checks.length} checks`}: ${counts.join(", ")}`, worst: order.find(state => checks.some(check => check.state === state))! }
+}
+
+/** The worst check state as one icon for the PR header, naming the counts for pointer and screen reader. */
+export function ChecksIndicator({ checks }: { checks: GitHubCheck[] }) {
+  if (!checks.length) return null
+  const { text, worst } = summarize(checks)
+  return <span role="img" aria-label={text} title={text} className="inline-flex items-center"><CheckIcon state={worst} /></span>
+}
+
 function CheckIcon({ state }: { state: GitHubCheck["state"] }) {
   if (state === "pending") return <HeliosMark cubesOnly size={13} decorative loading monochrome />
   return <Icon size={14} icon={state === "success" ? CheckmarkCircle02Icon : state === "failure" ? AlertCircleIcon : MinusSignCircleIcon}
@@ -25,13 +41,9 @@ export function PullChecks({ repo, checks, canRerun, send }: { repo: string; che
   const [message, setMessage] = useState<{ text: string; error?: boolean }>()
   const list = useId()
   if (!checks.length) return null
-  const counts = order.flatMap(state => {
-    const count = checks.filter(check => check.state === state).length
-    return count ? [`${count} ${words[state]}`] : []
-  })
+  const { text, worst } = summarize(checks)
   const sorted = [...checks].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state))
   const failedRuns = [...new Set(checks.flatMap(check => check.state === "failure" && check.runId ? [check.runId] : []))]
-  const worst = order.find(state => checks.some(check => check.state === state))!
 
   async function rerun() {
     setBusy(true); setMessage(undefined)
@@ -46,7 +58,7 @@ export function PullChecks({ repo, checks, canRerun, send }: { repo: string; che
     <div className="flex flex-wrap items-center gap-1.5">
       <Button size="xs" variant="ghost" aria-expanded={open} aria-controls={list} className="-ms-1.5 min-w-0 text-muted-foreground" onClick={() => setOpen(value => !value)}>
         <Icon icon={ArrowRight01Icon} size={12} className={open ? "rotate-90" : "rtl:rotate-180"} />
-        <CheckIcon state={worst} /><span className="truncate">{checks.length === 1 ? "1 check" : `${checks.length} checks`}: {counts.join(", ")}</span>
+        <CheckIcon state={worst} /><span className="truncate">{text}</span>
       </Button>
       {canRerun && failedRuns.length > 0 && <Button size="xs" variant="ghost" className="ms-auto text-muted-foreground" disabled={busy} onClick={() => void rerun()}>
         <Icon icon={ReloadIcon} size={13} className={busy ? "motion-safe:animate-spin" : undefined} />Re-run failed jobs</Button>}
