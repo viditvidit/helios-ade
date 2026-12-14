@@ -231,6 +231,14 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
   const edit = (entry: Entry, body: string) => entry.kind === "comment" || entry.kind === "inline" || entry.kind === "review"
     ? send({ kind: "edit", repo: view.repo, number: view.number, target: entry.kind, commentId: entry.commentId, body })
     : Promise.reject(new Error("This message can’t be edited."))
+  // A task item starts with its list marker; only its `[ ]` or `[x]` changes, and the whole description saves.
+  const item = view
+  const toggleTask = (offset: number, checked: boolean) => {
+    const marker = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)[ xX]\]/.exec(item.body.slice(offset))
+    if (!marker) return Promise.reject(new Error("This task changed on GitHub. Refresh and try again."))
+    const at = offset + marker[1].length
+    return send({ kind: "edit", repo: item.repo, number: item.number, target: "item", body: `${item.body.slice(0, at)}${checked ? "x" : " "}${item.body.slice(at + 1)}` })
+  }
   const remove = (entry: Entry) => entry.kind === "comment" || entry.kind === "inline"
     ? send({ kind: "delete", repo: view.repo, target: entry.kind, commentId: entry.commentId! })
     : Promise.reject(new Error("This message can’t be deleted."))
@@ -241,7 +249,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
       {view.kind === "pull" && <p className="text-xs text-muted-foreground wrap-anywhere">{view.repo}</p>}
       {view.canEdit && description.editing
         ? <GitHubEditForm label="Edit description" edit={description} save={body => send({ kind: "edit", repo: view.repo, number: view.number, target: "item", body })} />
-        : view.body ? <GitHubMarkdown text={view.body} open={open} /> : <p className="text-sm text-muted-foreground">No description provided.</p>}
+        : view.body ? <GitHubMarkdown text={view.body} open={open} toggleTask={view.canEdit ? toggleTask : undefined} /> : <p className="text-sm text-muted-foreground">No description provided.</p>}
       {((view.nodeId && view.reactions) || (view.canEdit && !description.editing)) && <div className="flex flex-wrap items-center gap-1">
         {view.nodeId && view.reactions && <GitHubReactions subjectId={view.nodeId} groups={view.reactions} />}
         {view.canEdit && !description.editing && <Button size="xs" variant="ghost" className="ms-auto text-muted-foreground"

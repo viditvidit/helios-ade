@@ -8,6 +8,9 @@ import { ChatImage, MarkdownCodeBlock } from "@/features/Conversations"
 import { gitHubImageSource, gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
 
 const OpenGitHubRef = createContext<(ref: GitHubRef) => void>(() => {})
+/** Ticks or clears the task whose list item starts at `offset` in the Markdown source. Only the description provides it. */
+const ToggleTask = createContext<((offset: number, checked: boolean) => Promise<unknown>) | undefined>(undefined)
+const TaskOffset = createContext<number | undefined>(undefined)
 /** Reads an image GitHub hosts on the item's checkout and resolves to a data URL. */
 export const LoadGitHubImage = createContext<((url: string) => Promise<string>) | undefined>(undefined)
 
@@ -41,6 +44,28 @@ function Image({ src, alt }: { src?: unknown; alt?: string }) {
   return url && /^https:\/\//i.test(url) ? <WebLink href={url}>{label}</WebLink> : <span>{label}</span>
 }
 
+function ListItem({ node, className, children }: { node?: { position?: { start: { offset?: number } } }; className?: string; children?: React.ReactNode }) {
+  const item = <li className={className}>{children}</li>
+  const offset = node?.position?.start.offset
+  return className?.includes("task-list-item") && offset !== undefined ? <TaskOffset.Provider value={offset}>{item}</TaskOffset.Provider> : item
+}
+
+/** A task checkbox. It stays read-only unless the item's description can be edited; a toggle shows at once and saves the description. */
+function TaskBox({ type, checked }: { type?: string; checked?: boolean }) {
+  const toggle = useContext(ToggleTask)
+  const offset = useContext(TaskOffset)
+  const [pending, setPending] = useState<boolean>()
+  useEffect(() => setPending(undefined), [checked])
+  if (type !== "checkbox") return null
+  const editable = toggle && offset !== undefined
+  return <input type="checkbox" aria-label="Task" checked={pending ?? Boolean(checked)} disabled={!editable || pending !== undefined}
+    className="me-1.5 align-middle accent-primary" onChange={event => {
+      const next = event.currentTarget.checked
+      setPending(next)
+      toggle!(offset!, next).catch(() => setPending(undefined))
+    }} />
+}
+
 // GitHub saves uploaded images as `<img>` tags. They become Markdown images; other raw HTML stays out.
 function htmlImages() {
   return (tree: Root) => {
@@ -66,12 +91,14 @@ function htmlImages() {
 }
 
 // Module-level components keep their identity between renders. New component types would remount every link and code block.
-const components: Components = { pre: MarkdownCodeBlock, a: Link, img: Image }
+const components: Components = { pre: MarkdownCodeBlock, a: Link, img: Image, li: ListItem, input: TaskBox }
 const plugins = [remarkGfm, htmlImages]
 
 /** GitHub-authored Markdown. Fences, diffs, and Mermaid render like chat code blocks; GitHub-hosted images load through the hub; GitHub links open in the workbench. */
-export const GitHubMarkdown = memo(function GitHubMarkdown({ text, open }: { text: string; open: (ref: GitHubRef) => void }) {
-  return <OpenGitHubRef.Provider value={open}>
+export const GitHubMarkdown = memo(function GitHubMarkdown({ text, open, toggleTask }: {
+  text: string; open: (ref: GitHubRef) => void; toggleTask?: (offset: number, checked: boolean) => Promise<unknown>
+}) {
+  return <OpenGitHubRef.Provider value={open}><ToggleTask.Provider value={toggleTask}>
     <MarkdownSurface className="wrap-anywhere text-sm"><Markdown skipHtml remarkPlugins={plugins} components={components}>{text}</Markdown></MarkdownSurface>
-  </OpenGitHubRef.Provider>
+  </ToggleTask.Provider></OpenGitHubRef.Provider>
 })
