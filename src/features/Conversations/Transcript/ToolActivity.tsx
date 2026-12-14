@@ -81,8 +81,15 @@ function groupLabel(parts: ToolPart[], kind: ToolAction["kind"]) {
   return `${past} ${count} ${count === 1 ? noun : plural}`
 }
 
+const runningNow = (part: ToolPart, live: boolean) => live && pendingTool(part.status) && part.status !== "pending"
+
+/** The step's label, with a soft shimmer while it is the one running. */
+function StepLabel({ part, live, label }: { part: ToolPart; live: boolean; label: string }) {
+  return runningNow(part, live) ? <span className="text-shimmer">{label}</span> : label
+}
+
 function ToolMark({ part, live, monochrome }: { part: ToolPart; live: boolean; monochrome: boolean }) {
-  if (live && pendingTool(part.status) && part.status !== "pending") return <HeliosMark cubesOnly size={16} loading decorative monochrome={monochrome} />
+  if (runningNow(part, live)) return <HeliosMark cubesOnly size={16} loading decorative monochrome={monochrome} />
   const delegated = part.name === "helios_delegate_task" || part.name === "helios_delegation_status"
   const shell = /^(?:\/[^\s]+\/)?(?:zsh|bash|sh) -(?:lc|c) /.test(part.name)
   const icon = part.action ? actionIcons[part.action.kind] : delegated ? UserGroupIcon : shell ? ComputerTerminal01Icon : Wrench01Icon
@@ -97,10 +104,10 @@ function ToolGroup({ parts, live, monochrome }: ToolActivityProps) {
   const mark = <ToolMark part={first} live={live} monochrome={monochrome} />
   const trailing = status && <span className={first.status === "failed" ? "text-xs text-destructive" : "text-xs"}>{status}</span>
   if (!grouped && !first.output && !first.locations?.length && !first.action?.targets.length && label === first.name) return <ActivityStatus>
-    {mark}<span className="min-w-0 flex-1 truncate" title={label}>{label}</span>{trailing}
+    {mark}<span className="min-w-0 flex-1 truncate" title={label}><StepLabel part={first} live={live} label={label} /></span>{trailing}
   </ActivityStatus>
   return <Collapsible className="min-w-0">
-    <CollapsibleTrigger asChild><ActivityRow leading={mark} label={label} title={label} trailing={trailing} /></CollapsibleTrigger>
+    <CollapsibleTrigger asChild><ActivityRow leading={mark} label={<StepLabel part={first} live={live} label={label} />} title={label} trailing={trailing} /></CollapsibleTrigger>
     <CollapsibleContent className="grid min-w-0 gap-2">
       {parts.map((part, index) => {
         const targets = part.action?.targets ?? []
@@ -127,9 +134,9 @@ export function ToolActivity({ parts, live, monochrome, expandWork, summary = fa
   const compact = expandWork && summary || expandWork && groups.length > 1 && parts.every(part => part.status === "completed" || pendingTool(part.status))
   const current = currentTool(parts) ?? parts[parts.length - 1]
   const label = toolLabel(current, live)
-  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] border-s ps-3">{compact
+  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)]">{compact
     ? <ActivityRow leading={<ToolMark part={current} live={live} monochrome={monochrome} />}
-      label={current.status === "pending" ? `Queued · ${label}` : label} trailing={parts.length > 1 ? `+${parts.length - 1}` : undefined}
+      label={current.status === "pending" ? `Queued · ${label}` : <StepLabel part={current} live={live} label={label} />} trailing={parts.length > 1 ? `+${parts.length - 1}` : undefined}
       title={`Show all ${parts.length} actions`} onClick={expandWork} />
     : groups.map((group, index) =>
       <ToolGroup key={group[0].toolCallId ?? index} parts={group} live={live} monochrome={monochrome} />)}</div>
