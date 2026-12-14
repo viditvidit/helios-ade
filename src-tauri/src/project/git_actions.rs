@@ -66,6 +66,8 @@ pub struct Branches {
     remote: Vec<String>,
     protected_branches: BTreeSet<String>,
     has_remote: bool,
+    /// Local branches with the newest commits first, at most five.
+    recent: Vec<String>,
 }
 
 #[tauri::command]
@@ -176,6 +178,14 @@ pub async fn project_branches(directory: String) -> Result<Branches, String> {
         }
         let remotes = git_text(&root, &["remote"])?;
         let has_remote = !remotes.trim().is_empty();
+        let recent = git_text(
+            &root,
+            &["for-each-ref", "--sort=-committerdate", "--count=5", "--format=%(refname)", "refs/heads"],
+        )?
+        .lines()
+        .filter_map(|reference| reference.strip_prefix("refs/heads/"))
+        .map(str::to_owned)
+        .collect();
         let local_names: HashSet<_> = local.iter().map(String::as_str).collect();
         remote.retain(|name| {
             remotes
@@ -189,6 +199,7 @@ pub async fn project_branches(directory: String) -> Result<Branches, String> {
             remote,
             protected_branches: protected_branch_names(&refs),
             has_remote,
+            recent,
         })
     })
     .await

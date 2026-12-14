@@ -349,7 +349,7 @@ async function main() {
       .catch(error => { if (status) return ''; throw error })
     return status + prs
   }
-  if(input.command==='project_branches'){const [refs,remotes]=await Promise.all([git(['for-each-ref','--format=%(refname:short)%00%(refname)','refs/heads','refs/remotes']),git(['remote'])]);const local=[],remote=[];for(const line of refs.split('\n')){const [name,ref]=line.split('\0');if(!ref)continue;(ref.startsWith('refs/heads/')?local:remote).push(name)}return {local,remote,protected_branches:await protectedBranches(git),has_remote:!!remotes.trim()}}
+  if(input.command==='project_branches'){const [refs,remotes,newest]=await Promise.all([git(['for-each-ref','--format=%(refname:short)%00%(refname)','refs/heads','refs/remotes']),git(['remote']),git(['for-each-ref','--sort=-committerdate','--count=5','--format=%(refname)','refs/heads'])]);const local=[],remote=[];for(const line of refs.split('\n')){const [name,ref]=line.split('\0');if(!ref)continue;(ref.startsWith('refs/heads/')?local:remote).push(name)}const recent=newest.split('\n').filter(ref=>ref.startsWith('refs/heads/')).map(ref=>ref.slice(11));return {local,remote,protected_branches:await protectedBranches(git),has_remote:!!remotes.trim(),recent}}
   if(input.command==='project_search') {
     if(typeof input.query!=='string'||input.query.length>1000)throw Error('Invalid search')
     const limit = input.contents ? 2000 : 16000

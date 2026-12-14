@@ -71,22 +71,25 @@ export function GitMenu({ trees, checkoutInUse, side = "top", activeTree, onRepo
   const branch = data?.branch
   const detached = data?.detached
   const label = detached ? `Detached HEAD${branch ? " · " + branch : ""}` : branch ?? trees[0]?.data?.branch ?? "Git"
-  // Default branches lead each group; the rest keep Git's order.
+  // Default branches lead each group; the rest keep Git's order. Recent lists other local branches by their newest commit.
   const branchGroups = useMemo(() => {
     const defaults = new Set(branches.data?.protected_branches.map(name => name.toLowerCase()))
     const defaultFirst = (names: string[], strip: (name: string) => string) =>
       [...names].sort((a, b) => Number(defaults.has(strip(b).toLowerCase())) - Number(defaults.has(strip(a).toLowerCase())))
+    const recent = (branches.data?.recent ?? []).filter(name => name !== branch && !defaults.has(name.toLowerCase()) && branches.data?.local.includes(name))
     return [
+      ...recent.length > 1 ? [{ title: "Recent", names: recent, remote: false }] : [],
       { title: "Local", names: defaultFirst(branches.data?.local ?? [], name => name), remote: false },
       { title: "Remote", names: defaultFirst(branches.data?.remote ?? [], name => name.slice(name.indexOf("/") + 1)), remote: true },
     ]
-  }, [branches.data])
+  }, [branches.data, branch])
   const name = query.trim()
   const exactMatch = branchGroups.some((group) => group.names.includes(name)) || (!detached && name === branch)
   const offerCreate = !!branches.data && !!name && !exactMatch
   const matchingGroups = branchGroups.map((group) => ({
     ...group,
-    names: group.names.filter((branch) => !name || (exactMatch ? branch === name : defaultFilter(branch, name) > 0)),
+    // Search results come from Local and Remote, so Recent steps aside instead of repeating them.
+    names: group.title === "Recent" && name ? [] : group.names.filter((branch) => !name || (exactMatch ? branch === name : defaultFilter(branch, name) > 0)),
   }))
   const commitOpen = form?.kind === "commit"
   const value = input.trim()
