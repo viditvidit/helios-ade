@@ -2,12 +2,14 @@ import {
   ComputerTerminal01Icon, Delete02Icon, Edit03Icon, File01Icon, Folder01Icon, FolderTransferIcon,
   Globe02Icon, Search01Icon, UserGroupIcon, Wrench01Icon,
 } from "@hugeicons/core-free-icons"
+import { useEffect, useState } from "react"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Icon } from "@/components/ui/icon"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import type { ToolAction, ToolPart } from "@/shared/runner"
 import { ActivityRow, ActivityStatus } from "./TranscriptActivity"
 import { ToolOutput } from "./ToolOutput"
+import { ElapsedTime } from "./ElapsedTime"
 
 const wording = {
   read: ["Reading", "Read", "file", "files"],
@@ -81,8 +83,38 @@ function groupLabel(parts: ToolPart[], kind: ToolAction["kind"]) {
   return `${past} ${count} ${count === 1 ? noun : plural}`
 }
 
+const runningNow = (part: ToolPart, live: boolean) => live && pendingTool(part.status) && part.status !== "pending"
+
+// When this desktop first saw each step running, so the time survives remounts. A chat opened mid-step counts from when it loaded.
+const runningSeen = new Map<string, number>()
+
+/** How long the running step has taken, shown once it passes ten seconds so quick steps stay quiet. */
+function RunningFor({ part }: { part: ToolPart }) {
+  const [since] = useState(() => {
+    const key = part.toolCallId
+    const seen = key && runningSeen.get(key) || Date.now()
+    if (key && !runningSeen.has(key)) {
+      runningSeen.set(key, seen)
+      if (runningSeen.size > 500) runningSeen.delete(runningSeen.keys().next().value!)
+    }
+    return seen
+  })
+  const [shown, setShown] = useState(() => Date.now() - since >= 10_000)
+  useEffect(() => {
+    if (shown) return
+    const timer = window.setTimeout(() => setShown(true), since + 10_000 - Date.now())
+    return () => window.clearTimeout(timer)
+  }, [shown, since])
+  return shown ? <span className="text-xs"><ElapsedTime runningSince={since} /></span> : null
+}
+
+/** The step's label, with a soft shimmer while it is the one running. */
+function StepLabel({ part, live, label }: { part: ToolPart; live: boolean; label: string }) {
+  return runningNow(part, live) ? <span className="text-shimmer">{label}</span> : label
+}
+
 function ToolMark({ part, live, monochrome }: { part: ToolPart; live: boolean; monochrome: boolean }) {
-  if (live && pendingTool(part.status) && part.status !== "pending") return <HeliosMark cubesOnly size={16} loading decorative monochrome={monochrome} />
+  if (runningNow(part, live)) return <HeliosMark cubesOnly size={16} loading decorative monochrome={monochrome} />
   const delegated = part.name === "helios_delegate_task" || part.name === "helios_delegation_status"
   const shell = /^(?:\/[^\s]+\/)?(?:zsh|bash|sh) -(?:lc|c) /.test(part.name)
   const icon = part.action ? actionIcons[part.action.kind] : delegated ? UserGroupIcon : shell ? ComputerTerminal01Icon : Wrench01Icon
@@ -95,12 +127,13 @@ function ToolGroup({ parts, live, monochrome }: ToolActivityProps) {
   const label = grouped ? groupLabel(parts, first.action!.kind) : toolLabel(first, live)
   const status = toolStatus(first, live)
   const mark = <ToolMark part={first} live={live} monochrome={monochrome} />
-  const trailing = status && <span className={first.status === "failed" ? "text-xs text-destructive" : "text-xs"}>{status}</span>
+  const trailing = status && <span className={first.status === "failed" ? "text-xs text-destructive" : "flex gap-2 text-xs"}>
+    {status}{runningNow(first, live) && <RunningFor key={first.toolCallId} part={first} />}</span>
   if (!grouped && !first.output && !first.locations?.length && !first.action?.targets.length && label === first.name) return <ActivityStatus>
-    {mark}<span className="min-w-0 flex-1 truncate" title={label}>{label}</span>{trailing}
+    {mark}<span className="min-w-0 flex-1 truncate" title={label}><StepLabel part={first} live={live} label={label} /></span>{trailing}
   </ActivityStatus>
   return <Collapsible className="min-w-0">
-    <CollapsibleTrigger asChild><ActivityRow leading={mark} label={label} title={label} trailing={trailing} /></CollapsibleTrigger>
+    <CollapsibleTrigger asChild><ActivityRow leading={mark} label={<StepLabel part={first} live={live} label={label} />} title={label} trailing={trailing} /></CollapsibleTrigger>
     <CollapsibleContent className="grid min-w-0 gap-2">
       {parts.map((part, index) => {
         const targets = part.action?.targets ?? []
@@ -127,9 +160,11 @@ export function ToolActivity({ parts, live, monochrome, expandWork, summary = fa
   const compact = expandWork && summary || expandWork && groups.length > 1 && parts.every(part => part.status === "completed" || pendingTool(part.status))
   const current = currentTool(parts) ?? parts[parts.length - 1]
   const label = toolLabel(current, live)
-  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] border-s ps-3">{compact
+  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)]">{compact
     ? <ActivityRow leading={<ToolMark part={current} live={live} monochrome={monochrome} />}
-      label={current.status === "pending" ? `Queued · ${label}` : label} trailing={parts.length > 1 ? `+${parts.length - 1}` : undefined}
+      label={current.status === "pending" ? `Queued · ${label}` : <StepLabel part={current} live={live} label={label} />} trailing={<span className="flex shrink-0 gap-2 empty:hidden">
+        {runningNow(current, live) && <RunningFor key={current.toolCallId} part={current} />}
+        {parts.length > 1 && `+${parts.length - 1} ${parts.length === 2 ? "step" : "steps"}`}</span>}
       title={`Show all ${parts.length} actions`} onClick={expandWork} />
     : groups.map((group, index) =>
       <ToolGroup key={group[0].toolCallId ?? index} parts={group} live={live} monochrome={monochrome} />)}</div>

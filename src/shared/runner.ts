@@ -66,7 +66,7 @@ export interface WorkspaceRunner {
   resolvePreview?: (projectId: string, route: import("./previewPorts.js").PreviewRoute) => Promise<string>
   previewRunRoot?: (chatId: string, runId: string) => { computerId: string; directory: string } | undefined
   /** Reads a PR, issue, or commit through the GitHub CLI login on the checkout's computer. */
-  readGitHub?: (request: import("./github.js").GitHubRequest, signal?: AbortSignal) => Promise<import("./github.js").GitHubView | import("./github.js").GitHubPage<import("./github.js").GitHubFile>>
+  readGitHub?: (request: import("./github.js").GitHubRequest, signal?: AbortSignal) => Promise<import("./github.js").GitHubView | import("./github.js").GitHubPage<import("./github.js").GitHubFile> | import("./github.js").GitHubImage>
   lastChatRun?: (id: string) => { hostId?: string; access?: import("./hosts.js").WorkspaceAccess; device: string; directory?: string; branch?: string; model?: string; agentId?: string; reasoningEffort?: string; provider?: import("./runtime.js").ProviderKind } | undefined
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computerName?: (id: string) => string | undefined

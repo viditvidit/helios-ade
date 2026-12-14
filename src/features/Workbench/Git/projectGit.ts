@@ -7,7 +7,8 @@ import type { Change } from "@/shared/runner"
 export type Counts = { additions?: number | null; deletions?: number | null }
 export type GitChange = { path: string; previous_path?: string | null; index: string; worktree: string; deleted: boolean; staged_counts: Counts | null; unstaged_counts: Counts | null; worktree_stamp?: string }
 export type GitChanges = { repository: boolean; branch: string | null; detached: boolean; has_staged: boolean; entries: GitChange[]; total_files: number; truncated: boolean; totals: Counts | null }
-export type GitBranches = { local: string[]; remote: string[]; protected_branches: string[]; has_remote: boolean }
+/** `recent` lists up to five local branches with the newest commits first; older device runtimes leave it out. */
+export type GitBranches = { local: string[]; remote: string[]; protected_branches: string[]; has_remote: boolean; recent?: string[] }
 export type IndexAction = { kind: "stage" | "unstage"; path: string; previousPath?: string }
 type GitAction =
   | { kind: "switchBranch"; name: string; remote: boolean }
@@ -125,6 +126,10 @@ export class WorkingTree {
     try {
       const success = await this.write(action)
       if ((success || action.kind === "commitChanges") && this.updatingFiles) this.filesRevision++
+      // Show the branch Git just switched to while the full status read, which counts every change, catches up.
+      if (success && this.data && (action.kind === "createBranch" || (action.kind === "switchBranch" && !action.remote))) {
+        this.data = { ...this.data, branch: action.name, detached: false }
+      }
       return success
     } finally {
       this.exclusiveBusy = false

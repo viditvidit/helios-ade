@@ -39,6 +39,7 @@ export function steerPosition(parts: TranscriptPart[]): NonNullable<RunSteer["po
 }
 export type ApprovalAnswer = { id: string; decision?: string; answers?: Record<string, { answers: string[] }> }
 export const codexPermissionRequest = "item/permissions/requestApproval"
+export const codexAsyncUserInputRequest = "codex/asyncUserInput"
 export const cursorPlanRequest = "cursor/create_plan"
 
 /** How strongly a turn asks the agent for generative UI components in its reply. */
@@ -91,7 +92,8 @@ export function delegationHoldsChat(task: Pick<import("./delegation.js").Delegat
   return task.state === "queued" || task.state === "preparing" || activeRun(task.state) || task.continuation === "ready" || task.continuation === "held"
 }
 
-export type NativeItem = { toolAction?: ToolAction; locations?: string[]; action?: { type: string; url?: string; query?: string; queries?: string[] }; editedPaths?: string[]; childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; summary?: string[]; command?: string; status?: string; exitCode?: number | null; aggregatedOutput?: string | null; error?: { message: string } | null; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; path?: string | null; query?: string | null }[] }
+export type AsyncUserInputQuestion = { title: string; options?: string[] | null }
+export type NativeItem = { toolAction?: ToolAction; locations?: string[]; action?: { type: string; url?: string; query?: string; queries?: string[] }; editedPaths?: string[]; childAgent?: boolean; backgroundWork?: boolean; agentsStates?: unknown; id: string; type: string; text?: string; phase?: string; delivery?: string | null; questions?: AsyncUserInputQuestion[] | null; summary?: string[]; command?: string; status?: string; exitCode?: number | null; aggregatedOutput?: string | null; error?: { message: string } | null; tool?: string; result?: unknown; changes?: unknown; arguments?: unknown; query?: string; review?: string; commandActions?: { type: string; name?: string; path?: string | null; query?: string | null }[] }
 export const proposedPlanTag = /<proposed_plan>([\s\S]*?)<\/proposed_plan>/g
 export const proposedPlanText = (markdown: string) => `<proposed_plan>\n${markdown}\n</proposed_plan>`
 

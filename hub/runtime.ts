@@ -9,7 +9,7 @@ import { mentionedScratchpadIds } from "../src/shared/scratchpadMentions.ts"
 import type { ScratchpadImage } from "../src/shared/scratchpads.ts"
 import { visibleConversationTurns } from "../src/shared/conversationHistory.ts"
 import { responseTurnRoots, type DelegationView } from "../src/shared/delegation.ts"
-import { codexPermissionRequest, cursorPlanRequest, isAcpKind, participantLabel, visualRepliesModes } from "../src/shared/runtime.ts"
+import { codexAsyncUserInputRequest, codexPermissionRequest, cursorPlanRequest, isAcpKind, participantLabel, visualRepliesModes } from "../src/shared/runtime.ts"
 import type { ProviderKind } from "../src/shared/runtime.ts"
 import { commandApprovalChoices, recordApprovalActivity } from "./approvalActivity.ts"
 import { deviceKind } from "./deviceKind.ts"
@@ -98,6 +98,35 @@ function providerPrompt(run: StoredRun) {
 }
 
 type PendingApproval = Approval & { rpcId: string | number; accountId: string; acp?: AcpApproval["respond"] }
+
+export function codexAsyncQuestions(raw: NativeItem["questions"]): Approval["questions"] | undefined {
+  if (!Array.isArray(raw) || !raw.length) return
+  const questions = raw.flatMap((entry, index) => {
+    const title = typeof entry?.title === "string" ? entry.title.trim() : ""
+    if (!title) return []
+    const options = Array.isArray(entry.options)
+      ? entry.options.filter((option): option is string => typeof option === "string" && option.trim().length > 0).map(label => ({ label: label.trim() }))
+      : []
+    return [{ id: `q${index + 1}`, question: title, options: options.length ? options : null }]
+  })
+  return questions.length ? questions : undefined
+}
+
+function questionHeading(question: string) {
+  const firstLine = question.trim().split(/\r?\n/, 1)[0].trim()
+  if (firstLine.length <= 100) return firstLine
+  const sentence = /^(?:(?:Q\d+|\d+)[.)]\s+)?.{1,100}?[.?!](?=\s|$)/i.exec(firstLine)?.[0]
+  return sentence && sentence.length <= 100 ? sentence : `${firstLine.slice(0, 99).trimEnd()}…`
+}
+
+export function formatAsyncUserInputAnswers(questions: NonNullable<Approval["questions"]>, answers: NonNullable<ApprovalAnswer["answers"]>) {
+  return questions.map((question, index) => {
+    const heading = questionHeading(question.question)
+    const numbered = /^(?:Q\d+|\d+)[.):\s-]/i.test(heading)
+    const label = (questions.length > 1 && !numbered) || heading.startsWith("/") ? `${index + 1}. ${heading}` : heading
+    return `${label}\n${answers[question.id].answers.join(", ")}`
+  }).join("\n\n")
+}
 /** A Map that reports each change, so a new or cleared approval reaches connected clients. */
 class ObservedMap<K, V> extends Map<K, V> {
   private changed: () => void
@@ -252,6 +281,18 @@ export class Runtime {
       // A thread whose settled runs all have context items needs no repair, which spares reading and rewriting its whole history at startup.
       if (!this.context.recordedAll(threadId, settled.map(run => run.id))) this.context.seed(threadId, member, recorded, settled.map(run => run.turn))
     }
+    const latestByThread = new Map<string, StoredRun>()
+    for (const run of this.runs.values()) if (!run.assignmentId) latestByThread.set(run.threadId, run)
+    for (const row of store.db.prepare("SELECT run_id,data FROM orchestration_requests WHERE status='pending' AND json_extract(data,'$.method')=?").all(codexAsyncUserInputRequest)) {
+      const run = this.runs.get(String(row.run_id))
+      const approval = JSON.parse(String(row.data)) as Approval
+      if (run && run.state === "completed" && latestByThread.get(run.threadId) === run && approval.questions?.length &&
+        store.db.prepare("SELECT 1 FROM threads WHERE id=?").get(run.threadId)) {
+        this.approvals.set(approval.id, { ...approval, rpcId: approval.id, accountId: run.accountId })
+      } else if (run) {
+        store.orchestration.request(approval, "closed")
+      }
+    }
     this.recovering = false
     for (const run of this.runs.values()) {
       if (run.state === "uncertain" && !run.runtimeHostId) {
@@ -338,7 +379,9 @@ export class Runtime {
     ...run, workspaceRoots: activeRun(run.state) ? workspaceRoots : undefined,
     branch: context?.branch, modelId: dispatched || run.state === "completed" ? request.modelId : undefined, projectDirectory: request.directory,
     stoppedBeforeDispatch: run.stoppedBeforeDispatch || (run.state === "interrupted" && !dispatched) || undefined,
-  })), approvals: [...this.approvals.values()].map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
+  })), approvals: [...this.approvals.values()]
+    .sort((a, b) => Number(a.method === codexAsyncUserInputRequest) - Number(b.method === codexAsyncUserInputRequest))
+    .map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval) } }
   usageAccounts(): UsageAccount[] {
     const local = this.accounts().map(account => this.usageAccount(account, "checking"))
     const remote = this.devices?.catalog().devices.flatMap(device => device.accounts.map(account => this.usageAccount(account,
@@ -1297,6 +1340,7 @@ export class Runtime {
       turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(!input.replacesTurnId && previousMember && previousMember.accountId !== accountId ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.rememberRun(run)
+    if (!run.assignmentId) this.clearAsyncQuestions(run.threadId, "superseded")
     void this.launch(run, originalNativeId, originalNativeId && device ? String(source?.home) : undefined).catch(error => { if (!activeRun(run.state) || (this.stoppingAcp.has(run.id) && !run.dispatched)) return; run.state = run.dispatched ? "uncertain" : "failed"; run.turn.error = String(error); this.clearApprovals(run.id); this.persist(run)
       // The result was delivered, so verify once that the agent exited. The run stays flagged for Reconcile only if that check fails.
       if (run.acpOutcome && !run.runtimeHostId) void this.reconcile(run.id).catch(() => undefined) })
@@ -1677,14 +1721,54 @@ export class Runtime {
       this.persist(run)
     }
   }
-  private clearApprovals(runId: string) {
+  private clearApprovals(runId: string, keepAsyncQuestions = false) {
     const run = this.runs.get(runId)
-    for (const [id, approval] of this.approvals) if (approval.runId === runId) {
+    for (const [id, approval] of this.approvals) if (approval.runId === runId && (!keepAsyncQuestions || approval.method !== codexAsyncUserInputRequest)) {
       this.approvals.delete(id)
       if (run && !run.runtimeHostId && approval.method !== "helios/projectCommand") {
         if (!activeRun(run.state) && !run.items.length) run.items = this.store.orchestration.nativeItems(run.id)
         recordApprovalActivity(run, approval, "closed without a response")
       }
+    }
+  }
+  private recordAsyncQuestions(run: StoredRun, item: NativeItem) {
+    if (run.assignmentId || item.type !== "agentMessage") return
+    const questions = codexAsyncQuestions(item.questions)
+    if (!questions) return
+    const id = `async:${run.id}:${item.id}`
+    if (this.approvals.has(id) || this.store.db.prepare("SELECT 1 FROM orchestration_requests WHERE id=? AND status='answered'").get(id)) return
+    for (const [existingId, existing] of this.approvals) {
+      if (existing.runId === run.id && existing.method === codexAsyncUserInputRequest) this.approvals.delete(existingId)
+    }
+    this.approvals.set(id, {
+      id, rpcId: item.id, accountId: run.accountId, runId: run.id, threadId: run.threadId,
+      participantId: run.participantId, participantName: run.participantName,
+      method: codexAsyncUserInputRequest,
+      details: JSON.stringify({ itemId: item.id, delivery: item.delivery ?? "async", questions: item.questions }, null, 2),
+      questions,
+    })
+  }
+  private settleAsyncQuestion(run: StoredRun, id: string, decision: string) {
+    const removed = this.approvals.delete(id)
+    if (!removed && !this.store.db.prepare("SELECT 1 FROM orchestration_requests WHERE id=? AND status='pending'").get(id)) return
+    if (activeRun(run.state)) {
+      this.persist(run, { method: "approval/answered" }, { id, decision })
+      return
+    }
+    this.store.transaction(() => {
+      this.store.orchestration.recordDecision(run, id, decision)
+      const pending = [...this.approvals.values()].filter(approval => approval.runId === run.id)
+        .map(({ rpcId: _rpc, accountId: _account, acp: _acp, ...approval }) => approval)
+      this.store.orchestration.syncRequests(run, pending)
+    })
+    this.touch()
+  }
+  private clearAsyncQuestions(threadId: string, decision: string, runId?: string) {
+    for (const [id, approval] of [...this.approvals]) {
+      if (approval.method !== codexAsyncUserInputRequest || approval.threadId !== threadId || (runId && approval.runId !== runId)) continue
+      const run = this.runs.get(approval.runId)
+      if (run) this.settleAsyncQuestion(run, id, decision)
+      else this.approvals.delete(id)
     }
   }
   /** Keeps the title the agent gave the chat's original native session; delegated and later sessions don't rename it. */
@@ -1798,6 +1882,7 @@ export class Runtime {
         if (Array.isArray(item.changes) && !item.changes.length && previous.changes) item.changes = previous.changes
         run.items[index] = { ...previous, ...item }
       }
+      this.recordAsyncQuestions(run, item)
     } else if (frame.method === "turn/completed") {
       const turn = p.turn as { id: string; status: string; error?: { message: string; codexErrorInfo?: unknown } }
       // Reaching a usage limit ends the reply with Codex's notice rather than failing the turn.
@@ -1820,7 +1905,7 @@ export class Runtime {
       }
       if (limit && !run.goalStatus) this.endWithNotice(run, limit)
       else if (turn.error) run.turn.error = turn.error.message
-      this.clearApprovals(run.id)
+      this.clearApprovals(run.id, turn.status === "completed")
     }
     run.turn.parts = itemParts(run.items)
     this.persist(run, frame)
@@ -1836,7 +1921,8 @@ export class Runtime {
   async answer(input: ApprovalAnswer) {
     const approval = this.approvals.get(input.id)
     const run = approval && this.runs.get(approval.runId)
-    if (!approval || !run || run.state !== "running" || run.stopRequested) throw new Error("This approval is no longer pending")
+    const asyncCodex = approval?.method === codexAsyncUserInputRequest
+    if (!approval || !run || (!asyncCodex && (run.state !== "running" || run.stopRequested))) throw new Error("This approval is no longer pending")
     if (approval.method === "helios/projectCommand") {
       const decision = input.decision
       if (decision !== "accept" && decision !== "decline" && decision !== "cancel") throw new Error("This project command approval is no longer pending")
@@ -1847,7 +1933,7 @@ export class Runtime {
     }
     let response: unknown
     if (approval.questions) {
-      if (!(approval.providerKind && input.decision === "cancel")) for (const q of approval.questions) {
+      if (!((approval.providerKind || asyncCodex) && input.decision === "cancel")) for (const q of approval.questions) {
         const answers = input.answers?.[q.id]?.answers
         if (!Array.isArray(answers) || !answers.length || !answers.every(a => typeof a === "string" && a.length <= 100_000)) throw new Error("Answer each question")
         if (q.options?.some(option => option.id !== undefined)) {
@@ -1856,6 +1942,30 @@ export class Runtime {
           const customAllowed = q.allowsOther ? custom.length <= 1 && custom.every(a => a.trim().length > 0) : custom.length === 0
           if ((!q.multiple && answers.length !== 1) || new Set(answers).size !== answers.length || !customAllowed) throw new Error("Select the offered answers")
         }
+      }
+      if (asyncCodex) {
+        if (input.decision === "cancel") {
+          this.settleAsyncQuestion(run, approval.id, "cancel")
+          return this.view()
+        }
+        const prompt = formatAsyncUserInputAnswers(approval.questions, input.answers!)
+        if (prompt.length > 100_000) throw new Error("Shorten your answers before sending")
+        if (run.state === "running" && !run.stopRequested && run.nativeTurnId) {
+          try {
+            await this.steer({ id: randomUUID(), runId: run.id, prompt })
+            this.settleAsyncQuestion(run, approval.id, "answered")
+            return this.view()
+          } catch (error) {
+            if (activeRun(run.state)) throw error
+          }
+        }
+        if (run.state !== "completed") throw new Error("This question is no longer pending")
+        this.start({
+          ...run.request, id: randomUUID(), participantId: run.participantId ?? run.request.participantId, prompt,
+          attachments: undefined, operation: undefined, replacesTurnId: undefined, resumeOf: undefined, mentionedChatIds: undefined,
+        })
+        this.settleAsyncQuestion(run, approval.id, "answered")
+        return this.view()
       }
       response = { answers: input.answers }
     } else if (approval.method === "item/commandExecution/requestApproval") {
@@ -1950,6 +2060,7 @@ export class Runtime {
         if ((consumeQueued || references.length || padRefs.length || input.attachments?.length) && pending?.state === "sending") { pending.state = "uncertain"; this.persist(run) }
         throw error
       }
+      this.clearAsyncQuestions(run.threadId, "superseded", run.id)
       return this.view()
     }
     const prompt = [
@@ -1961,6 +2072,7 @@ export class Runtime {
       () => { steer.state = "accepted"; this.persist(run) },
       () => { steer.state = "uncertain"; this.persist(run) },
     )
+    this.clearAsyncQuestions(run.threadId, "superseded", run.id)
     return this.view()
   }
   private followUpCheckout(threadId: string, computerId: string, projectFolder?: string) {
@@ -1998,6 +2110,7 @@ export class Runtime {
         checkout: this.followUpCheckout(run.threadId, computerId, projectFolder),
       }, input.attachments)
     }
+    this.clearAsyncQuestions(run.threadId, "superseded")
     return this.view()
   }
   changeFollowUp(input: QueuedRunAction) {

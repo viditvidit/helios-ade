@@ -4,6 +4,7 @@ import type { DeviceKind } from "./devices"
 import type { Mode } from "./runner"
 import type { ShortcutOverrides } from "./workspaceShortcuts"
 import type { VisualReplies } from "./runtime"
+import type { GitHubMergeMethod } from "./github"
 import { applyAppearance, colorTheme, type ColorThemeId, type UiFont } from "./colorThemes"
 import { saveShared, watchShared } from "./sharedStorage"
 import { useMacPreference } from "./useMacPreference"
@@ -91,6 +92,10 @@ export type Preferences = {
   /** The profile new browser tabs use in each project; unset projects use the default profile. */
   browserProjectProfiles: Record<string, string>
   fileOpenMode: "edit" | "view"
+  /** The merge method a pull request's Merge button starts with, when the repository allows it. */
+  mergeMethod: GitHubMergeMethod
+  /** Delete a pull request's branch after Helios merges it, unless the repository already does. */
+  deleteMergedBranch: boolean
 }
 
 const defaults: Preferences = {
@@ -138,6 +143,8 @@ const defaults: Preferences = {
   browserDeviceToolbar: false,
   browserRemember: true,
   browserLinks: "external",
+  mergeMethod: "merge",
+  deleteMergedBranch: false,
   browserSearchSuggestions: false,
   fullViewComposer: false,
   browserProfiles: [{ id: defaultBrowserProfile, name: "Default" }],

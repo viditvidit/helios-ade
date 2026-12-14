@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { ArrowRight01Icon, BubbleChatAddIcon, GitCommitIcon, ReloadIcon, ViewIcon } from "@hugeicons/core-free-icons"
+import { ArrowRight01Icon, BubbleChatAddIcon, GitCommitIcon, PencilEdit01Icon, ReloadIcon, ViewIcon } from "@hugeicons/core-free-icons"
 import { HeliosMark } from "@/components/Brand/HeliosMark"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/IconButton"
@@ -14,9 +14,13 @@ import { prColor, prIcons } from "../Git/pullRequestStatus"
 import { GitHubActivity } from "./GitHubActivity"
 import { GitHubFiles } from "./GitHubFiles"
 import { GitHubLabels } from "./GitHubLabels"
-import { GitHubMarkdown } from "./GitHubMarkdown"
-import { chatReference, useGitHubDraft, GitHubActions, GitHubCommentForm, GitHubReactions, quoted, useGitHubWrite } from "./GitHubWrites"
-import { useGitHubRead, type ReadGitHub } from "./githubCache"
+import { CopyButton } from "@/components/CopyButton"
+import { ChecksIndicator } from "./PullChecks"
+import { PullReviewForm } from "./PullReviewForm"
+import { PullStatusCard } from "./PullStatusCard"
+import { GitHubMarkdown, LoadGitHubImage } from "./GitHubMarkdown"
+import { chatReference, useGitHubDraft, GitHubActions, GitHubCommentForm, GitHubEditForm, GitHubReactions, GitHubStateButton, GitHubTitle, quoted, useGitHubEdit, useGitHubWrite } from "./GitHubWrites"
+import { readGitHubImage, useGitHubRead, type ReadGitHub } from "./githubCache"
 
 type Tab = Extract<WorkbenchTab, { kind: "github" }>
 
@@ -152,10 +156,18 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
   // Commits load on first visit, then stay mounted so switching back keeps the selection and scroll.
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set(["summary", "files"]))
   const [comment, setComment] = useGitHubDraft(`${tab.id}:comment`)
+  const description = useGitHubEdit(`${tab.id}:edit:item`)
+  const taskEdits = useRef<{ source: string; body: string; queue: Promise<unknown> }>(undefined)
   const commentBox = useRef<HTMLDivElement>(null)
   const route: GitHubRoute = { projectId, threadId: tab.threadId, hostId: tab.root.computerId, directory: tab.root.directory }
-  const result = useGitHubRead<GitHubView>(read, { ...route, read: { kind: "item", ref: tab.ref } }, revision, pollMs)
+  const { hostId, directory } = route
+  const loadImage = useCallback((url: string) => readGitHubImage(read, { projectId, threadId: tab.threadId, hostId, directory }, url), [read, projectId, tab.threadId, hostId, directory])
+  // Open items re-read every minute so new comments appear; a merged or closed one stops polling.
+  const [polling, setPolling] = useState(true)
+  const result = useGitHubRead<GitHubView>(read, { ...route, read: { kind: "item", ref: tab.ref } }, revision, polling ? pollMs : undefined)
   const view = result.value
+  const settled = view !== undefined && view.kind !== "choose" && (view.kind === "commit" || view.state !== "open")
+  useEffect(() => setPolling(!settled), [settled])
   const status = view && view.kind !== "choose" && view.kind !== "commit" ? gitHubItemStatus(view) : undefined
   const title = view && view.kind !== "choose" ? `${view.kind === "commit" ? view.sha.slice(0, 7) : `#${view.number}`} ${view.title}` : undefined
   const isPull = view?.kind === "pull"
@@ -191,14 +203,18 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
 
   const header = <header className={`shrink-0 space-y-1.5 bg-(--settings-surface) px-4 py-3 select-none ${view.kind === "pull" ? "" : "border-b border-border/30"}`}>
     <div className="flex flex-wrap items-start justify-end gap-x-2 gap-y-1">
-      <h2 className="min-w-0 flex-1 basis-48 text-base font-semibold wrap-anywhere">
+      <GitHubTitle item={view.kind === "commit" ? { repo: view.repo, number: 0, title: view.title } : view}>
         {view.title} <span className="font-normal text-muted-foreground">{view.kind === "commit" ? view.sha.slice(0, 7) : `#${view.number}`}</span>
         {view.kind === "pull" && url && <span className="ms-2 text-xs font-medium whitespace-nowrap"><WebLink href={url}>Open on GitHub</WebLink></span>}
-      </h2>
+      </GitHubTitle>
       {toolbar}
     </div>
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-      {view.kind === "pull" ? view.pull && <code className="wrap-anywhere">{view.pull.headRef} → {view.pull.baseRef}</code> : <>
+      {view.kind === "pull" ? view.pull && <span className="inline-flex min-w-0 items-center gap-1">
+        <code className="wrap-anywhere">{view.pull.headRef} → {view.pull.baseRef}</code>
+        <CopyButton text={view.pull.headRef} content="branch name" />
+        {view.pull.status && <ChecksIndicator checks={view.pull.status.checks} />}
+      </span> : <>
         {view.kind === "commit" ? <Icon icon={GitCommitIcon} size={13} /> : <span className={`font-medium capitalize ${prColor(status)}`}>{view.state}</span>}
         <span className="wrap-anywhere">{view.repo}</span>
       </>}
@@ -209,11 +225,11 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
     {view.kind !== "commit" && <GitHubLabels labels={view.labels} />}
   </header>
 
-  if (view.kind === "commit") return <div className="flex min-h-0 flex-1 flex-col">
+  if (view.kind === "commit") return <LoadGitHubImage.Provider value={loadImage}><div className="flex min-h-0 flex-1 flex-col">
     {header}
     {view.body && <div className="border-b border-border/30 px-4 py-3"><GitHubMarkdown text={view.body} open={open} /></div>}
     <GitHubFiles files={view.files} />
-  </div>
+  </div></LoadGitHubImage.Provider>
 
   function quote(entry: Entry) {
     setComment(current => `${current.trim() ? `${current.trimEnd()}\n\n` : ""}${quoted(entry)}\n\n`)
@@ -223,12 +239,40 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
       commentBox.current?.querySelector("textarea")?.focus({ preventScroll: true })
     })
   }
-  const actions = { send, quote, draftKey: tab.id, addToChat: addToChat && ((url: string) => addToChat(chatReference(view, url))) }
+  const edit = (entry: Entry, body: string) => entry.kind === "comment" || entry.kind === "inline" || entry.kind === "review"
+    ? send({ kind: "edit", repo: view.repo, number: view.number, target: entry.kind, commentId: entry.commentId, body })
+    : Promise.reject(new Error("This message can’t be edited."))
+  // A task item starts with its list marker; only its `[ ]` or `[x]` changes, and the whole description saves.
+  const item = view
+  // Ticks save one at a time, each applied to the description the previous tick produced, so quick ticks never overwrite each other.
+  const toggleTask = (offset: number, checked: boolean) => {
+    const pending = taskEdits.current?.source === item.body ? taskEdits.current : { source: item.body, body: item.body, queue: Promise.resolve() as Promise<unknown> }
+    const marker = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)[ xX]\]/.exec(pending.body.slice(offset))
+    if (!marker) return Promise.reject(new Error("This task changed on GitHub. Refresh and try again."))
+    const at = offset + marker[1].length
+    const body = `${pending.body.slice(0, at)}${checked ? "x" : " "}${pending.body.slice(at + 1)}`
+    const queue = pending.queue.catch(() => {}).then(() => send({ kind: "edit", repo: item.repo, number: item.number, target: "item", body }))
+    taskEdits.current = { source: item.body, body, queue }
+    queue.catch(() => { if (taskEdits.current?.queue === queue) taskEdits.current = undefined })
+    return queue
+  }
+  const remove = (entry: Entry) => entry.kind === "comment" || entry.kind === "inline"
+    ? send({ kind: "delete", repo: view.repo, target: entry.kind, commentId: entry.commentId! })
+    : Promise.reject(new Error("This message can’t be deleted."))
+  const actions = { send, edit, remove, quote, draftKey: tab.id, addToChat: addToChat && ((url: string) => addToChat(chatReference(view, url))) }
   const summary = <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-4 py-4 [scrollbar-gutter:stable]">
+    {view.kind === "pull" && view.state === "open" && view.pull?.status && <PullStatusCard view={view} status={view.pull.status} send={send} reload={reload} />}
     <div className="space-y-2 rounded-lg border border-border/30 bg-card p-3">
       {view.kind === "pull" && <p className="text-xs text-muted-foreground wrap-anywhere">{view.repo}</p>}
-      {view.body ? <GitHubMarkdown text={view.body} open={open} /> : <p className="text-sm text-muted-foreground">No description provided.</p>}
-      {view.nodeId && view.reactions && <div className="flex flex-wrap items-center gap-1"><GitHubReactions subjectId={view.nodeId} groups={view.reactions} /></div>}
+      {view.canEdit && description.editing
+        ? <GitHubEditForm label="Edit description" edit={description} save={body => send({ kind: "edit", repo: view.repo, number: view.number, target: "item", body })} />
+        : view.body ? <GitHubMarkdown text={view.body} open={open} toggleTask={view.canEdit ? toggleTask : undefined} /> : <p className="text-sm text-muted-foreground">No description provided.</p>}
+      {((view.nodeId && view.reactions) || (view.canEdit && !description.editing)) && <div className="flex flex-wrap items-center gap-1">
+        {view.nodeId && view.reactions && <GitHubReactions subjectId={view.nodeId} groups={view.reactions} />}
+        {view.canEdit && !description.editing && <Button size="xs" variant="ghost" className="ms-auto text-muted-foreground"
+          onClick={() => description.start(view.body)}><Icon icon={PencilEdit01Icon} />Edit</Button>}
+        {view.canEdit && !description.editing && view.state !== "merged" && <GitHubStateButton item={view} />}
+      </div>}
     </div>
     <section className="space-y-3" aria-label="Conversation">
       <h3 className="text-sm font-semibold">Conversation</h3>
@@ -237,9 +281,10 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
     <div ref={commentBox}>
       <GitHubCommentForm label={`Comment on this ${view.kind === "pull" ? "pull request" : "issue"}`} value={comment} setValue={setComment}
         submit={body => send({ kind: "comment", repo: view.repo, number: view.number, body })} />
+      {view.kind === "pull" && view.state === "open" && <div className="mt-3"><PullReviewForm repo={view.repo} number={view.number} draftKey={tab.id} send={send} /></div>}
     </div>
   </div>
-  return <GitHubActions.Provider value={actions}>
+  return <LoadGitHubImage.Provider value={loadImage}><GitHubActions.Provider value={actions}>
     {view.kind === "issue" ? <div className="flex min-h-0 flex-1 flex-col">{header}{summary}</div> :
     <Tabs value={section} onValueChange={next => { setSection(next); setVisited(current => current.has(next) ? current : new Set([...current, next])) }} className="isolate min-h-0 flex-1 gap-0 overflow-hidden">
       <div className="relative z-10 shrink-0 border-b border-border/30 bg-(--settings-surface)">
@@ -265,5 +310,5 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
         <PullCommits route={route} view={view} read={read} revision={revision} />
       </TabsContent>}
     </Tabs>}
-  </GitHubActions.Provider>
+  </GitHubActions.Provider></LoadGitHubImage.Provider>
 })

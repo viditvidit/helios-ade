@@ -360,9 +360,6 @@ export class HubClient implements WorkspaceRunner {
       const update = await this.api<RuntimeView>(`/runtime?after=${this.runtimeCursor}${this.runtime.delegationsVersion ? `&delegations=${encodeURIComponent(this.runtime.delegationsVersion)}` : ""}`)
       if (socketUpdates !== this.socketUpdates) return
       if (queueRemovalRevision !== this.queueRemovalRevision) delete update.queued
-      for (const [id, state] of this.approvalResponses) {
-        if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
-      }
       this.applyRuntime(update, true)
       this.connectionError = ""
     } catch (error) { this.connectionError = `Connection interrupted. Work may still be running: ${String(error)}` }
@@ -419,7 +416,6 @@ export class HubClient implements WorkspaceRunner {
         } else if (message.type === "runtime") {
           this.socketUpdates++
           const update = message.view as RuntimeView
-          for (const [id, state] of this.approvalResponses) if (state === "sent" && !update.approvals.some(approval => approval.id === id)) this.approvalResponses.delete(id)
           this.runsChanged = false
           this.applyRuntime(update, true)
           this.connectionError = ""
@@ -439,6 +435,9 @@ export class HubClient implements WorkspaceRunner {
       this.socketDelay = Math.min(30_000, this.socketDelay * 2)
     }
   }
+  // Answered ids stay remembered rather than being dropped when the hub's next update omits them. Renders read this map
+  // alongside a runtime view that can lag by a transition, and forgetting an id first showed the answered card again.
+  // Approval ids are unique per request, so a remembered id never hides a later one.
   private approvalResponses = new Map<string, "sending" | "sent">()
   approvalResponse(id: string) { return this.approvalResponses.get(id) }
   async answerApproval(input: ApprovalAnswer) {
@@ -448,6 +447,7 @@ export class HubClient implements WorkspaceRunner {
     try {
       await this.api("/answer", input)
       this.approvalResponses.set(input.id, "sent")
+      if (this.approvalResponses.size > 500) this.approvalResponses.delete(this.approvalResponses.keys().next().value!)
     } catch (error) {
       this.approvalResponses.delete(input.id)
       throw error

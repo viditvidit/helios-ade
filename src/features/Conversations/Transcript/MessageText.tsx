@@ -8,7 +8,7 @@ import remarkGfm from "remark-gfm"
 import { Icon } from "@/components/ui/icon"
 import { isRasterImageData } from "@/shared/chatImages"
 import { ChatImage, isImagePath } from "../Attachments/ChatImage"
-import { MessageCode } from "./MessageCode"
+import { MarkdownCodeBlock } from "./MessageCode"
 import { PromptTokenLabel } from "../Composer/PromptTokenLabel"
 import { promptTokens, quoteLinks, type PromptToken } from "../Composer/promptTokens"
 import { ProjectRoots, sameFileRoot } from "@/features/Workbench"
@@ -185,15 +185,7 @@ function renderLink({ href, children }: ComponentProps<"a">, preview = false) {
 const markdownComponents: Components = {
   a: props => renderLink(props),
   img: ({ src, alt }) => <MarkdownImage source={typeof src === "string" ? src : undefined} alt={alt || "Attachment"} />,
-  pre: ({ node, children }) => {
-    const code = node?.children[0]
-    const source = code?.type === "element" && code.tagName === "code" ? code.children[0] : undefined
-    if (source?.type !== "text" || code?.type !== "element") return <pre>{children}</pre>
-    const classes = code.properties.className
-    const language = Array.isArray(classes) ? classes.find(name => typeof name === "string" && name.startsWith("language-")) : undefined
-    // The Markdown renderer adds a newline after the source for its default pre element.
-    return <MessageCode text={source.value.replace(/\n$/, "")} language={typeof language === "string" ? language.slice("language-".length) : undefined} />
-  },
+  pre: MarkdownCodeBlock,
 }
 const previewComponents: Components = {
   a: props => renderLink(props, true),

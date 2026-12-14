@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { type GitHubRef, type GitHubRequest, type GitHubRoute, type GitHubView } from "@/shared/github"
+import { type GitHubImage, type GitHubRef, type GitHubRequest, type GitHubRoute, type GitHubView } from "@/shared/github"
 import type { WorkspaceRunner } from "@/shared/runner"
 import { summaryOf, type FileRoot, type Session } from "@/features/Sessions"
 
@@ -68,6 +68,21 @@ export function useGitHubRead<T>(read: ReadGitHub, request: GitHubRequest & { re
     return () => { live = false; window.clearInterval(timer) }
   }, [id, pollMs]) // eslint-disable-line react-hooks/exhaustive-deps
   return current
+}
+
+// Images keep their own small cache, so a few large screenshots can't push items out of the cache above or hold much memory.
+const images = new Map<string, Promise<string>>()
+
+/** Reads an image GitHub hosts through the checkout's GitHub login and resolves to a data URL. A failed read is forgotten. */
+export function readGitHubImage(read: ReadGitHub, route: GitHubRoute, url: string) {
+  const id = JSON.stringify([route.hostId, route.directory, url])
+  const saved = images.get(id)
+  if (saved) return saved
+  const image = read({ ...route, read: { kind: "image", url } }).then(result => (result as GitHubImage).data)
+  image.catch(() => { if (images.get(id) === image) images.delete(id) })
+  images.set(id, image)
+  if (images.size > 48) images.delete(images.keys().next().value!)
+  return image
 }
 
 /** Prefetches items, and the first page of files for pull requests, a few at a time. */

@@ -1,5 +1,6 @@
 import syntax from "@/shared/highlightCode.module.css"
 import { createContext, lazy, Suspense, useContext, useMemo } from "react"
+import type { Components } from "react-markdown"
 import { CopyButton } from "@/components/CopyButton"
 import { renderCodeToken } from "@/components/CodeTokens"
 import { MermaidDiagram } from "@/components/MermaidDiagram"
@@ -18,6 +19,17 @@ export function MessageCode({ text, language }: { text: string; language?: strin
     return <Suspense fallback={null}><GenerativeUi source={text} fallback={source} /></Suspense>
   }
   return source
+}
+
+/** A Markdown fence: a language label, copy control, highlighting, and Mermaid diagrams. Other `pre` content renders as is. */
+export const MarkdownCodeBlock: NonNullable<Components["pre"]> = ({ node, children }) => {
+  const code = node?.children[0]
+  const source = code?.type === "element" && code.tagName === "code" ? code.children[0] : undefined
+  if (source?.type !== "text" || code?.type !== "element") return <pre>{children}</pre>
+  const classes = code.properties.className
+  const language = Array.isArray(classes) ? classes.find(name => typeof name === "string" && name.startsWith("language-")) : undefined
+  // The Markdown renderer adds a newline after the source for its default pre element.
+  return <MessageCode text={source.value.replace(/\n$/, "")} language={typeof language === "string" ? language.slice("language-".length) : undefined} />
 }
 
 function CodeBlock({ text, language }: { text: string; language?: string }) {
