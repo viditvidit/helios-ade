@@ -48,6 +48,9 @@ export type GitHubWrite =
   | { kind: "reply"; repo: string; number: number; commentId: number; body: string }
   /** Replaces the text of the item's description, or of the comment, line comment, or review `commentId` names. */
   | { kind: "edit"; repo: string; number: number; target: "item" | "comment" | "inline" | "review"; commentId?: number; body: string }
+  | { kind: "title"; repo: string; number: number; title: string }
+  /** Deletes a conversation comment or a line comment. */
+  | { kind: "delete"; repo: string; target: "comment" | "inline"; commentId: number }
   | { kind: "react"; subjectId: string; content: GitHubReaction; remove: boolean }
   | { kind: "resolve"; threadId: string; resolved: boolean }
   | { kind: "watch"; repo: string; number: number; enabled: boolean }
@@ -86,8 +89,8 @@ export type GitHubThread = { id: string; resolved: boolean; canResolve: boolean;
 export type GitHubActivity = {
   id: string; kind: "comment" | "review" | "inline" | "commit" | "event"; author: string; body: string; at: string; state?: string; url?: string
   sha?: string; additions?: number; deletions?: number; path?: string; line?: number; diffHunk?: string; replies?: GitHubActivity[]
-  /** GraphQL subject for reactions and the REST id for review replies and edits. `canEdit` is GitHub's answer for this login. */
-  nodeId?: string; commentId?: number; reactions?: GitHubReactionGroup[]; thread?: GitHubThread; canEdit?: boolean
+  /** GraphQL subject for reactions and the REST id for review replies, edits, and deletion. `canEdit` and `canDelete` are GitHub's answers for this login. */
+  nodeId?: string; commentId?: number; reactions?: GitHubReactionGroup[]; thread?: GitHubThread; canEdit?: boolean; canDelete?: boolean
 }
 export type GitHubFile = { path: string; previousPath?: string; state: string; additions: number; deletions: number; patch?: string }
 export type GitHubPage<T> = { rows: T[]; more: boolean }

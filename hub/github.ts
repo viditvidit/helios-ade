@@ -71,26 +71,28 @@ const entry = (row: RemoteComment, kind: GitHubActivity["kind"]): GitHubActivity
   diffHunk: kind === "inline" && row.diff_hunk && row.diff_hunk.length <= 120_000 ? row.diff_hunk : undefined,
 })
 
-type ReactionNodes = { nodes: ({ id: string; viewerCanUpdate?: boolean; reactionGroups?: { content: string; viewerHasReacted: boolean; reactors: { totalCount: number } }[] } | null)[] }
+type ReactionNodes = { nodes: ({ id: string; viewerCanUpdate?: boolean; viewerCanDelete?: boolean; reactionGroups?: { content: string; viewerHasReacted: boolean; reactors: { totalCount: number } }[] } | null)[] }
 type ReviewThreads = { repository: { pullRequest: { reviewThreads: { nodes: {
   id: string; isResolved: boolean; viewerCanResolve: boolean; viewerCanUnresolve: boolean; comments: { nodes: { databaseId: number | null }[] }
 }[] } } | null } | null }
 
-// Reactions, edit permission, and thread resolution are only in GraphQL. A failed lookup leaves those controls out rather than blocking the read.
+// Reactions, edit and delete permission, and thread resolution are only in GraphQL. A failed lookup leaves those controls out rather than blocking the read.
 async function reactions(connection: GitHubConnection, ids: string[]) {
   const groups = new Map<string, GitHubReactionGroup[]>()
   const editable = new Set<string>()
+  const deletable = new Set<string>()
   for (let start = 0; start < ids.length; start += 100) {
     const result = await connection.graph<ReactionNodes>(`query Reactions($ids: [ID!]!) { nodes(ids: $ids) { id
-      ... on Updatable { viewerCanUpdate } ... on Reactable { reactionGroups { content viewerHasReacted reactors { totalCount } } } } }`, { ids: ids.slice(start, start + 100) })
+      ... on Updatable { viewerCanUpdate } ... on Deletable { viewerCanDelete } ... on Reactable { reactionGroups { content viewerHasReacted reactors { totalCount } } } } }`, { ids: ids.slice(start, start + 100) })
     for (const node of result.nodes) {
       if (node?.viewerCanUpdate) editable.add(node.id)
+      if (node?.viewerCanDelete) deletable.add(node.id)
       if (node?.reactionGroups) groups.set(node.id, node.reactionGroups
         .filter(group => group.content in gitHubReactions && (group.reactors.totalCount > 0 || group.viewerHasReacted))
         .map(group => ({ content: group.content as GitHubReactionGroup["content"], count: group.reactors.totalCount, viewer: group.viewerHasReacted })))
     }
   }
-  return { groups, editable }
+  return { groups, editable, deletable }
 }
 
 type CommitStats = { repository: { pullRequest: { commits: { nodes: { commit: { oid: string; additions: number; deletions: number } }[] } } | null } | null }
@@ -140,7 +142,8 @@ async function readItem(connection: GitHubConnection, repo: string, number: numb
   const details = await reactions(connection, ids).catch(() => undefined)
   const groups = details?.groups
   const canEdit = (id?: string) => Boolean(id && details?.editable.has(id))
-  const withReactions = (activity: GitHubActivity) => ({ ...activity, reactions: activity.nodeId && groups ? groups.get(activity.nodeId) ?? [] : undefined, canEdit: canEdit(activity.nodeId) })
+  const withReactions = (activity: GitHubActivity) => ({ ...activity, reactions: activity.nodeId && groups ? groups.get(activity.nodeId) ?? [] : undefined, canEdit: canEdit(activity.nodeId),
+    canDelete: Boolean(activity.nodeId && details?.deletable.has(activity.nodeId)) })
   // Replies to a review comment share one thread beneath the comment that opened it.
   const threads = new Map<number, GitHubActivity>()
   const replies: RemoteComment[] = []
@@ -214,6 +217,14 @@ async function writeGitHub(write: GitHubWrite) {
       await connection.send("PUT", `/repos/${write.repo}/pulls/${write.number}/merge`, { merge_method: write.method, sha: write.sha })
       return { note: write.deleteBranch === true ? await deleteMergedBranch(connection, write.repo, write.number) : undefined }
     }
+    case "title":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || typeof write.title !== "string" || !write.title.trim() || write.title.length > 1_024) break
+      await connection.send("PATCH", `/repos/${write.repo}/issues/${write.number}`, { title: write.title.trim() })
+      return {}
+    case "delete":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.commentId) || (write.target !== "comment" && write.target !== "inline")) break
+      await connection.send("DELETE", `/repos/${write.repo}/${write.target === "comment" ? "issues" : "pulls"}/comments/${write.commentId}`)
+      return {}
     case "review":
       if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || !["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(write.event) ||
         typeof write.body !== "string" || write.body.length > 65_536 || (write.event !== "APPROVE" && !validBody(write.body))) break

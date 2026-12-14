@@ -17,7 +17,7 @@ import { GitHubLabels } from "./GitHubLabels"
 import { PullReviewForm } from "./PullReviewForm"
 import { PullStatusCard } from "./PullStatusCard"
 import { GitHubMarkdown, LoadGitHubImage } from "./GitHubMarkdown"
-import { chatReference, useGitHubDraft, GitHubActions, GitHubCommentForm, GitHubEditForm, GitHubReactions, GitHubStateButton, quoted, useGitHubEdit, useGitHubWrite } from "./GitHubWrites"
+import { chatReference, useGitHubDraft, GitHubActions, GitHubCommentForm, GitHubEditForm, GitHubReactions, GitHubStateButton, GitHubTitle, quoted, useGitHubEdit, useGitHubWrite } from "./GitHubWrites"
 import { readGitHubImage, useGitHubRead, type ReadGitHub } from "./githubCache"
 
 type Tab = Extract<WorkbenchTab, { kind: "github" }>
@@ -196,10 +196,10 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
 
   const header = <header className={`shrink-0 space-y-1.5 bg-(--settings-surface) px-4 py-3 select-none ${view.kind === "pull" ? "" : "border-b border-border/30"}`}>
     <div className="flex flex-wrap items-start justify-end gap-x-2 gap-y-1">
-      <h2 className="min-w-0 flex-1 basis-48 text-base font-semibold wrap-anywhere">
+      <GitHubTitle item={view.kind === "commit" ? { repo: view.repo, number: 0, title: view.title } : view}>
         {view.title} <span className="font-normal text-muted-foreground">{view.kind === "commit" ? view.sha.slice(0, 7) : `#${view.number}`}</span>
         {view.kind === "pull" && url && <span className="ms-2 text-xs font-medium whitespace-nowrap"><WebLink href={url}>Open on GitHub</WebLink></span>}
-      </h2>
+      </GitHubTitle>
       {toolbar}
     </div>
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -231,7 +231,10 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
   const edit = (entry: Entry, body: string) => entry.kind === "comment" || entry.kind === "inline" || entry.kind === "review"
     ? send({ kind: "edit", repo: view.repo, number: view.number, target: entry.kind, commentId: entry.commentId, body })
     : Promise.reject(new Error("This message can’t be edited."))
-  const actions = { send, edit, quote, draftKey: tab.id, addToChat: addToChat && ((url: string) => addToChat(chatReference(view, url))) }
+  const remove = (entry: Entry) => entry.kind === "comment" || entry.kind === "inline"
+    ? send({ kind: "delete", repo: view.repo, target: entry.kind, commentId: entry.commentId! })
+    : Promise.reject(new Error("This message can’t be deleted."))
+  const actions = { send, edit, remove, quote, draftKey: tab.id, addToChat: addToChat && ((url: string) => addToChat(chatReference(view, url))) }
   const summary = <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-4 py-4 [scrollbar-gutter:stable]">
     {view.kind === "pull" && view.state === "open" && view.pull?.status && <PullStatusCard view={view} status={view.pull.status} send={send} reload={reload} />}
     <div className="space-y-2 rounded-lg border border-border/30 bg-card p-3">
