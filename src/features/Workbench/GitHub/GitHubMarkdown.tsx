@@ -1,11 +1,15 @@
-import { createContext, memo, useContext } from "react"
+import { createContext, memo, useContext, useEffect, useState } from "react"
 import Markdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
+import type { Root } from "mdast"
 import { MarkdownSurface } from "@/components/MarkdownSurface"
 import { WebLink } from "@/components/WebLink"
-import { gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
+import { ChatImage, MarkdownCodeBlock } from "@/features/Conversations"
+import { gitHubImageSource, gitHubRefFromUrl, type GitHubRef } from "@/shared/github"
 
 const OpenGitHubRef = createContext<(ref: GitHubRef) => void>(() => {})
+/** Reads an image GitHub hosts on the item's checkout and resolves to a data URL. */
+export const LoadGitHubImage = createContext<((url: string) => Promise<string>) | undefined>(undefined)
 
 function Link({ href, children }: { href?: string; children?: React.ReactNode }) {
   const open = useContext(OpenGitHubRef)
@@ -18,15 +22,54 @@ function Link({ href, children }: { href?: string; children?: React.ReactNode })
   return href && /^https?:\/\//i.test(href) ? <WebLink href={href}>{children}</WebLink> : <span>{children}</span>
 }
 
-// Module-level components keep their identity between renders. New component types would remount every link and code block.
-const components: Components = {
-  pre: ({ children }) => <pre className="max-h-none! overflow-visible! whitespace-pre-wrap">{children}</pre>,
-  a: Link,
-  img: ({ alt }) => alt ? <span>{alt}</span> : null,
+/** Images GitHub hosts load through the hub. Others, and any that fail, stay a link to the original. */
+function Image({ src, alt }: { src?: unknown; alt?: string }) {
+  const load = useContext(LoadGitHubImage)
+  const url = typeof src === "string" ? src : undefined
+  const source = url && load ? gitHubImageSource(url) : undefined
+  const [image, setImage] = useState<{ source: string; data?: string }>()
+  useEffect(() => {
+    if (!source || !load) return
+    let live = true
+    load(source).then(data => { if (live) setImage({ source, data }) }, () => { if (live) setImage({ source }) })
+    return () => { live = false }
+  }, [source, load])
+  const label = alt || "Image"
+  const loaded = image?.source === source ? image : undefined
+  if (loaded?.data) return <ChatImage source={loaded.data} alt={label} expandable />
+  if (source && !loaded) return <span role="status" className="text-xs text-muted-foreground">Loading {label}…</span>
+  return url && /^https:\/\//i.test(url) ? <WebLink href={url}>{label}</WebLink> : <span>{label}</span>
 }
-const plugins = [remarkGfm]
 
-/** GitHub-authored Markdown. Raw HTML and remote images stay out; GitHub links open in the workbench. */
+// GitHub saves uploaded images as `<img>` tags. They become Markdown images; other raw HTML stays out.
+function htmlImages() {
+  return (tree: Root) => {
+    type Node = { type: string; value?: string; children?: Node[]; url?: string; alt?: string }
+    const attribute = (tag: string, name: string) => {
+      const match = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag)
+      return (match?.[1] ?? match?.[2])?.replace(/&amp;/g, "&")
+    }
+    function visit(node: Node) {
+      if (!node.children) return
+      const flow = node.type === "root" || node.type === "blockquote" || node.type === "listItem"
+      node.children = node.children.flatMap(child => {
+        if (child.type !== "html") { visit(child); return [child] }
+        const images = [...(child.value ?? "").matchAll(/<img\b[^>]*>/gi)].flatMap(([tag]) => {
+          const url = attribute(tag, "src")
+          return url ? [{ type: "image", url, alt: attribute(tag, "alt") ?? "" }] : []
+        })
+        return !images.length ? [child] : flow ? [{ type: "paragraph", children: images }] : images
+      })
+    }
+    visit(tree as Node)
+  }
+}
+
+// Module-level components keep their identity between renders. New component types would remount every link and code block.
+const components: Components = { pre: MarkdownCodeBlock, a: Link, img: Image }
+const plugins = [remarkGfm, htmlImages]
+
+/** GitHub-authored Markdown. Fences, diffs, and Mermaid render like chat code blocks; GitHub-hosted images load through the hub; GitHub links open in the workbench. */
 export const GitHubMarkdown = memo(function GitHubMarkdown({ text, open }: { text: string; open: (ref: GitHubRef) => void }) {
   return <OpenGitHubRef.Provider value={open}>
     <MarkdownSurface className="wrap-anywhere text-sm"><Markdown skipHtml remarkPlugins={plugins} components={components}>{text}</Markdown></MarkdownSurface>

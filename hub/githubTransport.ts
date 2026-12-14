@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { promisify } from "node:util"
+import { rasterMimeType } from "../src/shared/chatImages.ts"
 import { gitHubRepository } from "../src/shared/github.ts"
 import { findCommand } from "./detection.ts"
 import { git } from "./gitWorktree.ts"
@@ -102,7 +103,29 @@ export async function githubConnection(refresh = false) {
     if (data.errors?.length || !data.data) throw new GitHubError(data.errors?.[0]?.message?.slice(0, 400) ?? "GitHub couldn’t complete this request.")
     return data.data
   }
-  return { request, graph, get: <T>(path: string) => request<T>(path).then(result => result.data),
+  /**
+   * Reads a PNG, JPEG, GIF, or WebP image up to 10 MB as a data URL. The token goes only to github.com and
+   * raw.githubusercontent.com; an upload's redirect to signed storage is followed once, without it.
+   */
+  async function image(source: string) {
+    const fail = (): never => { throw new GitHubError("GitHub didn’t return this image.") }
+    const read = (url: URL, signed: boolean) => fetch(url, { redirect: "manual", signal: AbortSignal.timeout(20_000),
+      headers: { "User-Agent": "Helios", ...(signed && { Authorization: `Bearer ${token}` }) } })
+    const url = new URL(source)
+    let response = await read(url, url.hostname === "github.com" || url.hostname === "raw.githubusercontent.com").catch(fail)
+    const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null
+    if (location) {
+      const next = new URL(location, url)
+      if (next.protocol !== "https:") fail()
+      response = await read(next, false).catch(fail)
+    }
+    if (!response.ok || Number(response.headers.get("content-length") ?? 0) > 10_000_000) fail()
+    const bytes = new Uint8Array(await response.arrayBuffer().catch(fail))
+    const type = bytes.length <= 10_000_000 ? rasterMimeType(bytes) : undefined
+    if (!type) fail()
+    return { data: `data:${type};base64,${Buffer.from(bytes).toString("base64")}` }
+  }
+  return { request, graph, image, get: <T>(path: string) => request<T>(path).then(result => result.data),
     send: <T>(method: string, path: string, body?: unknown) => request<T>(path, method, body).then(result => result.data) }
 }
 

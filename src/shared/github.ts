@@ -9,6 +9,26 @@ export type GitHubRead =
   | { kind: "files"; repo: string; number: number; page: number }
   | { kind: "pulse"; repo: string; number: number }
   | { kind: "watch"; repo: string; number: number }
+  | { kind: "image"; url: string }
+
+/** An image from a description or comment as a raster data URL, read with the checkout computer's GitHub login. */
+export type GitHubImage = { data: string }
+
+/**
+ * The address to read for an image GitHub hosts, or nothing for other hosts. Repository files read from
+ * raw.githubusercontent.com; uploads read from their github.com address, which redirects to signed storage.
+ */
+export function gitHubImageSource(value: string) {
+  let url: URL
+  try { url = new URL(value) } catch { return }
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return
+  if (url.hostname === "github.com") {
+    const file = /^\/([^/]+\/[^/]+)\/(?:raw|blob)\/(.+)$/.exec(url.pathname)
+    if (file) return gitHubRepository.test(file[1]) ? `https://raw.githubusercontent.com/${file[1]}/${file[2]}` : undefined
+    return /^\/(?:user-attachments|[^/]+\/[^/]+)\/assets\/[\w./-]+$/.test(url.pathname) ? url.origin + url.pathname : undefined
+  }
+  if (["raw.githubusercontent.com", "user-images.githubusercontent.com", "private-user-images.githubusercontent.com"].includes(url.hostname)) return url.href
+}
 
 /** What a PR watch looks at: the checks on the head commit, merge conflicts, and feedback from others. */
 export type GitHubPulse = {
@@ -22,10 +42,12 @@ export const gitHubReactions = { THUMBS_UP: "👍", THUMBS_DOWN: "👎", LAUGH: 
 export type GitHubReaction = keyof typeof gitHubReactions
 export type GitHubReactionGroup = { content: GitHubReaction; count: number; viewer: boolean }
 
-/** Lightweight GitHub writes from the reader. Reactions and thread resolution are idempotent; comments are not. */
+/** Lightweight GitHub writes from the reader. Reactions, thread resolution, and edits are idempotent; comments are not. */
 export type GitHubWrite =
   | { kind: "comment"; repo: string; number: number; body: string }
   | { kind: "reply"; repo: string; number: number; commentId: number; body: string }
+  /** Replaces the text of the item's description, or of the comment, line comment, or review `commentId` names. */
+  | { kind: "edit"; repo: string; number: number; target: "item" | "comment" | "inline" | "review"; commentId?: number; body: string }
   | { kind: "react"; subjectId: string; content: GitHubReaction; remove: boolean }
   | { kind: "resolve"; threadId: string; resolved: boolean }
   | { kind: "watch"; repo: string; number: number; enabled: boolean }
@@ -39,8 +61,8 @@ export type GitHubThread = { id: string; resolved: boolean; canResolve: boolean;
 export type GitHubActivity = {
   id: string; kind: "comment" | "review" | "inline" | "commit" | "event"; author: string; body: string; at: string; state?: string; url?: string
   sha?: string; additions?: number; deletions?: number; path?: string; line?: number; diffHunk?: string; replies?: GitHubActivity[]
-  /** GraphQL subject for reactions and the REST id for review replies. */
-  nodeId?: string; commentId?: number; reactions?: GitHubReactionGroup[]; thread?: GitHubThread
+  /** GraphQL subject for reactions and the REST id for review replies and edits. `canEdit` is GitHub's answer for this login. */
+  nodeId?: string; commentId?: number; reactions?: GitHubReactionGroup[]; thread?: GitHubThread; canEdit?: boolean
 }
 export type GitHubFile = { path: string; previousPath?: string; state: string; additions: number; deletions: number; patch?: string }
 export type GitHubPage<T> = { rows: T[]; more: boolean }
@@ -48,7 +70,7 @@ export type GitHubPage<T> = { rows: T[]; more: boolean }
 export type GitHubItemView = {
   kind: "issue" | "pull"; repo: string; number: number; title: string; state: string; author: string; body: string
   createdAt: string; labels: GitHubLabel[]; activity: GitHubActivity[]; url: string
-  nodeId?: string; reactions?: GitHubReactionGroup[]
+  nodeId?: string; reactions?: GitHubReactionGroup[]; canEdit?: boolean
   pull?: { headRef: string; baseRef: string; draft: boolean; changes: number; additions: number; deletions: number; commits: number }
 }
 export type GitHubItemStatus = "open" | "closed" | "merged" | "draft"

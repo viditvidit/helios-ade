@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { DropdownMenu } from "radix-ui"
-import { BubbleChatAddIcon, QuoteDownIcon, SmileIcon } from "@hugeicons/core-free-icons"
+import { BubbleChatAddIcon, PencilEdit01Icon, QuoteDownIcon, SmileIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/IconButton"
 import { Icon } from "@/components/ui/icon"
@@ -11,6 +11,8 @@ import type { ReadGitHub } from "./githubCache"
 
 type Actions = {
   send: (write: GitHubWrite) => Promise<void>
+  /** Replaces the text of a comment, line comment, or review. */
+  edit: (entry: GitHubActivity, body: string) => Promise<void>
   /** Adds a quote to the conversation comment box. */
   quote: (entry: GitHubActivity) => void
   /** Appends a direct comment link to the chat composer. */
@@ -63,6 +65,23 @@ export function useGitHubDraft(key: string) {
     return text
   }), [key])
   return [value, update] as const
+}
+
+/** Edit state for a description or comment. The draft outlives the pane, like comment drafts, until it is saved or cancelled. */
+export function useGitHubEdit(key: string) {
+  const [text, setText] = useGitHubDraft(key)
+  const [editing, setEditing] = useState(Boolean(text))
+  return {
+    editing, text, setText,
+    start: (body: string) => { setText(current => current || body); setEditing(true) },
+    stop: () => { setText(""); setEditing(false) },
+  }
+}
+
+/** Edits text in place. The draft stays when GitHub rejects or can't confirm the change. */
+export function GitHubEditForm({ label, edit, save }: { label: string; edit: ReturnType<typeof useGitHubEdit>; save: (body: string) => Promise<void> }) {
+  return <GitHubCommentForm label={label} submitLabel="Save" value={edit.text} setValue={edit.setText} cancel={edit.stop} autoFocus
+    submit={async body => { await save(body); edit.stop() }} />
 }
 
 /** A comment form that keeps its text when GitHub rejects or can't confirm the post. */
@@ -127,8 +146,8 @@ export function GitHubReactions({ subjectId, groups }: { subjectId?: string; gro
   </>
 }
 
-/** Reactions, quote reply, and add to chat in a footer beneath a GitHub message. */
-export function GitHubMessageActions({ entry }: { entry: GitHubActivity }) {
+/** Reactions, edit, quote reply, and add to chat in a footer beneath a GitHub message. */
+export function GitHubMessageActions({ entry, edit }: { entry: GitHubActivity; edit?: () => void }) {
   const actions = useContext(GitHubActions)
   if (!actions) return null
   const { url } = entry
@@ -136,6 +155,7 @@ export function GitHubMessageActions({ entry }: { entry: GitHubActivity }) {
   return <div className="mt-2 flex flex-wrap items-center gap-1">
     <GitHubReactions subjectId={entry.nodeId} groups={entry.reactions} />
     <span className="ms-auto flex flex-wrap items-center justify-end gap-0.5">
+      {edit && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={edit}><Icon icon={PencilEdit01Icon} />Edit</Button>}
       {entry.body.trim() && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => actions.quote(entry)}><Icon icon={QuoteDownIcon} />Quote reply</Button>}
       {url && addToChat && <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => addToChat(url)}><Icon icon={BubbleChatAddIcon} />Add to chat</Button>}
     </span>
