@@ -78,6 +78,7 @@ export type Preferences = {
   terminalBlink: boolean
   browserHome: string
   browserSearch: "google" | "duckduckgo" | "off"
+  browserDeviceToolbar: boolean
   browserRemember: boolean
   /** Where web links in chat open: the workbench browser, or the system's default browser. */
   browserLinks: "helios" | "external"
@@ -134,6 +135,7 @@ const defaults: Preferences = {
   terminalBlink: false,
   browserHome: "",
   browserSearch: "google",
+  browserDeviceToolbar: false,
   browserRemember: true,
   browserLinks: "external",
   browserSearchSuggestions: false,

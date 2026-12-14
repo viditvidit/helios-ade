@@ -39,7 +39,7 @@ export function shortcutLabel(key: string, mac: boolean) {
 }
 
 export const reservedShortcuts = new Set([
-  "mod+,", "mod+b", "mod+alt+b", "mod+k", "mod+shift+o", "mod+j", "mod+n", "mod+shift+n", "mod+t", "mod+w",
+  "mod+0", "mod+shift+r", "mod+alt+i", "mod+,", "mod+b", "mod+alt+b", "mod+k", "mod+shift+o", "mod+j", "mod+n", "mod+shift+n", "mod+t", "mod+w",
   "mod+q", "mod+c", "mod+x", "mod+v", "mod+a", "mod+z", "mod+shift+z", "mod+y", "mod+h", "mod+m",
   ...Array.from({ length: 9 }, (_, index) => `mod+${index + 1}`),
 ])

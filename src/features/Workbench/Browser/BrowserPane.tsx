@@ -2,6 +2,10 @@ import { previewLoopback, type PreviewRoute } from "@/shared/previewPorts"
 import { useExternalPreviewPreference } from "@/shared/useExternalPreviewPreference"
 import type { FileRoot } from "@/features/Sessions"
 import { useWorkspaceAccess } from "@/features/Hub"
+import type { DownloadNotice } from "./BrowserLibrary"
+import { BrowserFind } from "./BrowserFind"
+import { DeviceToolbar, ResizeViewport, fitDevice, type Device } from "./DeviceToolbar"
+import { BrowserMenu, type BrowserTool } from "./BrowserMenu"
 import { resolveBrowserAddress } from "./browserAddress"
 import { useSearchSuggestions } from "./useSearchSuggestions"
 import { useProjectServers } from "./useProjectServers"
@@ -20,11 +24,12 @@ import type { KeyboardEvent, ReactNode, Ref } from "react"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 
-type Bounds = { left: number; top: number; width: number; height: number }
+type Bounds = { left: number; top: number; width: number; height: number; logicalWidth?: number; logicalHeight?: number }
 type HistoryAction = "back" | "forward" | "reload"
 type Navigation = { loading: boolean | null; canGoBack: boolean | null; canGoForward: boolean | null }
-type BrowserLocation = Navigation & { url: string | null; loadFailed: boolean }
+type BrowserLocation = Navigation & { modernPageTools: boolean; url: string | null; loadFailed: boolean }
 type BrowserAction =
+  | BrowserTool
   | { kind: "attach"; url: string; bounds: Bounds; navigate: boolean; cutouts: Cutout[]; profile: string | null }
   | { kind: "navigate"; url: string }
   | { kind: "layout"; bounds: Bounds | null; cutouts?: Cutout[] }
@@ -32,10 +37,16 @@ type BrowserAction =
 
 let browserQueue = Promise.resolve()
 const closedTabs = new Set<string>()
+const pagePreferences = new Map<string, { zoom: number; dark: boolean | null }>()
+const devices = new Map<string, Device>()
 const liveAddresses = new Map<string, string>()
 const computerTabs = new Map<string, Map<string, string>>()
 
 function browser(tabId: string, action: BrowserAction) {
+  if (action.kind === "close") {
+    devices.delete(tabId)
+    pagePreferences.delete(tabId)
+  }
   if (action.kind !== "close" && action.kind !== "hideAll" && action.kind !== "closeAll" && closedTabs.has(tabId)) return Promise.resolve(null)
   // Layout and lifetime changes must reach the native child view in React's order.
   const result = browserQueue.then(() => invoke<BrowserLocation | string | null>("browser_control", { sessionId: tabId, action }))
@@ -137,6 +148,8 @@ type BrowserProps = {
   resolvePreview?: (route: PreviewRoute) => Promise<string>
   /** Receives the description of an element the person clicked in the browser. */
   pickElement?: (description: string) => void
+  openSettings: () => void
+  attachScreenshot?: (file: File) => Promise<void>
   fullViewButton?: ReactNode
   /** Shows or hides the chat's floating composer in full view. */
   composerButton?: ReactNode
@@ -151,7 +164,6 @@ type BrowserProps = {
   opened?: boolean
 }
 type PermissionRequest = { origin: string; capability: "camera" | "microphone"; view: string }
-type DownloadNotice = { name: string; path: string | null; state: "started" | "finished" | "failed" }
 
 function scopedBrowserTab(id: string, scope: string) {
   let scopes = computerTabs.get(id)
@@ -280,7 +292,7 @@ export function BrowserPane(props: BrowserProps) {
   return <BrowserView key={tabId} {...props} tabId={tabId} />
 }
 
-function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, composerButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {
+function BrowserView({ openSettings, attachScreenshot, tabId, url, root, preview, resolvePreview, pickElement, fullViewButton, composerButton, onUrl, onPage, launcher, projectRoots, profile, profiles, onProfile, openTab, opened }: BrowserProps) {
   const browserRemember = usePreference(state => state.preferences.browserRemember)
   const browserHome = usePreference(state => state.preferences.browserHome)
   const browserSearch = usePreference(state => state.preferences.browserSearch)
@@ -291,6 +303,19 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   const resolve = useRef(resolvePreview)
   useEffect(() => { resolve.current = resolvePreview }, [resolvePreview])
   const host = useRef<HTMLDivElement>(null)
+  const [modernPageTools, setModernPageTools] = useState(false)
+  const [finding, setFinding] = useState(false)
+  const [page, setPage] = useState(() => pagePreferences.get(tabId) ?? { zoom: 100, dark: null })
+  const defaultDevice = usePreference(state => state.preferences.browserDeviceToolbar)
+  const [device, setDevice] = useState<Device>(() => devices.get(tabId) ?? { visible: defaultDevice && isTauri() && navigator.platform.startsWith("Mac") })
+  const [available, setAvailable] = useState({ width: 0, height: 0 })
+  const layout = useRef<() => void>(undefined)
+  const currentDevice = useRef(device)
+  useLayoutEffect(() => {
+    devices.set(tabId, device)
+    currentDevice.current = device
+    layout.current?.()
+  }, [tabId, device])
   const input = useRef<HTMLInputElement>(null)
   const initial = useRef(preview?.url || liveAddresses.get(tabId) || ((browserRemember || opened) && url) || browserHome)
   const [address, setAddress] = useState(initial.current)
@@ -370,7 +395,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
       visitedTitle = page.title
       recordVisit(profile, page.url, page.title, arrived)
     })
-    subscribe<string>("browser-load", payload => { if (payload === label) locate() })
+    subscribe<string>("browser-load", payload => { if (payload === label) { setFinding(false); locate() } })
     subscribe<[string, PermissionRequest]>("browser-permission", ([id, request]) => { if (id === label) setPermission(request) })
     subscribe<[string, DownloadNotice]>("browser-download", ([id, notice]) => { if (id === label) setDownload(notice) })
     subscribe<[string, string]>("browser-new-tab", ([id, url]) => {
@@ -392,6 +417,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
 
     function remember(current: string) {
       if (current === loaded) return
+      setFinding(false)
       loaded = current
       setPageUrl(current)
       liveAddresses.set(tabId, current)
@@ -427,7 +453,13 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         if (slot) size.observe(slot)
         composer = slot
       }
-      const bounds = paneBounds(element!)
+      const area = paneBounds(element!)
+      let bounds = area
+      if (area && currentDevice.current.visible) {
+        const { size, frame } = fitDevice(currentDevice.current, area)
+        setAvailable(old => old.width === area.width && old.height === area.height ? old : { width: area.width, height: area.height })
+        bounds = { ...frame, left: area.left + frame.left, top: area.top + frame.top, logicalWidth: size.width, logicalHeight: size.height }
+      }
       const cutouts = bounds ? browserOverlays(bounds) : []
       if (!attached) {
         if (!bounds || !cutouts || !desired || attaching || desired === failed) return
@@ -478,6 +510,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
           const { url, loading, canGoBack, canGoForward, loadFailed } = location
           setNavigation(current => current.loading === loading && current.canGoBack === canGoBack && current.canGoForward === canGoForward
             ? current : { loading, canGoBack, canGoForward })
+          setModernPageTools(location.modernPageTools)
           setLoadFailed(loadFailed)
           if (url && !loadFailed) remember(url)
         })
@@ -500,6 +533,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     }
 
     // Defer to rAF so nested panel groups finish preserve-pixel-size before measuring bounds.
+    layout.current = schedule
     const size = new ResizeObserver(schedule)
     size.observe(element)
     // Page watchers start with the first requested URL, so an empty tab costs nothing while idle.
@@ -572,6 +606,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     return () => {
       stopped = true
       for (const unlisten of unlisteners) unlisten()
+      layout.current = undefined
       openUrl.current = undefined
       cancelAnimationFrame(frame)
       window.clearInterval(watch)
@@ -693,6 +728,17 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     label="Open in external browser" onClick={() => void browser(tabId, { kind: "openExternal" }).catch(error => setToolbarError(String(error)))}>
     <Icon icon={LinkSquare01Icon} />
   </IconButton>
+  function runTool(action: BrowserTool) {
+    setToolbarError("")
+    void browser(tabId, action).then(() => {
+      if (!devices.has(tabId) || (action.kind !== "zoom" && action.kind !== "appearance")) return
+      const current = pagePreferences.get(tabId) ?? page
+      const next = action.kind === "zoom" ? { ...current, zoom: action.percent } : { ...current, dark: action.dark }
+      pagePreferences.set(tabId, next)
+      setPage(next)
+    }).catch(error => setToolbarError(String(error)))
+  }
+
   const addressFeedback = toolbarError && <p role="alert" className="px-3 py-1 text-xs text-destructive wrap-anywhere">{toolbarError}</p>
 
   function decide(allow: boolean) {
@@ -704,7 +750,7 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
   }
 
   const profilePicker = isTauri() && <Select value={profile} onValueChange={onProfile}>
-    <SelectTrigger size="sm" aria-label="Browser profile" title="Browser profile" className="h-6 max-w-32 shrink-0 gap-1 border-0 bg-transparent px-1.5 text-[12px] text-muted-foreground hover:text-foreground">
+    <SelectTrigger size="sm" aria-label="Browser profile" title="Browser profile" className="h-6 max-w-32 min-w-0 gap-1 border-0 bg-transparent px-1.5 text-[12px] text-muted-foreground hover:text-foreground">
       <SelectValue />
     </SelectTrigger>
     <SelectContent position="popper" align="end">
@@ -715,6 +761,11 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
     </SelectContent>
   </Select>
   const capability = permission?.capability === "camera" ? "camera" : "microphone"
+  const menu = isTauri() && navigator.platform.startsWith("Mac") && <BrowserMenu
+    tabId={tabId} profile={profiles.find(entry => entry.id === profile)} openSettings={openSettings} navigate={url => void navigate(url)}
+    captureError={setToolbarError} attachScreenshot={attachScreenshot} find={() => setFinding(true)}
+    zoom={page.zoom} dark={page.dark} device={device.visible} toggleDevice={() => setDevice({ ...device, visible: !device.visible })}
+    modernPageTools={modernPageTools} ready={ready && !pageFailed} run={runTool} />
   const notices = <>
     {permission && <div role="alert" className="flex flex-wrap items-center gap-2 border-t border-border/30 px-3 py-1.5 text-xs">
       <span className="min-w-0 flex-1 wrap-anywhere"><span className="font-medium">{new URL(permission.origin).host}</span> wants to use your {capability}.</span>
@@ -734,11 +785,18 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col data-start:grid data-start:grid-cols-1 data-start:grid-rows-[minmax(20px,1fr)_auto_minmax(20px,2fr)] data-start:overflow-y-auto" data-slot="browser-pane" data-start={!requested || undefined}>
-      {requested ? <><div className="flex shrink-0 items-center gap-1 pe-2 [&_form]:min-w-0 [&_form]:flex-1">{addressBar}{profilePicker}{composerButton}{picker}{fullViewButton}{external}</div>
+      {requested ? <><div className="flex shrink-0 flex-wrap items-center justify-end gap-1 pe-2 [&_form]:min-w-[min(100%,168px)] [&_form]:flex-1">{addressBar}{profilePicker}{composerButton}{picker}{fullViewButton}{external}
+        {menu && <>
+          <button type="button" hidden data-workspace-find data-state={finding ? "open" : "closed"} disabled={!modernPageTools || !ready || pageFailed}
+            onClick={() => setFinding(true)}>Find in page</button>
+          {menu}
+        </>}</div>
+        {finding && !pageFailed && <BrowserFind tabId={tabId} close={() => setFinding(false)} />}
+        {device.visible && <DeviceToolbar device={device} available={available} change={setDevice} />}
         {picking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Click an element in the preview. Press Escape to cancel.</p>}
         {addressFeedback}{notices}</> : <div className="grid w-full max-w-xl min-w-0 grid-cols-1 gap-4 justify-self-center row-start-2 px-[clamp(12px,6%,28px)]">
         {addressBar}
-        {profilePicker && <div className="-mt-3 flex justify-end">{profilePicker}</div>}
+        {profilePicker && <div className="-mt-3 flex items-center justify-end gap-1">{profilePicker}{menu}</div>}
         {addressFeedback}
         {servers.length > 0 && <section aria-labelledby={`${tabId}-servers`} className="flex flex-col gap-0.5">
           <h2 id={`${tabId}-servers`} className="mb-1 px-2 text-[length:12px] text-muted-foreground">Running on this computer</h2>
@@ -761,7 +819,11 @@ function BrowserView({ tabId, url, root, preview, resolvePreview, pickElement, f
         {(loadFailed || address.trim()) && <Button type="button" size="sm" variant="outline" onClick={retry}>Retry</Button>}
       </div>}
       <div className="relative min-h-0 flex-1 overflow-hidden bg-background data-open:border-t data-open:border-border/30" ref={host} hidden={!requested || pageFailed} data-open={requested || undefined}>
-        {still && <img src={still} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full object-cover object-left-top" />}
+        {device.visible && <div className="absolute inset-0 bg-muted/50" />}
+        <div className="absolute bg-background" style={device.visible ? fitDevice(device, available).frame : { inset: 0 }}>
+          {device.visible && <ResizeViewport device={device} available={available} change={setDevice} />}
+          {still && <img src={still} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full object-cover object-left-top" />}
+        </div>
       </div>
     </div>
   )

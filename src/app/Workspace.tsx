@@ -48,6 +48,7 @@ type WorkspaceProps = {
   runner?: WorkspaceRunner
   running: boolean
   loading: boolean
+  openBrowserSettings: () => void
   openAgentSettings?: () => void
   openUsageSettings?: () => void
   sourceAccountId?: string
@@ -122,7 +123,7 @@ function FullViewComposer({ chatId, hidden, docked, slot }: { chatId: string; hi
   </div>
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, sidePane, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, sidePane, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
@@ -194,6 +195,13 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
   }, [sidePane, contextPanel, chatGroup, width, hasSplit])
   // Full view lets the right sidebar cover the chat, which stays mounted beneath it.
   const [fullscreen, setFullscreen] = useState(false)
+  const attachRef = useRef<(chatId: string, file: File) => Promise<string | undefined>>(null)
+  async function attachScreenshot(file: File) {
+    const attach = attachRef.current
+    if (!attach) throw new Error("The original chat is unavailable.")
+    const error = await attach(session.id, file)
+    if (error) throw new Error(error)
+  }
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
   const fullView = fullscreen && sidePane
   const splitWidth = split?.width ?? 0
@@ -265,7 +273,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
       {(sidePane || split) && primaryLeads && chatNotice && <div className={split ? "shrink-0" : "mt-[44px] shrink-0"}>{chatNotice}</div>}
       <SplitPaneContent delegated={split?.delegatedContent.primary && <PreviewLinks.Provider value={openPreview}>{split.delegatedContent.primary}</PreviewLinks.Provider>}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <ComposerSlot.Provider value={showFullViewComposer ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace splitPane={Boolean(split)} computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={split ? undefined : projectSelector} routeControls={routeControls} session={session} runner={runner}
+      <ComposerSlot.Provider value={showFullViewComposer ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace attachRef={attachRef} splitPane={Boolean(split)} computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={split ? undefined : projectSelector} routeControls={routeControls} session={session} runner={runner}
         openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
         loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
         running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
@@ -341,7 +349,7 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
             <ResizablePanel id="context" className={fullView ? "absolute! inset-0 z-20" : undefined} panelRef={contextPanel} defaultSize={width ?? DEFAULT_WORKBENCH_WIDTH} minSize="168px" maxSize={split ? maxContextWidth : "75%"} groupResizeBehavior="preserve-pixel-size">
               <aside data-workbench-full-view={fullView || undefined} className="relative flex h-full min-h-0 min-w-0 flex-col bg-background" aria-label="Right sidebar">
                 {fullView && <SwipeIndicator />}
-                <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} nativeOverlay={header.nativeOverlay} headerStart={fullView ? header.navigation : undefined} headerActions={fullView ? header.fullViewActions : header.actions} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
+                <PreviewLinks.Provider value={openPreview}><ChatPreviewLinks.Provider value={activeRoot && (url => openPreview({ ...activeRoot, url }))}><Workbench openBrowserSettings={openBrowserSettings} attachScreenshot={runner?.uploadAttachment ? attachScreenshot : undefined} projectId={projectId} prWritingModelId={prWritingModelId} runner={runner} directory={directory} roots={roots} activeRoot={activeRoot} revealedFolder={revealedFolder} accessFor={accessFor} session={session} reviewChat={reviewChat} edit={edit} trees={trees} reviewTrees={reviewTrees} sideChats={sideChats} sideChatAction={sideChatAction} isChatWorking={isChatWorking} renderSideChat={renderSideChat} createSideChat={createSideChat} onCloseSideChat={onCloseSideChat} scratchpads={scratchpads} onDeleteScratchpad={onDeleteScratchpad} onDiscardScratchpadDraft={onDiscardScratchpadDraft} terminalOpen={terminal} toggleTerminal={closeTerminal} onLastTabClose={onLastWorkbenchTabClose} onBrowserCloseError={onBrowserCloseError} fullscreen={fullView} toggleFullscreen={toggleFullView} nativeOverlay={header.nativeOverlay} headerStart={fullView ? header.navigation : undefined} headerActions={fullView ? header.fullViewActions : header.actions} /></ChatPreviewLinks.Provider></PreviewLinks.Provider>
                 {fullView && <FullViewComposer chatId={session.id} hidden={!showFullViewComposer} docked={activeKind === "browser" && !navigator.platform.startsWith("Mac")} slot={setComposerSlot} />}
               </aside>
             </ResizablePanel>
