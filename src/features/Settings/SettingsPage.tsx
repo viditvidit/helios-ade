@@ -23,6 +23,7 @@ import { resolveBrowserAddress } from "@/features/Workbench"
 import { usePreferences } from "@/shared/PreferencesProvider"
 import { isMacDesktop } from "@/shared/useMacPreference"
 import type { WorkspaceRunner } from "@/shared/runner"
+import { gitHubMergeMethods, type GitHubMergeMethod } from "@/shared/github"
 import { ModelPicker } from "@/components/Models/ModelPicker"
 import { SettingRow } from "./components/SettingRow"
 import { SettingsNav } from "./components/SettingsNav"
@@ -195,6 +196,16 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
               </FieldGroup>}
               {id === "appearance" && <AppearanceSettings />}
               {(id === "agent" || id === "devices" || id === "imports" || id === "project" || id === "updates") && panels?.[id]}
+              {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-pull-requests">
+                <h3 id="settings-pull-requests" className="font-medium">Pull requests</h3>
+                <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">
+                <SettingRow id="merge-method" title="Merge method" description="The method a pull request’s Merge button starts with. Repositories that don’t allow it use their first allowed method.">
+                  <PreferenceSelect id="merge-method" value={prefs.mergeMethod} options={Object.entries(gitHubMergeMethods) as [GitHubMergeMethod, string][]} onChange={mergeMethod => update({ mergeMethod })} />
+                </SettingRow>
+                <SettingRow id="delete-merged-branch" title="Delete branch after merging" description="Removes the pull request’s branch on GitHub after Helios merges it. Branches from forks stay.">
+                  <Switch id="delete-merged-branch" checked={prefs.deleteMergedBranch} onCheckedChange={deleteMergedBranch => update({ deleteMergedBranch })} />
+                </SettingRow>
+              </FieldGroup></section>}
               {id === "general" && <section className="flex flex-col gap-3" aria-labelledby="settings-terminal">
                 <h3 id="settings-terminal" className="font-medium">Terminal</h3>
                 <FieldGroup className="rounded-lg border bg-(--settings-surface) gap-0">

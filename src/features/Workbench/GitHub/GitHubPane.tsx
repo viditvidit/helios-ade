@@ -14,6 +14,7 @@ import { prColor, prIcons } from "../Git/pullRequestStatus"
 import { GitHubActivity } from "./GitHubActivity"
 import { GitHubFiles } from "./GitHubFiles"
 import { GitHubLabels } from "./GitHubLabels"
+import { PullStatusCard } from "./PullStatusCard"
 import { GitHubMarkdown, LoadGitHubImage } from "./GitHubMarkdown"
 import { chatReference, useGitHubDraft, GitHubActions, GitHubCommentForm, GitHubEditForm, GitHubReactions, quoted, useGitHubEdit, useGitHubWrite } from "./GitHubWrites"
 import { readGitHubImage, useGitHubRead, type ReadGitHub } from "./githubCache"
@@ -231,6 +232,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
     : Promise.reject(new Error("This message can’t be edited."))
   const actions = { send, edit, quote, draftKey: tab.id, addToChat: addToChat && ((url: string) => addToChat(chatReference(view, url))) }
   const summary = <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-4 py-4 [scrollbar-gutter:stable]">
+    {view.kind === "pull" && view.state === "open" && view.pull?.status && <PullStatusCard view={view} status={view.pull.status} send={send} reload={reload} />}
     <div className="space-y-2 rounded-lg border border-border/30 bg-card p-3">
       {view.kind === "pull" && <p className="text-xs text-muted-foreground wrap-anywhere">{view.repo}</p>}
       {view.canEdit && description.editing

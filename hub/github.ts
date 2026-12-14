@@ -1,5 +1,6 @@
 import { gitHubImageSource, gitHubReactions, gitHubRefValid, gitHubRepository, type GitHubActivity, type GitHubImage, type GitHubPulse, type GitHubCommitView, type GitHubFile, type GitHubItemView, type GitHubLabel, type GitHubPage, type GitHubReactionGroup, type GitHubRead, type GitHubRef, type GitHubThread, type GitHubView, type GitHubWrite } from "../src/shared/github.ts"
 import { GitHubError, githubConnection, githubRemotes, type GitHubConnection } from "./githubTransport.ts"
+import { deleteMergedBranch, pullStatus } from "./githubPull.ts"
 
 type User = { login?: string }
 type RemoteItem = {
@@ -120,7 +121,7 @@ async function readItem(connection: GitHubConnection, repo: string, number: numb
   const issue = await connection.get<RemoteItem>(issuePath)
   const isPull = Boolean(issue.pull_request)
   const pullPath = `/repos/${repo}/pulls/${number}`
-  const [pull, comments, reviews, inline, resolution, commits, stats, timeline] = await Promise.all([
+  const [pull, comments, reviews, inline, resolution, commits, stats, timeline, status] = await Promise.all([
     isPull ? connection.get<RemoteItem>(pullPath) : undefined,
     recent<RemoteComment>(connection, `${issuePath}/comments`),
     isPull ? recent<RemoteComment>(connection, `${pullPath}/reviews`) : [],
@@ -130,6 +131,8 @@ async function readItem(connection: GitHubConnection, repo: string, number: numb
     isPull ? recent<RemoteCommit>(connection, `${pullPath}/commits`).catch(() => []) : [],
     isPull ? commitStats(connection, repo, number).catch(() => undefined) : undefined,
     recent<RemoteEvent>(connection, `${issuePath}/timeline`).catch(() => []),
+    // Merge controls are left out when this read fails, as reactions are.
+    isPull && issue.state === "open" ? pullStatus(connection, repo, number).catch(() => undefined) : undefined,
   ])
   const source = pull ?? issue
   const visibleReviews = reviews.filter(row => row.state !== "PENDING" && (row.body || row.state !== "COMMENTED"))
@@ -163,7 +166,7 @@ async function readItem(connection: GitHubConnection, repo: string, number: numb
     url: issue.html_url ?? `https://github.com/${repo}/${isPull ? "pull" : "issues"}/${number}`,
     nodeId: source.node_id, reactions: source.node_id && groups ? groups.get(source.node_id) ?? [] : undefined, canEdit: canEdit(source.node_id),
     ...(pull?.head && pull.base && { pull: { headRef: pull.head.ref, baseRef: pull.base.ref, draft: Boolean(pull.draft),
-      changes: pull.changed_files ?? 0, additions: pull.additions ?? 0, deletions: pull.deletions ?? 0, commits: pull.commits ?? 0 } }),
+      changes: pull.changed_files ?? 0, additions: pull.additions ?? 0, deletions: pull.deletions ?? 0, commits: pull.commits ?? 0, status } }),
   }
 }
 
@@ -200,10 +203,24 @@ const validBody = (body: unknown): body is string => typeof body === "string" &&
 const validNode = (id: unknown): id is string => typeof id === "string" && /^[\w=+/-]{1,120}$/.test(id)
 const validNumber = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0
 
-/** Posts a comment or review reply, edits text, toggles a reaction, or resolves a review thread with the checkout computer's GitHub login. */
+const mergeMethods = new Set(["merge", "squash", "rebase"])
+
+/** Posts a comment or review reply, edits text, toggles a reaction, resolves a review thread, or merges with the checkout computer's GitHub login. */
 async function writeGitHub(write: GitHubWrite) {
   const connection = await githubConnection(true)
   switch (write?.kind) {
+    case "merge": {
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || !mergeMethods.has(write.method) || !/^[a-f\d]{40}$/.test(write.sha)) break
+      await connection.send("PUT", `/repos/${write.repo}/pulls/${write.number}/merge`, { merge_method: write.method, sha: write.sha })
+      return { note: write.deleteBranch === true ? await deleteMergedBranch(connection, write.repo, write.number) : undefined }
+    }
+    case "autoMerge": {
+      if (!validNode(write.pullId) || (write.enabled && !mergeMethods.has(write.method!))) break
+      if (write.enabled) await connection.graph(`mutation AutoMerge($id: ID!, $method: PullRequestMergeMethod!) {
+        enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }`, { id: write.pullId, method: write.method!.toUpperCase() })
+      else await connection.graph(`mutation AutoMerge($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }`, { id: write.pullId })
+      return {}
+    }
     case "edit": {
       if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || typeof write.body !== "string" || write.body.length > 65_536) break
       const item = `/repos/${write.repo}/issues/${write.number}`

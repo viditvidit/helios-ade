@@ -10,9 +10,9 @@ import { gitHubReactions, type GitHubActivity, type GitHubReaction, type GitHubR
 import type { ReadGitHub } from "./githubCache"
 
 type Actions = {
-  send: (write: GitHubWrite) => Promise<void>
+  send: (write: GitHubWrite) => Promise<unknown>
   /** Replaces the text of a comment, line comment, or review. */
-  edit: (entry: GitHubActivity, body: string) => Promise<void>
+  edit: (entry: GitHubActivity, body: string) => Promise<unknown>
   /** Adds a quote to the conversation comment box. */
   quote: (entry: GitHubActivity) => void
   /** Appends a direct comment link to the chat composer. */
@@ -24,11 +24,12 @@ export const GitHubActions = createContext<Actions | undefined>(undefined)
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 
-/** Sends a write on the tab's checkout, then reloads the item so GitHub's result is what the reader shows. */
+/** Sends a write on the tab's checkout, then reloads the item so GitHub's result is what the reader shows. Resolves to the hub's reply. */
 export function useGitHubWrite(read: ReadGitHub, route: GitHubRoute, reload: () => void) {
-  return async (write: GitHubWrite) => {
-    await read({ ...route, write })
+  return async (write: GitHubWrite): Promise<unknown> => {
+    const result = await read({ ...route, write })
     reload()
+    return result
   }
 }
 
@@ -79,14 +80,14 @@ export function useGitHubEdit(key: string) {
 }
 
 /** Edits text in place. The draft stays when GitHub rejects or can't confirm the change. */
-export function GitHubEditForm({ label, edit, save }: { label: string; edit: ReturnType<typeof useGitHubEdit>; save: (body: string) => Promise<void> }) {
+export function GitHubEditForm({ label, edit, save }: { label: string; edit: ReturnType<typeof useGitHubEdit>; save: (body: string) => Promise<unknown> }) {
   return <GitHubCommentForm label={label} submitLabel="Save" value={edit.text} setValue={edit.setText} cancel={edit.stop} autoFocus
     submit={async body => { await save(body); edit.stop() }} />
 }
 
 /** A comment form that keeps its text when GitHub rejects or can't confirm the post. */
 export function GitHubCommentForm({ label, submitLabel = "Comment", submit, value, setValue, cancel, autoFocus }: {
-  label: string; submitLabel?: string; submit: (body: string) => Promise<void>; value: string; setValue: (value: string) => void; cancel?: () => void; autoFocus?: boolean
+  label: string; submitLabel?: string; submit: (body: string) => Promise<unknown>; value: string; setValue: (value: string) => void; cancel?: () => void; autoFocus?: boolean
 }) {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string>()

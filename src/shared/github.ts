@@ -51,6 +51,19 @@ export type GitHubWrite =
   | { kind: "react"; subjectId: string; content: GitHubReaction; remove: boolean }
   | { kind: "resolve"; threadId: string; resolved: boolean }
   | { kind: "watch"; repo: string; number: number; enabled: boolean }
+  /** Merges at `sha`, so GitHub refuses a branch that moved since the read. */
+  | { kind: "merge"; repo: string; number: number; method: GitHubMergeMethod; sha: string; deleteBranch: boolean }
+  | { kind: "autoMerge"; pullId: string; method?: GitHubMergeMethod; enabled: boolean }
+
+export type GitHubMergeMethod = "merge" | "squash" | "rebase"
+export const gitHubMergeMethods: Record<GitHubMergeMethod, string> = { merge: "Create a merge commit", squash: "Squash and merge", rebase: "Rebase and merge" }
+
+/** What a pull request's merge controls need, read for this login. `mergeState` is GitHub's merge state status, such as CLEAN or BEHIND. */
+export type GitHubPullStatus = {
+  id: string; headSha: string; mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN"; mergeState: string
+  methods: GitHubMergeMethod[]; canMerge: boolean; canDeleteHead: boolean; deletesBranch: boolean
+  autoMerge?: GitHubMergeMethod; canEnableAutoMerge: boolean; canDisableAutoMerge: boolean
+}
 
 export type GitHubRequest = GitHubRoute & ({ read: GitHubRead; write?: never } | { write: GitHubWrite; read?: never }) & { refresh?: boolean }
 
@@ -71,7 +84,7 @@ export type GitHubItemView = {
   kind: "issue" | "pull"; repo: string; number: number; title: string; state: string; author: string; body: string
   createdAt: string; labels: GitHubLabel[]; activity: GitHubActivity[]; url: string
   nodeId?: string; reactions?: GitHubReactionGroup[]; canEdit?: boolean
-  pull?: { headRef: string; baseRef: string; draft: boolean; changes: number; additions: number; deletions: number; commits: number }
+  pull?: { headRef: string; baseRef: string; draft: boolean; changes: number; additions: number; deletions: number; commits: number; status?: GitHubPullStatus }
 }
 export type GitHubItemStatus = "open" | "closed" | "merged" | "draft"
 
