@@ -214,6 +214,11 @@ async function writeGitHub(write: GitHubWrite) {
       await connection.send("PUT", `/repos/${write.repo}/pulls/${write.number}/merge`, { merge_method: write.method, sha: write.sha })
       return { note: write.deleteBranch === true ? await deleteMergedBranch(connection, write.repo, write.number) : undefined }
     }
+    case "review":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.number) || !["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(write.event) ||
+        typeof write.body !== "string" || write.body.length > 65_536 || (write.event !== "APPROVE" && !validBody(write.body))) break
+      await connection.send("POST", `/repos/${write.repo}/pulls/${write.number}/reviews`, { event: write.event, ...(write.body.trim() && { body: write.body }) })
+      return {}
     case "draft": {
       if (!validNode(write.pullId)) break
       const mutation = write.draft === true ? "convertPullRequestToDraft" : "markPullRequestReadyForReview"

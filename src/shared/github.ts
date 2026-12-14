@@ -55,6 +55,8 @@ export type GitHubWrite =
   | { kind: "merge"; repo: string; number: number; method: GitHubMergeMethod; sha: string; deleteBranch: boolean }
   | { kind: "autoMerge"; pullId: string; method?: GitHubMergeMethod; enabled: boolean }
   | { kind: "draft"; pullId: string; draft: boolean }
+  /** Submits a review of the whole pull request. Like comments, reviews are not idempotent. */
+  | { kind: "review"; repo: string; number: number; event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; body: string }
   /** Closes or reopens an issue or pull request. */
   | { kind: "state"; repo: string; number: number; open: boolean }
   /** Merges the base branch into the head, refused if the head moved past `sha`. */

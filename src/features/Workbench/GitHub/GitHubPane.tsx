@@ -14,6 +14,7 @@ import { prColor, prIcons } from "../Git/pullRequestStatus"
 import { GitHubActivity } from "./GitHubActivity"
 import { GitHubFiles } from "./GitHubFiles"
 import { GitHubLabels } from "./GitHubLabels"
+import { PullReviewForm } from "./PullReviewForm"
 import { PullStatusCard } from "./PullStatusCard"
 import { GitHubMarkdown, LoadGitHubImage } from "./GitHubMarkdown"
 import { chatReference, useGitHubDraft, GitHubActions, GitHubCommentForm, GitHubEditForm, GitHubReactions, GitHubStateButton, quoted, useGitHubEdit, useGitHubWrite } from "./GitHubWrites"
@@ -252,6 +253,7 @@ const GitHubPaneView = memo(function GitHubPaneView({ tab, projectId, read, open
     <div ref={commentBox}>
       <GitHubCommentForm label={`Comment on this ${view.kind === "pull" ? "pull request" : "issue"}`} value={comment} setValue={setComment}
         submit={body => send({ kind: "comment", repo: view.repo, number: view.number, body })} />
+      {view.kind === "pull" && view.state === "open" && <div className="mt-3"><PullReviewForm repo={view.repo} number={view.number} draftKey={tab.id} send={send} /></div>}
     </div>
   </div>
   return <LoadGitHubImage.Provider value={loadImage}><GitHubActions.Provider value={actions}>
