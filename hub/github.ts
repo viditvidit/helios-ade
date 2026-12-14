@@ -214,6 +214,10 @@ async function writeGitHub(write: GitHubWrite) {
       await connection.send("PUT", `/repos/${write.repo}/pulls/${write.number}/merge`, { merge_method: write.method, sha: write.sha })
       return { note: write.deleteBranch === true ? await deleteMergedBranch(connection, write.repo, write.number) : undefined }
     }
+    case "rerun":
+      if (!gitHubRepository.test(write.repo) || !validNumber(write.runId)) break
+      await connection.send("POST", `/repos/${write.repo}/actions/runs/${write.runId}/rerun-failed-jobs`)
+      return {}
     case "autoMerge": {
       if (!validNode(write.pullId) || (write.enabled && !mergeMethods.has(write.method!))) break
       if (write.enabled) await connection.graph(`mutation AutoMerge($id: ID!, $method: PullRequestMergeMethod!) {

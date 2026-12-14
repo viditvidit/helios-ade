@@ -1,4 +1,4 @@
-import type { GitHubMergeMethod, GitHubPullStatus } from "../src/shared/github.ts"
+import type { GitHubCheck, GitHubMergeMethod, GitHubPullStatus } from "../src/shared/github.ts"
 import type { GitHubConnection } from "./githubTransport.ts"
 
 type PullStatusResult = { repository: {
@@ -7,10 +7,23 @@ type PullStatusResult = { repository: {
     id: string; headRefOid: string; mergeable: GitHubPullStatus["mergeable"]; mergeStateStatus: string
     viewerCanDeleteHeadRef: boolean; viewerCanEnableAutoMerge: boolean; viewerCanDisableAutoMerge: boolean
     autoMergeRequest: { mergeMethod: string } | null
+    commits: { nodes: { commit: { statusCheckRollup: { contexts: { nodes: (CheckRun | StatusContext | null)[] } } | null } }[] }
   } | null
 } | null }
 
+type CheckRun = { __typename: "CheckRun"; name: string; status: string; conclusion: string | null; detailsUrl: string | null; checkSuite: { workflowRun: { databaseId: number } | null } | null }
+type StatusContext = { __typename: "StatusContext"; context: string; state: string; targetUrl: string | null }
+
 const writers = new Set(["WRITE", "MAINTAIN", "ADMIN"])
+const failed = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED", "ERROR"])
+const httpsUrl = (url: string | null) => url && /^https:\/\//.test(url) ? url : undefined
+
+function check(node: CheckRun | StatusContext): GitHubCheck {
+  if (node.__typename === "StatusContext") return { name: node.context, url: httpsUrl(node.targetUrl),
+    state: node.state === "SUCCESS" ? "success" : failed.has(node.state) ? "failure" : "pending" }
+  const state = node.status !== "COMPLETED" ? "pending" : node.conclusion === "SUCCESS" ? "success" : failed.has(node.conclusion ?? "") ? "failure" : "neutral"
+  return { name: node.name, state, url: httpsUrl(node.detailsUrl), runId: node.checkSuite?.workflowRun?.databaseId }
+}
 
 /** The merge state, allowed methods, and this login's merge permissions for an open pull request. */
 export async function pullStatus(connection: GitHubConnection, repo: string, number: number): Promise<GitHubPullStatus | undefined> {
@@ -18,7 +31,10 @@ export async function pullStatus(connection: GitHubConnection, repo: string, num
   const result = await connection.graph<PullStatusResult>(`query PullStatus($owner: String!, $name: String!, $number: Int!) {
     repository(owner: $owner, name: $name) { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge viewerPermission
       pullRequest(number: $number) { id headRefOid mergeable mergeStateStatus viewerCanDeleteHeadRef
-        viewerCanEnableAutoMerge viewerCanDisableAutoMerge autoMergeRequest { mergeMethod } } } }`, { owner, name, number })
+        viewerCanEnableAutoMerge viewerCanDisableAutoMerge autoMergeRequest { mergeMethod }
+        commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename
+          ... on CheckRun { name status conclusion detailsUrl checkSuite { workflowRun { databaseId } } }
+          ... on StatusContext { context state targetUrl } } } } } } } } } }`, { owner, name, number })
   const repository = result.repository
   const pull = repository?.pullRequest
   if (!repository || !pull) return
@@ -32,6 +48,7 @@ export async function pullStatus(connection: GitHubConnection, repo: string, num
     canMerge: writers.has(repository.viewerPermission ?? ""), canDeleteHead: pull.viewerCanDeleteHeadRef, deletesBranch: repository.deleteBranchOnMerge,
     autoMerge: methods.includes(autoMerge as GitHubMergeMethod) ? autoMerge as GitHubMergeMethod : undefined,
     canEnableAutoMerge: pull.viewerCanEnableAutoMerge, canDisableAutoMerge: pull.viewerCanDisableAutoMerge,
+    checks: (pull.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []).flatMap(node => node ? [check(node)] : []),
   }
 }
 

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Icon } from "@/components/ui/icon"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { usePreferences } from "@/shared/PreferencesProvider"
+import { PullChecks } from "./PullChecks"
 import { gitHubMergeMethods, type GitHubItemView, type GitHubMergeMethod, type GitHubPullStatus, type GitHubWrite } from "@/shared/github"
 
 type Tone = "success" | "warning" | "error" | "neutral"
@@ -26,7 +27,7 @@ function mergeSummary(status: GitHubPullStatus, draft: boolean): { text: string;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 /**
- * The merge box for an open pull request: GitHub's merge state, Merge with a method choice, and auto-merge.
+ * The merge box for an open pull request: GitHub's merge state, its checks, Merge with a method choice, and auto-merge.
  * Merging asks for confirmation and merges at the head commit that was read, so a branch that moved is refused.
  */
 export function PullStatusCard({ view, status, send, reload }: {
@@ -67,6 +68,7 @@ export function PullStatusCard({ view, status, send, reload }: {
       <Icon icon={toneIcon[summary.tone]} size={15} className="mt-0.5 shrink-0" />
       <span className="min-w-0 wrap-anywhere">{summary.text}</span>
     </p>
+    <PullChecks repo={view.repo} checks={status.checks} canRerun={status.canMerge} send={send} />
     {status.autoMerge && <p className="text-xs text-muted-foreground">Auto-merge is on and will {gitHubMergeMethods[status.autoMerge].toLowerCase()} when requirements are met.</p>}
     {status.canMerge && status.methods.length > 0 && (confirming
       ? <div className="flex flex-wrap items-center gap-1.5">

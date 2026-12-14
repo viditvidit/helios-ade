@@ -54,6 +54,8 @@ export type GitHubWrite =
   /** Merges at `sha`, so GitHub refuses a branch that moved since the read. */
   | { kind: "merge"; repo: string; number: number; method: GitHubMergeMethod; sha: string; deleteBranch: boolean }
   | { kind: "autoMerge"; pullId: string; method?: GitHubMergeMethod; enabled: boolean }
+  /** Re-runs the failed jobs of one Actions workflow run. */
+  | { kind: "rerun"; repo: string; runId: number }
 
 export type GitHubMergeMethod = "merge" | "squash" | "rebase"
 export const gitHubMergeMethods: Record<GitHubMergeMethod, string> = { merge: "Create a merge commit", squash: "Squash and merge", rebase: "Rebase and merge" }
@@ -63,7 +65,10 @@ export type GitHubPullStatus = {
   id: string; headSha: string; mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN"; mergeState: string
   methods: GitHubMergeMethod[]; canMerge: boolean; canDeleteHead: boolean; deletesBranch: boolean
   autoMerge?: GitHubMergeMethod; canEnableAutoMerge: boolean; canDisableAutoMerge: boolean
+  /** Checks and commit statuses on the head commit. `runId` names the Actions workflow run that can re-run a failed check. */
+  checks: GitHubCheck[]
 }
+export type GitHubCheck = { name: string; state: "success" | "failure" | "pending" | "neutral"; url?: string; runId?: number }
 
 export type GitHubRequest = GitHubRoute & ({ read: GitHubRead; write?: never } | { write: GitHubWrite; read?: never }) & { refresh?: boolean }
 
