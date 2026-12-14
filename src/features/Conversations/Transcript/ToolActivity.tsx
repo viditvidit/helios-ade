@@ -136,7 +136,7 @@ export function ToolActivity({ parts, live, monochrome, expandWork, summary = fa
   const label = toolLabel(current, live)
   return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)]">{compact
     ? <ActivityRow leading={<ToolMark part={current} live={live} monochrome={monochrome} />}
-      label={current.status === "pending" ? `Queued · ${label}` : <StepLabel part={current} live={live} label={label} />} trailing={parts.length > 1 ? `+${parts.length - 1}` : undefined}
+      label={current.status === "pending" ? `Queued · ${label}` : <StepLabel part={current} live={live} label={label} />} trailing={parts.length > 1 ? `+${parts.length - 1} ${parts.length === 2 ? "step" : "steps"}` : undefined}
       title={`Show all ${parts.length} actions`} onClick={expandWork} />
     : groups.map((group, index) =>
       <ToolGroup key={group[0].toolCallId ?? index} parts={group} live={live} monochrome={monochrome} />)}</div>
