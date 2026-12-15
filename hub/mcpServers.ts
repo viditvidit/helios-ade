@@ -9,7 +9,7 @@ import { discoverNativeMcpServers } from "./mcpDiscovery.ts"
 import { SshPasswords } from "./sshPasswords.ts"
 import type { Store } from "./store.ts"
 import {
-  validMcpServerName, type McpDiscoveredServer, type McpHealth, type McpServerView,
+  secretName, validMcpServerName, type McpDiscoveredServer, type McpHealth, type McpServerView,
   type McpTransport, type ProjectMcpServer,
 } from "../src/shared/mcp.ts"
 
@@ -67,16 +67,26 @@ function cleanArgs(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string")
 }
 
+
+/** Fills `${NAME}` placeholders in imported arguments from the server's stored secrets at launch. */
+function fillSecrets(args: string[], secrets: Record<string, string>) {
+  return args.map(arg => arg.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, key: string) => secrets[key] ?? match))
+}
+
 function validateUrl(raw: unknown): string {
   if (typeof raw !== "string" || !raw.trim()) throw new Error("Enter an HTTP or HTTPS URL for this MCP server.")
   let parsed: URL
   try { parsed = new URL(raw.trim()) } catch { throw new Error("Enter a valid HTTP or HTTPS URL.") }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Use an http:// or https:// URL.")
-  if (parsed.username || parsed.password) throw new Error("Do not put credentials in the server URL.")
+  if (parsed.username || parsed.password || [...parsed.searchParams.keys()].some(key => secretName.test(key))) {
+    throw new Error("Do not put credentials in the server URL. Sign in with OAuth instead.")
+  }
   return parsed.toString()
 }
 
 export class McpServers {
+  /** Called when a server's URL or command changes, so callers can drop grants tied to the old endpoint. */
+  onEndpointChange?: (serverId: string) => void
   private store: Store
   private vault: SshPasswords
   private runtime = new Map<string, RuntimeState>()
@@ -228,6 +238,7 @@ export class McpServers {
     const current = this.get(id)
     const next: StoredServer = { ...current }
     let restart = false
+    let endpoint = false
 
     if (typeof input.name === "string") {
       const trimmed = input.name.trim()
@@ -240,11 +251,11 @@ export class McpServers {
       if (typeof input.command === "string") {
         const command = input.command.trim()
         if (!command) throw new Error("Enter a command to launch this stdio MCP server.")
-        if (command !== current.command) { next.command = command; restart = true }
+        if (command !== current.command) { next.command = command; restart = true; endpoint = true }
       }
       if (input.args !== undefined) {
         const args = cleanArgs(input.args)
-        if (JSON.stringify(args) !== JSON.stringify(current.args ?? [])) { next.args = args; restart = true }
+        if (JSON.stringify(args) !== JSON.stringify(current.args ?? [])) { next.args = args; restart = true; endpoint = true }
       }
       if (input.env !== undefined) {
         const env = cleanStringRecord(input.env)
@@ -264,7 +275,13 @@ export class McpServers {
       }
     } else if (typeof input.url === "string") {
       const url = validateUrl(input.url)
-      if (url !== current.url) { next.url = url; restart = true }
+      if (url !== current.url) { next.url = url; restart = true; endpoint = true }
+    }
+    if (endpoint) {
+      // A new endpoint is a different server: never send it the old sign-in, trust, or chat grants.
+      this.writeOAuth(id, undefined)
+      Object.assign(next, { tools: [], trustedReadOnlyTools: [], oauthConnected: false, oauthExpiresAt: undefined, resourceMetadataUrl: undefined })
+      this.onEndpointChange?.(id)
     }
     if (Array.isArray(input.trustedReadOnlyTools)) {
       const known = new Set(next.tools.map(t => t.name))
@@ -310,7 +327,7 @@ export class McpServers {
       rt.error = undefined
       const client = new StdioMcpClient(
         server.command,
-        server.args ?? [],
+        fillSecrets(server.args ?? [], secrets),
         mcpChildEnv(server.env ?? {}, secrets),
         Object.values(secrets),
         reason => {
@@ -354,10 +371,15 @@ export class McpServers {
       const client = this.ensureClient(server)
       const tools = await client.listTools()
       const known = new Set(tools.map(t => t.name))
+      const latest = this.get(id)
+      if (latest.url !== server.url || latest.command !== server.command || JSON.stringify(latest.args ?? []) !== JSON.stringify(server.args ?? [])) {
+        throw new Error("The server changed while its tools were loading. Refresh again.")
+      }
       const updated: StoredServer = {
-        ...this.get(id),
+        ...latest,
         tools,
-        trustedReadOnlyTools: server.trustedReadOnlyTools.filter(t => known.has(t)),
+        // Use the trust saved now, not when the refresh began, so a removal made meanwhile stays removed.
+        trustedReadOnlyTools: latest.trustedReadOnlyTools.filter(t => known.has(t)),
         lastCheckedAt: Date.now(),
       }
       this.save(updated)
@@ -488,8 +510,9 @@ export class McpServers {
       const result = await client.callTool(toolName, args)
       rt.health = "connected"
       rt.error = undefined
-      return result
+      return this.redact(serverId, result)
     } catch (error) {
+      if (error instanceof Error) error.message = this.redact(serverId, error.message)
       if (error instanceof McpAuthRequiredError) {
         this.save({ ...this.get(serverId), oauthRequired: true, oauthConnected: false, resourceMetadataUrl: error.resourceMetadataUrl ?? server.resourceMetadataUrl })
         rt.health = "auth_required"
@@ -499,6 +522,18 @@ export class McpServers {
       if (error instanceof McpCallError) throw error
       throw new McpCallError(error instanceof Error ? error.message : String(error), true)
     }
+  }
+
+  /** Replaces this server's stored secrets and sign-in tokens wherever they appear, before anything is saved or relayed. */
+  private redact<T>(serverId: string, value: T): T {
+    const token = this.readOAuth(serverId)
+    const known = [...Object.values(this.readSecrets(serverId)), token?.accessToken, token?.refreshToken]
+      .filter((secret): secret is string => typeof secret === "string" && secret.length >= 4)
+    if (!known.length) return value
+    const clean = (text: string) => known.reduce((acc, secret) => acc.replaceAll(secret, "[redacted]"), text)
+    if (typeof value === "string") return clean(value) as T
+    const text = JSON.stringify(value)
+    return text === undefined ? value : JSON.parse(clean(text)) as T
   }
 
   close() {

@@ -239,7 +239,8 @@ export class HttpMcpClient {
     try { text = await response.text() }
     catch (error) { throw new McpCallError(`The MCP server's reply was interrupted: ${error instanceof Error ? error.message : String(error)}`, true) }
     if (!response.ok) {
-      throw new McpCallError(`HTTP ${response.status}: ${text.slice(0, 300) || response.statusText}`, response.status >= 500)
+      // Error bodies can echo request details, so only the status is kept.
+      throw new McpCallError(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`, response.status >= 500)
     }
     const contentType = (response.headers.get("content-type") ?? "").toLowerCase()
     const frame = contentType.includes("text/event-stream") ? parseSseJsonRpc(text, expectedId) : (() => {

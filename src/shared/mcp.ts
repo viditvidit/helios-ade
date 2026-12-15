@@ -77,3 +77,6 @@ export function sanitizeMcpServerName(raw: string): string {
   const cleaned = raw.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/__+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 40)
   return cleaned || "mcp-server"
 }
+
+/** Names that usually hold credentials; such values belong in the OS credential store. */
+export const secretName = /(?:key|token|secret|pass|pwd|auth|bearer|cred|cookie|private|signature|cert)/i

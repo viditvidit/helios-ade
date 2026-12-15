@@ -48,6 +48,9 @@ export class McpActions {
     this.store = store
     this.runtime = runtime
     this.servers = servers
+    servers.onEndpointChange = serverId => {
+      for (const grant of this.chatGrants.values()) for (const tool of [...grant.tools]) if (tool.startsWith(`${serverId}:`)) grant.tools.delete(tool)
+    }
     store.db.exec("CREATE TABLE IF NOT EXISTS mcp_actions(id TEXT PRIMARY KEY, run_id TEXT NOT NULL, data TEXT NOT NULL)")
     for (const row of store.db.prepare("SELECT data FROM mcp_actions WHERE json_extract(data,'$.state') IN ('approval','running')").all()) {
       const action = JSON.parse(String(row.data)) as McpAction

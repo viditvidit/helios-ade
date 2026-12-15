@@ -57,6 +57,10 @@ createInterface({ input: process.stdin }).on("line", line => {
             send({ result: { content: result.content, isError: result.isError === true } })
             break
           }
+          if (result?.state === "running") {
+            send({ result: { content: [{ type: "text", text: `Operation ${operationId} is still running on the Helios hub and its outcome is not known yet. Do not repeat it; its result will appear in Work details.` }], isError: true } })
+            break
+          }
           const failed = !response.ok || ["cancelled", "failed", "uncertain"].includes(result?.state)
           const text = result?.state === "completed" && typeof result.data === "string" ? result.data : JSON.stringify(result)
           send({ result: { content: [{ type: "text", text }], isError: failed } })

@@ -4,25 +4,41 @@ import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { record } from "./acp.ts"
-import { sanitizeMcpServerName, type McpDiscoveredServer } from "../src/shared/mcp.ts"
+import { sanitizeMcpServerName, secretName, type McpDiscoveredServer } from "../src/shared/mcp.ts"
 
-const SECRET_KEY_PATTERN = /(?:key|token|secret|pass|pwd|auth|bearer|cred|cookie|private|signature|cert)/i
 const HELIOS_INTERNAL = new Set(["helios_context", "helios_mcp"])
 
 function isSecretKey(key: string) {
-  return SECRET_KEY_PATTERN.test(key)
+  return secretName.test(key)
 }
 
+// Every environment value is asked for again and kept in the OS credential store; discovery returns names only.
 function splitEnv(raw: unknown): { env?: Record<string, string>; secretEnvKeys: string[] } {
-  const obj = record(raw)
-  const env: Record<string, string> = {}
-  const secretEnvKeys: string[] = []
-  for (const [key, value] of Object.entries(obj)) {
-    if (!key || typeof value !== "string") continue
-    if (isSecretKey(key)) secretEnvKeys.push(key)
-    else env[key] = value
-  }
-  return { ...(Object.keys(env).length ? { env } : {}), secretEnvKeys: secretEnvKeys.sort() }
+  return { secretEnvKeys: Object.keys(record(raw)).filter(Boolean).sort() }
+}
+
+// Credential-looking flag values become ${NAME} placeholders filled from the credential store at launch.
+function maskArgs(args: string[]): { args: string[]; secretEnvKeys: string[] } {
+  const keys: string[] = []
+  const name = (flag: string) => flag.replace(/^-+/, "").replace(/[^A-Za-z0-9]+/g, "_").toUpperCase()
+  const out = args.map((arg, index) => {
+    const inline = /^(--?[A-Za-z][\w-]*)=(.+)$/.exec(arg)
+    if (inline && secretName.test(inline[1])) { keys.push(name(inline[1])); return `${inline[1]}=\${${name(inline[1])}}` }
+    const flag = args[index - 1]
+    if (flag && /^--?[A-Za-z][\w-]*$/.test(flag) && secretName.test(flag) && !arg.startsWith("-")) { keys.push(name(flag)); return `\${${name(flag)}}` }
+    return arg
+  })
+  return { args: out, secretEnvKeys: keys }
+}
+
+// Credential query parameters are dropped; such servers sign in with OAuth instead.
+function cleanUrl(raw: string) {
+  try {
+    const url = new URL(raw)
+    for (const key of [...url.searchParams.keys()]) if (secretName.test(key)) url.searchParams.delete(key)
+    url.username = ""; url.password = ""
+    return url.toString()
+  } catch { return raw }
 }
 
 function fromJsonServers(source: string, path: string, rawServers: unknown): Omit<McpDiscoveredServer, "alreadyImported">[] {
@@ -38,11 +54,11 @@ function fromJsonServers(source: string, path: string, rawServers: unknown): Omi
     if (url && /^https?:\/\//i.test(url)) {
       const headers = record(entry.headers)
       const secretEnvKeys = Object.keys(headers).filter(key => isSecretKey(key) || key.toLowerCase() === "authorization")
-      results.push({ key: `${source}:${path}:${rawName}`, source, sourcePath: displayPath(path), name, transport: "http", url, secretEnvKeys })
+      results.push({ key: `${source}:${path}:${rawName}`, source, sourcePath: displayPath(path), name, transport: "http", url: cleanUrl(url), secretEnvKeys })
     } else if (command) {
-      const args = Array.isArray(entry.args) ? entry.args.filter((a): a is string => typeof a === "string") : []
-      const { env, secretEnvKeys } = splitEnv(entry.env)
-      results.push({ key: `${source}:${path}:${rawName}`, source, sourcePath: displayPath(path), name, transport: "stdio", command, args, env, secretEnvKeys })
+      const masked = maskArgs(Array.isArray(entry.args) ? entry.args.filter((a): a is string => typeof a === "string") : [])
+      const { secretEnvKeys } = splitEnv(entry.env)
+      results.push({ key: `${source}:${path}:${rawName}`, source, sourcePath: displayPath(path), name, transport: "stdio", command, args: masked.args, secretEnvKeys: [...new Set([...secretEnvKeys, ...masked.secretEnvKeys])].sort() })
     }
   }
   return results
@@ -118,10 +134,11 @@ function readCodexToml(path: string): Omit<McpDiscoveredServer, "alreadyImported
     if (HELIOS_INTERNAL.has(rawName)) continue
     const name = sanitizeMcpServerName(rawName)
     if (entry.url && /^https?:\/\//i.test(entry.url)) {
-      results.push({ key: `Codex:${path}:${rawName}`, source: "Codex", sourcePath: displayPath(path), name, transport: "http", url: entry.url, secretEnvKeys: [] })
+      results.push({ key: `Codex:${path}:${rawName}`, source: "Codex", sourcePath: displayPath(path), name, transport: "http", url: cleanUrl(entry.url), secretEnvKeys: [] })
     } else if (entry.command) {
-      const { env, secretEnvKeys } = splitEnv(entry.env)
-      results.push({ key: `Codex:${path}:${rawName}`, source: "Codex", sourcePath: displayPath(path), name, transport: "stdio", command: entry.command, args: entry.args ?? [], env, secretEnvKeys })
+      const masked = maskArgs(entry.args ?? [])
+      const { secretEnvKeys } = splitEnv(entry.env)
+      results.push({ key: `Codex:${path}:${rawName}`, source: "Codex", sourcePath: displayPath(path), name, transport: "stdio", command: entry.command, args: masked.args, secretEnvKeys: [...new Set([...secretEnvKeys, ...masked.secretEnvKeys])].sort() })
     }
   }
   return results
