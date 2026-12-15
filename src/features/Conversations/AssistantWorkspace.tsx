@@ -282,7 +282,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
     return all.filter(item => availableComputerIds.has(accountDevice(item.id.split("/")[0])?.hostId ?? "local"))
   }, [runner?.models, availableComputerIds, models])
   const compareModelIds = useMemo(() => compareSelection.filter(id => compareModels.some(item => item.id === id)), [compareSelection, compareModels])
-  const canCompare = Boolean(sendCompare && !sideChat && !childTask && !sourceOnly && compareModels.length >= 2)
+  const canCompare = Boolean(preferences.allowParallelThreads && sendCompare && !sideChat && !childTask && !sourceOnly && compareModels.length >= 2)
   const comparing = canCompare && compareActive
   const commandModel = commandComputer?.available === false ? undefined :
     selectedModel ?? (originalSelected ? models.find(model => accountOf(model.id) === sourceAccountId) : undefined)
@@ -370,7 +370,8 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
   const canSteer = canFollowUp && !!activeSteerRunId && !followUp.startsWith("/")
   const primaryFollowUp = preferences.runningMessageAction === "steer" && canSteer ? "steer" : "queue"
   const alternateFollowUp = preferences.runningMessageAction === "steer" ? "queue" : "steer"
-  const canSubmit = canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
+  // While comparing, only a valid 2–4 model send submits; queued or steered follow-ups never stand in for it.
+  const canSubmit = comparing ? canSendCompare : canSend || (primaryFollowUp === "steer" ? canSteer : canQueue)
   const showPause = running && !canSubmit
   const roots = responseTurnRoots(session.turns, childTasks)
   const responseRoot = lastTurn ? roots.get(lastTurn.id) ?? lastTurn.id : undefined
@@ -545,7 +546,8 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
           void sendCompare(prompt, compareModelIds, files.length ? files : undefined)
             .then(() => setCompareActive(false))
             .catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
-        } else if (canSend) void send(prompt, undefined, undefined, false, files.length ? files : undefined)
+        } else if (comparing) return
+        else if (canSend) void send(prompt, undefined, undefined, false, files.length ? files : undefined)
         else if (running) void submitFollowUp(primaryFollowUp)
       }}>
         <input ref={picker} type="file" hidden multiple accept={attachmentAccept} aria-label="Select attachments" onChange={event => {
@@ -578,7 +580,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
               if (!event.repeat) void send(prompt, undefined, undefined, false, files.length ? files : undefined, undefined, true).catch(error => setComposerNotice({ text: error instanceof Error ? error.message : String(error), error: true }))
               return
             }
-            if (running && modified) {
+            if (running && modified && !comparing) {
               const mac = navigator.platform.startsWith("Mac")
               const alternate = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
               if (!alternate) return
@@ -603,7 +605,7 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
             </SelectGroup></SelectContent>
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
-          {!comparing && <ContextMeter model={selectedModel} reading={selectedModel && runner?.contextFor?.(session.id, selectedModel, session.participantId, commandComputer)}
+          {!comparing && lastTurn && (!selectedModel || lastTurn.modelId === selectedModel.id) && <ContextMeter model={selectedModel} reading={selectedModel && runner?.contextFor?.(session.id, selectedModel, session.participantId, commandComputer)}
             send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? send : undefined} />}
           <ModelPicker computerName={computer?.id !== "local" ? computer?.name : undefined} expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}

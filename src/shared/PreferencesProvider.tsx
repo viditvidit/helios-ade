@@ -54,6 +54,8 @@ export type Preferences = {
   contextVisible: boolean
   sendOn: "ctrlEnter" | "enter"
   runningMessageAction: "queue" | "steer"
+  /** Offer Compare in the model picker, which starts parallel attempt chats. Off by default. */
+  allowParallelThreads: boolean
   shortcuts: ShortcutOverrides
   notifyForInput: boolean
   notifyForReply: boolean
@@ -121,6 +123,7 @@ const defaults: Preferences = {
   contextVisible: true,
   sendOn: "ctrlEnter",
   runningMessageAction: "queue",
+  allowParallelThreads: false,
   shortcuts: {},
   notifyForInput: false,
   notifyForReply: false,

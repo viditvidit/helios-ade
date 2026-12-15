@@ -13,6 +13,7 @@ export const settingsIndex: { section: SettingsSection; title: string; anchor: s
   { section: "general", title: "Temporary chat lifetime", anchor: "temporary-hours", keywords: "expire hours" },
   { section: "general", title: "Send prompt with", anchor: "preference-send", keywords: "enter keyboard" },
   { section: "general", title: "Follow-ups during a run", anchor: "running-message-action", keywords: "queue steer" },
+  { section: "general", title: "Allow Parallel Threads", anchor: "allow-parallel-threads", keywords: "compare models attempts worktrees" },
   { section: "general", title: "Visual replies", anchor: "visual-replies", keywords: "charts tables generative ui" },
   { section: "general", title: "Ask model", anchor: "ask-model", keywords: "side chat selection" },
   { section: "general", title: "Pull requests", anchor: "settings-pull-requests", keywords: "github merge squash rebase branch" },

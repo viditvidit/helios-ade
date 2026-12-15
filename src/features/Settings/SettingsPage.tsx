@@ -186,6 +186,9 @@ export function SettingsPage({ active, runner, panels, activeSection, selectSect
                 <SettingRow id="running-message-action" title="Follow-ups during a run" description={`Enter and the send button use this action. ${modifier}+Enter uses the other action. Steering requires a supported agent.`}>
                   <PreferenceSelect id="running-message-action" value={prefs.runningMessageAction} options={[["queue", "Queue"], ["steer", "Steer"]]} onChange={runningMessageAction => update({ runningMessageAction })} />
                 </SettingRow>
+                <SettingRow id="allow-parallel-threads" title="Allow Parallel Threads" description="Show Compare in the model picker to send one prompt to 2–4 models, each in its own linked chat. Off by default.">
+                  <Switch id="allow-parallel-threads" checked={prefs.allowParallelThreads} onCheckedChange={allowParallelThreads => update({ allowParallelThreads })} />
+                </SettingRow>
                 <SettingRow id="visual-replies" title="Visual replies" description="Let agents answer with tables, stats, charts, checklists, and clickable choices. Applies to new turns.">
                   <PreferenceSelect id="visual-replies" value={prefs.visualReplies} options={[["prefer", "Prefer visuals"], ["auto", "When asked"], ["off", "Off"]]} onChange={visualReplies => update({ visualReplies })} />
                 </SettingRow>
