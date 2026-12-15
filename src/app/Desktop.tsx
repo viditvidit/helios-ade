@@ -1820,7 +1820,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       unavailable={!!unavailableName || !!followedComputer?.error} selected={computer} list={listComputers}
       workspaceFor={runner?.workspaceFor} canFollow={Boolean(selectedSession)} onSelect={computer => setSelection({ projectId, computer })} />
     {trees.some(tree => tree.data?.repository) && <GitMenu key={workspace.id} trees={trees} checkoutInUse={runner?.checkoutInUse}
-      checkout={runner?.chatWorktree && !mainDelegation ? { editable: drafting, worktree: chatWorktree, chosen: (drafting ? session?.worktree ?? project?.defaultWorktree : session?.worktree) === true,
+      checkout={runner?.chatWorktree && !mainDelegation ? { editable: drafting, runSetup: runner.runSetup, worktree: chatWorktree, chosen: (drafting ? session?.worktree ?? project?.defaultWorktree : session?.worktree) === true,
         onChange: worktree => editCurrent({ worktree }) } : undefined} />}
   </>
   function showChanges(review?: TurnReview, chatId?: string) {

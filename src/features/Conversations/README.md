@@ -71,3 +71,7 @@ The composer has a single mode selector. Codex lists Plan, Ask, Auto-review (whe
 With a composer focused, Command+Shift+M opens the model and account picker, Command+Shift+H opens the computer menu, and Command+Shift+A opens the mode selector. Find in conversation searches rendered messages and jumps between matches with Enter and Shift+Enter.
 
 To mention a hidden or Git-ignored file, type its filename or project-relative path after `@`. A unique typed match appears in the menu as you type. Quote paths containing spaces, for example `@"local notes/draft.md"`. The unfiltered mention menu shows visible, non-ignored files.
+
+### Worktree setup
+
+New chat and delegated worktrees wait for setup before the first turn. Commit a root `helios.json` such as `{"setup":"./bootstrap.sh","copy":[".env.local"]}` or override it in Project settings → Agents for that folder and computer. Review the command and ignored files together. Approval follows the folder, computer and exact configuration. Existing destination files survive retries. The hub runs the command in a terminal on that computer and shows recent output in the Setup tab. Stop, Retry or Skip from the chat. After an interruption, verify the process ended before choosing Reconcile. Existing chat worktrees can use Run setup in the branch picker.

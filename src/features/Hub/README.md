@@ -55,3 +55,7 @@ The model catalog loads independently of saved chats. The composer checks model 
 [HubUsage](usage.ts) prefetches quota data after the first catalog request and keeps it in memory for the connection. Catalog updates reconcile connected accounts while preserving unchanged quotas and checking newly available accounts. The runtime client queues a check for the responding account when a run completes. Results update the cache in the background, and Settings reads the same snapshot across tab switches.
 
 [RuntimeRequests](Approvals/RuntimeRequests.tsx) keeps approvals and questions in the floating card above the composer. Hub connection errors and runs that need reconciling are published through [ChatNotices](../../shared/ChatNotices.tsx) and listed from the title bar's alert icon.
+
+### Worktree setup
+
+New chat and delegated worktrees wait for setup before the first turn. Commit a root `helios.json` such as `{"setup":"./bootstrap.sh","copy":[".env.local"]}` or override it in Project settings → Agents for that folder and computer. Review the command and ignored files together. Approval follows the folder, computer and exact configuration. Existing destination files survive retries. The hub runs the command in a terminal on that computer and shows recent output in the Setup tab. Stop, Retry or Skip from the chat. After an interruption, verify the process ended before choosing Reconcile. Existing chat worktrees can use Run setup in the branch picker.

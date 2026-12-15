@@ -60,6 +60,7 @@ export interface WorkspaceRunner {
   usage?: import("./usage.js").UsageSource
   lastCheckout?: (threadId: string, computerId: string, folders: readonly string[]) => string | undefined
   /** The chat's own Git worktree, when it started in one. */
+  runSetup?: (threadId: string) => Promise<void>
   chatWorktree?: (threadId: string) => import("./runtime.js").ChatWorktreeView | undefined
   removeChatWorktree?: (threadId: string) => Promise<void>
   recentFileChanges?: (threadId: string) => import("./projectReference.js").ProjectReference[]

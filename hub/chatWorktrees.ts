@@ -89,6 +89,7 @@ export class ChatWorktrees {
         this.forget(input.threadId)
         throw error instanceof WorktreePreparationRejected ? new Error(error.message) : error
       }
+      this.runtime.setup?.begin(this.get(input.threadId)!, input)
       return
     }
     const devices = this.runtime.devices
@@ -106,6 +107,7 @@ export class ChatWorktrees {
       this.save({ ...worktree, state: "uncertain", error: error instanceof Error ? error.message : String(error) })
       throw error
     }
+    this.runtime.setup?.begin(this.get(input.threadId)!, input)
   }
 
   /** A local creation interrupted by a hub restart is checked, never repeated. */

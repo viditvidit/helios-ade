@@ -1,3 +1,4 @@
+import { SetupRequest } from "../WorktreeSetup"
 import { useRef, useState } from "react"
 import { usePublishNotices, type ChatNotice } from "@/shared/ChatNotices"
 import type { Session } from "@/features/Sessions"
@@ -57,6 +58,8 @@ export function RuntimeRequests({ client, view, approvalDrafts, thread, hiddenDe
   }
 
   return <>
+    {view.setups?.filter(job => job.state === "approval" && job.parent === threadId)
+      .map(job => <SetupRequest key={job.attempt} client={client} job={job} />)}
     {approval && <aside aria-label="Agent requests" data-floating-agent-requests className="mb-3 flex min-h-0 min-w-0 flex-col gap-2">
       <div key={approval.id} data-approval-id={approval.id} aria-describedby={origin ? `${approval.id}-origin` : undefined} tabIndex={-1} className="flex min-h-0 flex-col"
         ref={node => {

@@ -20,6 +20,7 @@ import { ImportSettings } from "./Imports/ImportSettings"
 import { HubClient } from "./client"
 import { RuntimeSettings, useRuntimeControls } from "./Agents/RuntimeControls"
 import { PendingApprovals } from "./Approvals/pendingApprovals"
+import { SetupRequest } from "./WorktreeSetup"
 import { RuntimeRequests } from "./Approvals/RuntimeRequests"
 import { PlanApprovalActions } from "./Approvals/ApprovalCard"
 import { useApprovalDrafts } from "./Approvals/useApprovalDrafts"
@@ -85,6 +86,12 @@ export function HubWorkspace({ runner }: { runner?: WorkspaceRunner }) {
     "/project/preview-ports?" + new URLSearchParams({ projectId, computerId, directory }),
   ))} connecting={busy} readSource={client?.readSource}
     runtimeRequests={client ? (thread, hiddenDelegations) => ({
+      setups: controls.view.setups?.filter(job => job.threadId === thread.id || job.parent === thread.id),
+      setupRow: (id, compact) => {
+        const job = controls.view.setups?.find(row => row.threadId === id)
+        if (!job || job.state === "done" && (compact || job.duration === undefined)) return null
+        return <SetupRequest key={job.attempt} job={job} client={client} compact={compact} />
+      },
       requests: inlinePlanId => <RuntimeRequests key={thread.id} client={client} view={controls.view} inlinePlanId={inlinePlanId}
         approvalDrafts={approvalDrafts} thread={thread} hiddenDelegations={hiddenDelegations} />,
       planActions: approval => <PlanApprovalActions key={approval.id} approval={approval}
