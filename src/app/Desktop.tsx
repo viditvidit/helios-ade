@@ -1862,7 +1862,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     if (!runner?.delegations?.keepCompare || !targetProjectId || !targetDirectory) return
     const result = await runner.delegations.keepCompare(taskId)
     if (result.adoptedPlan) {
-      await run(session, `PLEASE IMPLEMENT THIS PLAN:\n${result.adoptedPlan}`, "build", computer, undefined, true, undefined, undefined, undefined, session.temporary, targetProjectId, targetDirectory)
+      await run(session, `Implement this plan:\n\n${result.adoptedPlan}`, "build", computer, undefined, true, undefined, undefined, undefined, session.temporary, targetProjectId, targetDirectory)
       return
     }
     // Clear any manual computer override so the parent follows the kept worktree's checkout.
