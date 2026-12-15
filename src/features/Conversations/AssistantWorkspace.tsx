@@ -571,11 +571,11 @@ export function AssistantWorkspace({ attachRef, computer, commandComputer = comp
             </SelectGroup></SelectContent>
           </Select>}
           <span className="ms-auto" aria-hidden="true" />
+          <ContextMeter model={selectedModel} reading={selectedModel && runner?.contextFor?.(session.id, selectedModel, session.participantId, commandComputer)}
+            send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? send : undefined} />
           <ModelPicker computerName={computer?.id !== "local" ? computer?.name : undefined} expanded={selector === "model"} onExpandedChange={toggleSelector("model")} usage={runner?.usage} inline models={models} model={memberModel}
             fast={Boolean(selectedModel?.supportsFast && (session.fast ?? selectedModel.defaultFast))}
             label="Select model" onAgentSettings={openAgentSettings} choose={modelId => { if (modelId && modelId !== session.modelId) chooseModel(modelId) }} effort={{ preferred: session.reasoningEffort, choose: reasoningEffort => changeSettings({ reasoningEffort }) }} />
-          <ContextMeter model={selectedModel} reading={selectedModel && runner?.contextFor?.(session.id, selectedModel, session.participantId, commandComputer)}
-            send={canRun && commandModel && !queued && !readOnlyPlan && !originalSelected ? send : undefined} />
           {showPause ? <InputGroupButton className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" size="icon-sm" variant="default" type="button"
             disabled={changingDelegation || Boolean(pauseUnavailable)} aria-label={pauseTargets.length ? "Pause delegated work" : "Pause response"}
             title={pauseUnavailable ?? (pauseTargets.length ? "Pause delegated work" : "Interrupt the current turn")}
