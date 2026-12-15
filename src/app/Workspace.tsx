@@ -101,10 +101,13 @@ type WorkspaceProps = {
   reviewTrees?: WorkingTree[]
   edit: (update: SessionEdit) => void
   send: SendPrompt
+  sendCompare?: import("@/shared/runner").SendCompare
+  keepCompare?: (taskId: string) => Promise<void>
+  judgeCompare?: (groupId: string, modelId: string) => Promise<void>
   editFrom: (turnId: string, prompt: string) => Promise<void>
   stop: () => void
   closeTerminal: () => void
-  showChanges: (review?: TurnReview) => void
+  showChanges: (review?: TurnReview, chatId?: string) => void
 }
 
 function SplitPaneContent({ children, delegated }: { children: ReactNode; delegated?: ReactNode }) {
@@ -123,7 +126,7 @@ function FullViewComposer({ chatId, hidden, docked, slot }: { chatId: string; hi
   </div>
 }
 
-export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, sidePane, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
+export function Workspace({ computer, commandComputer, openDelegation, delegationComputerName, directory, projectFolders, projectId, prWritingModelId, projectComputers, projectSelector, routeControls, session, runner, running, loading, openBrowserSettings, openAgentSettings, openUsageSettings, sourceAccountId, sourceImage, sourceError, sourceLoading, retrySource, runtimeRequests, split, accessSplitRoot, sidePane, chatNotice, header, sideChats, sideChatAction, isChatWorking, createSideChat, onCloseSideChat, renderSideChat, scratchpads, onDeleteScratchpad, onDiscardScratchpadDraft, showWorkbench, onLastWorkbenchTabClose, onBrowserCloseError, terminal, terminalTabs, editTerminalTabs, trees, reviewChat, reviewTrees, edit, send, sendCompare, keepCompare, judgeCompare, editFrom, stop, closeTerminal, showChanges }: WorkspaceProps) {
   const workspaceAccess = useWorkspaceAccess()
   const viewed = commandComputer ?? computer
   const computerId = viewed?.id ?? "local"
@@ -273,11 +276,11 @@ export function Workspace({ computer, commandComputer, openDelegation, delegatio
       {(sidePane || split) && primaryLeads && chatNotice && <div className={split ? "shrink-0" : "mt-[44px] shrink-0"}>{chatNotice}</div>}
       <SplitPaneContent delegated={split?.delegatedContent.primary && <PreviewLinks.Provider value={openPreview}>{split.delegatedContent.primary}</PreviewLinks.Provider>}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <ComposerSlot.Provider value={showFullViewComposer ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace attachRef={attachRef} splitPane={Boolean(split)} computer={computer} commandComputer={commandComputer} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={split ? undefined : projectSelector} routeControls={routeControls} session={session} runner={runner}
+      <ComposerSlot.Provider value={showFullViewComposer ? composerSlot : null}><PreviewLinks.Provider value={openPreview}><AssistantWorkspace attachRef={attachRef} splitPane={Boolean(split)} computer={computer} commandComputer={commandComputer} projectComputers={projectComputers} openDelegation={openDelegation} delegationComputerName={delegationComputerName} directory={directory} projectSelector={split ? undefined : projectSelector} routeControls={routeControls} session={session} runner={runner}
         openAgentSettings={openAgentSettings} openUsageSettings={openUsageSettings} sourceAccountId={sourceAccountId} sourceImage={sourceImage} sourceError={sourceError} sourceLoading={sourceLoading} retrySource={retrySource}
         loading={loading || workingTree.busy || (!workingTree.data && !workingTree.error)}
         running={running} updatingFiles={trees.some(tree => tree.updatingFiles)} changeCount={changeCount}
-        runtimeRequests={runtimeRequests} edit={edit} send={send} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} /></PreviewLinks.Provider></ComposerSlot.Provider>
+        runtimeRequests={runtimeRequests} edit={edit} send={send} sendCompare={sendCompare} keepCompare={keepCompare} judgeCompare={judgeCompare} editFrom={editFrom} stop={stop} reviewChanges={showChanges} createSideChat={createSideChat} /></PreviewLinks.Provider></ComposerSlot.Provider>
       </div>
       </SplitPaneContent>
       {swipePane === "primary" && <SwipeIndicator />}

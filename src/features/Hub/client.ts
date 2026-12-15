@@ -276,11 +276,23 @@ export class HubClient implements WorkspaceRunner {
   delegations: import("@/shared/delegation").DelegationAccess = {
     views: () => this.runtime.delegations ?? [],
     run: task => this.runtime.runs.find(run => run.id === task.id && run.threadId === task.child.id),
+    childRuns: threadId => this.chatRuns(threadId),
     action: async (id, action) => {
       const result = await this.api("/delegations/action", { id, action })
       await this.refreshRuntime()
       return result
     },
+    startCompare: async input => {
+      const result = await this.api<import("@/shared/delegation").DelegationView[]>("/compare", input)
+      await this.refreshRuntime()
+      return result
+    },
+    keepCompare: async id => {
+      const result = await this.api<{ delegation: import("@/shared/delegation").DelegationView; adoptedPlan?: string }>("/compare/keep", { id })
+      await this.refreshRuntime()
+      return result
+    },
+    judgePrompt: (threadId, groupId) => this.api<{ prompt: string }>("/compare/judge-prompt", { threadId, groupId }),
   }
   private listeners = new Set<(runs: RunView[]) => void>()
   private socket?: WebSocket
