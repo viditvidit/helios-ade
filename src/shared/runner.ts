@@ -10,7 +10,8 @@ export type AcpModelOptions = Pick<Model, "capabilities" | "reasoningEfforts" | 
 export type Skill = { name: string; description: string }
 export type AppMention = { slug: string; name: string; accounts: string[]; defaultAccount?: string }
 export type ChatOperation = { kind: "compact" | "goal" } | { kind: "review"; baseBranch?: string }
-export type SendPrompt = (prompt: string, mode?: Mode, operation?: ChatOperation, keepDraft?: boolean, attachments?: ChatAttachment[], resumeOf?: string, temporary?: boolean) => Promise<void>
+export type ComposerOperation = ChatOperation | { kind: "fresh" }
+export type SendPrompt = (prompt: string, mode?: Mode, operation?: ComposerOperation, keepDraft?: boolean, attachments?: ChatAttachment[], resumeOf?: string, temporary?: boolean) => Promise<void>
 
 export function resolveReasoningEffort(model?: Model, preferred?: string) {
   return preferred && model?.reasoningEfforts?.includes(preferred) ? preferred : model?.defaultReasoningEffort
@@ -71,6 +72,7 @@ export interface WorkspaceRunner {
   remoteExecutionHost?: (directory: string, threadId: string, participantId?: string, modelId?: string, computer?: import("./hosts.js").WorkspaceComputer) => string | undefined
   computerName?: (id: string) => string | undefined
   computers?: (projectId: string, checkHostId?: string) => Promise<import("./hosts.js").WorkspaceComputer[]>
+  contextFor?: (threadId: string, model: Model, participantId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./runtime.js").RunView | undefined
   commandsFor?: (directory: string, threadId: string, modelId: string, participantId?: string, computer?: import("./hosts.js").WorkspaceComputer) => import("./runtime.js").AgentCommand[] | undefined
   acpModelOptions?: (modelId: string) => Promise<AcpModelOptions>
   computerFor?: (directory: string, threadId: string, participantId?: string, modelId?: string) => Promise<import("./hosts.js").WorkspaceComputer>
@@ -97,7 +99,7 @@ export interface WorkspaceRunner {
   modelCatalogReady?: boolean
   models?: readonly Model[]
   run(
-    request: { worktree?: boolean; mentionedChatIds?: string[]; computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; replacesTurnId?: string; resumeOf?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
+    request: { freshSession?: true; worktree?: boolean; mentionedChatIds?: string[]; computerId?: string; projectFolder?: string; directory: string; sessionId: string; participantId?: string; turnId?: string; replacesTurnId?: string; resumeOf?: string; prompt: string; mode: Mode; modelId?: string; reasoningEffort?: string; agentMode?: string; permission?: ChatPermission; attachments?: ChatAttachment[]; fast?: boolean; operation?: ChatOperation },
     options: { signal: AbortSignal; onUpdate: (update: RunnerUpdate) => void },
   ): Promise<void>
 }

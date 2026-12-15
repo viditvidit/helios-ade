@@ -113,3 +113,5 @@ export { groupUsage, resetLabel, usageLevel } from "./usageData"
 export function UsagePage({ usage }: { usage?: UsageSource }) {
   return usage ? <UsageContent usage={usage} /> : <p className="min-w-0 wrap-anywhere p-4 rounded-lg border bg-(--settings-surface)">Usage appears once the Helios hub is connected.</p>
 }
+export { Ring } from "./UsageRing"
+export { usageTone } from "./usageData"

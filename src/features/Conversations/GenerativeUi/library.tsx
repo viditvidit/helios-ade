@@ -75,23 +75,14 @@ function StackView({ props, renderNode }: Props<typeof schemas.stack>) {
 
 function TabsView({ props, renderNode }: Props<typeof schemas.tabs>) {
   const items = props.items ?? []
-  // A shorter panel would clamp the transcript's scroll position and shift the tab list, so keep the previous height.
-  const panels = useRef<HTMLDivElement>(null)
-  const [value, setValue] = useState("0")
-  const [held, setHeld] = useState<number>()
   if (!items.length) return null
-  return <Tabs value={value} onValueChange={next => {
-    setHeld((panels.current?.firstElementChild as HTMLElement | null)?.offsetHeight)
-    setValue(next)
-  }} className="min-w-0 gap-2">
+  return <Tabs defaultValue="0" className="min-w-0 gap-2">
     <TabsList className="max-w-full overflow-x-auto">
       {items.map((item, index) => <TabsTrigger key={index} value={String(index)}>{item.label}</TabsTrigger>)}
     </TabsList>
-    <div ref={panels} style={{ minHeight: held }}>
-      {items.map((item, index) => <TabsContent key={index} value={String(index)} className="min-w-0">
-        <Children items={item.children ?? []} render={renderNode} />
-      </TabsContent>)}
-    </div>
+    {items.map((item, index) => <TabsContent key={index} value={String(index)} className="min-w-0">
+      <Children items={item.children ?? []} render={renderNode} />
+    </TabsContent>)}
   </Tabs>
 }
 

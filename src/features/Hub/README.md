@@ -55,3 +55,7 @@ The model catalog loads independently of saved chats. The composer checks model 
 [HubUsage](usage.ts) prefetches quota data after the first catalog request and keeps it in memory for the connection. Catalog updates reconcile connected accounts while preserving unchanged quotas and checking newly available accounts. The runtime client queues a check for the responding account when a run completes. Results update the cache in the background, and Settings reads the same snapshot across tab switches.
 
 [RuntimeRequests](Approvals/RuntimeRequests.tsx) keeps approvals and questions in the floating card above the composer. Hub connection errors and runs that need reconciling are published through [ChatNotices](../../shared/ChatNotices.tsx) and listed from the title bar's alert icon.
+
+## Session context
+
+The composer reads context from run summaries for the selected account and computer, matching the checkout for folder-bound sessions. The latest reading must belong to the same participant and native session. Start fresh session sends a regular turn with the freshSession flag.

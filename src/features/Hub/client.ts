@@ -162,6 +162,23 @@ export class HubClient implements WorkspaceRunner {
     const hostId = current ? current.hostId ?? current.runtimeHostId : accountDevice(account ?? recorded?.accountId ?? "")?.hostId
     return hostId ? this.hosts.hosts.find(host => host.id === hostId)?.name ?? "Remote computer" : undefined
   }
+  contextFor: NonNullable<WorkspaceRunner["contextFor"]> = (threadId, model, participantId, computer) => {
+    const account = model.id.split("/")[0]
+    const host = accountDevice(account)?.hostId ?? "local"
+    if (computer && computer.id !== host) return
+    const child = this.delegations.views().find(task => task.child.id === threadId)
+    const checkout = child?.directory ?? this.chatWorktree(threadId)?.directory ?? computer?.directory
+    const codex = model.providerKind === "codex"
+    const history = this.chatRuns(threadId).slice().reverse()
+    const revision = history.findIndex(run => run.replacesTurnId)
+    const runs = revision < 0 ? history : history.slice(0, revision + 1)
+    const latest = runs.find(run => run.accountId === account && (run.runtimeHostId ?? "local") === host &&
+      (run.modelId || activeRun(run.state)) && (!participantId || (codex && !child) || run.participantId === participantId) &&
+      (codex || !checkout || (run.executionDirectory ?? run.projectDirectory) === checkout))
+    if (!latest?.nativeThreadId) return
+    return runs.find(run => run.participantId === latest.participantId &&
+      run.nativeThreadId === latest.nativeThreadId && run.contextUsage)
+  }
   commandsFor: NonNullable<WorkspaceRunner["commandsFor"]> = (directory, threadId, modelId, participantId, computer) => {
     const account = modelId.split("/")[0]
     const host = accountDevice(account)?.hostId ?? "local"
@@ -499,7 +516,7 @@ export class HubClient implements WorkspaceRunner {
     const model = this.models.find(model => model.id === modelId)
     const { reasoningEffort, serviceTier } = modelTurnSettings(model, request)
     const permission = request.mode === "build" && !request.operation ? turnPermission(model, request.permission) : undefined
-    const input = { worktree: request.worktree || undefined, id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, operation: request.operation, agentMode: request.agentMode, permission, attachments: request.attachments, visualReplies: this.visualReplies }
+    const input = { worktree: request.worktree || undefined, id: request.turnId, mentionedChatIds: request.mentionedChatIds, replacesTurnId: request.replacesTurnId, resumeOf: request.resumeOf, computerId: request.computerId, projectFolder: request.projectFolder, threadId: request.sessionId, participantId: request.participantId, directory: request.directory, prompt: request.prompt, mode: request.mode, modelId, reasoningEffort, serviceTier, freshSession: request.freshSession, operation: request.operation, agentMode: request.agentMode, permission, attachments: request.attachments, visualReplies: this.visualReplies }
     await this.api("/runs", input)
     void this.refreshRuntime()
     return new Promise<void>((resolve, reject) => {
