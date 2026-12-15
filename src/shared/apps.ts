@@ -62,5 +62,7 @@ export type PluginSourceView = {
   plugins: (PluginView & { key: string })[]
 }
 
+import type { ProjectMcpServer } from "./mcp.ts"
+
 /** `defaults` maps an app slug to the project's default connection for it. Hubs started before defaults existed omit it. */
-export type ProjectPlugins = { connectionIds: string[]; pluginKeys: string[]; defaults?: Record<string, string> }
+export type ProjectPlugins = { connectionIds: string[]; pluginKeys: string[]; defaults?: Record<string, string>; mcpServers?: ProjectMcpServer[] }
