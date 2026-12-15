@@ -49,7 +49,9 @@ createInterface({ input: process.stdin }).on("line", line => {
         const response = await postTeam("helios_mcp_call", { id: operationId, name, arguments: args })
         const result = await response.json()
         const waiting = response.ok && ["approval", "running"].includes(result?.state)
-        if (!waiting || Date.now() >= deadline) {
+        // An approval waits for the user's decision (the hub cancels it if the turn ends), so giving up here
+        // could let a write run after the agent moved on. Only a running call stops polling at the deadline.
+        if (!waiting || (result?.state === "running" && Date.now() >= deadline)) {
           const failed = !response.ok || ["cancelled", "failed", "uncertain"].includes(result?.state)
           const text = result?.state === "completed" && typeof result.data === "string" ? result.data : JSON.stringify(result)
           send({ result: { content: [{ type: "text", text }], isError: failed } })
