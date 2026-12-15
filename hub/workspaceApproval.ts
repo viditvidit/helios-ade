@@ -36,9 +36,12 @@ function workspaceFile(path: unknown, roots: string[], create: boolean, moveSour
 type Fields = Record<string, unknown>
 const only = (fields: Fields, keys: readonly string[]) => Object.keys(fields).every(key => keys.includes(key))
 const commonFields = ["toolCallId", "kind", "status", "title", "content", "locations"]
-const bridgeTools = ["helios_project_exec", "helios_project_read", "helios_context_read", "helios_ui_guide", "helios_apps_search", "helios_apps_execute", "helios_skill_read"]
+const bridgeTools = ["helios_project_exec", "helios_project_read", "helios_context_read", "helios_ui_guide", "helios_apps_search", "helios_apps_execute", "helios_skill_read", "helios_mcp_search", "helios_mcp_call"]
 
 function bridgeRequest(run: StoredRun, tool: Fields, cursor: boolean) {
+  // Relayed shared MCP tools enforce trusted read-only vs hub approval cards inside the relay.
+  if (cursor ? typeof tool.title === "string" && tool.title.startsWith("helios_mcp-")
+    : typeof tool.name === "string" && tool.name.startsWith("mcp_helios_mcp_")) return true
   const name = bridgeTools.find(name => cursor ? tool.title === `helios_context-${name}: ${name}` :
     tool.name === `mcp_helios_context_${name}`)
   if (!name) return false

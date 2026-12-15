@@ -1,12 +1,16 @@
 // A per-participant MCP bridge. Tokens authorize context reads and bounded delegation commands only.
 import { createInterface } from "node:readline"
-import { appsExecuteTool, appsSearchTool, delegateTool, delegationStatusTool, projectExecTool, projectReadTool, skillReadTool } from "./coordinationTools.ts"
+import { appsExecuteTool, appsSearchTool, delegateTool, delegationStatusTool, mcpCallTool, mcpSearchTool, projectExecTool, projectReadTool, skillReadTool } from "./coordinationTools.ts"
 import { contextTool } from "./context.ts"
 import { uiGuideResult, uiGuideTool } from "./generativeUi.ts"
 
 const token = process.env.HELIOS_CONTEXT_TOKEN
 const endpoint = process.env.HELIOS_CONTEXT_URL
-const tools = [contextTool, delegateTool, delegationStatusTool, projectReadTool, projectExecTool, uiGuideTool, appsSearchTool, appsExecuteTool, skillReadTool]
+const tools = [
+  contextTool, delegateTool, delegationStatusTool, projectReadTool, projectExecTool,
+  uiGuideTool, appsSearchTool, appsExecuteTool, skillReadTool,
+  ...(process.env.HELIOS_MCP_FALLBACK === "1" ? [mcpSearchTool, mcpCallTool] : []),
+]
 if (!token || !endpoint || !/^http:\/\/127\.0\.0\.1:\d+\/context\/read$/.test(endpoint)) throw new Error("Missing context connection")
 createInterface({ input: process.stdin }).on("line", line => {
   void (async () => {
@@ -36,8 +40,8 @@ createInterface({ input: process.stdin }).on("line", line => {
         const started = Date.now()
         const response = await call()
         const result = await response.json()
-        // Commands and app actions return a receipt; repeat the same operation ID while it waits for approval or runs.
-        const receipt = name === projectExecTool.name || name === appsExecuteTool.name
+        // Commands, app actions, and fallback MCP calls return a receipt; repeat the same operation ID while it waits for approval or runs.
+        const receipt = name === projectExecTool.name || name === appsExecuteTool.name || name === mcpCallTool.name
         const waiting = waitingForTask ? result?.waitForResult === true : receipt && ["approval", "running"].includes(result?.state)
         if (!waiting || !response.ok || Date.now() >= deadline) {
           const commandFailed = receipt && (result?.state === "cancelled" ||
@@ -48,7 +52,7 @@ createInterface({ input: process.stdin }).on("line", line => {
         // A wait the hub held for several seconds is asked again at once; quick answers are paced.
         await new Promise(resolve => setTimeout(resolve, Math.max(0, (waitingForTask ? 2000 : 1200) - (Date.now() - started))))
       }
-    } catch { send({ result: { content: [{ type: "text", text: [projectExecTool.name, appsExecuteTool.name].includes(String(request.params?.name)) ?
+    } catch { send({ result: { content: [{ type: "text", text: [projectExecTool.name, appsExecuteTool.name, mcpCallTool.name].includes(String(request.params?.name)) ?
       "The operation status is unavailable. Use the same operation ID and inputs to check the receipt. Do not launch a replacement." :
       "Context unavailable. Retry the read; do not assume missing evidence." }], isError: true } }) }
   })()

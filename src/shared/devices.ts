@@ -10,7 +10,7 @@ export const isTerminalUpdateBlocker = (message: string) => /^Close \d+ open Hel
 export type DeviceWorkspace = { projectId: string; hostId: string; directory: string }
 export type LocalCodex = { binary?: string; codexVersion?: string; codexUpdate?: string; overridden?: boolean; error?: string }
 export type DeviceCatalog = { localCodex?: LocalCodex; codexCheckError?: string; expectedCatalogVersion?: number; checks?: { hostId: string; state: 'checking' | 'failed'; error?: string }[]; devices: Device[]; workspaces: DeviceWorkspace[] }
-export type DeviceRun = { workspaceRoots?: string[]; parentRunId?: string; parentThreadId?: string; continuationOf?: string; coordinatorId: string; sharedProjectId?: string; projectHostId?: string; request: RunRequest; attachmentData?: string[]; scratchpadAttachments?: ScratchpadImage[]; scratchpadAttachmentData?: string[]; participantName: string; context: string; nativeId?: string; sourceHome?: string; sideChat?: true }
+export type DeviceRun = { workspaceRoots?: string[]; parentRunId?: string; parentThreadId?: string; continuationOf?: string; coordinatorId: string; sharedProjectId?: string; projectHostId?: string; request: RunRequest; attachmentData?: string[]; scratchpadAttachments?: ScratchpadImage[]; scratchpadAttachmentData?: string[]; mcpToolNames?: string[]; participantName: string; context: string; nativeId?: string; sourceHome?: string; sideChat?: true }
 export type DevicePoll = { runtime: HubRuntimeView; requests: { id: string; runId: string; remainingMs: number; path: 'read' | 'team'; input: unknown }[] }
 export type DeviceConnection = Device & { port: number; token: string; catalog?: Catalog }
 // Account IDs carry the runtime owner; selecting a model can never silently select another device.

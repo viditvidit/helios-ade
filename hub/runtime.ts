@@ -145,7 +145,9 @@ export class Runtime {
   projectContext: (run: StoredRun) => string = () => ""
   projectWorkspaceLock: (directory: string, hostId: string) => "busy" | "uncertain" | undefined = () => undefined
   projectRunEnded: (runId: string) => void = () => {}
-  answerProjectCommand: (id: string, decision: "accept" | "decline" | "cancel") => void = () => {}
+  answerProjectCommand: (id: string, decision: "accept" | "acceptForChat" | "decline" | "cancel") => void = () => {}
+  /** Relayed shared MCP tool names enabled for a run's project, supplied by the coordinating hub. */
+  mcpToolNames: (run: StoredRun) => string[] = () => []
   /** Plugin skills shared by every agent, supplied by the coordinating hub. */
   projectSkills: (projectId: string) => import("../src/shared/runner.ts").Skill[] = () => []
   pluginContext: (run: StoredRun) => string = () => ""
@@ -1124,11 +1126,11 @@ export class Runtime {
     return [...this.runs.values()].some(run => activeRun(run.state) &&
       (run.hostId ?? "local") === hostId && runOverlaps(run, directory))
   }
-  addProjectApproval(run: StoredRun, id: string, details: object) {
+  addProjectApproval(run: StoredRun, id: string, details: object, options?: PendingApproval["options"]) {
     if (run.state !== "running" || run.stopRequested) throw new Error("The requesting turn is no longer active")
     const approval: PendingApproval = { id, rpcId: id, accountId: run.accountId, runId: run.id, threadId: run.threadId,
       participantId: run.participantId, participantName: run.participantName, method: "helios/projectCommand",
-      providerKind: run.turn.providerKind, details: JSON.stringify(details, null, 2) }
+      providerKind: run.turn.providerKind, details: JSON.stringify(details, null, 2), ...(options ? { options } : {}) }
     this.approvals.set(id, approval)
     this.persist(run, { approval })
   }
@@ -1175,7 +1177,7 @@ export class Runtime {
   }
 
   start(input: RunRequest, { injectedContext, deviceChat, parentRunId, allowFolderSwitch, continuationOf, userReferences, scratchpadImages }: {
-    injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean; projectHostId?: string; projectScope?: StoredRun["projectScope"]; directory?: string; workspaceRoots?: string[] }
+    injectedContext?: string; deviceChat?: { rootId: string; sideChat: boolean; projectHostId?: string; projectScope?: StoredRun["projectScope"]; directory?: string; workspaceRoots?: string[]; mcpToolNames?: string[] }
     parentRunId?: string; allowFolderSwitch?: boolean; continuationOf?: string; userReferences?: string[]; scratchpadImages?: ScratchpadImage[]
   } = {}) {
     if (!input || ![input.id, input.threadId].every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(id)) || typeof input.prompt !== "string" || input.prompt.length > 1_000_000 || typeof input.directory !== "string") throw new Error("Invalid run request")
@@ -1337,7 +1339,7 @@ export class Runtime {
       ...(origin && origin.threadId === input.threadId ? referencedScratchpads(origin) : []),
       ...mentionedScratchpadIds((resumeInput ?? input).prompt),
     ])]
-    const run: StoredRun = { chatReferences: references?.length ? references : undefined, scratchpadReferences: padRefs.length ? padRefs : undefined, scratchpadImages: scratchpadImages?.length ? scratchpadImages : undefined, workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, resumeInput, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
+    const run: StoredRun = { chatReferences: references?.length ? references : undefined, scratchpadReferences: padRefs.length ? padRefs : undefined, scratchpadImages: scratchpadImages?.length ? scratchpadImages : undefined, mcpToolNames: deviceChat?.mcpToolNames?.length ? deviceChat.mcpToolNames : undefined, workspaceRoots, parentRunId, injectedContext, sideChat: sideChat ? true : undefined, sideChatRootId, projectScope, projectHostId: deviceChat?.projectHostId, runtimeHostId: device?.hostId, hostId: execution?.hostId, executionDirectory: execution || delegated || physicalDirectory !== input.directory || input.projectFolder !== undefined ? physicalDirectory : undefined, id: input.id, threadId: input.threadId, accountId, participantId: member.id, participantName: member.name, contextStatus: "preparing", request: input, resumeInput, state: "starting", sequence: 0, items: [], nativeThreadId: member.nativeId,
       turn: { id: input.id, replacesTurnId: input.replacesTurnId, modelId: input.modelId, reasoningEffort: input.reasoningEffort, providerKind: account.providerKind, continuationOf, prompt: continuationOf ? "" : input.prompt, attachments: input.attachments, parts: [], startedAt: Date.now(), participantId: member.id, participantName: member.name,
         ...(!input.replacesTurnId && previousMember && previousMember.accountId !== accountId ? { handoffFrom: participantLabel(previousMember.participantName, previousMember.turn.providerKind) } : {}) } }
     this.persist(run); this.rememberRun(run)
@@ -1398,6 +1400,7 @@ export class Runtime {
         attachmentData: request.attachments?.map(file => readChatAttachment(this.store, file).toString("base64")),
         scratchpadAttachments: run.scratchpadImages,
         scratchpadAttachmentData: run.scratchpadImages?.map(file => readChatAttachment(this.store, file).toString("base64")),
+        mcpToolNames: this.mcpToolNames(run),
         request: { ...request, prompt: request.resumeOf ? resumePrompt : request.prompt, replacesTurnId: undefined, computerId: "local", projectFolder: undefined, participantId: member.id, directory: run.executionDirectory!, modelId: `${device.accountId}/${request.modelId.slice(run.accountId.length + 1)}` } }
       run.dispatched = true; this.persist(run)
       const result = await this.devices!.call<HubRuntimeView>(run.runtimeHostId, "/device/runs", input)
@@ -1432,6 +1435,10 @@ export class Runtime {
     this.contextTokens.set(token, member.id)
     const contextServer = { command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
       env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: true, enabled: true, tool_timeout_sec: 210, tools: { helios_context_read: { approval_mode: "approve" }, helios_delegate_task: { approval_mode: "approve" }, helios_delegation_status: { approval_mode: "approve" }, helios_project_read: { approval_mode: "approve" }, helios_project_exec: { approval_mode: "approve" }, helios_ui_guide: { approval_mode: "approve" }, helios_apps_search: { approval_mode: "approve" }, helios_apps_execute: { approval_mode: "approve" }, helios_skill_read: { approval_mode: "approve" } } }
+    const relayTools = run.mcpToolNames ?? this.mcpToolNames(run)
+    const mcpRelayServer = { command: process.execPath, args: [fileURLToPath(new URL("./mcpRelay.ts", import.meta.url))],
+      env: { HELIOS_CONTEXT_TOKEN: token, HELIOS_CONTEXT_URL: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }, required: false, enabled: true, tool_timeout_sec: 210,
+      tools: Object.fromEntries(relayTools.map(name => [name, { approval_mode: "approve" }])) }
     const operation = run.request.operation
     const plan = run.request.mode === "plan"
     const full = run.request.permission === "full"
@@ -1442,7 +1449,7 @@ export class Runtime {
     const roots = run.workspaceRoots ?? [directory]
     const sandbox = plan ? "read-only" : full ? "danger-full-access" : "workspace-write"
     const settings = { ...(modern && { runtimeWorkspaceRoots: roots }), config: {
-      ...(!full && !plan && { "sandbox_workspace_write.writable_roots": roots }), "mcp_servers.helios_context": contextServer,
+      ...(!full && !plan && { "sandbox_workspace_write.writable_roots": roots }), "mcp_servers.helios_context": contextServer, "mcp_servers.helios_mcp": mcpRelayServer,
       ...(modern && { "features.request_permissions_tool": !plan && approvalPolicy === "on-request" }),
       ...(operation && run.request.reasoningEffort ? { model_reasoning_effort: run.request.reasoningEffort } : {}) }, cwd: directory, model,
       ...(operation && { serviceTier: run.request.serviceTier }),
@@ -1501,8 +1508,9 @@ export class Runtime {
     this.previewRuns.add(run)
     const token = randomUUID() + randomUUID()
     this.contextTokens.set(token, run.participantId!)
-    const mcp = { name: "helios_context", command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))],
-      env: [{ name: "HELIOS_CONTEXT_TOKEN", value: token }, { name: "HELIOS_CONTEXT_URL", value: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }] }
+    const contextEnv = [{ name: "HELIOS_CONTEXT_TOKEN", value: token }, { name: "HELIOS_CONTEXT_URL", value: `http://127.0.0.1:${process.env.HELIOS_HUB_PORT ?? 1421}/context/read` }]
+    const mcp = { name: "helios_context", command: process.execPath, args: [fileURLToPath(new URL("./contextMcp.ts", import.meta.url))], env: contextEnv }
+    const mcpRelay = { name: "helios_mcp", command: process.execPath, args: [fileURLToPath(new URL("./mcpRelay.ts", import.meta.url))], env: contextEnv }
     // Edits can land in any registered folder the run may write to, so each one gets its own change snapshot.
     const captureRoots = [cwd, ...additionalDirectories.flatMap(root => { try { return [realpathSync(root)] } catch { return [] } })]
       .filter((root, index, roots) => roots.indexOf(root) === index)
@@ -1511,7 +1519,12 @@ export class Runtime {
       runOverlaps(other, directory) && (activeRun(other.state) || (other.turn.startedAt ?? 0) >= (run.turn.startedAt ?? 0)))
     try {
       const priorSession = run.nativeThreadId
-      const sessionId = await agent.open(cwd, [mcp], priorSession, this.agentSetup.authMethod(account)).catch(error => {
+      const authMethod = this.agentSetup.authMethod(account)
+      const sessionId = await agent.open(cwd, [mcp, mcpRelay], priorSession, authMethod).catch(async error => {
+        // Fall back to bridge search/call tools only when an ACP session rejects attaching the second MCP server.
+        if (!priorSession && /mcp/i.test(String(error))) {
+          return agent.open(cwd, [{ ...mcp, env: [...contextEnv, { name: "HELIOS_MCP_FALLBACK", value: "1" }] }], undefined, authMethod)
+        }
         if (priorSession) throw new Error(`Could not reopen the saved ACP session: ${String(error)}`)
         throw error
       })
@@ -1933,7 +1946,8 @@ export class Runtime {
     if (!approval || !run || (!asyncCodex && (run.state !== "running" || run.stopRequested))) throw new Error("This approval is no longer pending")
     if (approval.method === "helios/projectCommand") {
       const decision = input.decision
-      if (decision !== "accept" && decision !== "decline" && decision !== "cancel") throw new Error("This project command approval is no longer pending")
+      const allowChat = decision === "acceptForChat" && approval.options?.some(option => option.id === "acceptForChat")
+      if (decision !== "accept" && !allowChat && decision !== "decline" && decision !== "cancel") throw new Error("This project command approval is no longer pending")
       this.approvals.delete(input.id)
       this.answerProjectCommand(input.id, decision)
       this.persist(run, { method: "approval/answered" }, input)

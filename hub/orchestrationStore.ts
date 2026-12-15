@@ -16,6 +16,7 @@ export type StoredRun = HubRunView & {
   scratchpadImages?: ScratchpadImage[]
   /** Saved revision of each mentioned scratchpad when the run's context was prepared. */
   scratchpadRevisions?: Record<string, number>
+  mcpToolNames?: string[]
   workspaceRoots?: string[]
   request: RunRequest; items: NativeItem[]; injectedContext?: string; deviceSequence?: number
   resumeInput?: Pick<RunRequest, "prompt" | "attachments">

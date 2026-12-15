@@ -96,9 +96,12 @@ export class DeviceService {
     // The admission is durable before Runtime can launch anything. An interrupted admission is never retried automatically.
     // Device threads are per participant. Side chat relationships follow the coordinator's chats.
     const rootId = JSON.stringify([input.coordinatorId, input.parentThreadId ?? input.request.threadId])
+    const mcpToolNames = Array.isArray(input.mcpToolNames)
+      ? input.mcpToolNames.filter((name): name is string => typeof name === "string" && name.length <= 200).slice(0, 500)
+      : undefined
     return this.runtime.start({ ...input.request, directory: String(existing?.directory ?? directory), threadId }, {
       injectedContext: input.context, deviceChat: { rootId, directory, workspaceRoots: roots, sideChat: input.sideChat === true, projectHostId: input.projectHostId,
-        projectScope: input.sharedProjectId === undefined ? undefined : [input.coordinatorId, input.sharedProjectId] },
+        projectScope: input.sharedProjectId === undefined ? undefined : [input.coordinatorId, input.sharedProjectId], mcpToolNames },
       parentRunId: input.parentRunId, continuationOf: input.continuationOf, scratchpadImages,
     })
   }

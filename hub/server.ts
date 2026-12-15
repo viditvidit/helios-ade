@@ -41,6 +41,8 @@ import { ProjectOperations } from "./projectOperations.ts"
 import { projectWritesAllowed } from "./workspaceApproval.ts"
 import { AppConnections } from "./appConnections.ts"
 import { AppActions } from "./appActions.ts"
+import { McpServers } from "./mcpServers.ts"
+import { McpActions } from "./mcpActions.ts"
 import { DelegationApprovals } from "./delegationApproval.ts"
 import { PluginSkills } from "./pluginSkills.ts"
 import { delegationGuidance } from "./delegationPolicy.ts"
@@ -76,6 +78,8 @@ const runtime = new Runtime(store, directory, hosts, devices)
 // App accounts belong to the coordinating hub; devices reach them through the hub.
 const apps = process.env.HELIOS_DEVICE === "1" ? undefined : new AppConnections(store)
 const appConnections = () => { if (!apps) throw new Error("App connections are managed on the Helios hub"); return apps }
+const mcp = process.env.HELIOS_DEVICE === "1" ? undefined : new McpServers(store)
+const mcpRegistry = () => { if (!mcp) throw new Error("Shared MCP servers are managed on the Helios hub"); return mcp }
 const skills = process.env.HELIOS_DEVICE === "1" ? undefined : new PluginSkills(store, directory)
 const pluginSkills = () => { if (!skills) throw new Error("Plugins are managed on the Helios hub"); return skills }
 const scratchpads = process.env.HELIOS_DEVICE === "1" ? undefined : new ScratchpadsStore(store)
@@ -113,6 +117,8 @@ const projectAccess = new ProjectAccess(store, hosts, devices)
 const projectCommandRunner = new ProjectCommandRunner(store, runtime, directory)
 const projectOperations = new ProjectOperations(store, runtime, projectAccess, projectCommandRunner, devices, hosts)
 const appActions = apps && new AppActions(store, runtime, apps)
+const mcpActions = mcp && new McpActions(store, runtime, mcp)
+if (mcp) runtime.mcpToolNames = run => mcp.enabledToolsForProject(runProject(run)).map(tool => tool.relayedName)
 runtime.projectContext = run => projectAccess.describe(run)
 const deviceRuns = new DeviceRuns(devices, runtime)
 async function stopHostRuns(hostId: string) {
@@ -172,6 +178,11 @@ async function coordinationTool(caller: StoredRun, input: { tool: string; args?:
   if (input.tool === "helios_apps_search" || input.tool === "helios_apps_execute") {
     if (!appActions) throw new Error("App connections are managed on the Helios hub")
     return input.tool === "helios_apps_search" ? appActions.search(caller, input.args) : appActions.start(caller, input.args)
+  }
+  if (input.tool === "helios_mcp_list" || input.tool === "helios_mcp_search" || input.tool === "helios_mcp_call") {
+    if (!mcpActions) throw new Error("Shared MCP servers are managed on the Helios hub")
+    if (input.tool === "helios_mcp_list") return { tools: mcpActions.listTools(caller) }
+    return input.tool === "helios_mcp_search" ? mcpActions.search(caller, input.args) : mcpActions.start(caller, input.args)
   }
   if (input.tool === "helios_skill_read") return pluginSkills().read(runProject(caller), input.args ?? {})
   if (input.tool === "helios_delegate_task") {
@@ -270,8 +281,10 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname === "/apps/connections") result = appConnections().list()
     else if (request.method === "GET" && url.pathname === "/apps/project") {
       const id = projectId(url.searchParams.get("projectId"))
-      result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id), defaults: appConnections().projectDefaults(id) }
+      result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id), defaults: appConnections().projectDefaults(id), mcpServers: mcpRegistry().projectServers(id) }
     }
+    else if (request.method === "GET" && url.pathname === "/mcp/servers") result = mcpRegistry().list()
+    else if (request.method === "GET" && url.pathname === "/mcp/discover") result = mcpRegistry().discover()
     else if (request.method === "GET" && url.pathname === "/apps/mentions") result = appConnections().mentionable(projectId(url.searchParams.get("projectId")))
     else if (request.method === "GET" && url.pathname === "/scratchpads") result = scratchpadStore().list(projectId(url.searchParams.get("projectId")))
     else if (request.method === "GET" && url.pathname === "/scratchpads/mentions") result = scratchpadStore().mentionable(projectId(url.searchParams.get("projectId")))
@@ -311,11 +324,11 @@ const server = createServer(async (request, response) => {
     else if (request.method === "GET" && url.pathname.startsWith("/artifacts/")) {
       const bytes = store.artifact(url.pathname.slice(11))
       response.writeHead(200, { "Content-Type": "application/octet-stream" }); response.end(bytes); return
-    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
+    } else if (request.method === "POST" && ["/pr/write", "/desktop/session", "/github", "/device/github", "/project/preview-ports/resolve", "/imports/list", "/imports/view", "/imports/link", "/imports/show", "/project/folder", "/project/clone", "/project/git", "/project/file-edit", "/project/previews/start", "/project/previews/stop", "/devices/workspace", "/devices/editor", "/devices/preview", "/devices/terminal/attach", "/devices/terminal/read", "/devices/terminal/status", "/devices/terminal/control", "/device/terminal/attach", "/device/terminal/read", "/device/terminal/status", "/device/terminal/control", "/device/terminal/close-all", "/devices/terminal/close-all", "/device/runs", "/device/skills", "/skills", "/device/source-model", "/device/control", "/device/reply", "/devices/connect", "/devices/update", "/updates/antigravity", "/updates/claude", "/devices/setup-project", "/device/workspace", "/device/project-command", "/device/shutdown", "/hosts/update", "/hosts/github", "/hosts/password", "/imports/remote/image", "/imports/remote/discover", "/imports/remote/link", "/hosts/reconcile", "/hosts/save", "/hosts/probe", "/hosts/remove", "/context/team", "/delegations", "/delegations/action", "/worktrees/remove", "/context/read", "/workspace", "/artifacts", "/accounts", "/accounts/acp-registry", "/catalog/acp-options", "/imports/sync", "/device/imports/discover", "/device/imports/read", "/imports/resume", "/accounts/configure", "/accounts/rename", "/accounts/remove", "/accounts/restore", "/usage/login", "/login", "/login/status", "/login/terminal", "/login/cancel", "/runs", "/runs/queue", "/runs/queue/action", "/steer", "/stop", "/reconcile", "/answer", "/apps/key", "/apps/check", "/apps/connect", "/apps/connect/cancel", "/apps/disconnect", "/apps/project", "/apps/logos", "/apps/rename", "/mcp/servers", "/plugins/sources", "/scratchpads", "/scratchpads/delete"].includes(url.pathname)) {
       const chunks: Buffer[] = []; let size = 0
       for await (const chunk of request) {
         size += chunk.length
-        if (size > (contextRequest ? 16_384 : 32 * 1024 * 1024)) { response.writeHead(413); response.end(); return }
+        if (size > (contextRequest ? 256 * 1024 : 32 * 1024 * 1024)) { response.writeHead(413); response.end(); return }
         chunks.push(Buffer.from(chunk))
       }
       const body = Buffer.concat(chunks)
@@ -500,9 +513,23 @@ const server = createServer(async (request, response) => {
             if (input.connectionIds !== undefined) appConnections().setProjectConnections(id, input.connectionIds)
             if (input.pluginKeys !== undefined) pluginSkills().setProjectPlugins(id, input.pluginKeys)
             if (input.defaultApp !== undefined) appConnections().setProjectDefault(id, input.defaultApp, input.defaultConnectionId ?? null)
-            result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id), defaults: appConnections().projectDefaults(id) }
+            if (input.mcpServers !== undefined) mcpRegistry().setProjectServers(id, input.mcpServers)
+            result = { connectionIds: appConnections().projectConnections(id), pluginKeys: pluginSkills().projectPlugins(id), defaults: appConnections().projectDefaults(id), mcpServers: mcpRegistry().projectServers(id) }
             break
           }
+          case "/mcp/servers":
+            if (input.action === "add") result = await mcpRegistry().add(input)
+            else if (input.action === "update") result = await mcpRegistry().update(input)
+            else if (input.action === "remove") result = mcpRegistry().remove(input.id)
+            else if (input.action === "refresh") result = await mcpRegistry().refresh(input.id)
+            else if (input.action === "oauth_start") result = await mcpRegistry().startOAuth(input.id)
+            else if (input.action === "oauth_cancel") result = mcpRegistry().cancelOAuth(input.id)
+            else if (input.action === "import") {
+              if (!Array.isArray(input.servers)) throw new Error("Select servers to import.")
+              for (const server of input.servers) await mcpRegistry().add(server as Record<string, unknown>)
+              result = mcpRegistry().list()
+            } else throw new Error("Unknown MCP server action")
+            break
           case "/plugins/sources":
             result = input.action === "add" ? await pluginSkills().add(input.url) : input.action === "refresh" ? await pluginSkills().refresh(input.id)
               : input.action === "remove" ? pluginSkills().remove(input.id) : (() => { throw new Error("Unknown plugin source action") })()
@@ -573,6 +600,7 @@ async function shutdown() {
   previews.close()
   prWatches.close()
   apps?.close()
+  mcp?.close()
   github.close()
   hosts.close()
   await runtime.close()

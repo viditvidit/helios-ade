@@ -88,3 +88,26 @@ export const skillReadTool = {
     properties: { name: { type: "string" }, path: { type: "string", description: "File inside the skill folder, defaults to SKILL.md" } },
   },
 }
+
+export const mcpSearchTool = {
+  name: "helios_mcp_search",
+  description: "Fallback for sessions without the native helios_mcp relay: search enabled shared MCP tools for this project and inspect their input schemas.",
+  annotations: { readOnlyHint: true },
+  inputSchema: {
+    type: "object", additionalProperties: false,
+    properties: { query: { type: "string", description: "Optional keyword filter" } },
+  },
+}
+
+export const mcpCallTool = {
+  name: "helios_mcp_call",
+  description: "Fallback for sessions without the native helios_mcp relay: invoke an enabled shared MCP tool using its `<server>__<tool>` name and a stable operation ID. Repeat the exact same call while state is approval or running. Never retry an uncertain write with a new id.",
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["id", "name", "arguments"],
+    properties: {
+      id: { type: "string", description: "Stable operation ID for this turn" },
+      name: { type: "string", description: "Relayed tool name `<server>__<tool>` from helios_mcp_search" },
+      arguments: { type: "object", description: "Arguments matching the tool's inputSchema" },
+    },
+  },
+}

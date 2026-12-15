@@ -105,10 +105,10 @@ export class AppActions {
     return this.result(this.saved(id)!)
   }
 
-  private answer(id: string, decision: "accept" | "decline" | "cancel") {
+  private answer(id: string, decision: "accept" | "acceptForChat" | "decline" | "cancel") {
     const action = this.pending.get(id)
     if (!action || action.state !== "approval") return
-    if (decision === "accept") this.dispatch({ ...action, approval: "allowed" })
+    if (decision === "accept" || decision === "acceptForChat") this.dispatch({ ...action, approval: "allowed" })
     else {
       const approval = decision === "cancel" ? "cancelled" : "declined"
       this.save({ ...action, approval, state: "cancelled", error: `The user ${approval} this action.` })
