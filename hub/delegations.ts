@@ -351,6 +351,7 @@ export class Delegations {
   }
 
   private async startChild(task: Delegation) {
+    if (task.compare?.closed) return
     try {
       if (this.checkout(task.parentThreadId, task.computerId, task.projectFolder) !== task.checkout) throw new Error("The target checkout changed")
       if (task.worktree && task.directory === task.checkout) {
@@ -369,6 +370,12 @@ export class Delegations {
           : await prepareWorkspace(task.checkout, join(this.directory, "contributors"), task.child.id, true, undefined, true)
         task.directory = result.workspace
         task.base = result.base
+        // Keep this can close a losing attempt while its worktree is prepared; record the checkout and stop there.
+        const latest = this.receipt(task.id)
+        if (latest?.compare?.closed) {
+          this.save({ ...latest, directory: task.directory, base: task.base })
+          return
+        }
         this.runtime.setup?.begin({ threadId: task.child.id, parent: task.parentThreadId, checkout: task.checkout, directory: task.directory, computerId: task.computerId })
         task.state = "queued"
         this.save(task)
@@ -596,6 +603,9 @@ export class Delegations {
       const kind = account.providerKind
       const acp = isAcpKind(kind)
       const nativeModes = model?.capabilities?.modes ?? []
+      if (isPlan && acp && !nativeModes.some(entry => entry.id === "plan")) {
+        throw new Error(`${model?.name ?? target.modelId} has no Plan mode. Choose models that can plan read-only to compare plans.`)
+      }
       const mode: "plan" | "build" = isPlan && !acp ? "plan" : "build"
       const permission = isPlan
         ? (acp ? "ask" : undefined)
@@ -661,7 +671,7 @@ export class Delegations {
           try { await this.runtime.stop(loser.child.id, run.id) } catch { /* Best-effort stop on losers. */ }
         }
       }
-      if (!this.runtime.recordedRun(loser.target.id) && loser.state === "queued") {
+      if (!this.runtime.recordedRun(loser.target.id) && (loser.state === "queued" || loser.state === "preparing")) {
         loser.state = "interrupted"
         loser.finishedAt = Date.now()
         loser.result = "Stopped after another attempt was kept."
@@ -671,10 +681,13 @@ export class Delegations {
       this.save(loser)
     }
     if (task.compare.mode === "build") {
+      const current = this.runtime.chatWorktree(task.parentThreadId)
       const latestBranch = [...winnerRuns].reverse().find(run => run.context?.branch)?.context?.branch
       const branch = latestBranch || `helios/${task.child.id}`
       this.runtime.adoptChatWorktree({
-        threadId: task.parentThreadId, computerId: task.computerId, checkout: task.checkout,
+        // A parent already on a worktree prepared attempts from it; keep the registered folder it came from.
+        threadId: task.parentThreadId, computerId: task.computerId,
+        checkout: (current?.computerId === task.computerId ? current.checkout : undefined) ?? task.checkout,
         projectFolder: task.projectFolder, directory: task.directory, branch, base: task.base!, workerId: task.child.id,
       })
     }
