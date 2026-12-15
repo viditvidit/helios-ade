@@ -36,7 +36,7 @@ export function wireRuntime<T>(value: T, delegations: () => DelegationView[], af
     const { turn, ...rest } = run
     const fileChanges = run.state === "completed" ? lightFileChanges(run) : []
     const meta = {
-      providerKind: turn.providerKind, continuationOf: turn.continuationOf, finishedAt: turn.finishedAt, reasoningEffort: turn.reasoningEffort,
+      replacesTurnId: turn.replacesTurnId, providerKind: turn.providerKind, continuationOf: turn.continuationOf, finishedAt: turn.finishedAt, reasoningEffort: turn.reasoningEffort,
       ...(fileChanges.length ? { fileChanges } : {}),
       ...(commands.get(`${run.threadId}|${run.participantId}|${run.nativeThreadId}`) === run.id ? { commands: turn.commands } : {}),
     }

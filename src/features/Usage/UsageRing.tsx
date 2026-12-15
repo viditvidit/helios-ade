@@ -32,7 +32,7 @@ function limitSummary(limit: UsageLimit, resetDate: string | undefined, threshol
   return [`${limit.label} ${percentLeft(limit.remaining)}%`, status, reset].filter(Boolean).join(", ")
 }
 
-function Ring({ remaining, className }: { remaining: number; className: string }) {
+export function Ring({ remaining, className }: { remaining: number; className: string }) {
   const left = Math.max(0, Math.min(100, remaining))
   return <svg aria-hidden="true" viewBox="0 0 18 18" className={`size-[18px] -rotate-90 ${className}`} fill="none" strokeWidth="2.25">
     <circle cx="9" cy="9" r={radius} stroke="currentColor" opacity=".22" />

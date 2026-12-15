@@ -57,7 +57,7 @@ import { useSplitChatDrag } from "./useSplitChatDrag"
 import { useSideChatRoute } from "./useSideChatRoute"
 import { ownChatWindow, saveChatWindowLayout, useChatWindows } from "./useChatWindows"
 import type { WorkspaceAccess, WorkspaceComputer } from "@/shared/hosts"
-import type { ChatOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
+import type { ComposerOperation, Mode, RunnerUpdate, WorkspaceRunner } from "@/shared/runner"
 import type { ChatAttachment } from "@/shared/chatAttachments"
 import { SessionPanelFrame, SessionRouteFrame } from "@/components/SessionFrame"
 import { Workspace } from "./Workspace"
@@ -1664,7 +1664,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
     await run(chat, prompt, undefined, target, undefined, true, turn.attachments, turnId, undefined, chat.temporary, targetProjectId, targetDirectory)
   }
 
-  async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ChatOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string, resumeOf?: string, temporary = session.temporary, targetProjectId = projectId, targetDirectory = directory) {
+  async function run(session: Session, input: string, requestedMode?: Mode, target: WorkspaceComputer | null | undefined = computer, operation?: ComposerOperation, keepDraft = false, attachments?: ChatAttachment[], replacesTurnId?: string, resumeOf?: string, temporary = session.temporary, targetProjectId = projectId, targetDirectory = directory) {
     if (session.history === "none" || session.history === "partial") session = await loadComplete(session.id)
     const executionTrees = session.id === activeId ? trees : session.id === splitChat?.id ? splitTrees : session.id === paneChat?.id ? paneTrees : []
     if (!targetProjectId || !targetDirectory || !runner || executionTrees.some(tree => tree.updatingFiles) || inflight.current.has(session.id) || running.has(session.id)) {
@@ -1766,7 +1766,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       }
       if (controller.signal.aborted) return
       const modelId = binding?.modelId ?? session.modelId
-      const permission = mode === "build" && !operation ? session.permission : undefined
+      const permission = mode === "build" && (!operation || operation.kind === "fresh") ? session.permission : undefined
       const participantId = binding?.participantId ?? session.participantId
       const executionComputer = target ?? await runner.computerFor?.(runDirectory, id, participantId ?? summaryOf(session).lastTurn?.participantId, modelId)
       if (controller.signal.aborted) return
@@ -1775,7 +1775,7 @@ export function Desktop({ runner, initialState, persistence, projectFolderClient
       const projectFolder = executionComputer?.projectFolder ?? (binding ? session.importInfo?.sourceDirectory : undefined)
       const references = requestedMode || operation ? [] : mentionedChatIds(prompt)
       await scratchpads.flushForPrompt(ownerId, prompt)
-      await runner.run({ worktree: worktree && runner.chatWorktree?.(id)?.state !== "ready", mentionedChatIds: references.length ? references : undefined, directory: runDirectory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, replacesTurnId, resumeOf, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, operation }, { signal: controller.signal, onUpdate })
+      await runner.run({ worktree: worktree && runner.chatWorktree?.(id)?.state !== "ready", mentionedChatIds: references.length ? references : undefined, directory: runDirectory, computerId, projectFolder, sessionId: id, participantId, turnId: turn.id, replacesTurnId, resumeOf, prompt, attachments, mode, modelId, agentMode, permission, reasoningEffort: session.reasoningEffort, fast: session.fast, ...(operation?.kind === "fresh" ? { freshSession: true } : { operation }) }, { signal: controller.signal, onUpdate })
     } catch (error) {
       if ((replacesTurnId || resumeOf) && !admitted) throw error
       if (!controller.signal.aborted) updateTurn((turn) => ({ ...turn, pendingAdmission: undefined, error: error instanceof Error ? error.message : String(error) }))
