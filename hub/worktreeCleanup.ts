@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { existsSync, realpathSync, readdirSync } from "node:fs"
 import { join } from "node:path"
-import { git } from "./gitWorktree.ts"
+import { git, retainedIgnored } from "./gitWorktree.ts"
 import { delegationWait, type DelegationView } from "../src/shared/delegation.ts"
 import type { RetainedTree } from "../src/shared/worktrees.ts"
 import type { Store } from "./store.ts"
@@ -11,7 +11,6 @@ import type { HostTerminals } from "./hostTerminals.ts"
 
 type Worker = DelegationView & { checkout: string }
 type Selection = Pick<RetainedTree, "threadId" | "directory" | "branch"> & { acknowledged?: string[]; recreate?: boolean; terminals: string[] }
-const generated = /^(node_modules|dist|build|\.next|target|\.venv)$/
 const execute = promisify(execFile)
 
 export class WorktreeCleanup {
@@ -94,8 +93,7 @@ export class WorktreeCleanup {
         record.split("\0").includes("branch refs/heads/" + branch))) throw new Error("Checkout or branch changed · inspect only")
     if (await git(directory, ["status", "--porcelain", "--untracked-files=all"])) throw new Error("Uncommitted or untracked files")
     const copy: string[] = JSON.parse(String(this.store.db.prepare("SELECT data FROM setup_jobs WHERE id=?").get(tree.threadId)?.data ?? "{}")).copy ?? []
-    tree.ignored = (await git(directory, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"])).split("\0")
-      .filter(path => path && !copy.includes(path) && !path.split("/").slice(0,-1).some(part => generated.test(part)))
+    tree.ignored = await retainedIgnored(directory, copy)
   }
   async list() {
     const rows = this.records()

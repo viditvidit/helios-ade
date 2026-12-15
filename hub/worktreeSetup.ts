@@ -37,6 +37,7 @@ export class WorktreeSetup {
     for (const job of this.jobs.values()) if (job.directory === directory && job.computerId === computerId && job.state !== "done")
       return job.state === "uncertain" ? "uncertain" : "busy"
   }
+  copyList(threadId: string) { return this.jobs.get(threadId)?.copy ?? [] }
   hasRequest(id: string, threadId: string) { return this.jobs.get(threadId)?.requestId === id }
   view() {
     return [...this.jobs.values()].filter(job => job.state !== "done" || job.duration !== undefined)

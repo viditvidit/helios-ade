@@ -53,7 +53,7 @@ export class ChatWorktrees {
       if (!this.runtime.removedTree(worktree.directory)) await cleanup.change({ ...worktree, terminals })
     } else {
       if (!this.runtime.devices) throw new Error("Selected computer unavailable")
-      await this.runtime.devices.call(worktree.computerId, "/device/workspace", { command: "removeWorktree", directory: worktree.checkout, worktree: worktree.directory })
+      await this.runtime.devices.call(worktree.computerId, "/device/workspace", { command: "removeWorktree", directory: worktree.checkout, worktree: worktree.directory, copy: this.runtime.setup?.copyList(threadId) })
     }
     this.forget(threadId)
   }

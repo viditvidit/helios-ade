@@ -8,6 +8,13 @@ export async function git(directory: string, args: string[], env: NodeJS.Process
 }
 export class WorktreePreparationRejected extends Error {}
 
+const regenerable = /^(node_modules|dist|build|\.next|target|\.venv)$/
+/** Ignored paths that `git worktree remove` would delete and that setup cannot recreate. Ignored folders list once, as `path/`. */
+export async function retainedIgnored(directory: string, copy: readonly string[] = []) {
+  return (await git(directory, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])).split("\0")
+    .filter(path => path && !copy.includes(path) && !path.split("/").some(part => regenerable.test(part)))
+}
+
 export async function prepareWorkspace(directory: string, root: string, id: string, branch = false, beforeCreate?: () => void, allowDirty = false) {
   let base: string
   try {
